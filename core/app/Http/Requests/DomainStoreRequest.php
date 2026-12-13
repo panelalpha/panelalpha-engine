@@ -3,13 +3,16 @@
 namespace App\Http\Requests;
 
 use App\Http\Requests\Concerns\LowercasesInput;
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ReportsProblems;
+use App\Lib\Domains\NewDomain;
 use App\Rules\DomainName;
 use Illuminate\Foundation\Http\FormRequest;
 
 class DomainStoreRequest extends FormRequest
 {
     use LowercasesInput;
+    use RefusesUnknownFields;
     use ReportsProblems;
 
     public function authorize(): bool
@@ -19,6 +22,10 @@ class DomainStoreRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        // A key the create does not take (`document_root`, a typo) is refused
+        // by name, as on the cron-job routes, instead of a 201 for a domain
+        // that silently ignored it.
+        $this->refuseUnknownFields();
         $this->lowercaseInput('domain', 'parent_domain', 'aliases');
         $this->storeSubdomainTypeAsSub();
     }
@@ -41,7 +48,8 @@ class DomainStoreRequest extends FormRequest
             'parent_domain' => 'string|nullable|regex:'.DomainName::REGEX,
             'type' => 'string|required|in:addon,sub',
             'no_ssl' => 'boolean|nullable',
-            'aliases' => 'array|nullable',
+            // `list`: a JSON object's values were taken as the new alias list and dropped `www.`.
+            'aliases' => 'array|list|nullable|max:'.NewDomain::MAX_ALIASES,
             'aliases.*' => 'string|nullable',
         ];
     }

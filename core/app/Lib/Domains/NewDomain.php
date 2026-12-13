@@ -6,6 +6,10 @@ use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Models\Domain;
 use App\Models\User;
+use App\Rules\DomainName;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
@@ -21,6 +25,21 @@ final class NewDomain
     public const INVALID_ALIAS = 'invalid_alias';
 
     public const ALIAS_EXISTS = 'alias_exists';
+
+    /** The code for a name below a domain another project holds. */
+    public const IN_OTHER_PROJECT = 'domain_in_other_project';
+
+    /** One lock for every name on the engine: a name belongs to one domain of one project. */
+    public const NAMES_LOCK = 'domain-names';
+
+    /** How long the names lock lives if its holder dies; a check and an insert take far less. */
+    public const NAMES_LOCK_SECONDS = 30;
+
+    /**
+     * Aliases one domain may have. Every name a project owns goes into its vhosts' cookie checks, and a few hundred
+     * of them once made a config nginx refused for every site on the host.
+     */
+    public const MAX_ALIASES = 100;
 
     /**
      * `www.example.com` is created as `example.com`, with the www name kept
@@ -39,6 +58,18 @@ final class NewDomain
         }
 
         return [$domain, $aliases];
+    }
+
+    /**
+     * Whether $domain is a name below $parent: `shop.example.com` is below `example.com`, `evil-example.com` and
+     * `example.com` itself are not. A subdomain must be one, or its parent could not be deleted while a name that is
+     * not under it lives on.
+     */
+    public static function isBelow(string $domain, string $parent): bool
+    {
+        $parent = strtolower(trim($parent, '.'));
+
+        return $parent !== '' && str_ends_with(strtolower(rtrim($domain, '.')), '.'.$parent);
     }
 
     /** The limit this project has already used up for the type, or null when there is room. */
@@ -60,6 +91,22 @@ final class NewDomain
     }
 
     /**
+     * Runs $work, which checks the names ({@see nameProblem()}) and inserts the domain, while no other create does
+     * the same, so two creates of one name sent together cannot both pass the check.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     *
+     * @throws LockTimeoutException when another create holds the lock for longer than $wait seconds
+     */
+    public static function holdNames(int $wait, callable $work): mixed
+    {
+        return Cache::lock(self::NAMES_LOCK, self::NAMES_LOCK_SECONDS)->block($wait, $work);
+    }
+
+    /**
      * The first problem with the names, as [kind, name], or null. Checked in
      * the order both callers always used: the domain, then each alias.
      *
@@ -68,7 +115,7 @@ final class NewDomain
      */
     public static function nameProblem(string $domain, array $aliases): ?array
     {
-        if (! filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+        if (! DomainName::isHostname($domain)) {
             return [self::INVALID_DOMAIN, $domain];
         }
         if (Domain::domainOrAliasExists($domain)) {
@@ -76,7 +123,7 @@ final class NewDomain
         }
 
         foreach ($aliases as $alias) {
-            if (! filter_var($alias, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+            if (! DomainName::isAliasName($alias)) {
                 return [self::INVALID_ALIAS, $alias];
             }
             if (Domain::domainOrAliasExists($alias)) {
@@ -97,7 +144,7 @@ final class NewDomain
     {
         foreach (['domain' => [$domain], 'aliases' => $aliases] as $field => $names) {
             foreach ($names as $name) {
-                $refusal = is_string($name) ? HostDomain::claimRefusal($username, $name) : null;
+                $refusal = is_string($name) ? (HostDomain::claimRefusal($username, $name) ?? SitesBaseDomain::refusal($name)) : null;
                 if ($refusal !== null) {
                     return ['field' => $field] + $refusal;
                 }
@@ -108,8 +155,113 @@ final class NewDomain
     }
 
     /**
-     * The `details` a new domain starts with; a subdomain records its parent, which
-     * is what keeps the parent from being deleted under it.
+     * The first name below or above a domain another project holds, as a refusal, or null, so no project serves a
+     * name inside a zone another project owns. The nearest name above decides, so a project may still use names below
+     * its own domain when that domain is itself inside another project's (`www.staging.example.com` for the owner of
+     * `staging.example.com`). A live project and its staging copies count as one owner. Names a project already holds
+     * are not taken away.
+     *
+     * $domain is null when only aliases are added to a domain the project already has.
+     *
+     * @param  array<mixed>  $aliases
+     * @return ?array{field: string, code: string, message: string}
+     */
+    public static function zoneProblem(User $user, ?string $domain, array $aliases): ?array
+    {
+        $owners = null;
+        foreach (['domain' => $domain === null ? [] : [$domain], 'aliases' => $aliases] as $field => $names) {
+            foreach ($names as $name) {
+                if (! is_string($name)) {
+                    continue;
+                }
+                $owners ??= self::sameOwner($user);
+                $parent = self::nearestHeldParent($name);
+                if ($parent !== null && ! in_array((int) $parent[0]->user_id, $owners, true)) {
+                    return [
+                        'field' => $field,
+                        'code' => self::IN_OTHER_PROJECT,
+                        'message' => "{$name} is under {$parent[1]}, which belongs to another project, so only that project can use names under it.",
+                    ];
+                }
+                $below = self::nameHeldBelow($name, $owners);
+                if ($below !== null) {
+                    return [
+                        'field' => $field,
+                        'code' => self::IN_OTHER_PROJECT,
+                        'message' => "{$below} is under {$name} and belongs to another project, so {$name} can only be used by that project.",
+                    ];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The domain that holds the nearest name above $name, as its own name or as an alias, with that name; null when
+     * no project holds one. A top-level label alone is never a parent.
+     *
+     * @return ?array{0: Domain, 1: string}
+     */
+    private static function nearestHeldParent(string $name): ?array
+    {
+        $labels = explode('.', strtolower(trim($name, '.')));
+        for ($i = 1; $i < count($labels) - 1; $i++) {
+            $parent = implode('.', array_slice($labels, $i));
+            /** @var ?Domain $holder */
+            $holder = Domain::query()
+                ->where('domain', $parent)
+                ->orWhereJsonContains('details->aliases', $parent)
+                ->first();
+            if ($holder !== null) {
+                return [$holder, $parent];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A name below $name that a project other than $owners holds, as its own name or as an alias, or null. The query
+     * only narrows the rows; the suffix is compared on each name.
+     *
+     * @param  list<int>  $owners
+     */
+    private static function nameHeldBelow(string $name, array $owners): ?string
+    {
+        $suffix = '.'.strtolower(trim($name, '.'));
+        $holders = Domain::query()
+            ->whereNotIn('user_id', $owners)
+            ->where(fn (Builder $query): Builder => $query->where('domain', 'like', '%'.$suffix)->orWhere('details', 'like', '%'.$suffix.'"%'))
+            ->get();
+        /** @var Domain $holder */
+        foreach ($holders as $holder) {
+            foreach ([$holder->domain, ...$holder->getAliases()] as $held) {
+                if (str_ends_with(strtolower($held), $suffix)) {
+                    return $held;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The ids of the projects that count as $user's own: the live project and every staging copy of it.
+     *
+     * @return list<int>
+     */
+    private static function sameOwner(User $user): array
+    {
+        $live = (int) ($user->staging ?? $user->getKey());
+        $copies = User::query()->where('staging', $live)->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
+
+        return array_values(array_unique([$live, (int) $user->getKey(), ...$copies]));
+    }
+
+    /**
+     * The `details` a new domain starts with; a subdomain records its parent, which keeps the parent from being
+     * deleted under it. Each alias is kept once, as it would otherwise repeat in the vhost's `server_name`.
      *
      * @param  array<mixed>  $aliases
      * @return array<string, mixed>
@@ -122,7 +274,7 @@ final class NewDomain
             'redirect_url' => null,
             'force_https_redirect' => false,
             'ssl_disabled' => $sslDisabled,
-            'aliases' => $aliases,
+            'aliases' => array_values(array_unique($aliases, SORT_REGULAR)),
         ];
 
         return $parentDomain === null ? $details : $details + ['parent_domain' => $parentDomain];

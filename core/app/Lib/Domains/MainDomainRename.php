@@ -6,6 +6,7 @@ use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Integrations\Tunnels\TunnelManager;
+use App\Lib\Project\ProjectDeleter;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Lib\Ssl\KeptCertificate;
 use App\Models\Domain;
@@ -16,6 +17,7 @@ use App\System;
 use App\System\Project\Domain as ProjectDomain;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -25,6 +27,9 @@ use Illuminate\Support\Facades\Log;
  */
 final class MainDomainRename
 {
+    /** How long a rename's lock lives if its holder dies; longer than a rename on a host with many (Open)LiteSpeed sites. */
+    public const int LOCK_SECONDS = 900;
+
     private const PROXY_ZONE_REFUSAL = 'Names under '.DomainPlan::PANELALPHA_ONLINE.' are registered with PanelAlpha Online '
         .'and served through its proxy, so a main domain is not renamed to one. Add the name as a tunnel instead.';
 
@@ -34,8 +39,45 @@ final class MainDomainRename
      * down and rebuilt for nothing.
      *
      * @throws ProblemException domain_taken, when another project took the name since it was validated
+     * @throws ProjectBusyException while another rename of the project's main domain runs, or the project is being deleted
      */
     public static function apply(User $user, string $newFqdn): void
+    {
+        // One rename of a project at a time: the claim only guards `users.domain`, so two renames could both move the
+        // same old row and leave two `main` rows.
+        $lock = Cache::lock(self::lockKey($user), self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw ProjectBusyException::mainDomainRenaming((string) $user->username);
+        }
+
+        try {
+            ProjectDeleter::assertNotDeleting($user);
+            self::applyLocked($user, $newFqdn);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * For a delete, which holds the project's deploy lock by now: a rename that starts after this check sees that lock.
+     *
+     * @throws ProjectBusyException while a rename of the project's main domain runs
+     */
+    public static function assertNotRunning(User $user): void
+    {
+        $lock = Cache::lock(self::lockKey($user), self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw ProjectBusyException::mainDomainRenaming((string) $user->username);
+        }
+        $lock->release();
+    }
+
+    public static function lockKey(User $user): string
+    {
+        return "main-domain-rename:{$user->id}";
+    }
+
+    private static function applyLocked(User $user, string $newFqdn): void
     {
         $oldFqdn = self::currentName($user, $user->getMainDomain());
         $requested = trim($newFqdn);
@@ -88,9 +130,8 @@ final class MainDomainRename
      * A vhost is rendered from the rules named after it, so a failure puts the routing back
      * before the old vhost is rendered again.
      *
-     * The host is rendered once: the new name is put in place and the old one taken off without a render, and only
-     * the row swap is followed by one ({@see republishOnHost()}). (Open)LiteSpeed rewrite every site from the saved
-     * rows and restart on each rewrite, so the three renders this used to make cost minutes on a host with many sites.
+     * The host is rendered once, after the row swap ({@see republishOnHost()}): (Open)LiteSpeed rewrite every site
+     * and restart on each render, which costs minutes on a host with many sites.
      *
      * @param  list<array<string, mixed>>  $routing
      */
@@ -143,12 +184,26 @@ final class MainDomainRename
         return $domain->getUser()->project(app(System::class))->domain($domain);
     }
 
-    /** One transaction, so a failed insert cannot leave the old row already deleted. */
+    /**
+     * One transaction, so a failed insert cannot leave the old row already deleted. Any other `main` row of the project,
+     * left by an earlier race of two renames, becomes an addon, as a switch does it ({@see MainDomainSwitch}), so it can
+     * be deleted again.
+     */
     private static function replaceDomainRow(Domain $domain, Domain $newDomain): void
     {
         DB::transaction(static function () use ($domain, $newDomain): void {
             $domain->delete();
             $newDomain->save();
+            $stale = Domain::query()
+                ->where('user_id', $newDomain->user_id)
+                ->where('type', 'main')
+                ->whereKeyNot($newDomain->getKey())
+                ->get();
+            foreach ($stale as $old) {
+                /** @var Domain $old */
+                $old->type = 'addon';
+                $old->save();
+            }
         });
     }
 
@@ -214,6 +269,12 @@ final class MainDomainRename
      */
     private static function claimName(User $user, string $newFqdn): void
     {
+        // The project is already under $newFqdn while its main domain row is not: a rename to the same name is still
+        // moving the row, and going on would save a second main row for one name.
+        if (strcasecmp((string) $user->getOriginal('domain'), $newFqdn) === 0) {
+            throw ProjectBusyException::mainDomainChanged((string) $user->username);
+        }
+
         try {
             MainDomainClaim::take($user, $newFqdn);
         } catch (UniqueConstraintViolationException) {
@@ -294,7 +355,9 @@ final class MainDomainRename
     }
 
     /**
-     * Why the main domain cannot be renamed to $newFqdn, or null when it can.
+     * Why the main domain cannot be renamed to $newFqdn, or null when it can. The new name is held to the zone rule an
+     * addon is ({@see NewDomain::zoneProblem()}): an accepted rename into another project's zone could not be undone,
+     * since the old generated name is then refused as a proxy-zone name.
      *
      * @return ?array{code: string, message: string}
      */
@@ -319,6 +382,10 @@ final class MainDomainRename
         }
         if (DomainPlan::inOnlineZone($newFqdn)) {
             return ['code' => 'domain_proxy_zone', 'message' => self::PROXY_ZONE_REFUSAL];
+        }
+        $zone = NewDomain::zoneProblem($user, $newFqdn, []);
+        if ($zone !== null) {
+            return ['code' => $zone['code'], 'message' => $zone['message']];
         }
 
         return self::tunnelRefusal($domain, $oldFqdn);

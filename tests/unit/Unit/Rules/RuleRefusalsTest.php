@@ -45,6 +45,16 @@ class RuleRefusalsTest extends TestCase
         );
     }
 
+    /** `url` accepts these, and nginx answered every request to the domain with a 301 no browser can follow. */
+    public function test_a_redirect_url_must_be_an_http_or_https_url(): void
+    {
+        $this->assertSame([], $this->failures(new RedirectUrl(), 'http://example.com/'));
+        $this->assertSame([], $this->failures(new RedirectUrl(), 'HTTPS://example.com/'));
+        foreach (['ftp://example.com', 'mailto:someone@example.com', 'sftp://example.com/x', 'example.com/landing'] as $url) {
+            $this->assertSame(['The :attribute must be an http or https URL.'], $this->failures(new RedirectUrl(), $url), $url);
+        }
+    }
+
     public function test_a_wp_cli_argument_outside_its_grammar_is_refused(): void
     {
         $rule = new WpCliArgument(WpCliArgument::SLUG);

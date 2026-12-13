@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\User;
 
 use App\Exceptions\ProblemException;
+use App\Exceptions\WebserverConfigRejectedException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DomainInstallSslCertRequest;
+use App\Http\Requests\DomainRequestSslCertRequest;
 use App\Http\Requests\DomainStoreRequest;
 use App\Http\Requests\DomainUpdateRequest;
 use App\Http\Resources\DomainCollection;
@@ -14,11 +16,17 @@ use App\Http\Resources\SslCertificateResource;
 use App\Http\Resources\TaskResource;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\DomainAddressChange;
+use App\Lib\Domains\DomainProxying;
+use App\Lib\Domains\DomainSetLock;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
 use App\Lib\Domains\NewDomain;
+use App\Lib\Domains\RedirectTarget;
 use App\Lib\Limits\CreateLock;
 use App\Lib\Mail\MailDnsRecords;
+use App\Lib\Project\ProjectCreator;
+use App\Lib\Project\ProjectDeleter;
+use App\Lib\Ssl\CertificateOrderLock;
 use App\Lib\Ssl\ProjectCertificate;
 use App\Lib\Ssl\SslCheck;
 use App\Models\Domain;
@@ -26,10 +34,13 @@ use App\Models\Ipv4NatMap;
 use App\Models\Setting;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
+use App\Rules\DomainName;
 use App\System;
+use App\System\Services\Webserver\VhostLock;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 
@@ -130,7 +141,7 @@ class DomainController extends Controller
     #[OA\Get(
         path: '/projects/{username}/domains/{domain}/ssl-check',
         summary: 'Check the certificate a domain really serves',
-        description: 'Connects to the domain over TLS on its main HTTPS port (`https_port`, 443 unless the domain set others), with the domain as SNI, and reads the certificate it presents: once at the address its DNS gives (public, what a visitor gets) and once at the address this project\'s webserver listens on (engine, what this host serves). status is the public verdict: trusted, self_signed, untrusted_issuer, expired, not_yet_valid, domain_mismatch or unreadable, else not_resolving, refused_address or unreachable. engine.serves_installed is false when the webserver serves something other than the installed certificate, for example after a renewal it has not reloaded.',
+        description: 'Connects to the domain over TLS on its main HTTPS port (`https_port`, 443 unless the domain set others), with the domain as SNI, and reads the certificate it presents: once at the address its DNS gives (public, what a visitor gets) and once at the address this project\'s webserver listens on (engine, what this host serves). status is the public verdict: trusted, self_signed, untrusted_issuer, expired, not_yet_valid, domain_mismatch or unreadable, else not_resolving, refused_address or unreachable; ssl_disabled for a domain added without SSL, which is not probed. Only a few checks run at once on the engine; one more answers 429 with Retry-After. engine.serves_installed is false when the webserver serves something other than the installed certificate, for example after a renewal it has not reloaded.',
         security: [['bearerAuth' => []]],
         tags: ['SSL Certificates'],
         parameters: [
@@ -142,6 +153,7 @@ class DomainController extends Controller
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/SslCheck')],
             )),
             new OA\Response(response: 404, description: 'Project or domain not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'As many checks as the engine runs at once are already running; try again after Retry-After', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function sslCheck(string $username, string $domain): JsonResponse
@@ -185,7 +197,6 @@ class DomainController extends Controller
         path: '/projects/{username}/domains/{domain}/mail-dns',
         summary: 'List and check the mail DNS records of a domain',
         description: 'The SPF, DKIM, DMARC and MX records mail sent from this domain through this host needs. '
-            .'With a relay sender domain set, mail is sent as that domain, and the records are its. '
             .'With check=1 each record is looked up and gets a status: ok, missing, wrong or unknown. '
             .'The engine does not sign mail; DKIM comes from a relay, whose selector dkim_selector checks.',
         security: [['bearerAuth' => []]],
@@ -194,7 +205,7 @@ class DomainController extends Controller
             new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'domain', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'check', in: 'query', required: false, description: 'Look the records up in DNS.', schema: new OA\Schema(type: 'boolean')),
-            new OA\Parameter(name: 'dkim_selector', in: 'query', required: false, description: 'The DKIM selector the relay signs with, to check its key.', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'dkim_selector', in: 'query', required: false, description: 'The DKIM selector the relay signs with, to check its key.', schema: new OA\Schema(maxLength: 63, type: 'string')),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Mail DNS records', content: new OA\JsonContent(
@@ -211,6 +222,9 @@ class DomainController extends Controller
         $model = $this->domainOr404($user, $domain);
 
         $selector = $this->dkimSelector($request);
+        if (is_array($request->query('check'))) {
+            throw ProblemException::one('check', 'check_boolean', 'The check field must be true or false.');
+        }
         $check = $request->boolean('check');
 
         return new JsonResponse([
@@ -274,6 +288,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain created', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The project is being deleted, or another domain is being added', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -302,27 +317,10 @@ class DomainController extends Controller
         $this->refuseOverLimit($user, $params['type']);
         $this->refuseNameProblem($params['domain'], $params['aliases']);
         $this->refuseClaimProblem($user, $params['domain'], $params['aliases']);
+        $this->refuseZoneProblem($user, $params['domain'], $params['aliases']);
 
-        // Counted again under the lock: a create sent alongside this one has added its row by then.
         /** @var Domain */
-        $domain = CreateLock::hold($user, 'domains', function () use ($user, $params): Domain {
-            $this->refuseOverLimit($user, $params['type']);
-
-            /** @var Domain */
-            return Domain::create([
-                'user_id' => $user->id,
-                'domain' => $params['domain'],
-                'type' => $params['type'],
-                'details' => NewDomain::details($params['domain'], ! empty($params['no_ssl']), $params['aliases'], self::parentOf($params)),
-            ]);
-        });
-
-        try {
-            $this->createOnHost($domain, $user, $params);
-        } catch (\Exception $e) {
-            $domain->delete();
-            throw $e;
-        }
+        $domain = DomainSetLock::hold($user, fn (): Domain => $this->insertAndCreateOnHost($user, $params));
 
         $domain->getUser()->project()->syncPhpHandlersScripts();
         $domain->getUser()->project()->syncServices();
@@ -359,8 +357,8 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain updated', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, or another request changed the main domain first', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, an alias already on this engine, or a port or main domain refused', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, an alias already on this engine, a port or main domain refused, or Force HTTPS on a domain with SSL turned off (`ssl_disabled`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -391,9 +389,32 @@ class DomainController extends Controller
             $params['main'] = $request->boolean('main');
         }
 
+        return DomainSetLock::hold($user, function () use ($user, $domain, $params, $address): DomainResource {
+            $domain = $domain->fresh() ?? abort(new JsonResponse(['message' => 'Domain not found'], 404));
+
+            return $this->updateHeld($user, $domain, $params, $address);
+        });
+    }
+
+    /**
+     * The update under the project's {@see DomainSetLock}, with $domain read again once it is held.
+     *
+     * @param  array{document_root?: string, redirect_enabled?: bool, redirect_url?: ?string, force_https_redirect?: bool, aliases?: ?array<string>, main?: bool, https_ports?: list<int>, https_port?: int}  $params
+     */
+    private function updateHeld(User $user, Domain $domain, array $params, DomainAddressChange $address): DomainResource
+    {
+        if (($params['force_https_redirect'] ?? false) === true && ! $domain->sslEnabled()) {
+            throw ProblemException::one('force_https_redirect', 'ssl_disabled', "{$domain->domain} has SSL turned off: "
+                .'it has no HTTPS site to send visitors to, so Force HTTPS would send them to another site.');
+        }
+
+        DomainProxying::refuseDocumentRoot($domain, $params);
+        $this->refuseHomeInDocumentRoot($user, $params);
         $this->applyRedirect($domain, $params);
 
         if (array_key_exists('document_root', $params) && $params['document_root'] != $domain->getDocumentRoot()) {
+            $this->refuseEngineOwnedDocumentRoot($params['document_root']);
+            $this->refuseMissingDocumentRoot($user, $params['document_root']);
             $domain->setDocumentRoot($params['document_root']);
         }
 
@@ -401,12 +422,27 @@ class DomainController extends Controller
             $domain->setForceHttpsRedirect($params['force_https_redirect']);
         }
 
+        $previousAliases = $domain->getAliases();
         $this->replaceAliases($domain, $params);
+        if (array_key_exists('aliases', $params) || array_key_exists('redirect_enabled', $params) || array_key_exists('redirect_url', $params)) {
+            $this->refuseRedirectLoop($domain, $previousAliases);
+        }
         $redeploy = $address->apply($user, $domain, $params);
 
         $domain->save();
-        $domain->projectDomain()->rebuild();
-        $reloaded = app(System::class)->reloadWebserver();
+        try {
+            $domain->projectDomain()->rebuild();
+            $reloaded = app(System::class)->reloadWebserver();
+        } catch (WebserverConfigRejectedException $e) {
+            if ($domain->getAliases() === $previousAliases) {
+                throw $e;
+            }
+            $this->restoreAliases($domain, $previousAliases);
+
+            throw ProblemException::one('aliases', WebserverConfigRejectedException::CODE, 'The webserver refused the '
+                .'configuration these aliases make (`nginx -t` failed), so they were not applied and the domain keeps '
+                .'its previous aliases. What nginx said is in the engine log.');
+        }
 
         return (new DomainResource($domain))->additional([
             'reload_pending' => ! $reloaded,
@@ -432,7 +468,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain deleted. `files_kept` lists the home-relative directories left in place', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE.' Also answered while a certificate order for the domain runs (`certificate_order_running`) or another delete of it does (`domain_delete_running`), and when a subdomain create or a main-domain switch on the project does not finish in time (`domain_change_running`).', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'The domain is the main domain, or has subdomains', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -447,22 +483,32 @@ class DomainController extends Controller
 
         $domain = $this->domainOr404($user, $domain);
 
-        if ($refusal = $domain->mainDomainDeleteRefusal()) {
-            throw ValidationException::withMessages(['domain' => $refusal]);
-        }
+        // Checked under the lock a subdomain create and a main-domain switch take too, so neither can point at this
+        // domain while its vhost is being removed.
+        $domain = DomainSetLock::hold($user, function () use ($domain): Domain {
+            $domain = $domain->fresh() ?? abort(new JsonResponse(['message' => 'Domain not found'], 404));
 
-        if ($domain->subdomains()->exists()) {
-            throw ValidationException::withMessages([
-                'domain' => 'Cannot delete domain with existing subdomains',
-            ]);
-        }
+            if ($refusal = $domain->mainDomainDeleteRefusal()) {
+                throw ValidationException::withMessages(['domain' => $refusal]);
+            }
 
-        $closesPorts = HttpsPorts::hasExtra($domain);
-        $domain->projectDomain()->deleteOnRequest();
-        $domain->delete();
-        if ($closesPorts) {
-            app(HttpsPortsChange::class)->listenersChanged();
-        }
+            if ($domain->subdomains()->exists()) {
+                throw ValidationException::withMessages([
+                    'domain' => 'Cannot delete domain with existing subdomains',
+                ]);
+            }
+
+            CertificateOrderLock::forDelete($domain->domain, function () use ($domain): void {
+                $closesPorts = HttpsPorts::hasExtra($domain);
+                $domain->projectDomain()->deleteOnRequest();
+                $domain->delete();
+                if ($closesPorts) {
+                    app(HttpsPortsChange::class)->listenersChanged();
+                }
+            });
+
+            return $domain;
+        });
         $domain->getUser()->project()->syncPhpHandlersScripts();
         $domain->getUser()->project()->syncServices();
 
@@ -489,9 +535,11 @@ class DomainController extends Controller
                 new OA\Property(
                     property: 'staging',
                     type: 'boolean',
-                    description: "Use Let's Encrypt's staging authority: the certificate is untrusted "
-                        .'by browsers but spends no production rate limit. For rehearsing a request.',
-                    x: ['mcp-description' => 'Untrusted test certificate; spends no rate limit.']
+                    description: "Rehearse the request against Let's Encrypt's staging authority, which spends no "
+                        .'production rate limit. The order runs to the end, but its certificate, which browsers do '
+                        .'not trust, is not installed: the domain keeps the certificate it has, and the answer '
+                        .'describes the staging certificate with `installed: false` and `rehearsal: true`.',
+                    x: ['mcp-description' => 'Rehearse against the untrusted staging authority; nothing is installed, no rate limit spent.']
                 ),
                 new OA\Property(
                     property: 'dry_run',
@@ -512,10 +560,11 @@ class DomainController extends Controller
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another certificate order for the domain is running (`certificate_order_running`), or a delete of it is (`domain_delete_running`); one order per name runs at a time', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 422, description: 'The name cannot be certified, or the authority declined', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function requestSslCert(string $username, string $domain, Request $request): JsonResponse
+    public function requestSslCert(string $username, string $domain, DomainRequestSslCertRequest $request): JsonResponse
     {
         $user = $this->projectOr404($username);
 
@@ -526,10 +575,7 @@ class DomainController extends Controller
         }
 
         /** @var array{staging?: bool, dry_run?: bool} $params */
-        $params = $request->validate([
-            'staging' => 'boolean|nullable',
-            'dry_run' => 'boolean|nullable',
-        ]);
+        $params = $request->validated();
         $staging = (bool) ($params['staging'] ?? false);
 
         if (! empty($params['dry_run'])) {
@@ -538,6 +584,8 @@ class DomainController extends Controller
 
         try {
             $status = ProjectCertificate::request($model, $staging);
+        } catch (ProblemException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return $this->certificateRefused($model, $e);
         }
@@ -576,7 +624,8 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'SSL cert installed', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'The key does not match the certificate, the certificate is expired or not valid yet, it does not cover the domain, or the CA bundle is not certificates or lacks the issuer of the certificate', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'The PHP webserver is being switched (problems[].code webserver_switching); nothing was written, try again once it has ended', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The key does not match the certificate, the certificate is expired or not valid yet, it does not cover the domain, it or a CA bundle certificate has a key or signature the webserver refuses to load (RSA under 2048 bits, EC under 224 bits, MD5 or SHA-1), or the CA bundle is not certificates, lacks the issuer of the certificate or makes the chain longer than 16 KB', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -603,12 +652,31 @@ class DomainController extends Controller
         if ($sslOff !== null) {
             throw ProblemException::one('domain', 'ssl_disabled', $sslOff);
         }
+        // A switch rebuilds every vhost from the files on disk, so an install during it would fail to reload and yet
+        // be served once the switch ends.
+        ProjectCreator::refuseWhileWebserverSwitches();
 
-        $hosted = $domain->projectDomain();
-        $hosted->installCertificate($params['cert'], $params['key'], $params['ca'] ?? '');
+        // A domain still being added or removed holds the vhost lock and writes its own certificate files: the
+        // install waits for it, so it neither has its files replaced nor writes them under a name that is gone.
+        VhostLock::run(function () use ($domain, $user, $params): void {
+            if (! VhostLock::stillStored($domain)) {
+                abort(new JsonResponse(['message' => 'Domain not found'], 404));
+            }
+            $hosted = $domain->projectDomain();
+            $previous = $hosted->certificateSnapshot();
+            $hosted->installCertificate($params['cert'], $params['key'], $params['ca'] ?? '');
 
-        $user->project()->reloadWebserver();
-        app(System::class)->webserver()->reload();
+            try {
+                $user->project()->reloadWebserver();
+                app(System::class)->webserver()->reload();
+            } catch (WebserverConfigRejectedException $e) {
+                // The 409 says the sites keep what they had; with the refused files left in place the next change of
+                // any site on the host would be refused too.
+                $hosted->restoreCertificateSnapshot($previous);
+
+                throw $e;
+            }
+        });
 
         return new DomainResource($domain);
     }
@@ -645,8 +713,12 @@ class DomainController extends Controller
         return new SslCertificateResource(ProjectCertificate::remove($this->domainOr404($user, $domain)));
     }
 
+    /** The name as DNS writes it, `shop.example.com.`, is the same domain, as one in upper case is. */
     private function domainOr404(User $user, string $name): Domain
     {
+        if (str_ends_with($name, '.')) {
+            $name = substr($name, 0, -1);
+        }
         /** @var ?Domain */
         $domain = $user->domains()->getQuery()->where('domain', $name)->first();
         if (! $domain) {
@@ -656,6 +728,41 @@ class DomainController extends Controller
         }
 
         return $domain;
+    }
+
+    /**
+     * The names are checked again under the engine-wide names lock: a create of the same name sent alongside this
+     * one, to this project or another, has added its row by then.
+     *
+     * @param  array{domain: string, type: string, no_ssl?: ?bool, aliases: array<mixed>, parent_domain?: ?string}  $params
+     *
+     * @throws ValidationException
+     */
+    private function insertUnderNamesLock(User $user, array $params): Domain
+    {
+        try {
+            return NewDomain::holdNames(
+                (int) config('limits.create_lock_wait_seconds', CreateLock::WAIT_SECONDS),
+                function () use ($user, $params): Domain {
+                    ProjectDeleter::assertNotDeleting($user);
+                    $this->refuseNameProblem($params['domain'], $params['aliases']);
+                    $this->refuseZoneProblem($user, $params['domain'], $params['aliases']);
+
+                    /** @var Domain */
+                    return Domain::create([
+                        'user_id' => $user->id,
+                        'domain' => $params['domain'],
+                        'type' => $params['type'],
+                        'details' => NewDomain::details($params['domain'], ! empty($params['no_ssl']), $params['aliases'], self::parentOf($params)),
+                    ]);
+                },
+            );
+        } catch (LockTimeoutException) {
+            abort(new JsonResponse([
+                'message' => 'Another domain is being added on this server; try again.',
+                'error_type' => 'create_in_progress',
+            ], 409));
+        }
     }
 
     /** @throws ValidationException */
@@ -707,10 +814,52 @@ class DomainController extends Controller
         }
     }
 
+    /**
+     * @param  array<mixed>  $aliases
+     *
+     * @throws ProblemException
+     */
+    private function refuseZoneProblem(User $user, ?string $name, array $aliases): void
+    {
+        $problem = NewDomain::zoneProblem($user, $name, $aliases);
+        if ($problem !== null) {
+            throw ProblemException::one($problem['field'], $problem['code'], $problem['message']);
+        }
+    }
+
     /** @param array{type: string, parent_domain?: ?string} $params */
     private static function parentOf(array $params): ?string
     {
         return $params['type'] === 'sub' ? ($params['parent_domain'] ?? null) : null;
+    }
+
+    /**
+     * The row and the domain on the host, made while no other change to the project's domains runs, so a
+     * concurrent delete of the name (or of a subdomain's parent) cannot leave a vhost serving without a row.
+     * The domain count is checked again under {@see CreateLock}, where a concurrent create has added its row.
+     *
+     * @param  array{domain: string, type: string, no_ssl?: ?bool, aliases: array<mixed>, parent_domain?: ?string}  $params
+     */
+    private function insertAndCreateOnHost(User $user, array $params): Domain
+    {
+        /** @var Domain $domain */
+        $domain = CreateLock::hold($user, 'domains', function () use ($user, $params): Domain {
+            $this->refuseOverLimit($user, $params['type']);
+            if ($params['type'] === 'sub') {
+                $this->assertParentDomain($user, $params);
+            }
+
+            return $this->insertUnderNamesLock($user, $params);
+        });
+
+        try {
+            $this->createOnHost($domain, $user, $params);
+        } catch (\Exception $e) {
+            $domain->delete();
+            throw $e;
+        }
+
+        return $domain;
     }
 
     /**
@@ -754,11 +903,132 @@ class DomainController extends Controller
                 'parent_domain' => 'Invalid value.',
             ]);
         }
-        if (! Str::endsWith($params['domain'], $params['parent_domain'])) {
+        if (! NewDomain::isBelow($params['domain'], $params['parent_domain'])) {
             throw ValidationException::withMessages([
                 'domain' => 'Invalid value.',
             ]);
         }
+    }
+
+    /**
+     * The document root is relative to the project's home, which the webserver prepends: a root that starts
+     * with that home again (as SFTP and the file manager show the path) would point at
+     * /home/<user>/home/<user>/... and the site would answer 404.
+     *
+     * @param  array{document_root?: string}  $params
+     *
+     * @throws ValidationException
+     */
+    private function refuseHomeInDocumentRoot(User $user, array $params): void
+    {
+        $root = $params['document_root'] ?? null;
+        $home = "/home/{$user->username}";
+        if (! is_string($root) || ($root !== $home && ! str_starts_with($root, $home.'/'))) {
+            return;
+        }
+        $relative = substr($root, strlen($home));
+        if (trim($relative, '/') === '') {
+            self::refuseTheHomeAsDocumentRoot();
+        }
+        throw ValidationException::withMessages([
+            'document_root' => "The document root is relative to the project's home directory ({$home}): send "
+                ."{$relative}, not {$root}.",
+        ]);
+    }
+
+    /**
+     * A root of `/ ` arrives as `/` once the request is trimmed, and would serve the whole home: every domain's folder
+     * and the engine's own `.panelalpha` beside them.
+     *
+     * @throws ValidationException
+     */
+    private function refuseEngineOwnedDocumentRoot(string $root): void
+    {
+        $segments = array_values(array_filter(explode('/', $root), static fn (string $part): bool => $part !== '' && $part !== '.'));
+        if ($segments === []) {
+            self::refuseTheHomeAsDocumentRoot();
+        }
+        if ($segments[0] === '.panelalpha') {
+            throw ValidationException::withMessages([
+                'document_root' => 'The .panelalpha folder is the engine\'s own and cannot be a document root.',
+            ]);
+        }
+    }
+
+    /** @throws ValidationException */
+    private static function refuseTheHomeAsDocumentRoot(): never
+    {
+        throw ValidationException::withMessages([
+            'document_root' => 'The project home itself cannot be the document root: it holds every domain\'s folder and '
+                .'the engine\'s own .panelalpha. Give a folder inside it, such as /example.com/public_html.',
+        ]);
+    }
+
+    /**
+     * The webserver serves the root as given, so one that is not a directory would answer 404. The PHP directives of
+     * the domain already refuse it.
+     *
+     * @throws ValidationException
+     */
+    private function refuseMissingDocumentRoot(User $user, string $root): void
+    {
+        if ($user->project()->system()->directoryExists(rtrim($user->project()->homeDirPath(), '/').'/'.ltrim($root, '/'))) {
+            return;
+        }
+        throw ValidationException::withMessages([
+            'document_root' => "{$root} is not a directory in the project's home: create it first, then point the domain at it.",
+        ]);
+    }
+
+    /**
+     * Follows the redirect from host to host through this engine's domains and refuses a loop, such as a name
+     * added as an alias after the redirect to it was set, or two domains redirecting to each other.
+     *
+     * @param  list<string>  $previousAliases
+     *
+     * @throws ValidationException
+     */
+    private function refuseRedirectLoop(Domain $domain, array $previousAliases): void
+    {
+        $own = array_map('strtolower', [(string) $domain->domain, ...$domain->getAliases()]);
+        $through = [];
+        $url = $domain->getRedirectUrl();
+        while ($url !== null && ($host = RedirectTarget::host($url)) !== null && ! in_array($host, $through, true)) {
+            if (in_array($host, $own, true)) {
+                throw self::redirectLoop($domain, $host, $through, $previousAliases);
+            }
+            $through[] = $host;
+            $next = Domain::findByNameOrAlias($host);
+            if ($next === null || $next->is($domain)) {
+                return;
+            }
+            $url = $next->getRedirectUrl();
+        }
+    }
+
+    /**
+     * @param  list<string>  $through
+     * @param  list<string>  $previousAliases
+     */
+    private static function redirectLoop(Domain $domain, string $host, array $through, array $previousAliases): ValidationException
+    {
+        $added = ! in_array($host, array_map('strtolower', [(string) $domain->domain, ...$previousAliases]), true);
+        if ($through === [] && $added) {
+            return ValidationException::withMessages([
+                'aliases' => "{$domain->domain} redirects to {$host}: as its alias, every request would be redirected to itself again. "
+                    .'Change or turn off the redirect first.',
+            ]);
+        }
+        if ($through === []) {
+            return ValidationException::withMessages([
+                'redirect_url' => "The domain cannot redirect to itself ({$domain->domain} or one of its aliases): every request would be redirected again.",
+            ]);
+        }
+
+        return ValidationException::withMessages([
+            $added ? 'aliases' : 'redirect_url' => "{$domain->domain} redirects to ".implode(', which redirects to ', $through)
+                .", which redirects back to {$host}: every request would be redirected in a circle.",
+        ]);
     }
 
     /**
@@ -768,6 +1038,12 @@ class DomainController extends Controller
      */
     private function applyRedirect(Domain $domain, array $params): void
     {
+        if (! array_key_exists('redirect_enabled', $params) && array_key_exists('redirect_url', $params)) {
+            $this->applyRedirectUrlAlone($domain, $params['redirect_url']);
+
+            return;
+        }
+
         if (array_key_exists('redirect_enabled', $params) && ! $params['redirect_enabled'] && $domain->redirectEnabled()) {
             $domain->disableRedirect();
         }
@@ -779,9 +1055,58 @@ class DomainController extends Controller
                     'redirect_url' => 'Enter the URL to redirect the domain to.',
                 ]);
             }
+            $redirectUrl = RedirectTarget::ascii($redirectUrl);
+            $this->assertNotRedirectingToItself($domain, $redirectUrl);
             if ($redirectUrl != $domain->getRedirectUrl()) {
                 $domain->setRedirectUrl($redirectUrl);
             }
+        }
+    }
+
+    /**
+     * `redirect_url` sent without `redirect_enabled` changes the target of a redirect that is on. On a domain
+     * that does not redirect it is refused rather than turning the redirect on, which would send the site's
+     * visitors away.
+     *
+     * @throws ValidationException
+     */
+    private function applyRedirectUrlAlone(Domain $domain, ?string $redirectUrl): void
+    {
+        $redirectUrl = $redirectUrl === null ? '' : trim($redirectUrl);
+        if (! $domain->redirectEnabled()) {
+            if ($redirectUrl === '') {
+                return;
+            }
+            throw ValidationException::withMessages([
+                'redirect_url' => "{$domain->domain} does not redirect: send `redirect_enabled: true` with the URL to turn the redirect on.",
+            ]);
+        }
+        if ($redirectUrl === '') {
+            throw ValidationException::withMessages([
+                'redirect_url' => 'Enter the URL to redirect the domain to, or send `redirect_enabled: false` to turn the redirect off.',
+            ]);
+        }
+
+        $redirectUrl = RedirectTarget::ascii($redirectUrl);
+        $this->assertNotRedirectingToItself($domain, $redirectUrl);
+        if ($redirectUrl != $domain->getRedirectUrl()) {
+            $domain->setRedirectUrl($redirectUrl);
+        }
+    }
+
+    /**
+     * Every request to the domain is redirected, so a target on the domain itself (or one of its aliases, served by the
+     * same vhost) redirects forever.
+     *
+     * @throws ValidationException
+     */
+    private function assertNotRedirectingToItself(Domain $domain, string $redirectUrl): void
+    {
+        $names = array_map('strtolower', [$domain->domain, ...$domain->getAliases()]);
+        if (in_array(RedirectTarget::host($redirectUrl), $names, true)) {
+            throw ValidationException::withMessages([
+                'redirect_url' => "The domain cannot redirect to itself ({$domain->domain} or one of its aliases): every request would be redirected again.",
+            ]);
         }
     }
 
@@ -804,15 +1129,38 @@ class DomainController extends Controller
     }
 
     /**
+     * Puts back the aliases a refused change replaced, and the vhost they render. The reload was never sent, so the
+     * running webserver still has them; a render that fails is only logged, as the refusal is what the caller hears.
+     *
+     * @param  list<string>  $aliases
+     */
+    private function restoreAliases(Domain $domain, array $aliases): void
+    {
+        $domain->setDetails(['aliases' => $aliases]);
+        $domain->save();
+        try {
+            $domain->projectDomain()->rebuild();
+        } catch (\Throwable $e) {
+            Log::warning("Restoring the aliases of {$domain->domain} after a refused reload failed: ".$e->getMessage());
+        }
+    }
+
+    /**
      * Checks what addAlias() would refuse, tunnel hostnames included, so it is a 422 rather than a bare 500.
      *
      * @throws ValidationException
      */
     private function assertAliasAvailable(Domain $domain, mixed $alias): void
     {
-        if (! is_string($alias) || ! filter_var($alias, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+        if (! is_string($alias) || ! DomainName::isAliasName($alias)) {
             throw ValidationException::withMessages([
                 'aliases' => 'Invalid alias domain name.',
+            ]);
+        }
+        // The availability check skips the domain's own row, so its own name is refused here as an alias of itself.
+        if (strcasecmp($alias, (string) $domain->domain) === 0) {
+            throw ValidationException::withMessages([
+                'aliases' => "{$alias} is the domain itself, not an alias of it.",
             ]);
         }
         if (! $domain->isAliasAvailable($alias)) {
@@ -821,5 +1169,6 @@ class DomainController extends Controller
             ]);
         }
         $this->refuseClaimProblem($domain->getUser(), $domain->domain, [$alias]);
+        $this->refuseZoneProblem($domain->getUser(), null, [$alias]);
     }
 }

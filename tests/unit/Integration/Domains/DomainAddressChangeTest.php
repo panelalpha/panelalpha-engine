@@ -11,10 +11,13 @@ use App\Lib\Domains\MainDomainSwitch;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
 use App\Models\Domain;
+use App\Models\SecretVaultEntry;
 use App\Models\Setting;
 use App\Models\Task;
 use App\Models\User;
 use App\System;
+use App\System\Services\Webserver;
+use App\System\Services\Webserver\PanelHostNames;
 use Mockery;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
@@ -29,6 +32,9 @@ class DomainAddressChangeTest extends TestCase
 
     private int $redeploys = 0;
 
+    /** @var list<?string> the panel's URL, as the catch-all's redirect reads it, at each render of the webserver */
+    private array $renders = [];
+
     /** @var list<array{string, list<int>, int}> */
     private array $portChanges = [];
 
@@ -36,6 +42,9 @@ class DomainAddressChangeTest extends TestCase
     {
         parent::setUp();
         $this->bootInMemoryDatabase();
+        // The stored env vars are encrypted.
+        config(['app.key' => 'base64:'.base64_encode(str_repeat('k', 32))]);
+        $this->app->forgetInstance('encrypter');
         Setting::setRuntimeSettings([PublicRoutingGrants::SETTING => null, 'cert_domain' => 'host.example.test']);
     }
 
@@ -196,6 +205,56 @@ class DomainAddressChangeTest extends TestCase
         $this->assertSame(1, $this->redeploys);
     }
 
+    public function test_env_overrides_that_named_the_old_url_follow_the_new_main_domain(): void
+    {
+        $user = $this->project('panel', deployed: true);
+        $user->setEnvVars([
+            'APP_URL' => 'https://panel.example.test',
+            'ADMIN_AREA_URL' => 'https://panel.example.test:8443',
+            'CDN_URL' => 'https://cdn.example.org',
+            'MIRROR_URL' => 'https://panel.example.test',
+        ], ['MIRROR_URL' => SecretVaultEntry::PREFIX.'mirror']);
+        $user->save();
+
+        $this->change()->apply($user, $this->addon($user, 'panel2.example.com'), ['main' => true]);
+
+        $this->assertSame([
+            'APP_URL' => 'https://panel2.example.com',
+            'ADMIN_AREA_URL' => 'https://panel2.example.com:8443',
+            'CDN_URL' => 'https://cdn.example.org',
+            'MIRROR_URL' => 'https://panel.example.test',
+        ], User::findByUsernameOrFail('panel')->getEnvVars());
+        $this->assertSame(1, $this->redeploys);
+    }
+
+    public function test_the_panels_new_main_domain_reaches_the_engines_redirect_at_once(): void
+    {
+        config(['env.APP_LITE_PROXY_ENABLED' => true, 'env.APP_LITE_PROXY_CA_HOST' => 'panel']);
+        $panel = $this->project('panel', deployed: true);
+        $shop = $this->project('shop', deployed: true);
+
+        $this->change()->apply($panel, $this->addon($panel, 'panel2.example.com'), ['main' => true]);
+        $this->assertSame(['https://panel2.example.com'], $this->renders, 'rendered once, with the new main domain already the panel\'s URL');
+
+        $this->change()->apply($shop, $this->addon($shop, 'shop.example.com'), ['main' => true]);
+        $this->change()->apply($panel, User::findByUsernameOrFail('panel')->getMainDomain(), ['main' => true]);
+        $this->assertCount(1, $this->renders, 'another project, or the main domain again, leaves the webserver alone');
+    }
+
+    public function test_env_overrides_follow_the_main_domain_to_another_port(): void
+    {
+        $user = $this->project('shop', deployed: true);
+        $user->setEnvVars(['APP_URL' => 'https://shop.example.test/'], null);
+        $user->save();
+        $main = $user->getMainDomain();
+
+        $this->change()->apply($user, $main, ['https_ports' => [443, 8444]]);
+        $this->assertSame('https://shop.example.test/', User::findByUsernameOrFail('shop')->getEnvVars()['APP_URL'], 'the URL did not change');
+
+        $this->change()->apply($user, $main->refresh(), ['https_port' => 8444]);
+        $this->assertSame('https://shop.example.test:8444/', User::findByUsernameOrFail('shop')->getEnvVars()['APP_URL']);
+    }
+
     public function test_an_addons_ports_never_redeploy(): void
     {
         $user = $this->project('shop', deployed: true);
@@ -239,7 +298,14 @@ class DomainAddressChangeTest extends TestCase
             return new Task;
         });
 
-        return new DomainAddressChange($ports, $rebuild);
+        $webserver = Mockery::mock(Webserver::class);
+        $webserver->allows('rebuildDomains')->andReturnUsing(function (): void {
+            $this->renders[] = PanelHostNames::panelUrl();
+        });
+        $system = Mockery::mock(System::class);
+        $system->allows('webserver')->andReturn($webserver);
+
+        return new DomainAddressChange($ports, $rebuild, $system);
     }
 
     /** @param list<int> $ports */

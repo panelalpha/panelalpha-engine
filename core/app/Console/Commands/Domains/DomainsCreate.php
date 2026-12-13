@@ -13,7 +13,6 @@ use App\System\Project;
 use App\System\Project\Domain as ProjectDomain;
 use App\System\Services\Webserver\ProxyRuleUpstream;
 use Illuminate\Console\Command;
-use Illuminate\Support\Str;
 use Symfony\Component\Console\Helper\Table;
 
 /**
@@ -238,7 +237,7 @@ class DomainsCreate extends Command
         if (! $user->domains()->getQuery()->where('domain', $parentDomain)->exists()) {
             return "Parent domain '{$parentDomain}' not found for project '{$project}'.";
         }
-        if (! Str::endsWith($domainName, $parentDomain)) {
+        if (! NewDomain::isBelow($domainName, $parentDomain)) {
             return "Domain '{$domainName}' must end with parent domain '{$parentDomain}'.";
         }
 

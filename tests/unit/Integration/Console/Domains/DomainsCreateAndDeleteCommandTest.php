@@ -67,6 +67,9 @@ class DomainsCreateAndDeleteCommandTest extends TestCase
         $this->artisan('domain:create new.example.com --project=alice --type=sub --parent-domain=alice.example.test')
             ->expectsOutput("Domain 'new.example.com' must end with parent domain 'alice.example.test'.")
             ->assertExitCode(1);
+        $this->artisan('domain:create evil-alice.example.test --project=alice --type=sub --parent-domain=alice.example.test')
+            ->expectsOutput("Domain 'evil-alice.example.test' must end with parent domain 'alice.example.test'.")
+            ->assertExitCode(1);
         $this->artisan('domain:create alice.example.test --project=alice')
             ->expectsOutput("Domain 'alice.example.test' already exists.")
             ->assertExitCode(1);

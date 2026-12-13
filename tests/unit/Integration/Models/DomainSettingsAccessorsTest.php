@@ -78,6 +78,13 @@ class DomainSettingsAccessorsTest extends TestCase
         $this->assertFalse($domain->forceHttpsRedirectEnabled());
     }
 
+    public function test_a_domain_with_ssl_turned_off_never_forces_https(): void
+    {
+        $domain = new Domain(['domain' => 'plain.example.test', 'details' => ['ssl_disabled' => true, 'force_https_redirect' => true]]);
+
+        $this->assertFalse($domain->forceHttpsRedirectEnabled(), 'no HTTPS site to redirect to');
+    }
+
     public function test_a_tunnel_hostname_is_not_available_as_an_alias(): void
     {
         $user = $this->makeUser('aliasowner');

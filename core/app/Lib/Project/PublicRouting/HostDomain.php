@@ -30,6 +30,12 @@ class HostDomain
     /** The code a refused claim of the server's name answers with. */
     public const CLAIM_REFUSED = 'host_domain_not_allowed';
 
+    /** The code for a name no project may hold: an address, `localhost`, or the engine's address under another spelling. */
+    public const SERVER_ADDRESS = 'server_address';
+
+    /** The code for a name written with a trailing dot, which the checks for a name already on the engine would miss. */
+    public const TRAILING_DOT = 'domain_trailing_dot';
+
     private const NOT_ALLOWED_REASON = 'the operator has not allowed this project the server\'s own name';
 
     public function __construct(
@@ -46,13 +52,27 @@ class HostDomain
     }
 
     /**
+     * The name a project may not take without permission: `cert_domain`, else the `<dashed IPv4>.panelalpha.direct`
+     * default the engine answers on when it has none. A project holding that default took over the address the panel
+     * catch-all, the engine's API and its certificate are reached by.
+     */
+    private static function claimableName(): ?string
+    {
+        return self::name() ?? DomainPlan::engineName(['default_ipv4' => Setting::get('default_ipv4')]);
+    }
+
+    /**
      * Why the project may not take $name, or null: the server's own name needs the operator's `host_domain` permission.
      *
      * @return ?array{code: string, message: string}
      */
     public static function claimRefusal(string $username, string $name): ?array
     {
-        $host = self::name();
+        $refusal = self::reservedRefusal($name);
+        if ($refusal !== null) {
+            return $refusal;
+        }
+        $host = self::claimableName();
         if ($host === null || strcasecmp(trim($name, " \t\n\r\0\x0B."), $host) !== 0) {
             return null;
         }
@@ -64,6 +84,42 @@ class HostDomain
             'code' => self::CLAIM_REFUSED,
             'message' => "{$host} is this server's own name, and the operator has not allowed this project to use it.",
         ];
+    }
+
+    /**
+     * Why no project may hold $name, whatever the operator allowed, or null. The panel's catch-all answers for every
+     * address of the server and for `localhost`, and a vhost lists its names ahead of it, so a project holding one would
+     * serve its site on the panel's own URL. The engine's address also answers as `<dotted IPv4>.panelalpha.direct`, a
+     * second spelling of its default name. A trailing dot is refused rather than dropped, since `example.com.` is
+     * stored as written and would slip past the check for a name another project holds.
+     *
+     * @return ?array{code: string, message: string}
+     */
+    private static function reservedRefusal(string $name): ?array
+    {
+        $name = strtolower(trim($name));
+        if (str_ends_with($name, '.') && trim($name, '.') !== '') {
+            return [
+                'code' => self::TRAILING_DOT,
+                'message' => 'Write '.rtrim($name, '.').' without the trailing dot.',
+            ];
+        }
+        if ($name === 'localhost' || filter_var($name, FILTER_VALIDATE_IP) !== false || $name === self::dottedEngineName()) {
+            return [
+                'code' => self::SERVER_ADDRESS,
+                'message' => "{$name} is an address of this server, which answers on it for the panel, so no project can use it.",
+            ];
+        }
+
+        return null;
+    }
+
+    /** `<dotted IPv4>.panelalpha.direct` for the engine's address, or null without one. */
+    private static function dottedEngineName(): ?string
+    {
+        $ipv4 = trim((string) Setting::get('default_ipv4'));
+
+        return filter_var($ipv4, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false ? null : $ipv4.'.'.DomainPlan::PANELALPHA_DIRECT;
     }
 
     /**

@@ -80,6 +80,17 @@ class HttpAcmeChallengeStoreTest extends TestCase
         ], $system->commands);
     }
 
+    public function test_deleting_the_directories_leaves_out_a_name_the_broker_refuses_as_a_hostname(): void
+    {
+        $system = self::host();
+        $tooLong = str_repeat('a', 63).'.'.str_repeat('a', 63).'.'.str_repeat('a', 63).'.'.str_repeat('b', 62);
+
+        (new HttpAcmeChallengeStore($system))->deleteDomainDirs([$tooLong, 'site.test']);
+        (new HttpAcmeChallengeStore($system))->deleteDomainDirs([$tooLong]);
+
+        $this->assertSame([Privileged::acmeChallenges()->removeChallenges('site.test')], $system->commands);
+    }
+
     /** @return iterable<string, array{string}> */
     public static function invalidTokens(): iterable
     {

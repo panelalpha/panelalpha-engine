@@ -169,6 +169,17 @@ class MailDnsRecordsTest extends TestCase
 
         $this->assertSame('wrong', $records['dkim']['status']);
         $this->assertSame('wrong', $records['mx']['status']);
+        $this->assertSame(['0 .'], $records['mx']['found'], 'A null MX was shown as "0 "');
+    }
+
+    /** Direct mode named `<selector>._domainkey.<domain>` and answered missing without looking it up. */
+    public function test_direct_sending_names_no_dkim_host_even_with_a_selector(): void
+    {
+        $records = $this->byType((new MailDnsRecords($this->dns()))->check('shop.example', '', [TestNetwork::public(10)], 's1'));
+
+        $this->assertNull($records['dkim']['host']);
+        $this->assertSame('missing', $records['dkim']['status']);
+        $this->assertSame('Mail sent straight from this host is not signed.', $records['dkim']['problem']);
     }
 
     public function test_a_failed_lookup_is_unknown_not_missing(): void

@@ -98,6 +98,14 @@ class NewDomainTest extends TestCase
         ], NewDomain::details('shop.test', true, ['www.shop.test']));
     }
 
+    public function test_a_repeated_alias_is_kept_once(): void
+    {
+        $this->assertSame(
+            ['x.test', 'www.shop.test'],
+            NewDomain::details('shop.test', false, ['x.test', 'x.test', 'www.shop.test'])['aliases'],
+        );
+    }
+
     /** @param list<string> $aliases */
     private function addDomain($user, string $name, string $type, array $aliases = []): void
     {

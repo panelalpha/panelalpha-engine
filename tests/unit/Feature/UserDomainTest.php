@@ -102,7 +102,6 @@ class UserDomainTest extends TestCase
 
     private function domain_http_challenge(string $username, string $domainName): void
     {
-        // dump($domainName);
 
         $this->authenticate();
         $response = $this->getJson("/api/users/{$username}/domains/{$domainName}");
@@ -127,7 +126,6 @@ class UserDomainTest extends TestCase
 
         $ip = Setting::get('default_ipv4');
         assert(is_string($ip));
-        // dump($ip);
 
         $resolveHosts = ["{$domainName}:443:{$ip}"];
         foreach ($aliases as $alias) {
@@ -141,7 +139,6 @@ class UserDomainTest extends TestCase
         ]);
 
         $response = $httpClient->get($url);
-        // dump($response->body());
         $this->assertEquals($challengeString, $response->body(), "domain {$domainName} http challenge");
 
         $tryCount = 0;
@@ -193,7 +190,7 @@ class UserDomainTest extends TestCase
         $domainName = $this->getCacheAsString('domain.domain');
         $this->authenticate();
 
-        $updatePayload = ['document_root' => '/new/path', 'redirect_enabled' => false, 'force_https_redirect' => false];
+        $updatePayload = ['document_root' => '/' . $domainName . '/public_html', 'redirect_enabled' => false, 'force_https_redirect' => false];
         $response = $this->putJson("/api/users/{$username}/domains/" . $domainName, $updatePayload);
         $response->assertStatus(200);
     }

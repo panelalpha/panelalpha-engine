@@ -11,6 +11,7 @@ use App\Models\Setting;
 use App\Models\User;
 use Mockery;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -53,6 +54,44 @@ class HostDomainTest extends TestCase
         Setting::setRuntimeSettings([PublicRoutingGrants::SETTING => null, 'cert_domain' => '']);
 
         $this->assertNull(HostDomain::claimRefusal('shop', self::HOST));
+    }
+
+    public function test_the_default_panelalpha_direct_name_is_the_servers_own_without_a_cert_domain(): void
+    {
+        // A project created on the engine's own `<address>.panelalpha.direct` name took the engine's own address from the panel.
+        Setting::setRuntimeSettings([PublicRoutingGrants::SETTING => null, 'cert_domain' => '', 'default_ipv4' => TestNetwork::public(7)]);
+
+        $this->assertSame(HostDomain::CLAIM_REFUSED, HostDomain::claimRefusal('shop', str_replace('.', '-', TestNetwork::public(7)).'.panelalpha.direct')['code'] ?? null);
+        $this->assertNotNull(HostDomain::claimRefusal('shop', str_replace('.', '-', TestNetwork::public(7)).'.PanelAlpha.Direct.'));
+        $this->assertNull(HostDomain::claimRefusal('shop', 'shop.'.str_replace('.', '-', TestNetwork::public(7)).'.panelalpha.direct'), 'a project name under the zone stays free');
+        $this->assertNull(HostDomain::claimRefusal('shop', str_replace('.', '-', TestNetwork::public2(1)).'.panelalpha.direct'), 'another server\'s name is not this one\'s');
+
+        (new PublicRoutingGrants)->allow('shop', [PublicRoutingGrants::HOST_DOMAIN]);
+        $this->assertNull(HostDomain::claimRefusal('shop', str_replace('.', '-', TestNetwork::public(7)).'.panelalpha.direct'));
+    }
+
+    /**
+     * The panel's catch-all answers for these, so not even the operator's permission lets a
+     * project hold one.
+     */
+    public function test_an_address_of_the_server_is_no_projects_name(): void
+    {
+        Setting::setRuntimeSettings([PublicRoutingGrants::SETTING => null, 'cert_domain' => '', 'default_ipv4' => TestNetwork::public(7)]);
+        (new PublicRoutingGrants)->allow('shop', [PublicRoutingGrants::HOST_DOMAIN]);
+
+        foreach ([TestNetwork::public(7), TestNetwork::public2(1), 'localhost', 'LOCALHOST', TestNetwork::public(7).'.panelalpha.direct', TestNetwork::public(7).'.PanelAlpha.Direct'] as $name) {
+            $this->assertSame(HostDomain::SERVER_ADDRESS, HostDomain::claimRefusal('shop', $name)['code'] ?? null, $name);
+        }
+        $this->assertNull(HostDomain::claimRefusal('shop', TestNetwork::public2(1).'.panelalpha.direct'), 'another server\'s address is not this one\'s');
+        $this->assertNull(HostDomain::claimRefusal('shop', 'shop.'.TestNetwork::public(7).'.panelalpha.direct'));
+        $this->assertNull(HostDomain::claimRefusal('shop', 'localhost.example.test'));
+    }
+
+    public function test_a_trailing_dot_is_refused(): void
+    {
+        $this->assertSame(HostDomain::TRAILING_DOT, HostDomain::claimRefusal('shop', 'shop.example.test.')['code'] ?? null);
+        $this->assertSame('Write shop.example.test without the trailing dot.', HostDomain::claimRefusal('shop', 'shop.example.test.')['message'] ?? null);
+        $this->assertNull(HostDomain::claimRefusal('shop', 'shop.example.test'));
     }
 
     public function test_a_rename_to_the_servers_name_is_refused_without_permission(): void

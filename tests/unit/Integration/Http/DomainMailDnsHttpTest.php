@@ -66,6 +66,14 @@ class DomainMailDnsHttpTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('dkim_selector');
     }
 
+    /** `check[]=1` read as "not checked" while every other bad input here is a 422. */
+    public function test_a_check_that_is_not_a_single_value_is_refused(): void
+    {
+        $this->getJson('/api/projects/alice/domains/shop.example.test/mail-dns?check[]=1')
+            ->assertUnprocessable()
+            ->assertJsonPath('problems.0.code', 'check_boolean');
+    }
+
     /** As MCP sends it: no TrimStrings to take the newline off first. */
     public function test_a_selector_with_a_trailing_newline_is_refused(): void
     {

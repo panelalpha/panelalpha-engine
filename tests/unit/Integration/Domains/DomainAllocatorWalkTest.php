@@ -59,6 +59,12 @@ class DomainAllocatorWalkTest extends TestCase
         return ['status' => 'success', 'data' => ['path' => $label.'.panelalpha.online', 'model' => ['id' => 7]]];
     }
 
+    /** The proxy as it answers a free name: registered under the label asked for. */
+    private static function echoing(): \Closure
+    {
+        return static fn (Request $request) => Http::response(self::sold((string) $request['path']), 200);
+    }
+
     private static function refused(string $message): array
     {
         return ['status' => 'error', 'message' => $message];
@@ -84,7 +90,7 @@ class DomainAllocatorWalkTest extends TestCase
     public function test_a_fresh_public_engine_buys_a_suffixed_online_label(): void
     {
         $this->engine();
-        Http::fake([self::PROXY => Http::response(self::sold('shop-ab12'), 200)]);
+        Http::fake([self::PROXY => self::echoing()]);
 
         $allocated = (new DomainAllocator)->allocate('shop');
 
@@ -95,7 +101,7 @@ class DomainAllocatorWalkTest extends TestCase
             'tls' => 'proxy',
             'reason' => null,
         ], self::shape($allocated));
-        $this->assertSame('shop-ab12.panelalpha.online', $allocated->domain);
+        $this->assertMatchesRegularExpression('/^shop-[0-9a-f]{4}\.panelalpha\.online$/', $allocated->domain);
         $this->assertSame(TestNetwork::public(9), $allocated->allocation['target_ip'] ?? null);
         $this->assertSame(7, $allocated->allocation['wdns_site_id'] ?? null);
         Http::assertSentCount(1);
@@ -105,13 +111,16 @@ class DomainAllocatorWalkTest extends TestCase
     public function test_a_label_taken_at_the_proxy_is_retried_under_a_new_suffix(): void
     {
         $this->engine();
-        Http::fake([self::PROXY => Http::sequence()
-            ->push(self::refused('The domain name is not available'), 400)
-            ->push(self::sold('shop-cd34'), 200)]);
+        $calls = 0;
+        Http::fake([self::PROXY => static function (Request $request) use (&$calls) {
+            return ++$calls === 1
+                ? Http::response(self::refused('The domain name is not available'), 400)
+                : Http::response(self::sold((string) $request['path']), 200);
+        }]);
 
         $allocated = (new DomainAllocator)->allocate('shop');
 
-        $this->assertSame('shop-cd34.panelalpha.online', $allocated->domain);
+        $this->assertMatchesRegularExpression('/^shop-[0-9a-f]{4}-[0-9a-f]{4}\.panelalpha\.online$/', $allocated->domain);
         $this->assertSame(DomainPlan::SOURCE_PANELALPHA_ONLINE, $allocated->source);
         Http::assertSentCount(2);
     }
@@ -278,7 +287,7 @@ class DomainAllocatorWalkTest extends TestCase
     public function test_a_requested_online_name_is_bought_under_its_own_label(): void
     {
         $this->engine();
-        Http::fake([self::PROXY => Http::response(self::sold('mine-ef56'), 200)]);
+        Http::fake([self::PROXY => self::echoing()]);
 
         $allocated = (new DomainAllocator)->allocate('mine', 'mine.panelalpha.online', DomainPlan::TUNNEL_PANELALPHA);
 
@@ -289,8 +298,49 @@ class DomainAllocatorWalkTest extends TestCase
             'tls' => 'proxy',
             'reason' => null,
         ], self::shape($allocated));
-        $this->assertSame('mine-ef56.panelalpha.online', $allocated->domain);
+        $this->assertSame('mine.panelalpha.online', $allocated->domain);
         Http::assertSent(fn (Request $request) => $request['path'] === 'mine');
+    }
+
+    /**
+     * The proxy invents a suffix when the name is being taken at the same moment, and nobody asked for that name.
+     * The name asked for is someone else's: a requested one is refused, a generated one retried, and the invented one
+     * deleted.
+     */
+    public function test_a_name_the_proxy_registered_instead_of_the_requested_one_is_deleted_and_refused(): void
+    {
+        $this->engine();
+        Http::fake(['connect.panelalpha.com/*' => static fn (Request $request) => $request->method() === 'DELETE'
+            ? Http::response(['status' => 'success'], 200)
+            : Http::response(self::sold($request['path'].'-zz99'), 200)]);
+
+        try {
+            (new DomainAllocator)->allocate('mine', 'mine.panelalpha.online', DomainPlan::TUNNEL_PANELALPHA);
+            $this->fail('a name nobody asked for was stored');
+        } catch (DomainAllocationException $e) {
+            $this->assertSame('hostname_taken', $e->reason);
+        }
+        Http::assertSent(fn (Request $request) => $request->method() === 'DELETE'
+            && str_ends_with($request->url(), '/sites/'.rawurlencode('mine-zz99.panelalpha.online')));
+    }
+
+    public function test_a_generated_label_the_proxy_registered_under_another_name_is_retried(): void
+    {
+        $this->engine();
+        $creates = 0;
+        Http::fake(['connect.panelalpha.com/*' => static function (Request $request) use (&$creates) {
+            if ($request->method() === 'DELETE') {
+                return Http::response(['status' => 'success'], 200);
+            }
+
+            return Http::response(self::sold($request['path'].(++$creates === 1 ? '-zz99' : '')), 200);
+        }]);
+
+        $allocated = (new DomainAllocator)->allocate('shop');
+
+        $this->assertMatchesRegularExpression('/^shop-[0-9a-f]{4}-[0-9a-f]{4}\.panelalpha\.online$/', $allocated->domain);
+        $this->assertStringNotContainsString('zz99', $allocated->domain);
+        Http::assertSent(fn (Request $request) => $request->method() === 'DELETE' && str_contains($request->url(), 'zz99'));
     }
 
     public function test_a_requested_online_name_already_on_this_engine_is_refused(): void

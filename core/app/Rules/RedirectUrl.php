@@ -10,7 +10,9 @@ use Illuminate\Contracts\Validation\ValidationRule;
  * shared proxy vhost, which the `url` rule alone does not make safe: `$` is a
  * variable there (an unknown one fails the reload for every site), a quote,
  * backslash or backtick changes the string, and whitespace, `;` or a brace
- * ends the directive.
+ * ends the directive. Only an http or https target is one a browser follows: any
+ * other scheme the `url` rule accepts (`ftp:`, `mailto:`, ...) takes the whole
+ * domain to an address the visitor's browser cannot open.
  */
 final class RedirectUrl implements ValidationRule
 {
@@ -30,6 +32,12 @@ final class RedirectUrl implements ValidationRule
 
         if (preg_match(self::FORBIDDEN, $value) === 1) {
             $fail('The :attribute must not contain whitespace, a quote, a backslash, `$`, `;`, `{`, `}` or a backtick.');
+
+            return;
+        }
+
+        if (! in_array(strtolower((string) parse_url($value, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+            $fail('The :attribute must be an http or https URL.');
         }
     }
 }

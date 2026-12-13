@@ -204,16 +204,19 @@ class HttpAcmeChallengeStore
     }
 
     /**
-     * Every challenge of these domains, whoever wrote it: the broker makes each directory from the name.
+     * Every challenge of these domains, whoever wrote it: the broker makes each directory from the name. A name the
+     * broker refuses as a hostname (over 253 octets) never had a directory, so it is left out rather than failing the
+     * project's delete half-way.
      *
      * @param  list<string>  $primaryDomains
      */
     public function deleteDomainDirs(array $primaryDomains): void
     {
-        if ($primaryDomains === []) {
+        $hostnames = array_values(array_filter($primaryDomains, self::isHostname(...)));
+        if ($hostnames === []) {
             return;
         }
-        $this->system->exec(Privileged::acmeChallenges()->removeChallenges(...$primaryDomains));
+        $this->system->exec(Privileged::acmeChallenges()->removeChallenges(...$hostnames));
     }
 
     /**

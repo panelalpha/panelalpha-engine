@@ -5,6 +5,8 @@ namespace App\System\Services\Webserver;
 use App\Lib\Domains\DomainPlan;
 use App\Lib\Ssl\EngineAddressSettings;
 use App\Models\Setting;
+use App\Models\User;
+use App\System\Project\Dind\Networking;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -15,9 +17,15 @@ use Throwable;
  * 404, so a domain that was removed or changed stops answering instead of showing the panel.
  *
  * The panel's own domains are not listed: they are domains of the panel project, with vhosts of their own.
+ *
+ * Once the panel project has a main domain, the engine's names send a visitor there ({@see redirected()}), so a panel
+ * moved off the server's own name by Change Domain does not keep answering on the engine's name and certificate.
  */
 final class PanelHostNames
 {
+    /** A scheme, a host and a port, nothing that could end the nginx directive the URL is written into. */
+    private const URL = '#^https?://[a-z0-9.-]+(:[0-9]{1,5})?$#i';
+
     private const HOSTNAME = '/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/';
 
     /** @return list<string> */
@@ -34,6 +42,59 @@ final class PanelHostNames
         }
 
         return self::of((string) config('app.url'), is_string($certDomain) ? $certDomain : null, is_string($defaultIpv4) ? $defaultIpv4 : null);
+    }
+
+    /**
+     * The panel project's public URL, which the engine's names redirect to; null without a panel project, or one
+     * with no main domain yet.
+     */
+    public static function panelUrl(): ?string
+    {
+        $username = config('env.APP_LITE_PROXY_CA_HOST');
+        if (! is_string($username) || $username === '') {
+            return null;
+        }
+
+        try {
+            $panel = User::findByUsername($username);
+
+            return $panel === null ? null : Networking::publicUrlOf($panel);
+        } catch (Throwable $e) {
+            Log::warning('Could not read the panel\'s address for the catch-all; the engine\'s names show the panel.', [
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /** Whether $user is the panel project the catch-all hands the engine's names to. */
+    public static function isPanel(User $user): bool
+    {
+        $username = config('env.APP_LITE_PROXY_CA_HOST');
+
+        return (bool) config('env.APP_LITE_PROXY_ENABLED') && is_string($username) && $username !== '' && $username === $user->username;
+    }
+
+    /**
+     * Of $names, the ones the catch-all redirects to $panelUrl rather than showing the panel under: every name but
+     * `localhost`, an address, and the panel URL's own host. None without a panel URL.
+     *
+     * @param  list<string>  $names
+     * @return list<string>
+     */
+    public static function redirected(array $names, ?string $panelUrl): array
+    {
+        $panelHost = $panelUrl === null ? null : parse_url($panelUrl, PHP_URL_HOST);
+        if (! is_string($panelHost) || $panelHost === '' || preg_match(self::URL, $panelUrl) !== 1) {
+            return [];
+        }
+        $panelHost = rtrim(strtolower($panelHost), '.');
+
+        return array_values(array_filter(
+            $names,
+            static fn (string $name): bool => $name !== 'localhost' && $name !== $panelHost && filter_var($name, FILTER_VALIDATE_IP) === false
+        ));
     }
 
     /** @return list<string> */

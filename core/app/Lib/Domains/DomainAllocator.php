@@ -120,12 +120,20 @@ class DomainAllocator
                 continue;
             }
 
+            $connect = new PanelAlphaConnect;
             try {
-                $created = (new PanelAlphaConnect)->createSite($fqdn, $targetIp, $label);
+                $created = $connect->createSite($fqdn, $targetIp, $label);
             } catch (PanelAlphaException $e) {
                 if (! self::retriesAfterRefusal($e, $fqdn, $requestedByCaller, $skipped)) {
                     return null;
                 }
+                $label = DomainPlan::suffixed($label);
+
+                continue;
+            }
+            if (strtolower((string) $created['path_fqdn']) !== strtolower($fqdn)) {
+                self::forgetUnrequestedSite($connect, (string) $created['path_fqdn'], $fqdn);
+                self::refuseTakenAtProxy($fqdn, $requestedByCaller);
                 $label = DomainPlan::suffixed($label);
 
                 continue;
@@ -137,6 +145,23 @@ class DomainAllocator
         $skipped[] = DomainPlan::SOURCE_PANELALPHA_ONLINE.': every label tried is already registered';
 
         return null;
+    }
+
+    /**
+     * The proxy registered another name than the one asked for: it invents a suffix when the name is being taken at the
+     * same moment, so the name asked for is someone else's. Nobody asked for the invented one, so it is not kept.
+     */
+    private static function forgetUnrequestedSite(PanelAlphaConnect $connect, string $registered, string $requested): void
+    {
+        try {
+            $connect->deleteSite($registered);
+        } catch (PanelAlphaException $e) {
+            Log::warning('PanelAlpha Online registered another name than requested and could not delete it', [
+                'requested' => $requested,
+                'registered' => $registered,
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 
     private static function refuseTakenLocally(string $fqdn, bool $requestedByCaller): void

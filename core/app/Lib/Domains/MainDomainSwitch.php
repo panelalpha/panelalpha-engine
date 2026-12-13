@@ -2,6 +2,7 @@
 
 namespace App\Lib\Domains;
 
+use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Models\Domain;
@@ -37,7 +38,10 @@ final class MainDomainSwitch
     }
 
     /**
+     * Held under {@see DomainSetLock}, as a delete is, so a switch never names a domain a delete is removing.
+     *
      * @throws ProjectBusyException when another request changed the main domain since $user was read
+     * @throws ProblemException 404 domain_not_found when the domain was deleted before the switch could be made
      */
     public static function apply(User $user, Domain $domain): void
     {
@@ -49,14 +53,39 @@ final class MainDomainSwitch
                 $old->type = 'addon';
                 $old->save();
             }
+            // A save of a row deleted since it was read writes nothing and still reports success; the claim above is
+            // rolled back with this throw, so the project keeps a main domain that exists.
+            if (Domain::query()->whereKey($domain->getKey())->update(['type' => 'main']) === 0) {
+                throw self::gone($domain);
+            }
             $domain->type = 'main';
-            $domain->save();
+            $domain->syncOriginalAttribute('type');
             $user->domain = $domain->domain;
             $user->syncOriginalAttribute('domain');
             $user->setDetails(['domain' => MainDomainRename::allocationFor((string) $domain->domain)]);
             $user->save();
         });
         self::routeToApp($user, $domain);
+    }
+
+    /**
+     * {@see apply()} with $domain read again, for a caller that holds the project's {@see DomainSetLock}: the whole
+     * domain update holds it, and a lock taken again here would wait for its own holder.
+     */
+    public static function applyIfStored(User $user, Domain $domain): void
+    {
+        if (! Domain::query()->whereKey($domain->getKey())->exists()) {
+            throw self::gone($domain);
+        }
+        self::apply($user, $domain);
+    }
+
+    private static function gone(Domain $domain): ProblemException
+    {
+        $e = ProblemException::one('domain', 'domain_not_found', "{$domain->domain} was deleted, so it cannot become the main domain.");
+        $e->status = 404;
+
+        return $e;
     }
 
     /** A container project's domain added before every domain was routed has no rules of its own yet. */

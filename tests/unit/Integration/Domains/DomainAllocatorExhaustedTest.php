@@ -43,11 +43,11 @@ class DomainAllocatorExhaustedTest extends TestCase
     {
         $this->engine(['default_ipv4' => TestNetwork::public(9)]);
         $this->holdEverySuffix('shop', '.'.DomainPlan::PANELALPHA_ONLINE);
-        Http::fake([self::PROXY => Http::response(self::sold('shop-ab12-cd34'), 200)]);
+        Http::fake([self::PROXY => static fn (Request $request) => Http::response(self::sold((string) $request['path']), 200)]);
 
         $allocated = (new DomainAllocator)->allocate('shop');
 
-        $this->assertSame('shop-ab12-cd34.panelalpha.online', $allocated->domain);
+        $this->assertMatchesRegularExpression('/^shop-[0-9a-f]{4}-[0-9a-f]{4}\.panelalpha\.online$/', $allocated->domain);
         $this->assertSame(DomainPlan::SOURCE_PANELALPHA_ONLINE, $allocated->source);
         Http::assertSentCount(1);
         Http::assertSent(static fn (Request $request): bool => preg_match('/^shop-[0-9a-f]{4}-[0-9a-f]{4}$/', (string) $request['path']) === 1);
@@ -85,12 +85,12 @@ class DomainAllocatorExhaustedTest extends TestCase
             DomainPlan::SETTING_DEFAULT_TUNNEL => null,
         ]);
         Schema::drop('settings');
-        Http::fake([self::PROXY => Http::response(self::sold('shop-ab12'), 200)]);
+        Http::fake([self::PROXY => static fn (Request $request) => Http::response(self::sold((string) $request['path']), 200)]);
         Log::spy();
 
         $allocated = (new DomainAllocator)->allocate('shop');
 
-        $this->assertSame('shop-ab12.panelalpha.online', $allocated->domain);
+        $this->assertMatchesRegularExpression('/^shop-[0-9a-f]{4}\.panelalpha\.online$/', $allocated->domain);
         Log::shouldHaveReceived('warning')->withArgs(static fn (string $message): bool => str_starts_with($message, 'Could not record the PanelAlpha Online error: '))->once();
     }
 

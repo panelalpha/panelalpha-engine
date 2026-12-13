@@ -173,7 +173,8 @@ final class MailDnsRecords
 
         return [
             'type' => 'dkim',
-            'host' => $selector !== null ? "{$selector}._domainkey.{$domain}" : null,
+            // Mail sent straight from this host is not signed, so no selector's key is looked up or asked for.
+            'host' => $selector !== null && $relay !== '' ? "{$selector}._domainkey.{$domain}" : null,
             'record_type' => 'TXT',
             'expected' => null,
             'note' => $note,
@@ -316,7 +317,9 @@ final class MailDnsRecords
         }
         $found = [];
         foreach ($mx as $rr) {
-            $found[] = ((int) ($rr['pri'] ?? 0)).' '.rtrim((string) ($rr['target'] ?? ''), '.');
+            // A null MX (RFC 7505) points at the root, '.', which trimming the final dot would leave empty.
+            $target = rtrim((string) ($rr['target'] ?? ''), '.');
+            $found[] = ((int) ($rr['pri'] ?? 0)).' '.($target === '' ? '.' : $target);
         }
         if ($found === []) {
             return self::outcome('missing', [], "{$domain} publishes no MX record.");

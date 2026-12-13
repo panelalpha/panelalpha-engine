@@ -47,4 +47,19 @@ class DomainRedirectHttpTest extends TestCase
 
         $this->assertNull($this->shop->fresh()?->getRedirectUrl());
     }
+
+    public function test_a_redirect_to_the_domain_itself_or_its_alias_is_refused(): void
+    {
+        $this->shop->addAlias('www.shop.test');
+        $this->shop->save();
+
+        foreach (['https://shop.test/', 'http://SHOP.test/x', 'https://www.shop.test'] as $url) {
+            $this->putJson('/api/projects/alice/domains/shop.test', ['redirect_enabled' => true, 'redirect_url' => $url])
+                ->assertStatus(422)
+                ->assertJsonPath('errors.redirect_url.0', 'The domain cannot redirect to itself (shop.test or one of its aliases): every request would be redirected again.');
+        }
+
+        $this->assertFalse((bool) $this->shop->fresh()?->redirectEnabled());
+        $this->assertNull($this->shop->fresh()?->getRedirectUrl());
+    }
 }

@@ -7,6 +7,7 @@ use App\Exceptions\DeployBusyException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Lib\Domains\DomainAddressChange;
+use App\Lib\Domains\DomainSetLock;
 use App\Models\Domain;
 use Illuminate\Console\Command;
 
@@ -39,7 +40,7 @@ class ProjectDomainMainCommand extends Command
         $before = (string) $project->domain;
 
         try {
-            $task = $address->apply($project, $domain, ['main' => true]);
+            $task = DomainSetLock::hold($project, static fn () => $address->apply($project, $domain, ['main' => true]));
         } catch (ProblemException|DeployBusyException|ProjectBusyException $e) {
             $this->error($e->getMessage());
 

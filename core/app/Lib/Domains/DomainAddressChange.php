@@ -9,10 +9,16 @@ use App\Lib\Project\ProjectRebuild;
 use App\Models\Domain;
 use App\Models\Task;
 use App\Models\User;
+use App\System;
+use App\System\Project\Dind\Networking;
+use App\System\Services\Webserver\PanelHostNames;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * A domain made the main one, or moved to other HTTPS ports: refused before anything changes, applied, and the project
- * redeployed when the URL its app is told changes.
+ * redeployed when the URL its app is told changes, with the env overrides that named the old URL following it
+ * ({@see PublicUrlOverrides}).
  */
 class DomainAddressChange
 {
@@ -21,10 +27,11 @@ class DomainAddressChange
     public function __construct(
         private readonly HttpsPortsChange $ports,
         private readonly ProjectRebuild $rebuild,
+        private readonly System $system,
     ) {}
 
     /**
-     * The redeploy's task, when one was queued.
+     * The redeploy's task, when one was queued. The caller holds the project's {@see DomainSetLock}.
      *
      * @param  array{main?: bool, https_ports?: list<int>, https_port?: int}  $params
      *
@@ -88,12 +95,34 @@ class DomainAddressChange
     /** @param list<int> $ports */
     private function change(User $user, Domain $domain, bool $makeMain, bool $portsAsked, array $ports, int $main): void
     {
+        $before = Networking::publicUrlOf($user);
         // The switch first: a request that lost the race to another switch changes nothing.
         if ($makeMain) {
-            MainDomainSwitch::apply($user, $domain);
+            MainDomainSwitch::applyIfStored($user, $domain);
         }
         if ($portsAsked) {
             $this->ports->apply($domain, $ports, $main);
+        }
+        $after = Networking::publicUrlOf($user);
+        PublicUrlOverrides::follow($user, $before, $after);
+        if ($makeMain && $after !== $before && PanelHostNames::isPanel($user)) {
+            $this->renderPanelRedirect();
+        }
+    }
+
+    /**
+     * The engine's own names redirect to the panel's URL from the host's main config ({@see PanelHostNames}), which
+     * only a full render writes, so it is rendered here rather than waiting for the redeploy. A failed render leaves
+     * the switch in place: the redeploy renders again.
+     */
+    private function renderPanelRedirect(): void
+    {
+        try {
+            $this->system->webserver()->rebuildDomains();
+        } catch (Throwable $e) {
+            Log::warning('Could not render the webserver after the panel\'s main domain changed; the engine\'s names redirect to the old one until the next render.', [
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 }

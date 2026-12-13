@@ -3,6 +3,7 @@
 namespace Tests\Integration\Http;
 
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Http\Middleware\Authenticate;
 use App\Lib\Domains\MainDomainRename;
 use App\Models\Domain as DomainModel;
@@ -211,6 +212,39 @@ class DomainRenameVhostRollbackTest extends TestCase
             ->assertJsonPath('problems.0.field', 'domain')
             ->assertJsonPath('problems.0.code', 'domain_rename_failed');
         $this->assertStringContainsString('new.test', (string) $response->json('problems.0.message'));
+    }
+
+    /**
+     * Two identical renames at once (a double-clicked Change Domain): the second, reading the project after the first
+     * claimed the name, does not save a second main row for the same name.
+     */
+    public function test_a_second_rename_to_the_name_a_running_rename_claimed_is_refused(): void
+    {
+        $alice = $this->makeUser('alice', ['template' => 'dind'], 'old.test');
+        $this->makeMainDomain($alice, 'old.test');
+        // The first rename has claimed the name and is still rendering the new vhost.
+        User::query()->whereKey($alice->id)->update(['domain' => 'new.test']);
+        $second = User::findByUsernameOrFail('alice');
+        $created = [];
+        $this->bindVhosts(
+            $second,
+            onCreate: static function (string $name) use (&$created): void {
+                $created[] = $name;
+            },
+            onDelete: static fn (string $name): null => null,
+            onRebuild: static fn (string $name): null => null,
+        );
+
+        try {
+            MainDomainRename::apply($second, 'new.test');
+            $this->fail('the second rename went ahead');
+        } catch (ProjectBusyException $e) {
+            $this->assertSame(409, $e->getCode());
+        }
+
+        $this->assertSame([], $created);
+        $this->assertSame(['old.test'], DomainModel::query()->pluck('domain')->all());
+        $this->assertSame('new.test', User::findByUsernameOrFail('alice')->domain);
     }
 
     /**
