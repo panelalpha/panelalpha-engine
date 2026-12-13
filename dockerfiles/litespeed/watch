@@ -1,0 +1,32 @@
+#!/bin/sh
+# The (Open)LiteSpeed image's /entrypoint.sh starts LiteSpeed, runs its command (this), and then stops the container
+# the first time a once-a-minute `lswsctrl status` does not say "running". A graceful restart says so for a moment:
+# the old main process is gone before the new one has written the pid file. The engine restarts LiteSpeed on every
+# vhost change, so under load a sample landed in that moment several times an hour, and the container exited 0 with
+# nothing logged, taking every site it serves down with it. Here LiteSpeed is dead only when it stays down for the
+# whole grace period, and the reason is logged before this returns to the entrypoint, which then stops the container.
+LSWSCTRL=${PANELALPHA_LSWSCTRL:-/usr/local/lsws/bin/lswsctrl}
+INTERVAL=${PANELALPHA_LSWS_WATCH_INTERVAL:-10}
+STEP=${PANELALPHA_LSWS_WATCH_STEP:-2}
+GRACE=${PANELALPHA_LSWS_WATCH_GRACE:-90}
+
+running() {
+    "$LSWSCTRL" status 2>/dev/null | grep -q 'litespeed is running with PID'
+}
+
+while :; do
+    if running; then
+        sleep "$INTERVAL"
+        continue
+    fi
+    down=0
+    while ! running; do
+        if [ "$down" -ge "$GRACE" ]; then
+            echo "[panelalpha] litespeed has not been running for ${down}s: $("$LSWSCTRL" status 2>&1 | tail -n 1); stopping the container" >&2
+            exit 1
+        fi
+        sleep "$STEP"
+        down=$((down + STEP))
+    done
+    echo "[panelalpha] litespeed was not running for ${down}s (a restart) and is running again" >&2
+done

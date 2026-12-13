@@ -241,7 +241,7 @@ RewriteRule ^/phpmyadmin/(.*)$ http://alice-phpmyadmin/$1 [P,L]
   </frontPage>
   <awstats>
     <updateMode>0</updateMode>
-    <workingDir>$VH_ROOT/awstats</workingDir>
+    <workingDir>/home/alice/alice.test/public_html/awstats</workingDir>
     <awstatsURI>/awstats/</awstatsURI>
     <siteDomain>localhost</siteDomain>
     <siteAliases>127.0.0.1 localhost</siteAliases>
@@ -421,7 +421,7 @@ RewriteRule ^/phpmyadmin/(.*)$ http://bob-phpmyadmin/$1 [P,L]
   </frontPage>
   <awstats>
     <updateMode>0</updateMode>
-    <workingDir>$VH_ROOT/awstats</workingDir>
+    <workingDir>/home/bob/bob.test/web/awstats</workingDir>
     <awstatsURI>/awstats/</awstatsURI>
     <siteDomain>localhost</siteDomain>
     <siteAliases>127.0.0.1 localhost</siteAliases>
@@ -608,9 +608,9 @@ put /opt/engine/webserver-config/litespeed/httpd_config.xml -
   <virtualHostList>
 <virtualHost>
   <name>alice.test</name>
-  <vhRoot>/home/alice/alice.test/public_html</vhRoot>
+  <vhRoot>/home/alice</vhRoot>
   <configFile>$SERVER_ROOT/conf/vhosts/alice.test.xml</configFile>
-  <allowSymbolLink>1</allowSymbolLink>
+  <allowSymbolLink>2</allowSymbolLink>
   <enableScript>1</enableScript>
   <restrained>1</restrained>
   <setUIDMode>2</setUIDMode>
@@ -619,9 +619,9 @@ put /opt/engine/webserver-config/litespeed/httpd_config.xml -
 
 <virtualHost>
   <name>bob.test</name>
-  <vhRoot>/home/bob/bob.test/web</vhRoot>
+  <vhRoot>/home/bob</vhRoot>
   <configFile>$SERVER_ROOT/conf/vhosts/bob.test.xml</configFile>
-  <allowSymbolLink>1</allowSymbolLink>
+  <allowSymbolLink>2</allowSymbolLink>
   <enableScript>1</enableScript>
   <restrained>1</restrained>
   <setUIDMode>2</setUIDMode>

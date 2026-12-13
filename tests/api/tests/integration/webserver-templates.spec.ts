@@ -58,7 +58,7 @@ test.describe('shipped webserver templates', () => {
       const httpBlock = readTemplate(name).split(/@if\s*\(!empty\(\$ssl_enabled\)\)/)[0];
 
       const acmeAt = httpBlock.indexOf('location ^~ /.well-known/acme-challenge/');
-      const redirectAt = httpBlock.indexOf('return 301 https://$host$request_uri;');
+      const redirectAt = httpBlock.search(/return 30[18] https:\/\/\$host\$request_uri;/);
       const rootLocationAt = httpBlock.indexOf('location / {');
 
       expect(acmeAt, `${name} declares no ACME location in its :80 block`).toBeGreaterThanOrEqual(

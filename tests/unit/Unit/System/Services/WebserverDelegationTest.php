@@ -11,6 +11,12 @@ use App\System\Services\Webserver\Nginx;
 use App\System\Services\Webserver\NginxProxy;
 use App\System\Services\Webserver\Openlitespeed;
 use App\System\Services\Webserver\WebserverInterface;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository as CacheRepository;
+use Illuminate\Config\Repository as ConfigRepository;
+use Illuminate\Container\Container;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Facade;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -83,8 +89,10 @@ class WebserverDelegationTest extends TestCase
         $driver->expects($this->once())->method('addDomain')->with($this->identicalTo($domain));
 
         $webserver = $this->webserver($driver);
-        $webserver->rebuildDomainConfig($domain);
-        $webserver->addDomain($domain);
+        $this->underTheVhostLock(static function () use ($webserver, $domain): void {
+            $webserver->rebuildDomainConfig($domain);
+            $webserver->addDomain($domain);
+        });
     }
 
     public function test_only_nginx_proxy_has_proxy_rule_certificates_to_refresh(): void
@@ -143,8 +151,10 @@ class WebserverDelegationTest extends TestCase
         $backend->expects($this->once())->method('rebuildDomainConfig')->with($this->identicalTo($domain));
 
         $webserver = $this->webserver($front, 'apache', $backend);
-        $webserver->addDomain($domain);
-        $webserver->rebuildDomainConfig($domain);
+        $this->underTheVhostLock(static function () use ($webserver, $domain): void {
+            $webserver->addDomain($domain);
+            $webserver->rebuildDomainConfig($domain);
+        });
     }
 
     public function test_litespeed_settings_go_to_the_php_server_not_the_front(): void
@@ -285,5 +295,22 @@ class WebserverDelegationTest extends TestCase
                 return $slug !== null && $slug !== 'nginx-proxy' && $this->backend !== null ? $this->backend : $this->fixed;
             }
         };
+    }
+
+    /** A domain change holds the host's vhost lock; an array cache stands in for the engine's. */
+    private function underTheVhostLock(callable $change): void
+    {
+        $previous = Container::getInstance();
+        $container = new Container();
+        $container->instance('config', new ConfigRepository([]));
+        Container::setInstance($container);
+        Cache::swap(new CacheRepository(new ArrayStore()));
+
+        try {
+            $change();
+        } finally {
+            Facade::clearResolvedInstances();
+            Container::setInstance($previous);
+        }
     }
 }

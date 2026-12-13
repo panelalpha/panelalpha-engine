@@ -48,7 +48,12 @@ final class FpmApacheStack implements PhpStack
         return ['10-remoteip.sh' => 'a2enmod remoteip 2>/dev/null || true'];
     }
 
-    /** The PHP services, then Apache in the foreground after apache2ctl's own setup. */
+    /**
+     * The PHP services, then Apache in the foreground after apache2ctl's own setup. A container restart keeps /run,
+     * and with it the pid file of an Apache that did not stop cleanly: a start reads it, finds the number taken by
+     * another process and refuses ("httpd (pid N) already running"), so the site stays down. s6 runs one Apache, and
+     * the run file has already killed what its last session left ({@see Services\S6ServiceManager}), so any pid file is stale.
+     */
     public function services(PhpHosting $project): array
     {
         $services = (new FpmStack($this->system, $this->model))->services($project);
@@ -56,6 +61,7 @@ final class FpmApacheStack implements PhpStack
             'apache2',
             '. /etc/apache2/envvars'."\n"
                 .'mkdir -p "$APACHE_RUN_DIR" "$APACHE_LOCK_DIR" "$APACHE_LOG_DIR"'."\n"
+                .'rm -f "$APACHE_PID_FILE"'."\n"
                 .'exec apache2 -DFOREGROUND',
             ['20-apache.sh' => 'apache2ctl start'],
         );
@@ -87,6 +93,11 @@ final class FpmApacheStack implements PhpStack
     public function reloadPhpHandler(PhpHosting $project, string $phpVersion): void
     {
         (new FpmStack($this->system, $this->model))->reloadPhpHandler($project, $phpVersion);
+    }
+
+    public function reloadPhpConfig(PhpHosting $project, string $phpVersion): void
+    {
+        (new FpmStack($this->system, $this->model))->reloadPhpConfig($project, $phpVersion);
     }
 
     public function isApacheRunning(PhpHosting $project): bool

@@ -32,8 +32,16 @@ class Nginx extends AbstractWebserver implements WebserverInterface
     public function rebuildConfig(?array $domains = null): void
     {
         $this->rebuildMainConfig();
-        $this->rebuildAppProxyConfig();
-        $this->rebuildDomainConfigs($domains);
+        $this->nginxConfig()->batch(function () use ($domains): void {
+            $this->rebuildAppProxyConfig();
+            $this->rebuildDomainConfigs($domains);
+        });
+    }
+
+    /** Behind nginx-proxy it runs in sites-backend, which has no config test of its own. */
+    protected function nginxTestService(): ?string
+    {
+        return ! $this->behindFront() && $this->runsAsFront() ? 'sites-http' : null;
     }
 
     private function rebuildMainConfig(): void
@@ -95,7 +103,7 @@ class Nginx extends AbstractWebserver implements WebserverInterface
         ];
 
         $virtualHost = Blade::render($confTemplate, $templateVars);
-        $this->system->filesystem()->filePutContents($confPath, $virtualHost);
+        $this->nginxConfig()->write($confPath, $virtualHost);
 
         $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/nginx/app-lite'));
     }
@@ -157,7 +165,7 @@ class Nginx extends AbstractWebserver implements WebserverInterface
         $this->ensureCookieIsolationMainConfig($templateVars);
         $virtualHost = Blade::render($virtualHostTemplate, $templateVars);
         $virtualHostPath = $this->system->engineDirPath().'/webserver-config/nginx/vhosts/'.$domain->domain.'.conf';
-        $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
+        $this->nginxConfig()->write($virtualHostPath, $virtualHost);
 
         $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/nginx/'.$domain->domain));
     }
@@ -175,7 +183,7 @@ class Nginx extends AbstractWebserver implements WebserverInterface
             'https_ports' => [443],
         ]);
         $virtualHostPath = $this->system->engineDirPath().'/webserver-config/nginx/vhosts/'.$domain->domain.'.conf';
-        $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
+        $this->nginxConfig()->write($virtualHostPath, $virtualHost);
 
         $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/nginx/'.$domain->domain));
     }
@@ -286,6 +294,6 @@ class Nginx extends AbstractWebserver implements WebserverInterface
     public function toggleModsecurity(): void
     {
         $this->rebuildMainConfig();
-        $this->restart();
+        $this->restartForModsecurity();
     }
 }

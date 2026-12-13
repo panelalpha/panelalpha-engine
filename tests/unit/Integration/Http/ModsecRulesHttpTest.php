@@ -5,6 +5,8 @@ namespace Tests\Integration\Http;
 use App\Http\Middleware\Authenticate;
 use App\Models\Setting;
 use App\System\Services\Webserver;
+use Illuminate\Foundation\Http\Events\RequestHandled;
+use Illuminate\Support\Facades\Event;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\ScriptedBroker;
 use Tests\TestCase;
@@ -47,6 +49,21 @@ class ModsecRulesHttpTest extends TestCase
 
         $this->assertSame('detection_only', Setting::getModsecConfig()['mode']);
         $this->assertStringContainsString('modsecurity/main.conf', implode(' ', array_merge(...$this->broker->valuesOf('files.copy'))));
+        $this->assertContains('compose.restart', $this->broker->actions());
+    }
+
+    /** The front also carries the panel, whose own request waits on this answer; restarted first, it cuts that request. */
+    public function test_a_mode_change_answers_before_the_webserver_restarts(): void
+    {
+        $answered = null;
+        Event::listen(RequestHandled::class, function () use (&$answered): void {
+            $answered = $this->broker->actions();
+        });
+
+        $this->putJson('/api/modsec/mode', ['mode' => 'on'])->assertOk()->assertJsonPath('data.mode', 'on');
+
+        $this->assertIsArray($answered);
+        $this->assertNotContains('compose.restart', $answered);
         $this->assertContains('compose.restart', $this->broker->actions());
     }
 

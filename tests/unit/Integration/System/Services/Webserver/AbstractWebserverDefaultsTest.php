@@ -132,6 +132,9 @@ class AbstractWebserverDefaultsTest extends TestCase
                     'fallback_proxy' => true, 'fallback_proxy_host' => 'panel-client', 'fallback_proxy_port' => 9090,
                     // The names besides the host's addresses that still reach the panel; any other gets a 404.
                     'fallback_proxy_names' => ['localhost', 'engine.example.test', str_replace('.', '-', TestNetwork::DOCUMENTATION_3).'.panelalpha.direct'],
+                    // No panel project to send them to: the engine's names show the panel.
+                    'fallback_redirect_names' => [],
+                    'fallback_redirect_url' => null,
                 ],
                 $this->driver($this->host())->fallback()
             );
@@ -172,10 +175,10 @@ class AbstractWebserverDefaultsTest extends TestCase
         $this->assertTrue($this->driver($host)->acme(new Domain(['domain' => 'alice.test']))['http_acme_challenges_enabled']);
     }
 
-    /** @return array{fallback_proxy: bool, fallback_proxy_host: string, fallback_proxy_port: int, fallback_proxy_names: list<string>} */
+    /** @return array{fallback_proxy: bool, fallback_proxy_host: string, fallback_proxy_port: int, fallback_proxy_names: list<string>, fallback_redirect_names: list<string>, fallback_redirect_url: null} */
     private static function noFallback(): array
     {
-        return ['fallback_proxy' => false, 'fallback_proxy_host' => 'localhost', 'fallback_proxy_port' => 8080, 'fallback_proxy_names' => []];
+        return ['fallback_proxy' => false, 'fallback_proxy_host' => 'localhost', 'fallback_proxy_port' => 8080, 'fallback_proxy_names' => [], 'fallback_redirect_names' => [], 'fallback_redirect_url' => null];
     }
 
     private function driver(System $host): AbstractWebserver

@@ -151,7 +151,7 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
     }
 
     /**
-     * OpenLiteSpeed does not always have its copies on disk when lswsctrl returns (they were measured 0.5-2 s later),
+     * OpenLiteSpeed does not always have its copies on disk when lswsctrl returns (they can appear up to 2 s later),
      * so they are looked for once more a little after a restart; a render removes any that are left too.
      */
     private function removeLateConfigBackups(): void
@@ -481,7 +481,7 @@ CONFIG;
 
         if ($config['mode'] === 'off') {
             $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
-            $this->restart();
+            $this->restartForModsecurity();
 
             return;
         }
@@ -493,7 +493,7 @@ CONFIG;
 
         $newConfig = trim($newConfig)."\n\n".$modsecString;
         $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
-        $this->restart();
+        $this->restartForModsecurity();
     }
 
     public function toggleLscache(): void

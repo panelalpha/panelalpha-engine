@@ -7,6 +7,7 @@ use App\Exceptions\DeployAlreadyRunningException;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Source\ArchiveImportMode;
+use App\Lib\Domains\DomainPhpVersion;
 use App\Models\Domain as DomainModel;
 use App\Models\User;
 use App\System;
@@ -39,6 +40,12 @@ class RebuildCommandTest extends TestCase
     public array $lockHeld = [];
 
     public bool $wipeFails = false;
+
+    /**
+     * What serves the PHP sites the switch goes to. nginx-proxy is what the engine directory of these tests gives (no
+     * shared PHP server); answered here, a memo another test left in Webserver does not reach this class.
+     */
+    public string $phpServing = 'nginx-proxy';
 
     private string $printed = '';
 
@@ -77,6 +84,11 @@ class RebuildCommandTest extends TestCase
                     public function getCurrentWebserver(): string
                     {
                         return 'nginx-proxy';
+                    }
+
+                    public function phpServingWebserver(): string
+                    {
+                        return $this->test->phpServing;
                     }
 
                     public function rebuildDomains(): void
@@ -122,8 +134,14 @@ class RebuildCommandTest extends TestCase
     /** @var list<string> the steps taken while the webserver config lock was held */
     public array $lockedDuring = [];
 
+    /** @var list<string> the steps taken while the project's PHP version lock was free */
+    public array $phpVersionLockFreeDuring = [];
+
     /** The usernames whose process exits non-zero. */
     public array $memberFails = [];
+
+    /** @var list<string> the projects deleted just before their process starts */
+    public array $deletedBeforeStart = [];
 
     private function rebuild(array $input): int
     {
@@ -158,6 +176,9 @@ class RebuildCommandTest extends TestCase
                     public function run(array $commands, int $concurrency, callable $finished): void
                     {
                         foreach ($commands as $key => $argv) {
+                            if (in_array($key, $this->test->deletedBeforeStart, true)) {
+                                User::query()->where('username', $key)->delete();
+                            }
                             $this->test->started[] = [$argv, $concurrency];
                             $input = [];
                             foreach (array_slice($argv, 3) as $arg) {
@@ -213,6 +234,11 @@ class RebuildCommandTest extends TestCase
                             $lock->release();
                         } else {
                             $this->test->lockedDuring[] = $this->model()->username.' '.$step;
+                        }
+                        $phpLock = Cache::lock(DomainPhpVersion::lockKey($this->model()), 1);
+                        if ($phpLock->get()) {
+                            $phpLock->release();
+                            $this->test->phpVersionLockFreeDuring[] = $this->model()->username.' '.$step;
                         }
                         $this->test->record($this->model()->username.' '.$step);
                     }
@@ -337,6 +363,42 @@ class RebuildCommandTest extends TestCase
         );
     }
 
+    /**
+     * (Open)LiteSpeed keeps the account addresses it resolved at its start. Projects rebuilt side by side
+     * recreated their containers together, took each other's addresses, and until the restart at the end of the switch
+     * one account's PHP ran another's docroot. A switch to either rebuilds one project at a time, whatever
+     * deploy.webserver_switch_concurrency says; an explicit --concurrency still wins, and other webservers keep the setting.
+     */
+    public function test_a_switch_to_litespeed_or_openlitespeed_rebuilds_one_project_at_a_time(): void
+    {
+        config(['deploy.webserver_switch_concurrency' => 4]);
+        $inTurn = [
+            'alice rebuild', 'alice domains', 'alice wait', 'alice reload', 'route alice.example.test',
+            'bob rebuild',
+            'host vhosts',
+        ];
+
+        foreach (['openlitespeed', 'litespeed'] as $server) {
+            $this->phpServing = $server;
+            $this->calls = [];
+            $this->started = [];
+
+            $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true]));
+
+            $this->assertSame([], $this->started, "{$server}: no project rebuilt in a process of its own, beside another");
+            $this->assertSame($inTurn, array_values(array_filter($this->calls, 'is_string')), "{$server}: one project after the other");
+        }
+
+        $this->started = [];
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true, '--concurrency' => '2']));
+        $this->assertSame([2, 2], array_column($this->started, 1), 'an explicit --concurrency still wins');
+
+        $this->phpServing = 'apache';
+        $this->started = [];
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true]));
+        $this->assertSame([2, 2], array_column($this->started, 1), 'apache: side by side, as before');
+    }
+
     public function test_a_failed_project_process_fails_the_switch_and_the_rest_still_finish(): void
     {
         $this->makeUser('carol');
@@ -347,6 +409,35 @@ class RebuildCommandTest extends TestCase
         $this->assertCount(3, $this->started);
         $this->assertStringContainsString("Rebuilding project 'bob' failed (exit 1).", $this->printed);
         $this->assertSame('host vhosts', $this->calls[array_key_last($this->calls)]);
+    }
+
+    /**
+     * A project deleted while the switch ran failed its process on "Invalid username", the switch failed and
+     * webserver.sh rolled every project back to the old webserver. The deleted project is skipped; the rest finish.
+     */
+    public function test_a_project_deleted_while_the_switch_runs_is_skipped_and_the_switch_succeeds(): void
+    {
+        $this->makeUser('carol');
+        $this->deletedBeforeStart = ['bob'];
+
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true]));
+
+        $this->assertCount(3, $this->started);
+        $this->assertStringContainsString("Skipping 'bob': the project no longer exists.", $this->printed);
+        $this->assertStringNotContainsString("Rebuilding project 'bob' failed", $this->printed);
+        $this->assertSame('host vhosts', $this->calls[array_key_last($this->calls)]);
+    }
+
+    /** A project that still exists and whose process failed still fails the switch. */
+    public function test_a_failed_process_of_a_project_that_still_exists_still_fails_the_switch(): void
+    {
+        $this->makeUser('carol');
+        $this->memberFails = ['carol'];
+        $this->deletedBeforeStart = ['bob'];
+
+        $this->assertSame(1, $this->rebuild(['--all' => true, '--webserver-switch' => true]));
+
+        $this->assertStringContainsString("Rebuilding project 'carol' failed (exit 1).", $this->printed);
     }
 
     /** A switch that failed on one project says which one failed, and why, in one line. */
@@ -450,6 +541,22 @@ class RebuildCommandTest extends TestCase
         $this->assertSame([], $this->started);
     }
 
+    /**
+     * A deploy started after the switch's own wait holds the project's lock; the switch waits for it rather than fail
+     * the rebuild and roll back with every PHP site on a stopped webserver.
+     */
+    public function test_one_project_of_a_switch_waits_for_a_deploy_started_after_the_switch_waited(): void
+    {
+        $this->lockHeld = ['alice' => 1];
+
+        [$code, $printed] = $this->runCommand(['--project' => 'alice', '--webserver-switch' => true, '--switch-member' => true]);
+
+        $this->assertSame(0, $code);
+        $this->assertStringContainsString("Waiting for project 'alice' to finish deploying before rebuilding it for the PHP webserver switch", $printed);
+        $this->assertSame(0, $this->lockHeld['alice'], 'it looked again until the deploy was over');
+        $this->assertContains('alice rebuild', $this->calls);
+    }
+
     public function test_one_project_of_a_switch_leaves_the_host_wide_steps_to_the_switch(): void
     {
         $this->assertSame(0, $this->rebuild(['--project' => 'alice', '--webserver-switch' => true, '--switch-member' => true, '--wipe-vhosts-dir' => true]));
@@ -466,6 +573,22 @@ class RebuildCommandTest extends TestCase
 
         $this->assertSame(['alice wipe configs', 'alice domains', 'alice reload', 'route alice.example.test'], $this->lockedDuring);
         $lock = Cache::lock(Rebuild::WEBSERVER_CONFIG_LOCK, 1);
+        $this->assertTrue($lock->get(), 'and it is let go');
+        $lock->release();
+    }
+
+    /**
+     * A PHP version change writes the same services and pool as the switch's rebuild, so the project is rebuilt only
+     * while it holds the lock a version change takes, and lets it go.
+     */
+    public function test_one_project_of_a_switch_is_rebuilt_only_while_it_holds_its_php_version_lock(): void
+    {
+        $this->assertSame(0, $this->rebuild(['--project' => 'alice', '--webserver-switch' => true, '--switch-member' => true]));
+
+        $this->assertSame(['alice rebuild', 'alice domains', 'alice wait', 'alice reload', 'route alice.example.test'], $this->calls);
+        $this->assertSame([], $this->phpVersionLockFreeDuring);
+        $alice = User::query()->where('username', 'alice')->firstOrFail();
+        $lock = Cache::lock(DomainPhpVersion::lockKey($alice), 1);
         $this->assertTrue($lock->get(), 'and it is let go');
         $lock->release();
     }

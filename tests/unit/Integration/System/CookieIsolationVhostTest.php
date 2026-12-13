@@ -94,6 +94,82 @@ class CookieIsolationVhostTest extends TestCase
         }
     }
 
+    /** 300 aliases once made one 8 KB parameter, and `nginx -t` then failed for every site on the host. */
+    public function test_a_project_with_hundreds_of_names_keeps_every_parameter_short_enough_for_nginx(): void
+    {
+        $names = [self::NAME];
+        for ($i = 0; $i < 150; $i++) {
+            $names[] = "al{$i}-shop-4f2a.panelalpha.online";
+            $names[] = "al{$i}.shop.example.com";
+        }
+        $server = (string) CookieIsolation::templateVars($this->zones(), $names, $names, false)['cookie_isolation_server'];
+
+        preg_match_all('/"([^"]*)"/', $server, $quoted);
+        $this->assertNotEmpty($quoted[1]);
+        foreach ($quoted[1] as $parameter) {
+            $this->assertLessThanOrEqual(CookieIsolation::MAX_PATTERN_LENGTH, strlen($parameter));
+        }
+        $this->assertGreaterThan(1, substr_count($server, 'set $pa_cookie_shared 1;'));
+        $this->assertGreaterThan(1, substr_count($server, 'set $pa_cookie_own 1;'));
+
+        $last = 'al149.shop.example.com';
+        $this->assertTrue($this->strips($server, '1|same-site|cors|POST', 'evil.panelalpha.online'));
+        $this->assertTrue($this->strips($server, '1|same-site|cors|POST', ''));
+        $this->assertFalse($this->strips($server, '1|same-site|cors|POST', $last));
+        $this->assertFalse($this->strips($server, '1|same-site|cors|POST', 'AL0-SHOP-4F2A.panelalpha.online'));
+        $this->assertFalse($this->strips($server, '1|same-site|navigate|GET', 'evil.panelalpha.online'));
+        $this->assertFalse($this->strips($server, '0|same-site|cors|POST', 'evil.panelalpha.online'));
+        $this->assertTrue($this->hostIsShared($server, 'al149-shop-4f2a.panelalpha.online'));
+        $this->assertFalse($this->hostIsShared($server, $last));
+    }
+
+    public function test_a_project_with_few_names_keeps_the_single_pattern(): void
+    {
+        $server = (string) $this->sharedVars()['cookie_isolation_server'];
+
+        $this->assertStringContainsString(CookieIsolation::neighbourRequestPattern([self::NAME]), $server);
+        $this->assertStringNotContainsString('pa_cookie_own', $server);
+    }
+
+    public function test_names_are_cut_into_chunks_in_order(): void
+    {
+        $names = array_map(static fn (int $i): string => "name{$i}.example.com", range(0, 499));
+        $chunks = CookieIsolation::chunks($names);
+
+        $this->assertGreaterThan(1, count($chunks));
+        $this->assertSame($names, array_merge(...$chunks));
+        foreach ($chunks as $chunk) {
+            $this->assertLessThanOrEqual(CookieIsolation::MAX_PATTERN_LENGTH, strlen(CookieIsolation::alternation($chunk)));
+        }
+    }
+
+    /** Runs the chunked own-name flags and the neighbour check the way nginx does, for one request. */
+    private function strips(string $server, string $fields, string $from): bool
+    {
+        $own = 0;
+        preg_match_all('/if \(\$pa_cookie_from ~\* "([^"]+)"\)/', $server, $m);
+        foreach ($m[1] as $pattern) {
+            if (preg_match($this->nginxPattern($pattern), $from) === 1) {
+                $own = 1;
+            }
+        }
+        preg_match('/if \(\$pa_cookie_request ~\* "([^"]+)"\)/', $server, $request);
+
+        return preg_match($this->nginxPattern($request[1]), $fields.'|'.$own) === 1;
+    }
+
+    private function hostIsShared(string $server, string $host): bool
+    {
+        preg_match_all('/if \(\$host ~\* "([^"]+)"\)/', $server, $m);
+        foreach ($m[1] as $pattern) {
+            if (preg_match($this->nginxPattern($pattern), $host) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function test_the_domain_rewrite_matches_a_shared_parent_with_or_without_its_dot(): void
     {
         $vars = CookieIsolation::templateVars($this->zones(), ['a.go.panelalpha.online'], [], false);

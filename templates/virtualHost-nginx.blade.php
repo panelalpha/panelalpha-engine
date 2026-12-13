@@ -13,6 +13,7 @@ server {
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx/{{ $domain }}/error.log error;
 
     root /home/{{ $user }}{{ $relative_document_root }};
+    disable_symlinks if_not_owner from=/home/{{ $user }};
 @if (!empty($cookie_isolation_shared_parents))
     js_var $pa_cookie_shared_parents "{!! $cookie_isolation_shared_parents !!}";
 @endif
@@ -120,6 +121,7 @@ server {
         error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx/{{ $domain }}/error.log error;
 
         root /home/{{ $user }}{{ $relative_document_root }};
+        disable_symlinks if_not_owner from=/home/{{ $user }};
 @if (!empty($cookie_isolation_shared_parents))
         js_var $pa_cookie_shared_parents "{!! $cookie_isolation_shared_parents !!}";
 @endif

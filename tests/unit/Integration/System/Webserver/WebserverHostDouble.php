@@ -161,6 +161,13 @@ final class WebserverHostDouble extends System
                 $this->host->files[$path] = $contents;
             }
 
+            /** Journaled apart from a put: a file staged and renamed over $path, never rewritten in place. */
+            public function writeFileReplacingPath(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
+            {
+                $this->host->journal[] = "replace {$path} ".($chown ?? '-')."\n{$contents}\n<<< end of {$path}";
+                $this->host->files[$path] = $contents;
+            }
+
             public function fileExists(string $path): bool
             {
                 return array_key_exists($path, $this->host->files);

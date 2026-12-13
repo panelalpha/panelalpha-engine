@@ -1,5 +1,5 @@
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.crt"]
-put /opt/engine/webserver-config/apache/vhosts/bob.test.conf -
+replace /opt/engine/webserver-config/apache/vhosts/bob.test.conf -
 <VirtualHost  198.51.100.10:80   [2001:db8::7]:80 >
     ServerName bob.test
         ServerAdmin webmaster@localhost
@@ -16,9 +16,13 @@ put /opt/engine/webserver-config/apache/vhosts/bob.test.conf -
     RewriteCond %{REQUEST_URI} ^/phpmyadmin/
     RewriteCond %{ENV:pmapass} =1
     RewriteRule ^/phpmyadmin/(.*)$ http://phpmyadmin-users.shared-hosting.palocal/$1 [P,L]
+    <Directory /home/bob>
+        Options -FollowSymLinks +SymLinksIfOwnerMatch
+        AllowOverride None
+    </Directory>
     <Directory /home/bob/bob.test/web>
         DirectoryIndex index.php index.html
-        Options -Indexes +FollowSymLinks
+        Options -Indexes -FollowSymLinks +SymLinksIfOwnerMatch
         AllowOverride All
         Require all granted
     </Directory>
@@ -66,9 +70,13 @@ put /opt/engine/webserver-config/apache/vhosts/bob.test.conf -
     RewriteCond %{REQUEST_URI} ^/phpmyadmin/
     RewriteCond %{ENV:pmapass} =1
     RewriteRule ^/phpmyadmin/(.*)$ http://phpmyadmin-users.shared-hosting.palocal/$1 [P,L]
+    <Directory /home/bob>
+        Options -FollowSymLinks +SymLinksIfOwnerMatch
+        AllowOverride None
+    </Directory>
     <Directory /home/bob/bob.test/web>
         DirectoryIndex index.php index.html
-        Options -Indexes +FollowSymLinks
+        Options -Indexes -FollowSymLinks +SymLinksIfOwnerMatch
         AllowOverride All
         Require all granted
     </Directory>

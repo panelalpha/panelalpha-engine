@@ -1,4 +1,7 @@
-FROM litespeedtech/openlitespeed:1.9.0-lsphp85
+# 1.9.5 at least: before it OpenLiteSpeed checked a site's restrained root and its symlink setting only for a link that
+# is the requested file itself, so a tenant's link to a directory (`d -> /etc`, then `/d/passwd`) served any file the
+# web server can read: other accounts' sites and the engine's own configuration.
+FROM litespeedtech/openlitespeed:1.9.5-lsphp85
 
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
@@ -10,6 +13,12 @@ COPY openlitespeed/lswsctrl /usr/local/lsws/bin/lswsctrl.panelalpha
 RUN chmod 0755 /usr/local/bin/panelalpha-lscache-owners /usr/local/bin/panelalpha-lsws-config-backups \
         /usr/local/lsws/bin/lswsctrl.panelalpha \
     && ln -sfn lswsctrl.panelalpha /usr/local/lsws/bin/lswsctrl
+
+# The image's /entrypoint.sh runs its command after it starts LiteSpeed; this one keeps the container up through a
+# graceful restart (the engine's reload) and stops it only when LiteSpeed stays down.
+COPY litespeed/watch /usr/local/bin/panelalpha-lsws-watch
+RUN chmod 0755 /usr/local/bin/panelalpha-lsws-watch
+CMD ["/usr/local/bin/panelalpha-lsws-watch"]
 
 ARG PANELALPHA_SOURCES=
 LABEL panelalpha.sources.sha256=$PANELALPHA_SOURCES

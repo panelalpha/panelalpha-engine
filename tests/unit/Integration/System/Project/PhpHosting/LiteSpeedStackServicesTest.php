@@ -61,6 +61,35 @@ class LiteSpeedStackServicesTest extends TestCase
         $this->assertStringEndsWith('/usr/local/lsws/lsphp74/bin/lsphp -b *:9074', $services[1]->command);
     }
 
+    public function test_every_plan_variable_reaches_lsphp(): void
+    {
+        [$stack, $project] = $this->stack(
+            [$this->domain('one.example.test', '8.3')],
+            "PHP_LSAPI_CHILDREN=10\nPHP_LSAPI_MAX_REQUESTS=500\nPHP_LSAPI_MAX_IDLE=60\nTRIAL_DISABLE=exec,shell_exec",
+        );
+
+        $this->assertSame(
+            'exec runuser -u alice -- env LSPHP_ENABLE_USER_INI=on PHP_LSAPI_CHILDREN=10 PHP_LSAPI_MAX_REQUESTS=500 '
+                .'PHP_LSAPI_MAX_IDLE=60 TRIAL_DISABLE=exec,shell_exec /usr/local/lsws/lsphp83/bin/lsphp -b *:9083',
+            $stack->services($project)[0]->command,
+        );
+    }
+
+    public function test_a_value_the_shell_would_split_is_quoted_and_a_bad_name_is_skipped(): void
+    {
+        [$stack, $project] = $this->stack(
+            [$this->domain('one.example.test', '8.3')],
+            "# trial plan\nPHP_LSAPI_CHILDREN = 4\nNOTE=two words; rm -rf ~\nBAD-NAME=x\n1ST=y\nQUOTE=it's",
+        );
+
+        $this->assertSame(
+            'exec runuser -u alice -- env LSPHP_ENABLE_USER_INI=on PHP_LSAPI_CHILDREN=4 '
+                ."'NOTE=two words; rm -rf ~' 'QUOTE=it'\\''s' PHP_LSAPI_MAX_REQUESTS=5000 "
+                .'/usr/local/lsws/lsphp83/bin/lsphp -b *:9083',
+            $stack->services($project)[0]->command,
+        );
+    }
+
     public function test_an_account_without_php_domains_runs_no_lsphp(): void
     {
         [$stack, $project] = $this->stack([$this->domain('static.example.test', null)]);

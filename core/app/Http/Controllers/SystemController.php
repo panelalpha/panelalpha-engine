@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Auth\SystemProjects;
 use App\Auth\TokenAbilities;
 use App\Exceptions\DockerErrorException;
+use App\Exceptions\ProblemException;
 use App\Http\Requests\EximConfigUpdateRequest;
 use App\Http\Requests\EximTestEmailSendRequest;
 use App\Http\Requests\System\Ipv4NatMapUpsertRequest;
@@ -16,6 +17,7 @@ use App\Lib\Domains\DomainPlan;
 use App\Lib\Domains\NamingBaseSetting;
 use App\Lib\Host\ApiFeatures;
 use App\Lib\Mail\EximConfigSecrets;
+use App\Lib\Project\ProjectCreator;
 use App\Lib\Ssl\CertificateFacts;
 use App\Lib\Ssl\CertificateStatus;
 use App\Lib\Ssl\EngineCertificate;
@@ -40,6 +42,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class SystemController extends Controller
 {
@@ -50,6 +53,9 @@ class SystemController extends Controller
 
     /** The served certificate's facts, keyed by its contents: a new certificate is a new key. */
     public const CERTIFICATE_FACTS_CACHE_SECONDS = 3600;
+
+    /** The code of a webserver config entry the running webserver has no such setting for. */
+    public const WEBSERVER_CONFIG_UNSUPPORTED = 'webserver_config_unsupported';
 
     #[OA\Get(
         path: '/system/info',
@@ -100,8 +106,34 @@ class SystemController extends Controller
 
         // What each part took, for a client (or a test) to see which one is slow without a profiler.
         return new JsonResponse([
-            'data' => $data,
+            'data' => self::withoutHostDetails($caller, $data),
         ], 200, ['Server-Timing' => $timing->header()]);
+    }
+
+    /**
+     * A token scoped to projects is told what its projects run on, not how the host is run, as it gets no `host`: the
+     * update and webserver-change runs (their pids, log directories and output), where the default backup store sits
+     * on disk, and the webserver's metadata (the LiteSpeed web panel's port and user, and LiteSpeed's serial number)
+     * are left out.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private static function withoutHostDetails(TokenAbilities $caller, array $data): array
+    {
+        if (! $caller->isProjectScoped()) {
+            return $data;
+        }
+        $data['latest_update'] = null;
+        $data['latest_webserver_change'] = null;
+        if (is_array($data['default_backup_container'] ?? null)) {
+            unset($data['default_backup_container']['location']);
+        }
+        if (is_array($data['webserver'] ?? null)) {
+            $data['webserver']['metadata'] = [];
+        }
+
+        return $data;
     }
 
     /**
@@ -244,17 +276,9 @@ class SystemController extends Controller
     }
 
     /**
-     * The certificate `:2011` presents, and whether it is right for the URL
-     * clients are told to use.
-     *
-     * `cert_domain` names the last domain certificate the scripts issued. It
-     * is not the same question: an engine that has never been given a name
-     * serves a certificate for its address, and one whose domain request
-     * failed serves the address certificate while `cert_domain` still holds
-     * the name that was wanted. Reporting the file rather than the setting is
-     * the difference between saying what was served and what was intended, and
-     * after a dry run it is what says nothing was installed. The status is
-     * judged against the host clients connect to.
+     * The certificate `:2011` presents, and whether it is right for the URL clients are told to use. Reads the
+     * file, not `cert_domain` (the last name the scripts issued for): an unnamed engine, or one whose domain
+     * request failed, serves the address certificate. The status is judged against the host clients connect to.
      *
      * @return array<string, mixed>|null null when there is no readable
      *                                   certificate on disk at all
@@ -312,7 +336,7 @@ class SystemController extends Controller
             properties: [
                 new OA\Property(property: 'issuer', type: 'string', enum: ['self_signed', 'acme'], nullable: true),
                 new OA\Property(
-                    property: 'sites_base_domain',
+                    property: 'sites_base_domain', maxLength: 253,
                     type: 'string',
                     nullable: true,
                     description: 'The domain new projects are named under. Empty clears it. A wildcard '
@@ -320,13 +344,13 @@ class SystemController extends Controller
                         .'there spend an allowance every engine on it draws on.'
                 ),
                 new OA\Property(
-                    property: 'acme_directory_url',
+                    property: 'acme_directory_url', maxLength: 2048,
                     type: 'string',
                     nullable: true,
                     description: "Any RFC 8555 directory URL. 'staging' and 'live' are shorthands for "
                         ."Let's Encrypt's. Empty restores the default."
                 ),
-                new OA\Property(property: 'acme_email', type: 'string', nullable: true, description: 'ACME account contact; empty clears it.'),
+                new OA\Property(property: 'acme_email', maxLength: 255, type: 'string', nullable: true, description: 'ACME account contact; empty clears it.'),
                 new OA\Property(
                     property: 'shared_zone_issuance',
                     type: 'boolean',
@@ -447,8 +471,8 @@ class SystemController extends Controller
         tags: ['System'],
         requestBody: new OA\RequestBody(required: false, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'domain', type: 'string', nullable: true, description: 'The name to certify; default: the cert_domain setting.'),
-                new OA\Property(property: 'email', type: 'string', nullable: true, description: 'ACME account email; default: the cert_email setting.'),
+                new OA\Property(property: 'domain', maxLength: 253, type: 'string', nullable: true, description: 'The name to certify; default: the cert_domain setting. Required when that setting is empty.'),
+                new OA\Property(property: 'email', maxLength: 255, type: 'string', nullable: true, description: 'ACME account email; default: the cert_email setting.'),
                 new OA\Property(property: 'ip', type: 'string', nullable: true, description: 'The public address, when detection gets it wrong.'),
                 new OA\Property(property: 'staging', type: 'boolean', nullable: true, description: "Let's Encrypt staging: untrusted, spends no rate limit."),
                 new OA\Property(property: 'force_renewal', type: 'boolean', nullable: true),
@@ -460,7 +484,7 @@ class SystemController extends Controller
             new OA\Response(response: 200, description: 'Requested; the served certificate is reported back', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
-            new OA\Response(response: 422, description: 'The certificate was not issued; the served one is unchanged', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The certificate was not issued, or no domain was named and there is no cert_domain setting; the served one is unchanged', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function requestEngineCertificate(Request $request): JsonResponse
@@ -475,6 +499,8 @@ class SystemController extends Controller
             'skip_dns_check' => 'boolean|nullable',
             'dry_run' => 'boolean|nullable',
         ]);
+
+        self::assertCertificateNameChosen($params);
 
         $result = EngineCertificateRequest::run(
             new System,
@@ -502,6 +528,26 @@ class SystemController extends Controller
                 'served_certificate' => self::servedCertificate($url),
                 'output' => $result['output'],
             ],
+        ]);
+    }
+
+    /**
+     * With neither `domain` nor a cert_domain setting the script would derive a name from the public address and
+     * serve a certificate for that name alone on :2011, stopping every site for the challenge, and a client that
+     * reaches the engine by its address could no longer verify it. The API asks for the name instead; the console
+     * command keeps the derived default.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private static function assertCertificateNameChosen(array $params): void
+    {
+        if (trim((string) ($params['domain'] ?? '')) !== '' || trim((string) Setting::get('cert_domain')) !== '') {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'domain' => 'Name the domain to certify: this engine has no cert_domain setting to renew. '
+                .'Nothing was requested and the served certificate is unchanged.',
         ]);
     }
 
@@ -548,8 +594,9 @@ class SystemController extends Controller
     #[OA\Put(
         path: '/system/update',
         summary: 'Update the engine to its newest release',
-        description: 'Replaces the engine\'s code with the newest release and restarts the engine stack: API and MCP '
-            .'clients disconnect for about a minute, while hosted sites keep running. It runs in the background and '
+        description: 'Replaces the engine\'s code with the newest release and restarts the engine stack: while the code '
+            .'is replaced and the new release starts, API and MCP requests answer 503 `engine_updating` (with '
+            .'`Retry-After`) or disconnect, for a few minutes, while hosted sites keep running. It runs in the background and '
             .'answers at once; read how it ended from `latest_update` in GET /system/info. A release older than the '
             .'running one is refused (`result: refused`); a newer commit of the running version is installed as an '
             .'update within the release, and when the newest release is the running commit nothing changes '
@@ -677,6 +724,8 @@ class SystemController extends Controller
         }
 
         if ($serialNumber === null && $system->isProxyServerActive($proxyServer)) {
+            self::refuseIfASwitchStartedMeanwhile($system);
+
             return new JsonResponse([
                 'message' => "Proxy server '{$proxyServer}' is already active; nothing was changed",
                 'data' => $system->getLatestChangeWebserverInfo(),
@@ -722,7 +771,7 @@ class SystemController extends Controller
                     new OA\Property(property: 'data', type: 'object', nullable: true),
                 ],
             )),
-            new OA\Response(response: 422, description: 'An unknown PHP webserver, or a serial number for anything but LiteSpeed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'An unknown PHP webserver, a serial number for anything but LiteSpeed, or a proxy server switch that did not finish (choose the proxy server again first)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 409, description: 'A webserver change is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
@@ -800,6 +849,19 @@ class SystemController extends Controller
     }
 
     /**
+     * Reading what is active takes several docker calls. A switch to another target that started in that time (two
+     * requests at once) is about to change what was just read as active: "already active, nothing was
+     * changed" with that switch's run in `data` told the caller its target stays, while the host was switched away
+     * from it. It gets the 409 a request that finds a switch running gets.
+     */
+    private static function refuseIfASwitchStartedMeanwhile(System $system): void
+    {
+        if ($system->isChangeWebserverScriptRunning()) {
+            throw new ConflictHttpException('Change webserver script is already running');
+        }
+    }
+
+    /**
      * Runs `webserver.sh --php-webserver` in the background, unless a change is running (409) or that PHP webserver
      * already serves PHP sites behind nginx-proxy (nothing to rebuild). The proxy server never changes.
      *
@@ -815,6 +877,8 @@ class SystemController extends Controller
         }
 
         if ($serialNumber === null && $system->isWebserverActive($phpWebserver)) {
+            self::refuseIfASwitchStartedMeanwhile($system);
+
             return new JsonResponse([
                 'message' => $alreadyActive,
                 'data' => $system->getLatestChangeWebserverInfo(),
@@ -840,6 +904,17 @@ class SystemController extends Controller
     {
         $webserver = $system->webserver();
         if (! $webserver->isEdge()) {
+            // Half-way through a proxy-server switch the links already read as nginx-proxy in front while the edge
+            // server still holds 80/443, and a PHP webserver switch started there fails along with its rollback.
+            // Choosing the proxy server again completes the switch.
+            $problem = $webserver->topologyProblem();
+            if ($problem !== null) {
+                throw ValidationException::withMessages([$field => [
+                    "A proxy server switch did not finish: {$problem}. Choose the proxy server "
+                    ."'{$webserver->proxyServer()}' again first, which completes it.",
+                ]]);
+            }
+
             return;
         }
         $proxyServer = $webserver->proxyServer();
@@ -881,6 +956,9 @@ class SystemController extends Controller
     )]
     public function resetWebserverPanelPassword(): JsonResponse
     {
+        // Mid-switch the configured (Open)LiteSpeed is being stopped or not there yet, and its admin command would
+        // answer with the shell's stderr, host paths included.
+        ProjectCreator::refuseWhileWebserverSwitches();
         $system = new System;
         $webserver = $system->webserver();
 
@@ -924,6 +1002,7 @@ class SystemController extends Controller
         $params = $request->validate([
             'serial_number' => 'required|string',
         ]);
+        ProjectCreator::refuseWhileWebserverSwitches();
 
         $system = new System;
         $webserver = $system->webserver();
@@ -937,7 +1016,8 @@ class SystemController extends Controller
         } catch (DockerErrorException $e) {
             return new JsonResponse(['message' => $e->getMessage()], 502);
         } catch (\Exception $e) {
-            return new JsonResponse(['message' => $e->getMessage()], 422);
+            // The 422 every other refusal of this API answers with: `errors` and `problems` on the field.
+            throw ProblemException::one('serial_number', self::WEBSERVER_CONFIG_UNSUPPORTED, $e->getMessage());
         }
 
         return new JsonResponse([
@@ -1004,15 +1084,15 @@ class SystemController extends Controller
             new OA\Response(response: 200, description: 'Config updated', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
-            new OA\Response(response: 422, description: 'Validation error: a host that is not a hostname or an IP, a port that is not 1-65535, a `vault:` reference for a username', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'exim_config_busy: another mail configuration change was still being applied after 30 seconds; nothing was saved', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error: a host that is not a hostname or an IP, a relay host on loopback, link-local or the unspecified address, a port that is not 1-65535 or is one of the engine\'s own, a `vault:` reference for a username', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function updateEximConfig(EximConfigUpdateRequest $request, System $system): JsonResponse
     {
         $params = $request->config();
 
-        Setting::updateEximConfig($params);
-        $system->exim()->rebuildEximConfig();
+        $system->exim()->updateEximConfig($params);
 
         return new JsonResponse([
             'data' => self::eximConfigAnswer($params, $request->sentCredentials()),
@@ -1038,14 +1118,15 @@ class SystemController extends Controller
         path: '/system/exim-send-test-email',
         summary: 'Send a test email via Exim',
         description: 'exit_code 0 only means Exim accepted the message. status says what happened to it: delivered, deferred (still queued; Exim retries it), failed (bounced), not_sent (Exim did not take it) or unknown; reason is the Exim log line for a deferral or a bounce. '
-            .'A `config` sent here is merged into the stored mail config and the Exim config rebuilt before the send, so it is not a throwaway: omit `config` to test the settings already stored, or expect the host\'s mail to run on what you send.',
+            .'A `config` is used for this send only: it is merged over the stored mail config and applied for the send, and the stored config is applied again afterwards; nothing is saved. Omit it to test the settings already stored. '
+            .'A relay on loopback, link-local or the unspecified address, or on one of the engine\'s own ports, is refused, and a peer that does not answer as an SMTP server is not quoted.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['email'],
             properties: [
                 new OA\Property(property: 'email', type: 'string', format: 'email'),
-                new OA\Property(property: 'config', type: 'object', nullable: true, description: 'Merged into the stored mail config and applied (Exim rebuilt) before the send; a field left out keeps its stored value, and so does a password or API token sent as null.'),
+                new OA\Property(property: 'config', type: 'object', nullable: true, description: 'Used for this send only, merged over the stored mail config, which is applied again afterwards; a field left out takes its stored value, and so does a password or API token sent as null. Nothing is saved.'),
             ],
         )),
         responses: [
@@ -1065,23 +1146,13 @@ class SystemController extends Controller
          */
         $params = $request->validated();
 
-        $system = new System;
-        self::applyTestEmailConfig($system, $params['config'] ?? null);
-
-        $result = $system->exim()->sendTestEmail($params['email']);
+        $exim = (new System)->exim();
+        $config = $params['config'] ?? null;
+        $result = is_array($config) ? $exim->sendTestEmailThrough($params['email'], $config) : $exim->sendTestEmail($params['email']);
 
         return new JsonResponse([
             'data' => $result,
         ]);
-    }
-
-    /** `config` is optional: without it the test email goes out through the settings already stored. */
-    private static function applyTestEmailConfig(System $system, mixed $config): void
-    {
-        if (is_array($config)) {
-            Setting::updateEximConfig($config);
-            $system->exim()->rebuildEximConfig();
-        }
     }
 
     public function updateNetworkConfig(Request $request): JsonResponse

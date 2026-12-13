@@ -22,24 +22,38 @@ final class S6ServiceManager implements ServiceManager
     public const SCAN_DIR = '/run/service';
 
     /**
-     * The run file notes its session id, and finish kills what is left of that session, so workers of a
-     * master that died hard cannot keep holding the port. A session, not a group: runuser (lsphp) makes its own.
+     * Kills every process of session $sid but the shell running it. A builtin read per process, not a cat, so an
+     * account crowded with stuck processes is gone through inside s6's finish deadline.
      */
-    private const RUN_PREFIX = "#!/bin/bash\necho \$\$ > sid\n";
-
-    private const FINISH = <<<'SH'
-        #!/bin/sh
-        [ -s sid ] || exit 0
-        sid=$(cat sid)
-        rm -f sid
+    private const KILL_SESSION = <<<'SH'
         for p in /proc/[0-9]*; do
-          s=$(cat "$p/stat" 2>/dev/null) || continue
+          { read -r s < "$p/stat"; } 2>/dev/null || continue
           set -- ${s##*) }
-          [ "$4" = "$sid" ] && kill -9 "${p#/proc/}" 2>/dev/null
+          [ "$4" = "$sid" ] && [ "${p#/proc/}" != "$$" ] && kill -9 "${p#/proc/}" 2>/dev/null
         done
-        exit 0
 
         SH;
+
+    /**
+     * The run file notes its session id, and finish kills what is left of that session, so workers of a
+     * master that died hard cannot keep holding the port. A session, not a group: runuser (lsphp) makes its own.
+     * A finish s6 cut short at its deadline leaves the id behind, and the next run kills that session first: an
+     * Apache master left alive there kept its pid file and refused every new start ("httpd (pid N) already running").
+     */
+    private const RUN_PREFIX = "#!/bin/bash\n"
+        ."if [ -s sid ]; then\n"
+        ."sid=\$(cat sid)\n"
+        .self::KILL_SESSION
+        ."fi\n"
+        ."echo \$\$ > sid\n";
+
+    /** The id goes only once its session is gone, so a finish killed halfway leaves it to the next run. */
+    private const FINISH = "#!/bin/sh\n"
+        ."[ -s sid ] || exit 0\n"
+        ."sid=\$(cat sid)\n"
+        .self::KILL_SESSION
+        ."rm -f sid\n"
+        ."exit 0\n";
 
     public function __construct(private readonly PhpHosting $project) {}
 

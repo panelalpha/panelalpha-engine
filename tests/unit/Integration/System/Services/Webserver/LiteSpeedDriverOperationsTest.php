@@ -175,6 +175,20 @@ class LiteSpeedDriverOperationsTest extends TestCase
         $this->assertSame([['compose.litespeedResetAdminPassword', [RootEngineServices::LITESPEED_PASSWORD => $password]]], $host->execs);
     }
 
+    /** Behind nginx-proxy the reset ran in nginx's container and answered with its shell errors and the engine's paths. */
+    public function test_a_server_behind_nginx_proxy_refuses_the_reset_without_running_anything(): void
+    {
+        foreach ([[new Openlitespeed($this->host(fn (?string $action): string => '')), 'OpenLiteSpeed'], [new Litespeed($this->host(fn (?string $action): string => '')), 'LiteSpeed']] as [$driver, $name]) {
+            $refusal = null;
+            try {
+                $driver->placeBehindFront()->resetWebPanelPassword();
+            } catch (\RuntimeException $e) {
+                $refusal = $e->getMessage();
+            }
+            $this->assertSame("{$name} serves PHP sites behind nginx-proxy here and publishes no admin panel, so it has no panel password to reset.", $refusal);
+        }
+    }
+
     public function test_only_the_serial_number_can_be_configured(): void
     {
         $this->expectExceptionMessage('Unsupported config entry for current webserver');

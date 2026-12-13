@@ -129,6 +129,11 @@ class NginxProxyRuleVhostsTest extends TestCase
                     {
                         $this->written[basename($path)] = $contents;
                     }
+
+                    public function writeFileReplacingPath(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
+                    {
+                        $this->written[basename($path)] = $contents;
+                    }
                 };
             }
         };

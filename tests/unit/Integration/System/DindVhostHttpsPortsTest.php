@@ -26,7 +26,7 @@ class DindVhostHttpsPortsTest extends TestCase
         [$http, $https] = $this->blocks($vhost);
 
         $this->assertSame([TestNetwork::public2(7).':443', TestNetwork::public2(7).':8443'], $this->listenPorts($https));
-        $this->assertStringNotContainsString('return 301', $http, 'with 443 still served, :80 serves the app as before');
+        $this->assertDoesNotMatchRegularExpression('/return 30[18] https/', $http, 'with 443 still served, :80 serves the app as before');
     }
 
     public function test_off_443_the_plain_http_server_sends_visitors_to_the_main_port(): void
@@ -39,7 +39,7 @@ class DindVhostHttpsPortsTest extends TestCase
         ]));
 
         $this->assertSame(['8443'], $this->listenPorts($https));
-        $this->assertStringContainsString('return 301 https://$host:8443$request_uri;', $http);
+        $this->assertStringContainsString('return 308 https://$host:8443$request_uri;', $http);
         $this->assertStringContainsString('location ^~ /.well-known/acme-challenge/', $http);
     }
 
@@ -47,7 +47,7 @@ class DindVhostHttpsPortsTest extends TestCase
     {
         [$http] = $this->blocks($this->render(['https_ports' => [443, 9443], 'https_redirect_port' => 9443, 'force_https_redirect' => true]));
 
-        $this->assertStringContainsString('return 301 https://$host:9443$request_uri;', $http);
+        $this->assertStringContainsString('return 308 https://$host:9443$request_uri;', $http);
     }
 
     public function test_the_main_config_gives_each_extra_port_a_default_server(): void

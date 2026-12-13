@@ -76,6 +76,37 @@ class ApacheNginxDomainConfigCharacterisationTest extends TestCase
         $this->assertSnapshot('nginx-vhost-ssl', $this->host->snapshot());
     }
 
+    /**
+     * nginx followed a document root replaced by a link to another account's directory and served its files: a link
+     * below the account's home is followed only to a file of the link's own owner, the document root included.
+     */
+    public function test_nginx_follows_no_link_to_another_owner_below_the_account_home(): void
+    {
+        (new Nginx($this->host))->addDomain($this->domain('alice', 'alice.test', ['php_version' => '8.2']));
+
+        $this->assertStringContainsString(
+            "    root /home/alice/alice.test/public_html;\n    disable_symlinks if_not_owner from=/home/alice;\n",
+            $this->host->snapshot(),
+        );
+    }
+
+    /**
+     * Apache judges a link by the options of the directory holding it, so the document root itself is judged by its
+     * parent's, which no .htaccess reaches: owner-matched there and in the document root.
+     */
+    public function test_apache_follows_only_owner_matched_links_from_the_account_home_down(): void
+    {
+        (new Apache($this->host))->addDomain($this->domain('alice', 'alice.test', ['php_version' => '8.2']));
+        $snapshot = $this->host->snapshot();
+
+        $this->assertStringContainsString(
+            "    <Directory /home/alice>\n        Options -FollowSymLinks +SymLinksIfOwnerMatch\n        AllowOverride None\n    </Directory>\n",
+            $snapshot,
+        );
+        $this->assertStringContainsString('        Options -Indexes -FollowSymLinks +SymLinksIfOwnerMatch', $snapshot);
+        $this->assertStringNotContainsString('+FollowSymLinks', $snapshot);
+    }
+
     public function test_nginx_reload_without_a_rebind_reloads_in_the_container(): void
     {
         (new Nginx($this->host))->reload();

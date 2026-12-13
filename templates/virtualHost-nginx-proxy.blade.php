@@ -1,6 +1,14 @@
 @if (!empty($overlay_http))
 {!! $overlay_http !!}
 @endif
+@if (!empty($maintenance) && !empty($maintenance['bypass_ips']))
+geo ${{ $maintenance['geo_var'] }} {
+    default 0;
+@foreach ($maintenance['bypass_ips'] as $ip)
+    {{ $ip }} 1;
+@endforeach
+}
+@endif
 server {
 @forelse ($ips_v4 as $ip)
     listen {{ $ip }}:80;
@@ -51,6 +59,31 @@ server {
         return 404;
     }
     location / {
+@if (!empty($maintenance) && empty($suspended))
+        error_page 503 {{ $maintenance['page'] }};
+        location = {{ $maintenance['page'] }} {
+            root /opt/panelalpha/shared-hosting/webserver-config;
+            add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+        }
+        set $pa_maintenance_block 1;
+@if (!empty($maintenance['geo_var']))
+        if (${{ $maintenance['geo_var'] }}) {
+            set $pa_maintenance_block 0;
+        }
+@endif
+@if (!empty($maintenance['cookie']))
+        if ($cookie_pa_maintenance_bypass = "{{ $maintenance['cookie'] }}") {
+            set $pa_maintenance_block 0;
+        }
+        if ($arg_pa_bypass = "{{ $maintenance['cookie'] }}") {
+            add_header Set-Cookie "pa_maintenance_bypass={{ $maintenance['cookie'] }}; Path=/; HttpOnly; SameSite=Lax";
+            set $pa_maintenance_block 0;
+        }
+@endif
+        if ($pa_maintenance_block) {
+            return 503;
+        }
+@endif
         @if(!empty($suspended))
             error_page 503 /account-suspended.html;
             location = /account-suspended.html {
@@ -60,7 +93,8 @@ server {
         @elseif (!empty($redirect_url))
             return 301 "{!! $redirect_url !!}";
         @elseif (!empty($force_https_redirect))
-            return 301 https://$host$request_uri;
+            {{-- 308, not 301: a client follows it with the same method and body, so a POST to http:// is not turned into a GET. --}}
+            return 308 https://$host$request_uri;
         @else
 @if (!empty($site_password_enabled))
             {!! $site_password_auth_request !!}
@@ -79,6 +113,8 @@ server {
             proxy_set_header X-Forwarded-Proto $scheme;
             proxy_set_header X-Forwarded-Host $host;
             proxy_set_header X-Forwarded-Port $server_port;
+{{-- A client's own Forwarded (RFC 7239) is dropped: unlike X-Forwarded-*, nothing here overwrites it, so it could name any address. --}}
+            proxy_set_header Forwarded "";
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $pa_connection_upgrade;
             proxy_read_timeout 3600s;
@@ -201,6 +237,31 @@ server {
             return 404;
         }
         location / {
+@if (!empty($maintenance) && empty($suspended))
+            error_page 503 {{ $maintenance['page'] }};
+            location = {{ $maintenance['page'] }} {
+                root /opt/panelalpha/shared-hosting/webserver-config;
+                add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+            }
+            set $pa_maintenance_block 1;
+@if (!empty($maintenance['geo_var']))
+            if (${{ $maintenance['geo_var'] }}) {
+                set $pa_maintenance_block 0;
+            }
+@endif
+@if (!empty($maintenance['cookie']))
+            if ($cookie_pa_maintenance_bypass = "{{ $maintenance['cookie'] }}") {
+                set $pa_maintenance_block 0;
+            }
+            if ($arg_pa_bypass = "{{ $maintenance['cookie'] }}") {
+                add_header Set-Cookie "pa_maintenance_bypass={{ $maintenance['cookie'] }}; Path=/; HttpOnly; Secure; SameSite=Lax";
+                set $pa_maintenance_block 0;
+            }
+@endif
+            if ($pa_maintenance_block) {
+                return 503;
+            }
+@endif
             @if(!empty($suspended))
                 error_page 503 /account-suspended.html;
                 location = /account-suspended.html {
@@ -227,6 +288,7 @@ server {
                 proxy_set_header X-Forwarded-Proto $scheme;
                 proxy_set_header X-Forwarded-Host $host;
                 proxy_set_header X-Forwarded-Port $server_port;
+                proxy_set_header Forwarded "";
                 proxy_set_header Upgrade $http_upgrade;
                 proxy_set_header Connection $pa_connection_upgrade;
                 proxy_read_timeout 3600s;

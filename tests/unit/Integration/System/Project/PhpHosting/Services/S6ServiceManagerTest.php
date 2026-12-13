@@ -75,11 +75,15 @@ class S6ServiceManagerTest extends TestCase
 
         (new S6ServiceManager($this->project()))->write([new Service('php-fpm8.4', 'exec php-fpm8.4 -F')]);
 
-        $this->assertSame("#!/bin/bash\necho \$\$ > sid\nexec php-fpm8.4 -F\n", file_get_contents("{$dir}/services/php-fpm8.4/run"));
+        $run = (string) file_get_contents("{$dir}/services/php-fpm8.4/run");
+        $this->assertStringStartsWith("#!/bin/bash\n", $run);
+        $this->assertStringEndsWith("echo \$\$ > sid\nexec php-fpm8.4 -F\n", $run);
+        exec('bash -n -c ' . escapeshellarg($run) . ' 2>&1', $out, $code);
+        $this->assertSame(0, $code, implode("\n", $out));
         $this->assertSame('0755', substr(sprintf('%o', fileperms("{$dir}/services/php-fpm8.4/run")), -4));
         // Workers a master left behind would hold its port: finish kills the session.
         $finish = (string) file_get_contents("{$dir}/services/php-fpm8.4/finish");
-        $this->assertStringContainsString('[ "$4" = "$sid" ] && kill -9', $finish);
+        $this->assertStringContainsString('[ "$4" = "$sid" ] && [ "${p#/proc/}" != "$$" ] && kill -9 "${p#/proc/}"', $finish);
         exec('sh -n -c ' . escapeshellarg($finish) . ' 2>&1', $out, $code);
         $this->assertSame(0, $code, implode("\n", $out));
         $this->assertSame('0755', substr(sprintf('%o', fileperms("{$dir}/services/php-fpm8.4/finish")), -4));
@@ -112,6 +116,49 @@ class S6ServiceManagerTest extends TestCase
         $outsider->stop(0);
     }
 
+    /**
+     * s6 kills a finish that outlives its deadline, which can leave an Apache master alive, unsupervised, holding its
+     * pid file. The session id stays until the session is gone, and a run kills what the last session left before it
+     * starts.
+     */
+    public function test_a_run_kills_what_a_finish_cut_short_left_of_the_last_session(): void
+    {
+        $dir = $this->projectDir();
+        (new S6ServiceManager($this->project()))->write([new Service('apache2', 'exec sleep 60')]);
+        $service = "{$dir}/services/apache2";
+
+        $leader = new Process(['setsid', 'sh', '-c', 'echo $$ > sid; sleep 60 >/dev/null 2>&1 & echo $! > orphan'], $service);
+        $leader->run();
+        $orphan = (int) file_get_contents("{$service}/orphan");
+        $this->assertTrue($this->alive($orphan));
+        $outsider = new Process(['sleep', '60']);
+        $outsider->start();
+
+        $run = new Process(['setsid', 'bash', "{$service}/run"], $service);
+        $run->start();
+        $deadline = microtime(true) + 10;
+        while ($this->alive($orphan) && microtime(true) < $deadline) {
+            usleep(50_000);
+        }
+
+        $this->assertFalse($this->alive($orphan), 'what the last session left is killed before the service starts again');
+        $this->assertTrue($outsider->isRunning(), 'nothing outside the session is touched');
+        $this->assertTrue($run->isRunning(), 'the new run goes on to start the service');
+        $run->stop(0);
+        $outsider->stop(0);
+    }
+
+    /** The id is removed only after the session's processes, so a finish killed halfway leaves it for the next run. */
+    public function test_finish_drops_the_session_id_only_after_the_session(): void
+    {
+        $dir = $this->projectDir();
+        (new S6ServiceManager($this->project()))->write([new Service('php-fpm8.4', 'exec php-fpm8.4 -F')]);
+        $finish = (string) file_get_contents("{$dir}/services/php-fpm8.4/finish");
+
+        $this->assertGreaterThan(strpos($finish, 'done'), strpos($finish, 'rm -f sid'));
+        $this->assertStringNotContainsString('$(cat "$p/stat"', $finish, 'one process per /proc entry outlasts s6\'s finish deadline');
+    }
+
     public function test_apache_runs_in_the_foreground_as_a_service(): void
     {
         $project = $this->project();
@@ -125,7 +172,7 @@ class S6ServiceManagerTest extends TestCase
 
         $run = (string) file_get_contents($this->projectDir() . '/services/apache2/run');
         $this->assertStringContainsString('. /etc/apache2/envvars', $run);
-        $this->assertStringEndsWith("exec apache2 -DFOREGROUND\n", $run);
+        $this->assertStringEndsWith("rm -f \"\$APACHE_PID_FILE\"\nexec apache2 -DFOREGROUND\n", $run, 'a pid file a restart kept refuses the start');
         $this->assertDirectoryDoesNotExist($this->projectDir() . '/entrypoint.d');
     }
 

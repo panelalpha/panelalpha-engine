@@ -44,7 +44,9 @@ return [
     /*
      * How many PHP hosting projects a webserver switch rebuilds at a time
      * (`project:rebuild --webserver-switch`). Each site is down until its own
-     * project is on the new stack; 1 rebuilds them one after another.
+     * project is on the new stack; 1 rebuilds them one after another. A switch
+     * to litespeed or openlitespeed always rebuilds one at a time: they keep
+     * the account addresses they resolved at start.
      */
     'webserver_switch_concurrency' => (int) env('DEPLOY_WEBSERVER_SWITCH_CONCURRENCY', 4),
 

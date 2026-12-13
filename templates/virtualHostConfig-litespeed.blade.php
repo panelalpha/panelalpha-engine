@@ -209,7 +209,7 @@ RewriteRule ^/phpmyadmin/(.*)$ http://{{ $user }}-phpmyadmin/$1 [P,L]
   </frontPage>
   <awstats>
     <updateMode>0</updateMode>
-    <workingDir>$VH_ROOT/awstats</workingDir>
+    <workingDir>/home/{{ $user }}{{ $relative_document_root }}/awstats</workingDir>
     <awstatsURI>/awstats/</awstatsURI>
     <siteDomain>localhost</siteDomain>
     <siteAliases>127.0.0.1 localhost</siteAliases>

@@ -1,6 +1,6 @@
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.pem"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.key"]
-put /opt/engine/webserver-config/nginx/vhosts/bob.test.conf -
+replace /opt/engine/webserver-config/nginx/vhosts/bob.test.conf -
 server {
     listen 198.51.100.10:80;
     listen [2001:db8::7]:80;
@@ -10,6 +10,7 @@ server {
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx/bob.test/error.log error;
 
     root /home/bob/bob.test/web;
+    disable_symlinks if_not_owner from=/home/bob;
     # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
     location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
         return 404;
@@ -49,6 +50,7 @@ server {
         error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx/bob.test/error.log error;
 
         root /home/bob/bob.test/web;
+        disable_symlinks if_not_owner from=/home/bob;
         location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
             return 404;
         }
@@ -77,4 +79,5 @@ server {
             }
 
 <<< end of /opt/engine/webserver-config/nginx/vhosts/bob.test.conf
+exec ["/usr/local/lib/panelalpha/pa-root","compose.serviceContainers","--","/opt/engine/docker-compose.yml","sites-http"]
 exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/nginx/bob.test"]

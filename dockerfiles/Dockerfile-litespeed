@@ -2,5 +2,11 @@ FROM litespeedtech/litespeed:6.3.5-lsphp85
 
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
+# The image's /entrypoint.sh runs its command after it starts LiteSpeed; this one keeps the container up through a
+# graceful restart (the engine's reload) and stops it only when LiteSpeed stays down.
+COPY litespeed/watch /usr/local/bin/panelalpha-lsws-watch
+RUN chmod 0755 /usr/local/bin/panelalpha-lsws-watch
+CMD ["/usr/local/bin/panelalpha-lsws-watch"]
+
 ARG PANELALPHA_SOURCES=
 LABEL panelalpha.sources.sha256=$PANELALPHA_SOURCES

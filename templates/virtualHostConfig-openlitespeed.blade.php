@@ -106,11 +106,12 @@ context / {
     logLevel                0
     RewriteEngine On
     RewriteBase /
+    RewriteFile .htaccess{{-- First: after the front controller below, a .htaccess redirect of a URL that is not a file
+     never ran, as every missing path had already gone to /index.php. --}}
     RewriteRule ^index\\.php$ - [L]
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteRule . /index.php [L,QSA]
-    RewriteFile .htaccess
   }
 }
 

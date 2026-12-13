@@ -155,11 +155,11 @@ context / {
     logLevel                0
     RewriteEngine On
     RewriteBase /
+    RewriteFile .htaccess
     RewriteRule ^index\\.php$ - [L]
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteRule . /index.php [L,QSA]
-    RewriteFile .htaccess
   }
 }
 
@@ -289,9 +289,9 @@ listener listener-app-lite-aa {
 }
 
 virtualhost alice.test {
-  vhRoot                  /home/alice/alice.test/public_html
+  vhRoot                  /home/alice
   configFile              $SERVER_ROOT/conf/vhosts/alice.test.conf
-  allowSymbolLink         1
+  allowSymbolLink         2
   enableScript            1
   restrained              1
   setUIDMode              0

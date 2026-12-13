@@ -5,6 +5,7 @@ namespace Tests\Integration\System;
 use App\System;
 use App\System\Filesystem;
 use App\System\Services\Webserver;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\Process\Process;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -188,6 +189,48 @@ class ChangeWebserverWebserverTest extends TestCase
         $this->assertContains('--background', $system->lastCommand);
     }
 
+    /**
+     * Two switches at once both found none running, and the second script stopped at webserver.sh's lock
+     * ("Another instance is already running.", exit 1): a 500, which the panel showed as 502 "Server Error". It is
+     * the 409 a switch that finds one running gets; any other failure is still the exception with its output.
+     */
+    public function test_a_switch_that_finds_the_scripts_lock_held_is_a_conflict(): void
+    {
+        foreach (['echo "Another instance is already running."; exit 1', 'echo "Cannot open lock file" >&2; exit 1'] as $script) {
+            $system = new class ($this->engineDir(), $script) extends System {
+                public function __construct(private string $engineDir, private string $script) {}
+
+                public function engineDirPath(): string
+                {
+                    return $this->engineDir;
+                }
+
+                public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+                {
+                    $process = Process::fromShellCommandline($this->script);
+                    $process->run();
+
+                    return $process;
+                }
+            };
+
+            foreach (['php webserver' => fn () => $system->webserver()->runChangeWebserverScript('litespeed'),
+                'proxy server' => fn () => $system->webserver()->runChangeProxyServerScript('nginx')] as $what => $run) {
+                try {
+                    $run();
+                    $this->fail("{$what}: no exception");
+                } catch (ConflictHttpException $e) {
+                    $this->assertStringContainsString('Another instance', $script, $what);
+                    $this->assertSame(409, $e->getStatusCode());
+                    $this->assertSame('Change webserver script is already running', $e->getMessage());
+                } catch (\Exception $e) {
+                    $this->assertStringContainsString('Cannot open lock file', $script, "{$what}: {$e->getMessage()}");
+                    $this->assertStringContainsString('Cannot open lock file', $e->getMessage());
+                }
+            }
+        }
+    }
+
     public function test_is_change_webserver_script_running_false_when_log_dir_missing(): void
     {
         $system = $this->systemWithLogRoot($this->logRoot . '/missing');
@@ -234,6 +277,75 @@ class ChangeWebserverWebserverTest extends TestCase
 
         $system = $this->systemWithLogRoot($this->logRoot, killZeroExitCode: 1);
         $this->assertFalse($system->webserver()->isChangeWebserverScriptRunning());
+    }
+
+    /**
+     * The exit code is written by the run's own shell as it ends: a run killed, or stopped by a restart of the host,
+     * read as in progress for good, and the Admin Area showed a switch running on an idle host.
+     */
+    public function test_a_run_whose_process_is_gone_without_an_exit_code_reads_as_interrupted(): void
+    {
+        $latest = $this->logRoot . '/latest';
+        mkdir($latest, 0777, true);
+        file_put_contents("{$latest}/pid", "21792\n");
+        file_put_contents("{$latest}/stdout", "The PHP webserver is now 'nginx', behind the nginx-proxy proxy server\n");
+        $now = time();
+        touch("{$latest}/pid", $now - 300);
+        touch("{$latest}/stdout", $now - 200);
+
+        $system = $this->systemWithLogRoot($this->logRoot, killZeroExitCode: 1);
+        $info = $system->webserver()->getLatestChangeWebserverInfo();
+
+        $this->assertNotNull($info);
+        $this->assertTrue($info['interrupted']);
+        $this->assertSame(-1, $info['exit_code']);
+        $this->assertSame($now - 200, $info['finished_at'], 'it ended when it last wrote');
+        $this->assertFalse($system->webserver()->isChangeWebserverScriptRunning());
+    }
+
+    /** After a restart of the host the run's pid may belong to another process: its switch read as running for good. */
+    public function test_a_run_from_before_the_host_started_is_not_running_whoever_has_its_pid_now(): void
+    {
+        $latest = $this->logRoot . '/latest';
+        mkdir($latest, 0777, true);
+        file_put_contents("{$latest}/pid", "53369\n");
+        file_put_contents("{$latest}/stdout", "Rebuilding 3 PHP hosting projects, 3 at a time...\n");
+        touch("{$latest}/pid", 1_700_000_000);
+        touch("{$latest}/stdout", 1_700_000_060);
+
+        $system = $this->systemWithLogRoot($this->logRoot, killZeroExitCode: 0);
+
+        $this->assertFalse($system->webserver()->isChangeWebserverScriptRunning());
+        $info = $system->webserver()->getLatestChangeWebserverInfo();
+        $this->assertTrue($info['interrupted'] ?? null);
+        $this->assertSame(1_700_000_060, $info['finished_at']);
+    }
+
+    public function test_a_finished_run_is_not_running_when_another_process_has_its_pid(): void
+    {
+        $latest = $this->logRoot . '/latest';
+        mkdir($latest, 0777, true);
+        file_put_contents("{$latest}/pid", "4242\n");
+        file_put_contents("{$latest}/exit_code", "0\n");
+
+        $system = $this->systemWithLogRoot($this->logRoot, killZeroExitCode: 0);
+
+        $this->assertFalse($system->webserver()->isChangeWebserverScriptRunning());
+        $this->assertFalse($system->webserver()->getLatestChangeWebserverInfo()['interrupted'] ?? true);
+    }
+
+    public function test_a_run_still_going_is_neither_interrupted_nor_finished(): void
+    {
+        $latest = $this->logRoot . '/latest';
+        mkdir($latest, 0777, true);
+        file_put_contents("{$latest}/pid", "4242\n");
+        file_put_contents("{$latest}/stdout", "Switching\n");
+
+        $info = $this->systemWithLogRoot($this->logRoot, killZeroExitCode: 0)->webserver()->getLatestChangeWebserverInfo();
+
+        $this->assertFalse($info['interrupted'] ?? true);
+        $this->assertNull($info['exit_code']);
+        $this->assertNull($info['finished_at']);
     }
 
     public function test_is_change_webserver_script_running_false_without_a_pid(): void

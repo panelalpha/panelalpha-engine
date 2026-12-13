@@ -33,8 +33,17 @@ trait LiteSpeedTrait
         return (new WebserverVersion($this->system))->litespeed($this->getSlug());
     }
 
+    /**
+     * The reset runs the admin tools of the server on 80/443. Behind nginx-proxy that server is nginx, so the command
+     * failed and its shell output, the engine's own paths included, came back as the answer; such a server publishes no
+     * admin panel either, so there is no password to reset.
+     */
     public function resetWebPanelPassword(): string
     {
+        if ($this->behindFront()) {
+            $name = $this->getSlug() === 'openlitespeed' ? 'OpenLiteSpeed' : 'LiteSpeed';
+            throw new \RuntimeException("{$name} serves PHP sites behind nginx-proxy here and publishes no admin panel, so it has no panel password to reset.");
+        }
         $newPassword = Str::random(16);
 
         $this->system->exec(
@@ -169,6 +178,9 @@ trait LiteSpeedTrait
             }
             $aliasesByDomain = [];
             foreach ($this->domainsOf($user, $domains) as $domain) {
+                // The vhost is rendered from the account read here: a lazy read later finds no user once another
+                // project's delete has taken it, and that failed this whole rebuild and the task that asked for it.
+                $domain->setRelation('user', $user);
                 $aliasesByDomain[$domain->domain] = $domain->getVhostAltNames();
                 $allDomains[] = $domain;
             }

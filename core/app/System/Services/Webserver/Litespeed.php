@@ -398,7 +398,7 @@ CONFIG;
 
         $newConfig = $dom->saveXML();
         $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
-        $this->restart();
+        $this->restartForModsecurity();
     }
 
     /** @return array{0: \DOMDocument, 1: \DOMElement} */

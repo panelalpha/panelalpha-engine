@@ -43,6 +43,10 @@ docker() {
     local args="$*"
     case "$args" in
     "ps -aq --filter label=com.docker.compose.project="*) return 0 ;;
+    # The containers that run: the internal nginx-proxy while the link includes it, the shared PHP webserver the link
+    # names. (The interrupted states are tests/scripts/webserver-interrupted-switch.test.sh.)
+    "ps -q --filter "*"service=sites-proxy --filter status=running"*) [ "$(internal_link)" != nginx-proxy ] || echo internal-id ;;
+    "ps --filter "*"service=sites-backend --format "*) [ "$(php_server_link)" = account ] || php_server_link ;;
     *" ps sites-http --format"*) printf 'com.panelalpha.webserver=%s\n' "$(current_proxy_server)" ;;
     *" ps -a sites-http"*) return 0 ;;
     *" exec core php artisan system:webserver:render"*) echo "render" >>"$TMP/calls" ;;

@@ -23,6 +23,8 @@ trap 'rm -rf "$TMP"' EXIT
 source "$ROOT/scripts/webserver.sh" >/dev/null 2>&1
 BROKER_LIB="$TMP/no-broker"
 WAIT_SECONDS=4
+STABLE_SECONDS=9
+TRIAL_STABLE_SECONDS=30
 
 PASS=0
 FAIL=0
@@ -98,13 +100,27 @@ docker() {
         rm -f "$TMP/listening" "$TMP/backend"
         ;;
     "ps -aq "*"service=sites-backend"*) [ -f "$TMP/backend" ] && echo backend-id ;;
+    # No internal nginx-proxy is left over here (tests/scripts/webserver-interrupted-switch.test.sh has one).
+    "ps -aq "*"service=sites-proxy"*) return 0 ;;
     # The running sites-backend's label: what $TMP/backend says runs.
     "ps --filter "*"service=sites-backend --format "*) [ ! -f "$TMP/backend" ] || cat "$TMP/backend" ;;
     "rm -f backend-id")
         log "stop-php-webserver"
         rm -f "$TMP/listening" "$TMP/backend"
         ;;
-    *" logs "*) ;;
+    # $TMP/licence-<PHP webserver>: it logs LiteSpeed's licence failure. $TMP/licence-checks: one line per look at its
+    # output, the number of rebuilds so far (0: before the projects were rebuilt). $TMP/late-licence-<PHP webserver>:
+    # from the 6th look on (past STABLE_SECONDS), its error log has the licence server's refusal of the trial key.
+    *" logs "*)
+        if [[ "$args" != *"--tail"* ]]; then
+            grep -c '^rebuild:' "$TMP/calls" >>"$TMP/licence-checks"
+            if [ -f "$TMP/late-licence-$(php_server_link)" ] && [ "$(wc -l <"$TMP/licence-checks")" -ge 6 ]; then
+                echo '2026-12-09 22:24:12.104150 [NOTICE] [LICENSE] Failed to communicate with License server: 255' \
+                    >>"$ENGINE_DIR/logs/litespeed/error.log"
+            fi
+        fi
+        [ ! -f "$TMP/licence-$(php_server_link)" ] || echo 'sites-backend-1  | [FATAL] license problem: trial key expired'
+        ;;
     # sites-backend builds from Dockerfile-<link> (its sources hash is "src-Dockerfile-<link>", engine_image_sources
     # below); the front is an image the tree does not build here.
     *" config --format json"*)
@@ -135,9 +151,16 @@ engine_image_sources() { echo "src-$2"; }
 engine_published_sources() { [ -f "$TMP/unpublished" ] || echo "src-Dockerfile-$(php_server_link)"; }
 # The real check connects to the loopback port 8098; it is tested on its own below.
 php_webserver_listening() { [ -f "$TMP/listening" ]; }
+# $TMP/drops-<PHP webserver>: it answers the first request, then only 502.
 curl() {
     log "probe"
-    if [ -f "$TMP/bad-$(php_server_link)" ]; then echo 502; else echo 200; fi
+    if [ -f "$TMP/bad-$(php_server_link)" ]; then
+        echo 502
+    elif [ -f "$TMP/drops-$(php_server_link)" ]; then
+        if [ -f "$TMP/answered" ]; then echo 502; else touch "$TMP/answered"; echo 200; fi
+    else
+        echo 200
+    fi
 }
 sleep() { :; }
 # The tenant network's containers and addresses: $TMP/addresses, replaced by $TMP/addresses-after when the projects
@@ -164,9 +187,10 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     cp "$ENGINE_DIR/docker-compose.yml-$1" "$ENGINE_DIR/docker-compose.yml-webserver"
     ln -s "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     echo "$1" >"$TMP/front"
-    rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-* \
-        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/deploying" "$TMP/addresses" "$TMP/addresses-after" \
-        "$TMP/deploy-ends" "$TMP/deploy-starts-late" "$TMP/served-while-waiting"
+    mkdir -p "$ENGINE_DIR/logs/litespeed"
+    rm -f "$TMP/calls" "$TMP/answered" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-* \
+        "$TMP"/licence-* "$TMP"/late-licence-* "$TMP"/drops-* "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/deploying" "$TMP/addresses" "$TMP/addresses-after" \
+        "$TMP/deploy-ends" "$TMP/deploy-starts-late" "$TMP/served-while-waiting" "$TMP/licence-checks"
     [ "$2" = account ] || { echo up >"$TMP/listening"; echo "$2" >"$TMP/backend"; }
     touch "$TMP/calls"
     SERIAL_NO=""
@@ -296,6 +320,70 @@ check "a site that answers 502 through apache fails the switch" "1" "$code"
 check "with a message naming it" "1" "$(grep -c "shop.test still answers 502 through nginx-proxy" <<<"$out")"
 check "and account is put back" "account" "$(php_server_link)"
 check "which says so" "1" "$(grep -c "The PHP webserver is 'account' again" <<<"$out")"
+
+# LiteSpeed answers first and stops on its licence check later: the switch reported success while every
+# PHP site answered 502 in bursts.
+engine nginx-proxy account site
+touch "$TMP/licence-litespeed"
+run_split litespeed
+check "a LiteSpeed that stops on its licence fails the switch and account is put back" "1 account" "$code $(php_server_link)"
+check "  the reason is the last line on stderr" "1" \
+    "$(tail -n1 "$TMP/stderr" | grep -c "The litespeed PHP webserver stopped on a licence problem (\"\[FATAL\] license problem: trial key expired\")")"
+check "  and it does not say it is done" "0" "$(grep -c "The PHP webserver is now 'litespeed'" <<<"$out")"
+
+engine nginx-proxy account site
+touch "$TMP/drops-litespeed"
+run_split litespeed
+check "a LiteSpeed that answers once and then 502 fails the switch" "1 account" "$code $(php_server_link)"
+# It is said twice on purpose (when it is found, and again last): the panel reads the last line.
+check "  and says so last" "1" \
+    "$(tail -n1 "$TMP/stderr" | grep -c "The litespeed PHP webserver stopped answering .* (shop.test answers 502 through nginx-proxy)")"
+
+# On a host with internet and no serial number LiteSpeed runs on a trial key that the licence server refuses
+# at a later check: its error log says so each minute from then on, and it stops ~3 min after it started.
+engine nginx-proxy account site
+touch "$TMP/late-licence-litespeed"
+run_split litespeed
+check "a LiteSpeed on a trial key the licence server refuses after STABLE_SECONDS fails the switch" "1 account" \
+    "$code $(php_server_link)"
+check "  the reason is the last line on stderr" "1" \
+    "$(tail -n1 "$TMP/stderr" | grep -c "The litespeed PHP webserver stopped on a licence problem (\"2026-12-09 22:24:12.104150 \[NOTICE\] \[LICENSE\] Failed to communicate with License server: 255\")")"
+# From account it is watched before any project moves onto it, so the sites never leave their account
+# containers: no 502 while the watch catches up, no rebuild back to account.
+check "  from account, before any project is rebuilt onto it" "0 0" \
+    "$(grep -c '^rebuild:' "$TMP/calls") $(grep -c probe "$TMP/calls")"
+check "  and account comes back by stopping it alone" "stop-php-webserver" "$(tail -n1 "$TMP/calls")"
+
+engine nginx-proxy account site
+echo '2026-12-08 10:00:00.000000 [ERROR] [LICENSE] Failed to communicate with License server: 255' \
+    >"$ENGINE_DIR/logs/litespeed/error.log"
+run litespeed
+check "a licence line an earlier start left in the error log is not read again" "0 litespeed" "$code $(php_server_link)"
+
+engine nginx-proxy account site
+run litespeed
+check "a LiteSpeed on a trial key that keeps answering is watched for TRIAL_STABLE_SECONDS and kept" "0 litespeed" \
+    "$code $(php_server_link)"
+check "  from account: TRIAL_STABLE_SECONDS before the rebuild, then STABLE_SECONDS with the sites on it" "11 4 5" \
+    "$(grep -c '^0$' "$TMP/licence-checks") $(grep -c '^1$' "$TMP/licence-checks") $(grep -c probe "$TMP/calls")"
+
+# From another shared PHP webserver, which held the loopback port until LiteSpeed started, there is nothing to watch it
+# beside: the whole window comes after the rebuild, as before.
+engine nginx-proxy apache site
+run litespeed
+check "from a shared PHP webserver it is watched for TRIAL_STABLE_SECONDS once the projects are on it" "0 litespeed 0 11 12" \
+    "$code $(php_server_link) $(grep -c '^0$' "$TMP/licence-checks") $(grep -c '^1$' "$TMP/licence-checks") $(grep -c probe "$TMP/calls")"
+
+engine nginx-proxy account site
+SERIAL_NO=serial-under-test
+run litespeed
+check "with a serial number it is watched for STABLE_SECONDS" "0 litespeed 5" \
+    "$code $(php_server_link) $(grep -c probe "$TMP/calls")"
+
+engine nginx-proxy account site
+touch "$TMP/drops-nginx"
+run nginx
+check "the other PHP webservers are not watched" "0 nginx 1" "$code $(php_server_link) $(grep -c probe "$TMP/calls")"
 
 engine nginx-proxy account site
 touch "$TMP/never-listens"

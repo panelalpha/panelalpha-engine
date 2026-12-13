@@ -6,6 +6,8 @@ use App\Models\Setting;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Privileged\RootEngineServices;
+use App\System\Services\Webserver\AbstractWebserver;
+use App\System\Services\Webserver\ProxyServer;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -108,6 +110,13 @@ class Modsec
         'validateurlencoding', 'validateutf8encoding',
     ];
 
+    /**
+     * (Open)LiteSpeed have no config test that parses ModSecurity rules. OpenLiteSpeed's mod_security is
+     * libmodsecurity v3, and either one runs only at the edge, with the internal nginx-proxy (sites-proxy) behind it
+     * loading the same libmodsecurity and /opt/modsecurity: the rules are tested there, as on nginx.
+     */
+    private const TESTED_IN_INTERNAL_PROXY = ['openlitespeed', 'litespeed'];
+
     /** How long the webserver's config test may take; CRS alone is a few thousand rules to parse. */
     private const CONFIG_TEST_TIMEOUT = 60;
 
@@ -204,11 +213,16 @@ class Modsec
         return $files;
     }
 
-    public function rebuildConfig(): void
+    /** @param  bool  $restartOnceAnswered  a restart the change needs waits until the request is answered ({@see AbstractWebserver::restartingOnceAnswered()}) */
+    public function rebuildConfig(bool $restartOnceAnswered = false): void
     {
         $this->writeMainConf();
 
-        $this->system->webserver()->driver()->toggleModsecurity();
+        $driver = $this->system->webserver()->driver();
+        if ($restartOnceAnswered && $driver instanceof AbstractWebserver) {
+            $driver->restartingOnceAnswered();
+        }
+        $driver->toggleModsecurity();
     }
 
     /**
@@ -402,7 +416,7 @@ class Modsec
     /**
      * A loaded rule set's files after the renames must still load: the last file disabled leaves main.conf an include
      * glob libmodsecurity refuses, and an enabled file may not parse. Either way the files go back and nothing restarts.
-     * A rule set that is not loaded, or a webserver with no config test, is renamed as before.
+     * A rule set that is not loaded, or a webserver with no config test, is just renamed.
      *
      * @param  list<array{0: string, 1: string}>  $moves
      *
@@ -414,7 +428,7 @@ class Modsec
             return;
         }
         $webserver = $this->currentWebserver();
-        if (self::liveConfigTestCommand($webserver) === null) {
+        if (! $this->hasLiveConfigTest($webserver)) {
             return;
         }
 
@@ -496,18 +510,29 @@ class Modsec
     /** The scratch main.conf has the engine On, so the check sees whether the candidate turns it off. */
     private function scratchConfigTest(string $webserver, string $rules): ?string
     {
-        $testDir = $this->system->engineDirPath().'/config/modsecurity/.custom-rules-test-'.bin2hex(random_bytes(6));
-        try {
+        return $this->inTestDir(function (string $testDir) use ($webserver, $rules): ?string {
             $candidate = $testDir.'/'.self::CUSTOM_RULES_FILE;
             $this->system->filesystem()->writeFileReplacingPath($candidate, $rules);
             $this->system->filesystem()->writeFileReplacingPath($testDir.'/main.conf', $this->renderMainConf('On', $candidate));
 
-            $problem = $this->configTest($webserver, $testDir);
+            return $this->configTest($webserver, $testDir);
+        });
+    }
+
+    /**
+     * $test run with a test directory of its own, the one name the root broker lets a ModSecurity check read, removed
+     * on every way out.
+     *
+     * @param  callable(string): ?string  $test
+     */
+    private function inTestDir(callable $test): ?string
+    {
+        $testDir = $this->system->engineDirPath().'/config/modsecurity/.custom-rules-test-'.bin2hex(random_bytes(6));
+        try {
+            return $test($testDir);
         } finally {
             $this->system->runProcess(Privileged::files()->removeTree($testDir));
         }
-
-        return $problem;
     }
 
     /**
@@ -999,9 +1024,32 @@ class Modsec
         return null;
     }
 
+    /** Whether custom rules can be tested on $webserver at all; (Open)LiteSpeed also need the internal nginx-proxy. */
     public static function canTestOn(string $webserver): bool
     {
-        return in_array($webserver, ['nginx', 'nginx-proxy', 'apache'], true);
+        return in_array($webserver, ['nginx', 'nginx-proxy', 'apache', ...self::TESTED_IN_INTERNAL_PROXY], true);
+    }
+
+    /** (Open)LiteSpeed: the rules are tested in the internal nginx-proxy behind it, see TESTED_IN_INTERNAL_PROXY. */
+    public static function testsInInternalProxy(string $webserver): bool
+    {
+        return in_array($webserver, self::TESTED_IN_INTERNAL_PROXY, true);
+    }
+
+    /** What the config test answers for (Open)LiteSpeed on an engine that runs no internal nginx-proxy. */
+    public static function noInternalProxyProblem(string $webserver): string
+    {
+        return "custom rules on the {$webserver} webserver are checked in the internal nginx-proxy (sites-proxy), "
+            .'which this engine does not run, so they are not applied';
+    }
+
+    /**
+     * The live main.conf as the check server loads it in the internal nginx-proxy: parsed, not run, since a mode of
+     * detection-only would make the check's own rules let requests through. Its requests stay out of the audit log.
+     */
+    public static function liveCheckRules(string $mainConf): string
+    {
+        return implode("\n", ["Include {$mainConf}", 'SecAuditEngine Off', '']);
     }
 
     public static function configTestConfig(string $webserver, string $testDir): string
@@ -1167,12 +1215,16 @@ class Modsec
      * A parse proves only that the rules load. Whatever they do to the engine, however spelt, shows when the scratch
      * config answers the check requests.
      *
-     * @return ?string the problem, or null when the rules parse (and, on nginx, pass the check)
+     * @return ?string the problem, or null when the rules parse (and, on nginx and (Open)LiteSpeed, pass the check)
      */
     protected function configTest(string $webserver, string $testDir): ?string
     {
         if (! self::canTestOn($webserver)) {
             return "custom rules cannot be checked on the {$webserver} webserver, so they are not applied";
+        }
+        $internal = self::testsInInternalProxy($webserver);
+        if ($internal && ! $this->runsInternalProxy()) {
+            return self::noInternalProxyProblem($webserver);
         }
         $this->system->filesystem()->writeFileReplacingPath(
             $testDir.($webserver === 'apache' ? '/httpd.conf' : '/nginx.conf'),
@@ -1183,21 +1235,25 @@ class Modsec
         }
 
         $this->system->filesystem()->writeFileReplacingPath($testDir.'/check.conf', self::checkRules($testDir));
-        $process = $this->runInWebserver(
-            $this->services()->modsecurityNginxCheck($testDir)
-        );
+        $process = $this->runInWebserver($internal
+            ? $this->services()->proxyModsecurityNginxCheck($testDir)
+            : $this->services()->modsecurityNginxCheck($testDir));
         $output = $process->getErrorOutput()."\n".$process->getOutput();
 
         return self::configTestProblem($process->getExitCode(), $output) ?? self::checkProblem($output);
     }
 
     /**
-     * A refusal outside the rules names other sites' files, so that goes to the log only.
+     * A refusal outside the rules names other sites' files, so that goes to the log only. (Open)LiteSpeed's live
+     * rules are loaded by a check server of the test's own in the internal nginx-proxy.
      *
      * @return ?string the problem, or null when the live config, rules included, passes
      */
     protected function liveConfigTest(string $webserver): ?string
     {
+        if (self::testsInInternalProxy($webserver)) {
+            return $this->runsInternalProxy() ? $this->internalProxyLiveTest() : self::noInternalProxyProblem($webserver);
+        }
         if (self::liveConfigTestCommand($webserver) === null) {
             return "custom rules cannot be checked on the {$webserver} webserver, so they are not applied";
         }
@@ -1210,6 +1266,38 @@ class Modsec
         }
 
         return $problem;
+    }
+
+    /**
+     * The live main.conf, every enabled rule set and the custom rules with it, loaded by a check server in the internal
+     * nginx-proxy: the config is the test's own, so whatever it refuses on is about the rules.
+     */
+    private function internalProxyLiveTest(): ?string
+    {
+        return $this->inTestDir(function (string $testDir): ?string {
+            $filesystem = $this->system->filesystem();
+            $filesystem->writeFileReplacingPath($testDir.'/nginx.conf', self::nginxTestConfig($testDir));
+            $filesystem->writeFileReplacingPath(
+                $testDir.'/check.conf',
+                self::liveCheckRules($this->system->engineDirPath().'/config/modsecurity/main.conf')
+            );
+
+            return $this->testInWebserver($this->services()->proxyModsecurityNginxCheck($testDir));
+        });
+    }
+
+    /** Whether the live config of $webserver can be tested: its own test, or (Open)LiteSpeed's in the internal proxy. */
+    private function hasLiveConfigTest(string $webserver): bool
+    {
+        return self::testsInInternalProxy($webserver)
+            ? $this->runsInternalProxy()
+            : self::liveConfigTestCommand($webserver) !== null;
+    }
+
+    /** Edge mode: the internal nginx-proxy (sites-proxy) runs behind the webserver at the edge. */
+    protected function runsInternalProxy(): bool
+    {
+        return ProxyServer::internalFromEngineDir($this->system->engineDirPath()) === ProxyServer::NGINX_PROXY;
     }
 
     /** @param  list<string>  $argv */

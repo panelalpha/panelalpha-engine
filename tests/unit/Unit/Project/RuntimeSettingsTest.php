@@ -52,6 +52,14 @@ class RuntimeSettingsTest extends TestCase
         );
     }
 
+    public function test_lsphp_skips_comments_and_trims_names_and_values(): void
+    {
+        $this->assertSame(
+            ['PHP_LSAPI_CHILDREN' => '10', 'EXTRA' => 'x y', 'PHP_LSAPI_MAX_REQUESTS' => '5000'],
+            RuntimeSettings::lsphp("# a comment=1\n PHP_LSAPI_CHILDREN = 10 \nEXTRA= x y")
+        );
+    }
+
     public function test_redis_keeps_only_allowed_keys_with_valid_values(): void
     {
         $settings = RuntimeSettings::redis("maxmemory 256mb\nmaxmemory-policy volatile-ttl\nhz five\nactivedefrag yes\nlazyfree-lazy-expire maybe\nsave 900 1\nbind ".TestNetwork::ANY);

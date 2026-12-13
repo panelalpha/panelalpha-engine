@@ -211,6 +211,25 @@ class ModsecRulesetFilesTest extends TestCase
         ], $system->journal);
     }
 
+    public function test_litespeed_at_the_edge_is_toggled_tested_in_the_internal_proxy(): void
+    {
+        foreach (['openlitespeed', 'litespeed'] as $webserver) {
+            $rules = $this->loadedSet();
+            symlink('docker-compose.yml-proxy-internal-nginx-proxy', $this->root.'/docker-compose.yml-proxy-internal');
+            $system = $this->system();
+
+            $this->modsec($system, null, $webserver)->toggleConfigFiles('owasp', [], ['a.conf']);
+
+            $this->assertSame([
+                "run mv -- {$rules}/a.conf {$rules}/a.conf.disabled",
+                'currentWebserver',
+                "liveConfigTest {$webserver}",
+                'restart',
+            ], $system->journal, $webserver);
+            unlink($this->root.'/docker-compose.yml-proxy-internal');
+        }
+    }
+
     public function test_a_set_that_is_not_loaded_is_toggled_untested(): void
     {
         foreach ([['on', ['custom']], ['off', ['owasp']]] as [$mode, $enabled]) {

@@ -168,6 +168,23 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         );
     }
 
+    /**
+     * The site's .htaccess runs before the front controller: after it, `RewriteRule ^old-page$ /new-page [R=301,L]`
+     * fired only once a file named old-page existed, as every missing path had already been sent to /index.php.
+     */
+    public function test_openlitespeed_runs_the_sites_htaccess_before_its_front_controller(): void
+    {
+        (new Openlitespeed($this->host))->rebuildConfig();
+
+        $vhost = $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf'];
+        $htaccess = strpos($vhost, "    RewriteFile .htaccess\n");
+        $frontController = strpos($vhost, "    RewriteRule . /index.php [L,QSA]\n");
+        $this->assertIsInt($htaccess);
+        $this->assertIsInt($frontController);
+        $this->assertLessThan($frontController, $htaccess);
+        $this->assertLessThan($htaccess, strpos($vhost, "    RewriteBase /\n"), 'after the base the .htaccess rules are read against');
+    }
+
     public function test_litespeed_serial_number_replaces_and_prunes_backups(): void
     {
         $this->seedSerialBackups('litespeed');
@@ -182,6 +199,32 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         (new Litespeed($this->host))->deleteDomainsConfigs(['alice.test', 'bob.test']);
 
         $this->assertSnapshot('litespeed-delete-configs', $this->host->snapshot());
+    }
+
+    /**
+     * `restrained` keeps a site to its vhRoot: rooted at the document root, a document root replaced by a link to another
+     * account's directory would move the boundary with it. Rooted at the account's home, a link leaving it is refused,
+     * the document root included.
+     */
+    public function test_openlitespeed_confines_each_site_to_its_account_home_not_its_document_root(): void
+    {
+        (new Openlitespeed($this->host))->rebuildConfig();
+        $snapshot = $this->host->snapshot();
+
+        $this->assertMatchesRegularExpression('#virtualhost alice\.test \{\n  vhRoot +/home/alice\n#', $snapshot);
+        $this->assertMatchesRegularExpression('#virtualhost bob\.test \{\n  vhRoot +/home/bob\n#', $snapshot);
+        $this->assertStringNotContainsString('vhRoot                  /home/alice/alice.test/public_html', $snapshot);
+    }
+
+    public function test_litespeed_confines_each_site_to_its_account_home_and_keeps_awstats_in_the_document_root(): void
+    {
+        (new Litespeed($this->host))->rebuildConfig();
+        $snapshot = $this->host->snapshot();
+
+        $this->assertStringContainsString('<vhRoot>/home/alice</vhRoot>', $snapshot);
+        $this->assertStringContainsString('<vhRoot>/home/bob</vhRoot>', $snapshot);
+        $this->assertStringContainsString('<workingDir>/home/alice/alice.test/public_html/awstats</workingDir>', $snapshot);
+        $this->assertStringNotContainsString('$VH_ROOT/awstats', $snapshot);
     }
 
     public function test_openlitespeed_rebuild_config(): void

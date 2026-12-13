@@ -255,9 +255,19 @@ class Filesystem
         }
     }
 
+    /**
+     * A directory another writer made between missingDirs() and this mkdir (a concurrent PHP version change) is there
+     * as asked, so mkdir's "File exists" is not a failure.
+     */
     private function makeDir(string $dir, ?string $chown): void
     {
-        $this->system->exec(Privileged::files()->makeDirectory($dir));
+        try {
+            $this->system->exec(Privileged::files()->makeDirectory($dir));
+        } catch (\Throwable $e) {
+            if ($this->isSymlink($dir) || ! $this->isDir($dir)) {
+                throw $e;
+            }
+        }
         $this->setOwnerAndMode($dir, $chown, null);
     }
 
@@ -491,6 +501,12 @@ class Filesystem
         $response = $this->system->runProcess(Privileged::files()->isFile($path));
 
         return $response->getExitCode() === 0;
+    }
+
+    /** Whether anything is at $path — a file, a directory or another kind; {@see fileExists()} is true for a file only. */
+    public function pathExists(string $path): bool
+    {
+        return $this->system->runProcess(Privileged::files()->exists($path))->getExitCode() === 0;
     }
 
     public function isSymlink(string $path): bool

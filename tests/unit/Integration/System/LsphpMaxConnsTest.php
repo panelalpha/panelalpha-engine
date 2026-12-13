@@ -27,7 +27,9 @@ class LsphpMaxConnsTest extends TestCase
     {
         $this->assertSame(35, $this->user(null)->getLsPhpMaxConns());
         $this->assertSame(35, $this->user('PHP_LSAPI_CHILDREN=many')->getLsPhpMaxConns());
-        $this->assertSame(1, $this->user('PHP_LSAPI_CHILDREN=0')->getLsPhpMaxConns());
+        // lsphp cannot run without a worker: 0 or less falls back to the default, as an unreadable count does.
+        $this->assertSame(35, $this->user('PHP_LSAPI_CHILDREN=0')->getLsPhpMaxConns());
+        $this->assertSame(35, $this->user('PHP_LSAPI_CHILDREN=-1')->getLsPhpMaxConns());
     }
 
     /**

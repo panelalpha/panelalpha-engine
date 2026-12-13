@@ -2,7 +2,9 @@
 
 namespace App\System\Services\Webserver;
 
+use App\Exceptions\WebserverConfigRejectedException;
 use App\Lib\Domains\MainDomainRename;
+use App\Lib\Domains\RedirectTarget;
 use App\Lib\Helpers\Config;
 use App\Models\Domain;
 use App\Models\User;
@@ -20,6 +22,10 @@ abstract class AbstractWebserver implements WebserverInterface
 
     /** Whether this driver is the edge server on 80/443, which also forwards Docker projects and the panel inward. */
     private bool $edge = false;
+
+    private bool $restartsOnceAnswered = false;
+
+    private ?NginxConfigInstall $nginxConfigInstall = null;
 
     public function __construct(EngineSystem $system)
     {
@@ -62,7 +68,8 @@ abstract class AbstractWebserver implements WebserverInterface
 
     /**
      * The catch-all's route to the panel. It answers the host's addresses and the names in `fallback_proxy_names`
-     * ({@see PanelHostNames}); every other name it gets is one no site claims any more, and answers 404.
+     * ({@see PanelHostNames}); every other name it gets is one no site claims any more, and answers 404. The names in
+     * `fallback_redirect_names` send the visitor to the panel's own URL, `fallback_redirect_url`, instead.
      *
      * @return array<string, mixed>
      */
@@ -73,6 +80,8 @@ abstract class AbstractWebserver implements WebserverInterface
             'fallback_proxy_host' => 'localhost',
             'fallback_proxy_port' => 8080,
             'fallback_proxy_names' => [],
+            'fallback_redirect_names' => [],
+            'fallback_redirect_url' => null,
         ];
 
         if (! config('env.APP_LITE_PROXY_ENABLED')) {
@@ -83,11 +92,17 @@ abstract class AbstractWebserver implements WebserverInterface
             return $default;
         }
 
+        $names = PanelHostNames::current();
+        $panelUrl = PanelHostNames::panelUrl();
+        $redirected = PanelHostNames::redirected($names, $panelUrl);
+
         return [
             'fallback_proxy' => true,
             'fallback_proxy_host' => config('env.APP_LITE_PROXY_CA_HOST'),
             'fallback_proxy_port' => config('env.APP_LITE_PROXY_CA_PORT'),
-            'fallback_proxy_names' => PanelHostNames::current(),
+            'fallback_proxy_names' => $names,
+            'fallback_redirect_names' => $redirected,
+            'fallback_redirect_url' => $redirected === [] ? null : rtrim((string) $panelUrl, '/'),
         ];
     }
 
@@ -237,10 +252,21 @@ abstract class AbstractWebserver implements WebserverInterface
         throw new \Exception('Unsupported config entry for current webserver');
     }
 
-    /** $command is a shell line for sites-http's own shell, never the host's. */
+    /**
+     * $command is a shell line for sites-http's own shell, never the host's.
+     *
+     * The test and the reload hold the vhost lock: `nginx -t` loads every site's vhost and certificate, and another
+     * project's change writes its vhost before the certificate it names, so a test in between would refuse this
+     * change for that project's half-written files.
+     *
+     * @throws WebserverConfigRejectedException when nginx refuses the rendered config
+     */
     protected function reloadNginx(): void
     {
-        $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->nginxReload());
+        VhostLock::run(function (): void {
+            $this->system->webserver()->assertNginxConfigAccepted();
+            $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->nginxReload());
+        });
     }
 
     /** This driver's own logs, which for the shared PHP server behind the front is not the front's. */
@@ -310,6 +336,35 @@ abstract class AbstractWebserver implements WebserverInterface
     }
 
     /**
+     * How this driver puts a file into nginx's vhosts directory: tested by the nginx that loads it, and only left
+     * there when that nginx accepts it ({@see NginxConfigInstall}).
+     */
+    protected function nginxConfig(): NginxConfigInstall
+    {
+        return $this->nginxConfigInstall ??= new NginxConfigInstall($this->system, fn (): ?string => $this->nginxTestService());
+    }
+
+    /**
+     * The compose service whose nginx loads this driver's vhosts directory right now, so `nginx -t` there tests them;
+     * null when no running nginx does (another webserver is the front, or this one is not started yet), and its files
+     * are then written untested, to be read when it starts.
+     */
+    protected function nginxTestService(): ?string
+    {
+        return null;
+    }
+
+    /** Whether the front running now is this driver's webserver; false when that cannot be told. */
+    protected function runsAsFront(): bool
+    {
+        try {
+            return $this->system->webserver()->getCurrentWebserver() === $this->slug();
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Marks this driver as the edge server: the front on 80/443, serving the PHP sites itself and forwarding one
      * generic vhost per Docker project, and one for the bare host IP, to the internal nginx-proxy on
      * 127.0.0.1:8099. Only `Webserver::driver()` places a driver so.
@@ -362,7 +417,7 @@ abstract class AbstractWebserver implements WebserverInterface
             return null;
         }
 
-        return $url;
+        return RedirectTarget::ascii($url);
     }
 
     /**
@@ -470,6 +525,16 @@ abstract class AbstractWebserver implements WebserverInterface
     }
 
     /**
+     * The whole config, for a driver that does not tell the vhosts apart from the rest ({@see NginxProxy} does).
+     *
+     * @param  ?array<Domain>  $domains
+     */
+    public function rebuildAfterDomainsRemoved(?array $domains = null): void
+    {
+        $this->rebuildConfig($domains);
+    }
+
+    /**
      * Whether new address-specific listen directives need a container restart rather than a graceful reload;
      * only the nginx variants override this.
      */
@@ -494,6 +559,34 @@ abstract class AbstractWebserver implements WebserverInterface
     public function restart(): void
     {
         throw new \Exception('Method '.__METHOD__.' not implemented for class '.get_called_class());
+    }
+
+    /**
+     * Its ModSecurity restart waits until the current request is answered. The front carries the panel too, and a
+     * panel request still open when the front restarts is cut, or held until the container is killed.
+     */
+    public function restartingOnceAnswered(): static
+    {
+        $this->restartsOnceAnswered = true;
+
+        return $this;
+    }
+
+    /** {@see restart()} now, or after the answer when {@see restartingOnceAnswered()} asked for it; a failure then is only logged. */
+    protected function restartForModsecurity(): void
+    {
+        if (! $this->restartsOnceAnswered) {
+            $this->restart();
+
+            return;
+        }
+        app()->terminating(function (): void {
+            try {
+                $this->restart();
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
     }
 
     public function addDomain(Domain $domain): void
@@ -523,16 +616,24 @@ abstract class AbstractWebserver implements WebserverInterface
 
     /**
      * Write the vhost for every domain, defaulting to all of them: the tail every rebuildConfig() shares except
-     * the LiteSpeed pair's, which regenerate one whole config file.
+     * the LiteSpeed pair's, which regenerate one whole config file. Each domain's project is read again under the lock:
+     * a maintenance change stores its state under it, and a project read before that would be rendered back without
+     * the change.
      *
      * @param  ?array<Domain>  $domains
      */
     protected function rebuildDomainConfigs(?array $domains = null): void
     {
         foreach ($domains ?? Domain::getAll() as $domain) {
-            if ($this->rendersDomain($domain)) {
-                $this->createDomainConfig($domain);
-            }
+            // Each domain under the lock, after the others' changes: one removed meanwhile is not written back, and
+            // neither is one whose account another project's delete has taken (its user is gone before its domains),
+            // which would otherwise fail this whole rebuild, and the task that asked for it, on that account.
+            VhostLock::run(function () use ($domain): void {
+                $domain->unsetRelation('user');
+                if (VhostLock::stillStored($domain) && self::hasAccount($domain) && $this->rendersDomain($domain)) {
+                    $this->createDomainConfig($domain);
+                }
+            });
         }
 
         $this->pruneDomainConfigs($this->behindFront() ? $this->renderedDomainNames() : null);
@@ -547,12 +648,21 @@ abstract class AbstractWebserver implements WebserverInterface
         return ! $this->behindFront() || PhpServer::servesUser($domain->getUser());
     }
 
+    /**
+     * Whether the domain's account is still stored: a project being deleted loses its user row while its domains
+     * are still listed, and {@see Domain::getUser()} throws for them.
+     */
+    protected static function hasAccount(Domain $domain): bool
+    {
+        return User::query()->whereKey($domain->user_id)->exists();
+    }
+
     /** @return list<string> */
     private function renderedDomainNames(): array
     {
         $names = [];
         foreach (Domain::getAll() as $domain) {
-            if ($this->rendersDomain($domain)) {
+            if (self::hasAccount($domain) && $this->rendersDomain($domain)) {
                 $names[] = (string) $domain->domain;
             }
         }
@@ -607,7 +717,8 @@ abstract class AbstractWebserver implements WebserverInterface
         return $known;
     }
 
-    private static function isEngineConfig(string $name): bool
+    /** The files the engine keeps beside the domains' vhosts, which no domain row stands for. */
+    public static function isEngineConfig(string $name): bool
     {
         return $name === '' || $name === 'app-lite' || str_starts_with($name, 'proxy-rule-')
             || $name === 'stream' || $name === 'nginx';

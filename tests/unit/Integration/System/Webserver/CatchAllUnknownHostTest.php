@@ -80,7 +80,7 @@ class CatchAllUnknownHostTest extends TestCase
         parent::tearDown();
     }
 
-    // ---------------------------------------------------------------- nginx-proxy, the front and the internal one
+    // nginx-proxy, the front and the internal one
 
     public function test_the_front_nginx_proxy_hands_the_panel_only_the_hosts_addresses_and_names(): void
     {
@@ -143,7 +143,43 @@ class CatchAllUnknownHostTest extends TestCase
         $this->assertSame(2, preg_match_all('/location \/ \{\s+return 404;/', $main));
     }
 
-    // ---------------------------------------------------------------- nginx as the front or the edge
+    public function test_the_engines_names_send_a_visitor_to_the_panel_once_it_has_its_own_name(): void
+    {
+        Setting::setRuntimeSettings(['cert_domain' => 'host.example.test']);
+        $panel = $this->makeUser('panel', ['template' => 'dind'], 'cp2.example.com');
+        $this->makeMainDomain($panel, 'cp2.example.com');
+        $this->currentWebserver('nginx-proxy');
+
+        (new NginxProxy($this->host))->rebuildConfig([]);
+
+        $main = $this->host->files[self::PROXY.'/nginx.conf'];
+        $map = $this->panelHostMap($main);
+        // The server's own name and the engine's APP_URL host, where the panel was before Change Domain moved it.
+        $this->assertStringContainsString('"host.example.test" 2;', $map);
+        $this->assertStringContainsString('"engine.example.test" 2;', $map);
+        // An address and localhost still show the panel, as in 1.X.
+        $this->assertStringContainsString('"localhost" 1;', $map);
+        $this->assertStringContainsString('"~^[0-9]{1,3}(\.[0-9]{1,3}){3}$" 1;', $map);
+        $this->assertSame(2, substr_count($main, "if (\$pa_panel_host = 2) {\n                return 302 https://cp2.example.com\$request_uri;\n            }"));
+        $this->assertGuardBeforeEveryPanelProxy($main);
+
+        $this->currentWebserver('nginx');
+        (new Nginx($this->host))->rebuildConfig([]);
+        $front = $this->host->files[self::NGINX.'/nginx.conf'];
+        $this->assertStringContainsString('"engine.example.test" 2;', $this->panelHostMap($front));
+        $this->assertSame(2, substr_count($front, 'return 302 https://cp2.example.com$request_uri;'));
+    }
+
+    public function test_the_panels_own_url_and_addresses_are_never_redirected(): void
+    {
+        $names = ['localhost', 'engine.example.test', TestNetwork::DOCUMENTATION_1, 'cp.example.com'];
+
+        $this->assertSame(['engine.example.test'], PanelHostNames::redirected($names, 'https://CP.example.com:8444'));
+        $this->assertSame([], PanelHostNames::redirected($names, null), 'no panel URL: every name shows the panel, as before');
+        $this->assertSame([], PanelHostNames::redirected($names, 'https://cp.example.com/$x; return 200'), 'nothing that could break out of the directive');
+    }
+
+    // nginx as the front or the edge
 
     public function test_nginx_as_the_front_decides_itself(): void
     {
@@ -180,7 +216,7 @@ class CatchAllUnknownHostTest extends TestCase
         $this->assertStringNotContainsString('$fallbackproxyhost', $main);
     }
 
-    // ---------------------------------------------------------------- the other edge servers
+    // the other edge servers
 
     public function test_the_apache_edge_catch_all_forwards_the_name_kept_to_the_internal_proxy(): void
     {
@@ -214,7 +250,7 @@ class CatchAllUnknownHostTest extends TestCase
         $this->assertStringContainsString($handler, $this->host->files[$fallback]);
     }
 
-    // ---------------------------------------------------------------- the names
+    // the names
 
     public function test_only_host_names_are_listed_once_and_lowercased(): void
     {
@@ -229,7 +265,7 @@ class CatchAllUnknownHostTest extends TestCase
         $this->assertSame(['localhost'], PanelHostNames::of('', null, 'not-an-address'));
     }
 
-    // ---------------------------------------------------------------- helpers
+    // helpers
 
     private function currentWebserver(?string $slug): void
     {

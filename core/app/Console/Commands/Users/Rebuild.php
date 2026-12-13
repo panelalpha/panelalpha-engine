@@ -7,6 +7,7 @@ use App\Console\Commands\ProjectFleetCommand;
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
+use App\Lib\Domains\DomainPhpVersion;
 use App\Models\User;
 use App\Support\ProcessPool;
 use App\System;
@@ -118,6 +119,14 @@ class Rebuild extends ProjectFleetCommand
         $ok = true;
         $this->pool()->run($commands, $concurrency, function (string $username, int $code, string $output, float $seconds) use (&$ok): void {
             $this->output->write(rtrim($output, "\n")."\n");
+            // A project deleted after the switch read the list failed its process on "Invalid username", and that
+            // failed the whole switch, which rolled every project back to the old webserver. It is
+            // skipped, as a project deleted before its turn is when they are rebuilt one at a time.
+            if ($code !== 0 && ! User::query()->where('username', $username)->exists()) {
+                $this->warn("Skipping '{$username}': the project no longer exists.");
+
+                return;
+            }
             if ($code !== 0) {
                 $ok = false;
                 $reason = $this->memberReason($username, $output);
@@ -161,12 +170,31 @@ class Rebuild extends ProjectFleetCommand
         return new ProcessPool;
     }
 
+    /**
+     * The PHP webservers that resolve each site's account container to an address once, when they start, and keep it:
+     * webserver.sh restarts them only after the whole rebuild.
+     */
+    public const RESOLVES_ONCE = ['litespeed', 'openlitespeed'];
+
+    /**
+     * An explicit --concurrency wins. Otherwise deploy.webserver_switch_concurrency, but one at a time when the new PHP
+     * webserver is (Open)LiteSpeed: projects rebuilt side by side recreate their containers together, the containers
+     * take each other's addresses on the shared tenant network, and until the restart at the end that webserver sent
+     * one account's requests to another account's PHP, and a client saw another's home path and
+     * domain in its PHP log.
+     */
     private function concurrency(): int
     {
         $option = $this->option('concurrency');
-        $value = $option !== null && $option !== '' ? $option : config('deploy.webserver_switch_concurrency', 4);
+        if ($option !== null && $option !== '') {
+            return max(1, (int) $option);
+        }
+        $value = max(1, (int) config('deploy.webserver_switch_concurrency', 4));
+        if ($value > 1 && in_array(app(System::class)->webserver()->phpServingWebserver(), self::RESOLVES_ONCE, true)) {
+            return 1;
+        }
 
-        return max(1, (int) $value);
+        return $value;
     }
 
     /**
@@ -215,7 +243,7 @@ class Rebuild extends ProjectFleetCommand
                 $containers[] = $user;
             }
         }
-        // One project of a switch waits for nothing: the run that started it has already waited for all of them.
+        // One project of a switch waits only for its own deploy, in applyTo(): the run that started it waited for all.
         if (! $this->option('switch-member') && ($deploying = $this->waitForDeploys($php)) !== null) {
             $this->error($this->stillDeployingLine($deploying, $this->deployWaitSeconds()));
 
@@ -332,12 +360,32 @@ class Rebuild extends ProjectFleetCommand
             : "Rebuilding project '{$user->username}'...";
     }
 
+    /**
+     * A project of a switch waits, bounded, for a deploy of its own first: the run waited for every project before it
+     * stopped the old PHP webserver, but a deploy, push or staging copy started after that wait took the project's lock,
+     * its rebuild failed on it, and the whole switch rolled back with every PHP site on a webserver that was already
+     * gone. Still deploying when the wait runs out, it fails as before and names the deploy.
+     */
     protected function applyTo(User $user): void
     {
         if ($this->keepsItsContainer($user)) {
             return;
         }
+        if ($this->option('webserver-switch')) {
+            $this->waitForDeploys([$user]);
+        }
         $this->started = microtime(true);
+        Cache::lock(DomainPhpVersion::lockKey($user), DomainPhpVersion::LOCK_SECONDS)
+            ->block(DomainPhpVersion::LOCK_SECONDS, fn () => $this->rebuildProject($user->fresh() ?? $user));
+    }
+
+    /**
+     * Under the account's PHP version lock: a version change writes the same handler services and FPM pool this
+     * rebuild writes, so the two must not run at once. The project is read again once the lock is held, so the
+     * rebuild writes the version a change that ran before it stored.
+     */
+    private function rebuildProject(User $user): void
+    {
         $project = $this->project($user);
 
         if ($this->option('wipe-vhosts-dir')) {

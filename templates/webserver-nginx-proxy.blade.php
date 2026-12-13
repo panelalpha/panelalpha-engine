@@ -117,7 +117,7 @@ http {
         "~^[0-9]{1,3}(\.[0-9]{1,3}){3}$" 1;
         "~^\[[0-9a-f:.]+\]$" 1;
 @foreach ($fallback_proxy_names ?? [] as $name)
-        "{{ $name }}" 1;
+        "{{ $name }}" {{ in_array($name, $fallback_redirect_names ?? [], true) ? 2 : 1 }};
 @endforeach
     }
 @endif
@@ -149,6 +149,12 @@ http {
             if ($pa_panel_host = 0) {
                 return 404;
             }
+@if (!empty($fallback_redirect_url))
+            # The engine's own name, which the panel moved off: the panel is at its own URL now.
+            if ($pa_panel_host = 2) {
+                return 302 {{ $fallback_redirect_url }}$request_uri;
+            }
+@endif
             resolver 127.0.0.54 valid=30s;
             # The panel behind this catch-all builds its links, picks the SPA
             # (the Admin Area on its port) and upgrades /ws from these.
@@ -202,6 +208,12 @@ http {
             if ($pa_panel_host = 0) {
                 return 404;
             }
+@if (!empty($fallback_redirect_url))
+            # The engine's own name, which the panel moved off: the panel is at its own URL now.
+            if ($pa_panel_host = 2) {
+                return 302 {{ $fallback_redirect_url }}$request_uri;
+            }
+@endif
             resolver 127.0.0.54 valid=30s;
             # The panel behind this catch-all builds its links, picks the SPA
             # (the Admin Area on its port) and upgrades /ws from these.

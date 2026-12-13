@@ -8,7 +8,7 @@ run ["/usr/local/lib/panelalpha/pa-root","files.findInDirectoryIgnoringCase","--
 run ["test","-e","/opt/engine/users/alice/ssl-certs/alice.test.pem"]
 run ["/usr/local/lib/panelalpha/pa-root","files.findInDirectoryIgnoringCase","--","/opt/engine/users/alice/ssl-certs","alice.test.pem"]
 run ["test","-e","/opt/engine/users/alice/ssl-certs/alice.test.crt"]
-put /opt/engine/webserver-config/apache/vhosts/alice.test.conf -
+replace /opt/engine/webserver-config/apache/vhosts/alice.test.conf -
 <VirtualHost  198.51.100.10:80   [2001:db8::7]:80 >
     ServerName alice.test
             ServerAlias www.alice.test
@@ -26,9 +26,13 @@ put /opt/engine/webserver-config/apache/vhosts/alice.test.conf -
     RewriteCond %{REQUEST_URI} ^/phpmyadmin/
     RewriteCond %{ENV:pmapass} =1
     RewriteRule ^/phpmyadmin/(.*)$ http://phpmyadmin-users.shared-hosting.palocal/$1 [P,L]
+    <Directory /home/alice>
+        Options -FollowSymLinks +SymLinksIfOwnerMatch
+        AllowOverride None
+    </Directory>
     <Directory /home/alice/alice.test/public_html>
         DirectoryIndex index.php index.html
-        Options -Indexes +FollowSymLinks
+        Options -Indexes -FollowSymLinks +SymLinksIfOwnerMatch
         AllowOverride All
         Require all granted
     </Directory>

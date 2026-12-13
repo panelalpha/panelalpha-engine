@@ -80,6 +80,19 @@ class NginxProxyDriverTest extends TestCase
         $this->assertStringContainsString('webserver-logs/nginx-proxy/alice.test', $this->host->snapshot());
     }
 
+    public function test_a_vhost_is_renamed_into_place_never_rewritten_in_place(): void
+    {
+        // Two renders of one vhost at once each truncated and wrote the file; the shorter one kept the tail of
+        // the longer one and `nginx -t` failed for the whole server.
+        $domain = $this->domain('alice', 'alice.test', ['ssl_disabled' => true]);
+
+        $this->proxy()->rebuildDomainConfig($domain);
+
+        $journal = $this->host->snapshot();
+        $this->assertStringContainsString('replace '.self::VHOSTS.'/alice.test.conf ', $journal);
+        $this->assertStringNotContainsString('put '.self::VHOSTS.'/alice.test.conf ', $journal);
+    }
+
     public function test_a_rebuilt_domain_without_ssl_has_no_tls_block(): void
     {
         $domain = $this->domain('alice', 'alice.test', ['ssl_disabled' => true]);

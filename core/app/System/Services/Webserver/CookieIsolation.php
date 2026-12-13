@@ -13,6 +13,15 @@ use App\Models\User;
 final class CookieIsolation
 {
     /**
+     * nginx reads a quoted parameter into a 4 KB buffer and refuses a longer one ("too long parameter"), which fails
+     * `nginx -t` for every site on the host; a pattern is kept well under that, with room for the directive around it.
+     */
+    public const MAX_PATTERN_LENGTH = 3000;
+
+    /** neighbourRequestPattern() over the own-name flag: "1" when the initiator is one of the project's own names. */
+    private const NEIGHBOUR_FLAG_PATTERN = '^1\|same-site\|(?!navigate\|(?:GET|HEAD)\|)[^|]*\|[^|]*\|0$';
+
+    /**
      * @return array{cookie_isolation_server: ?string, cookie_isolation_location: ?string, cookie_isolation_grpc: ?string, cookie_isolation_phpmyadmin: ?string}
      */
     public static function forDomain(Domain $domain, User $user, bool $behindFront): array
@@ -56,12 +65,77 @@ final class CookieIsolation
         return implode("\n", [
             ...self::initiatorDirectives(),
             'set $pa_cookie_shared 0;',
-            ...($exposed === [] ? [] : self::ifDirective('$host ~* "^'.self::alternation($exposed).'$"', 'set $pa_cookie_shared 1;')),
+            ...self::ifAnyNameMatches('$host', $exposed, 'set $pa_cookie_shared 1;'),
             ...($behindFront ? self::frontDirectives() : []),
-            'set $pa_cookie_request "$pa_cookie_shared|$http_sec_fetch_site|$http_sec_fetch_mode|$request_method|$pa_cookie_from";',
-            'set $pa_cookie $http_cookie;',
-            ...self::ifDirective('$pa_cookie_request ~* "'.self::neighbourRequestPattern($own).'"', 'set $pa_cookie "";'),
+            ...self::neighbourDirectives($own),
         ]);
+    }
+
+    /**
+     * Empties $pa_cookie for a neighbour's request. A project with many names gets its own-name check as flags set
+     * a chunk of names at a time, since one pattern over all of them is a parameter nginx refuses to read.
+     *
+     * @param  list<string>  $own
+     * @return list<string>
+     */
+    private static function neighbourDirectives(array $own): array
+    {
+        $pattern = self::neighbourRequestPattern($own);
+        if (strlen($pattern) <= self::MAX_PATTERN_LENGTH) {
+            return [
+                'set $pa_cookie_request "$pa_cookie_shared|$http_sec_fetch_site|$http_sec_fetch_mode|$request_method|$pa_cookie_from";',
+                'set $pa_cookie $http_cookie;',
+                ...self::ifDirective('$pa_cookie_request ~* "'.$pattern.'"', 'set $pa_cookie "";'),
+            ];
+        }
+
+        return [
+            'set $pa_cookie_own 0;',
+            ...self::ifAnyNameMatches('$pa_cookie_from', $own, 'set $pa_cookie_own 1;'),
+            'set $pa_cookie_request "$pa_cookie_shared|$http_sec_fetch_site|$http_sec_fetch_mode|$request_method|$pa_cookie_own";',
+            'set $pa_cookie $http_cookie;',
+            ...self::ifDirective('$pa_cookie_request ~* "'.self::NEIGHBOUR_FLAG_PATTERN.'"', 'set $pa_cookie "";'),
+        ];
+    }
+
+    /**
+     * `if ($variable ~* "^(?:names)$") { $then }`, one block per chunk of names short enough for nginx to read.
+     *
+     * @param  list<string>  $names
+     * @return list<string>
+     */
+    private static function ifAnyNameMatches(string $variable, array $names, string $then): array
+    {
+        $lines = [];
+        foreach (self::chunks($names) as $chunk) {
+            $lines = [...$lines, ...self::ifDirective($variable.' ~* "^'.self::alternation($chunk).'$"', $then)];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The names in order, cut so that each chunk's alternation stays within MAX_PATTERN_LENGTH.
+     *
+     * @param  list<string>  $names
+     * @return list<list<string>>
+     */
+    public static function chunks(array $names): array
+    {
+        $chunks = [];
+        $chunk = [];
+        foreach ($names as $name) {
+            if ($chunk !== [] && strlen(self::alternation([...$chunk, $name])) > self::MAX_PATTERN_LENGTH) {
+                $chunks[] = $chunk;
+                $chunk = [];
+            }
+            $chunk[] = $name;
+        }
+        if ($chunk !== []) {
+            $chunks[] = $chunk;
+        }
+
+        return $chunks;
     }
 
     /**

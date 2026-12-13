@@ -4,6 +4,7 @@ namespace App\System\Services\Webserver;
 
 use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Lib\Domains\HttpsPorts;
+use App\Lib\Domains\RedirectTarget;
 use App\Lib\Helpers\Config;
 use App\Lib\Overlay\OverlayDirectives;
 use App\Lib\Overlay\OverlayStore;
@@ -13,6 +14,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\System\Privileged;
 use App\System\Project\Domain as ProjectDomain;
+use App\System\Project\MaintenanceMode;
 use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 use Illuminate\Support\Facades\Blade;
@@ -93,15 +95,51 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
      */
     public function rebuildConfig(?array $domains = null): void
     {
-        $this->rebuildMainConfig();
-        $this->rebuildAppProxyConfig();
-
         $domains ??= Domain::getAll();
+        $this->nginxConfig()->batch(function () use ($domains): void {
+            $this->rebuildSharedConfig($domains);
+            $this->rebuildDomainConfigs($domains);
+        });
+    }
 
-        $compiler = new RoutingCompiler($this->system);
-        $this->renderCustomProxyRules($this->internalRules($compiler->compile($domains)));
+    /**
+     * A domain's vhost is rendered from that domain and its own project only, so the ones left after a project's
+     * domains went are as they were: only what spans the domains is rendered again - the main config, the app
+     * proxy and the proxy rules - and stray vhosts are pruned. A full {@see rebuildConfig()} writes every domain's
+     * vhost again, about four root broker calls each.
+     *
+     * @param  ?array<Domain>  $domains
+     */
+    public function rebuildAfterDomainsRemoved(?array $domains = null): void
+    {
+        $this->rebuildSharedConfig($domains ?? Domain::getAll());
+        $this->pruneDomainConfigs();
+    }
 
-        $this->rebuildDomainConfigs($domains);
+    /**
+     * Everything but the domains' own vhosts.
+     *
+     * @param  array<Domain>  $domains
+     */
+    protected function rebuildSharedConfig(array $domains): void
+    {
+        $this->rebuildMainConfig();
+        $this->nginxConfig()->batch(function () use ($domains): void {
+            $this->rebuildAppProxyConfig();
+
+            $compiler = new RoutingCompiler($this->system);
+            $this->renderCustomProxyRules($this->internalRules($compiler->compile($domains)));
+        });
+    }
+
+    /** sites-proxy behind an edge server, else sites-http while nginx-proxy is the front. */
+    protected function nginxTestService(): ?string
+    {
+        if ($this->internal) {
+            return ProxyServer::INTERNAL_SERVICE;
+        }
+
+        return $this->runsAsFront() ? 'sites-http' : null;
     }
 
     /**
@@ -251,14 +289,14 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             ],
         ];
         $virtualHost = Blade::render($confTemplate, $templateVars);
-        $this->system->filesystem()->filePutContents($this->appLiteConfigPath(), $virtualHost);
+        $this->nginxConfig()->write($this->appLiteConfigPath(), $virtualHost);
     }
 
     /**
      * The panel's own names on the Admin Area's port, each with the certificate its domain has on 443. The default
      * server there carries the engine's certificate, made for the server's address, so a browser opening the Admin
-     * Area on the panel's name (https://<name>:8443, where the Hub sends it back) got a certificate for another name.
-     * Only on a port of its own: on 80/443 the panel's domains have their own vhosts.
+     * Area on the panel's name (https://<name>:8443, where the Hub sends it back) would get a certificate for another
+     * name. Only on a port of its own: on 80/443 the panel's domains have their own vhosts.
      *
      * @param  array<string, mixed>  $appLiteVars
      * @param  list<string>  $removedNames
@@ -338,10 +376,16 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $this->ensureReloadApplied();
     }
 
-    /** nginx as the internal proxy behind an edge server (`sites-proxy`), which is never the front. */
+    /**
+     * nginx as the internal proxy behind an edge server (`sites-proxy`), which is never the front. Tested and reloaded
+     * holding the vhost lock, as {@see reloadNginx()} is.
+     */
     private function reloadInternal(): void
     {
-        $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->proxyNginxReload());
+        VhostLock::run(function (): void {
+            $this->system->webserver()->assertNginxConfigAccepted(ProxyServer::INTERNAL_SERVICE);
+            $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->proxyNginxReload());
+        });
     }
 
     /**
@@ -605,8 +649,15 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $domainLogsDir = "{$this->logsDirPath()}/{$domainName}";
         $this->system->exec(Privileged::files()->makeDirectories($domainLogsDir));
 
+        // Staged and renamed over the old file, never rewritten in place: two renders of one domain at once (parallel
+        // project operations) each truncated and wrote the same file, the shorter vhost kept the tail of the longer
+        // one, and that fails `nginx -t` for the whole server, so every later reload failed too. Left in place only
+        // when nginx accepts it.
         $domainConfigFile = "{$this->domainsConfigsDirPath()}/{$domainName}.conf";
-        $this->system->filesystem()->makeFileFromTemplate($domainConfigFile, $this->domainTemplatePath($isDind), $templateVars);
+        $this->nginxConfig()->write(
+            $domainConfigFile,
+            Blade::render((string) file_get_contents($this->domainTemplatePath($isDind)), $templateVars),
+        );
 
         // A name of the panel's is served on the Admin Area's port too, with this certificate.
         if (config('env.APP_LITE_PROXY_ENABLED') && $user->username === Config::getStringValue('env.APP_LITE_PROXY_AA_HOST')) {
@@ -647,7 +698,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
      */
     private function domainTemplateVars(Domain $domain, User $user): array
     {
-        $ips = $user->getBindIpAddresses();
+        $ips = self::siteListenIps($user);
 
         return [
             'user' => $user->username,
@@ -663,7 +714,26 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             'app_ssl_port' => $user->getAppPort() ?? 443,
             'https_ports' => HttpsPorts::of($domain),
             'https_redirect_port' => HttpsPorts::main($domain),
+            'maintenance' => MaintenanceMode::templateVars($user, $domain->domain),
             'trusted_fronts' => PanelAlphaConnect::trustedFrontsFor($domain),
+        ];
+    }
+
+    /**
+     * The addresses a project's sites answer on over 80 and 443: its own and, once it has dedicated ones, still the
+     * engine's default address, where its DNS may still point; a name-based site on one more address takes nothing from
+     * another project. Other ports keep the project's own addresses, where they may be exclusive.
+     *
+     * @return array{ipv4: list<string>, ipv6: list<string>}
+     */
+    private static function siteListenIps(User $user): array
+    {
+        $own = $user->getBindIpAddresses();
+        $default = User::defaultBindIpAddresses();
+
+        return [
+            'ipv4' => array_values(array_unique([...$own['ipv4'], ...$default['ipv4']])),
+            'ipv6' => array_values(array_unique([...$own['ipv6'], ...$default['ipv6']])),
         ];
     }
 
@@ -718,7 +788,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             return null;
         }
 
-        return $url;
+        return RedirectTarget::ascii($url);
     }
 
     /**
@@ -756,6 +826,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
     private function dindProxyTemplateVars(User $user, string $domainName): array
     {
         $accountIps = $user->getBindIpAddresses();
+        $siteIps = self::siteListenIps($user);
         $rules = $this->httpRulesNamedAfter($domainName);
 
         $vars = [
@@ -765,7 +836,8 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         ];
         foreach ($rules as $rule) {
             if (ProxyRuleUpstream::serves($rule) && ProxyRuleServerName::answersFor($rule, $user->username)) {
-                $vars = self::withDindUpstream($vars, (int) $rule->listen_port, $this->dindRuleUpstream($rule, $accountIps));
+                $port = (int) $rule->listen_port;
+                $vars = self::withDindUpstream($vars, $port, $this->dindRuleUpstream($rule, in_array($port, [80, 443], true) ? $siteIps : $accountIps));
             }
         }
 
@@ -895,7 +967,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
             return;
         }
-        $this->restart();
+        $this->restartForModsecurity();
     }
 
     private static function modsecurityLoaded(): bool
@@ -983,11 +1055,15 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
     private function writeProxyRuleVhosts(array $vhosts): void
     {
         $vhostsDir = $this->domainsConfigsDirPath();
+        $previous = $this->renderedProxyRuleVhosts();
         $this->system->exec(Privileged::files()->makeDirectories($vhostsDir));
         $this->system->exec(Privileged::fileLines()->removeProxyRuleConfigsIfAny($vhostsDir));
-        foreach ($vhosts as $configPath => $vhostConfig) {
-            $this->system->filesystem()->filePutContents($configPath, $vhostConfig);
-        }
+        $this->nginxConfig()->batch(function () use ($vhosts, $previous): void {
+            foreach ($vhosts as $configPath => $vhostConfig) {
+                // A rule's file nginx refuses goes back to what it was before the clear above, not to nothing.
+                $this->nginxConfig()->replace($configPath, $vhostConfig, $previous[$configPath] ?? null);
+            }
+        });
     }
 
     /**

@@ -34,9 +34,47 @@ current_webserver() {
     echo "${webserver:-unknown}"
 }
 
-# The label of a running sites-http only: a stopped or missing one is not active, and switching repairs it.
+# The label of a running sites-http only: a stopped or missing one is not active, and switching repairs it. One that is
+# restarting (it cannot bind its ports, say) is not running either, though `compose ps` lists it, and was taken for a
+# working front. The label is the container's own: after an interrupted switch it differs from the link's.
 running_webserver() {
-    docker compose -f $ENGINE_DIR/docker-compose.yml ps sites-http --format '{{.Labels}}' 2>/dev/null | tr ',' '\n' | awk -F= '$1=="com.panelalpha.webserver"{print $2}'
+    docker compose -f $ENGINE_DIR/docker-compose.yml ps sites-http --format '{{.Labels}}' --status running 2>/dev/null | tr ',' '\n' | awk -F= '$1=="com.panelalpha.webserver"{print $2}'
+}
+
+# Every container of a service of the engine's project, whatever its state.
+service_containers() { # <service>
+    docker ps -aq --filter "label=com.docker.compose.project=$(basename "$ENGINE_DIR")" \
+        --filter "label=com.docker.compose.service=$1" 2>/dev/null
+}
+
+# An internal nginx-proxy container while the host state is not edge mode: one an interrupted switch left. It is not in
+# the compose file any more (the link names `-none`), so nothing removes it, and with its restart policy it comes back
+# at every boot and holds 80/443 against the front.
+stray_internal_proxy() {
+    [ "$(current_internal_proxy)" = none ] && [ -n "$(service_containers sites-proxy)" ]
+}
+
+# What does not match the host state the links describe after a proxy-server switch that was interrupted (killed, or
+# the host restarted): nothing when it matches. The links are written before the containers are swapped, so they may
+# already name nginx-proxy in front while the edge server still holds 80/443, or leave the internal nginx-proxy behind.
+interrupted_proxy_switch() {
+    local front
+    if stray_internal_proxy; then
+        echo "an internal nginx-proxy container is left from edge mode"
+        return 0
+    fi
+    # The switch writes the link; an engine without one (or with a plain file from 1.x) is not half-way through it.
+    case "$(readlink "$ENGINE_DIR/docker-compose.yml-webserver" 2>/dev/null)" in
+    *docker-compose.yml-nginx-proxy) ;;
+    *) return 1 ;;
+    esac
+    [ "$(current_internal_proxy)" = none ] || return 1
+    front=$(running_webserver)
+    if [ -n "$front" ] && [ "$front" != nginx-proxy ]; then
+        echo "'$front' still holds 80/443 where nginx-proxy should"
+        return 0
+    fi
+    return 1
 }
 
 # What serves PHP sites behind the front: the label the host-state link docker-compose.yml-php-server names, or
@@ -51,7 +89,7 @@ current_php_server() {
 # its own, so it always runs.
 already_active() {
     [ -z "$SERIAL_NO" ] && [ "$(running_webserver)" = nginx-proxy ] && [ "$(current_php_server)" = "$1" ] &&
-        [ "$(running_php_webserver)" = "$1" ]
+        [ "$(running_php_webserver)" = "$1" ] && ! stray_internal_proxy
 }
 
 # What really runs as the shared PHP webserver: the label of the sites-backend container, `account` when none runs.
@@ -260,6 +298,11 @@ seed_litespeed_config() { # <server> [service]
 # moved, and that webserver's compose copy is kept beside it.
 ensure_nginx_proxy_front() {
     local link="$ENGINE_DIR/docker-compose.yml-webserver"
+    if stray_internal_proxy; then
+        # It holds 80/443 too: the front below would restart forever on "Address already in use".
+        echo "Removing the internal nginx-proxy left from edge mode"
+        remove_service_container sites-proxy
+    fi
     if [ "$(running_webserver)" = nginx-proxy ] && grep -q 'com.panelalpha.webserver=nginx-proxy' "$link" 2>/dev/null; then
         return 0
     fi
@@ -338,11 +381,86 @@ check_php_site() {
     done
 }
 
+# LiteSpeed answers its first requests before its licence check is done, then stops on a licence problem and is
+# restarted by its watchdog. So it has to stay up for STABLE_SECONDS after the first answer: no licence error, the
+# loopback port open, and no gateway error twice in a row. A trial key can be refused at a later check (it stops ~3 min
+# after starting), so without a serial number it is watched for TRIAL_STABLE_SECONDS.
+STABLE_SECONDS=${WEBSERVER_STABLE_SECONDS:-75}
+TRIAL_STABLE_SECONDS=${WEBSERVER_TRIAL_STABLE_SECONDS:-240}
+
+litespeed_error_log() { echo "$ENGINE_DIR/logs/litespeed/error.log"; }
+
+# Where the error log ends now: what is written after it is this start's.
+litespeed_error_log_size() {
+    { wc -c <"$(litespeed_error_log)"; } 2>/dev/null || echo 0
+}
+
+litespeed_on_trial_key() {
+    [ ! -s "$ENGINE_DIR/webserver-config/litespeed/serial.no" ]
+}
+
+# The first line in which LiteSpeed says its licence failed: in its output since <started at>, or in what its error
+# log got after <size>. A log that has since been rotated is read from its start.
+litespeed_licence_problem() { # <started at, RFC 3339> <error log size at start>
+    local since=$1 offset=${2:-0} log pattern='license problem|license key will expire in 0 days'
+    log=$(litespeed_error_log)
+    litespeed_on_trial_key && pattern="$pattern|\[LICENSE\] Failed"
+    [ "$(litespeed_error_log_size)" -ge "$offset" ] 2>/dev/null || offset=0
+    {
+        compose logs --no-color --since "$since" sites-backend 2>&1 | sed 's/^[^|]*| *//'
+        [ ! -f "$log" ] || tail -c +"$((offset + 1))" "$log" 2>/dev/null
+    } | grep -Ei -m1 -e "$pattern"
+}
+
+# [before-rebuild]: no PHP site is on it yet (they are still in their account containers), so only its licence and its
+# loopback port are watched. [watched]: it was watched so before the rebuild, so the sites now on it get STABLE_SECONDS.
+php_webserver_stays_up() { # <PHP webserver> <started at, RFC 3339> <error log size at start> [before-rebuild|watched]
+    local server=$1 since=$2 log_size=${3:-0} stage=${4:-} probe='' domain='' address='' code bad=0 waited=0 window=$STABLE_SECONDS problem
+    [ "$server" = litespeed ] || return 0
+    if [ "$stage" != watched ] && litespeed_on_trial_key && [ "$TRIAL_STABLE_SECONDS" -gt "$window" ]; then
+        window=$TRIAL_STABLE_SECONDS
+    fi
+    [ "$stage" = before-rebuild ] || probe=$(php_site_probe "$server")
+    [ -n "$probe" ] && read -r domain address <<<"$probe"
+    while :; do
+        problem=$(litespeed_licence_problem "$since" "$log_size")
+        if [ -n "$problem" ]; then
+            SWITCH_FAILURE="The litespeed PHP webserver stopped on a licence problem (\"$problem\"): give it a valid serial number (--serial-no) or choose another PHP webserver"
+            echo "$SWITCH_FAILURE" >&2
+            return 1
+        fi
+        if ! php_webserver_listening; then
+            bad=$((bad + 1))
+        elif [ -n "$domain" ]; then
+            code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $domain" "http://${address:-127.0.0.1}/" 2>/dev/null)
+            case "$code" in
+            '' | 000 | 502 | 503 | 504) bad=$((bad + 1)) ;;
+            *) bad=0 ;;
+            esac
+        else
+            bad=0
+        fi
+        if [ "$bad" -ge 2 ]; then
+            SWITCH_FAILURE="The litespeed PHP webserver stopped answering ${waited}s after it started${domain:+ ($domain answers ${code:-nothing} through nginx-proxy)}"
+            echo "$SWITCH_FAILURE" >&2
+            compose logs --tail 20 sites-backend >&2 2>&1 || true
+            return 1
+        fi
+        [ "$waited" -ge "$window" ] && return 0
+        sleep 3
+        waited=$((waited + 3))
+    done
+}
+
 # Points PHP sites at $1 and waits until they answer through it. The new PHP webserver is rendered and started before
 # the projects are rebuilt, so each site is down only while its own project is rebuilt; the one it replaces stops
 # just before (a shared one holds 127.0.0.1:8098), or once every project is back in its container (account).
+# From account, nothing serves PHP sites on 127.0.0.1:8098 yet: LiteSpeed is watched there before any project moves
+# onto it, so a licence it loses fails the switch with every site still in its account container. Watched only after
+# the rebuild, the sites answered 502 from its stop until the watch saw it, and then while every project was rebuilt
+# back.
 switch_php_webserver() {
-    local server=$1 addresses_at_start='' moved
+    local server=$1 addresses_at_start='' moved started_at='' log_size=0 from_account=0 stage=''
 
     if [ "$server" = litespeed ] && [ -n "$SERIAL_NO" ]; then
         prepare_litespeed_serial
@@ -358,10 +476,17 @@ switch_php_webserver() {
         seed_litespeed_config "$server" || return 1
         render_php_webserver || { echo "The $server configuration could not be rendered" >&2; return 1; }
         refuse_while_deploying "$server" || return 1
+        [ "$(running_php_webserver)" = account ] && from_account=1
         stop_php_webserver
         resolves_once "$server" && addresses_at_start=$(tenant_addresses)
+        started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        [ "$server" != litespeed ] || log_size=$(litespeed_error_log_size)
         compose up -d sites-backend || return 1
         wait_php_webserver_listening "$server" || return 1
+        if [ "$from_account" = 1 ]; then
+            php_webserver_stays_up "$server" "$started_at" "$log_size" before-rebuild || return 1
+            stage=watched
+        fi
     else
         refuse_while_deploying "$server" || return 1
     fi
@@ -377,6 +502,8 @@ switch_php_webserver() {
         moved=$(moved_tenant_addresses "$addresses_at_start")
         if [ -n "$moved" ]; then
             echo "Restarting '$server': it keeps the addresses it resolved at its start, and the rebuild moved $moved"
+            # A new start, whose licence is checked again: the whole window.
+            stage=''
             compose restart sites-backend || return 1
             wait_php_webserver_listening "$server" || return 1
         fi
@@ -385,7 +512,8 @@ switch_php_webserver() {
     if [ "$server" = account ]; then
         stop_php_webserver
     fi
-    check_php_site "$server"
+    check_php_site "$server" || return 1
+    php_webserver_stays_up "$server" "$started_at" "$log_size" "$stage"
 }
 
 # A project that is deploying is waited for while the PHP webserver it is on still serves its sites: the rebuild would
@@ -467,9 +595,23 @@ refuse_php_webserver_in_edge_mode() {
     exit 1
 }
 
+# Half-way through a proxy-server switch the links say nginx-proxy is in front while the edge server still is, so the
+# edge-mode refusal above does not apply, and a PHP webserver switch started there failed and so did its rollback. The
+# proxy-server switch is what puts the host right.
+refuse_php_webserver_mid_proxy_switch() {
+    local problem
+    problem=$(interrupted_proxy_switch) || return 0
+    echo ""
+    echo "A proxy server switch did not finish: $problem."
+    echo "Switch the proxy server again first (webserver.sh --proxy-server $(current_proxy_server)), which completes it."
+    echo ""
+    exit 1
+}
+
 set_webserver() {
     local server=$1 previous running
     refuse_php_webserver_in_edge_mode
+    refuse_php_webserver_mid_proxy_switch
     case $server in
     nginx-proxy | account)
         server=account
@@ -540,7 +682,7 @@ set_webserver() {
     exit 0
 }
 
-# ---------------------------------------------------------------- proxy server (edge mode)
+# Proxy server (edge mode)
 
 # Which link `docker-compose.yml-proxy-internal` points at: the internal nginx-proxy, or nothing.
 link_internal_proxy() {
@@ -728,6 +870,25 @@ refuse_proxy_switch_while_deploying() { # <server> <previous> <previous PHP webs
     exit 1
 }
 
+# Whether the host already runs <server> as the links say: the links name it with the internal proxy and PHP webserver
+# it implies, and the containers do too. The links alone were taken for it, and after an interrupted switch they named
+# the target while the edge server still held 80/443: "already active, nothing was changed" for a host with no
+# working front, and the repair an operator reaches for did nothing.
+proxy_server_running_as() { # <server> <internal proxy link> <PHP webserver link>
+    local server=$1 internal=$2 php=$3
+    if [ "$server" = nginx-proxy ]; then
+        [ "$internal" = none ] || return 1
+        [ -z "$(service_containers sites-proxy)" ] || return 1
+        [ "$(running_php_webserver)" = "$php" ] || return 1
+    else
+        [ "$internal" = nginx-proxy ] && [ "$php" = account ] || return 1
+        [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$(basename "$ENGINE_DIR")" \
+            --filter "label=com.docker.compose.service=sites-proxy" --filter status=running 2>/dev/null)" ] || return 1
+        [ "$(running_php_webserver)" = account ] || return 1
+    fi
+    [ "$(running_webserver)" = "$server" ]
+}
+
 # Both servers are rendered before either is started, the internal one first, and the front is the last thing to
 # move: a broken template or a container that refuses to start leaves the old front where it was.
 switch_proxy_server() {
@@ -748,18 +909,11 @@ switch_proxy_server() {
     php_previous=$(php_server_link)
     internal_previous=$(current_internal_proxy)
 
-    if [ "$previous" = "$server" ] && [ -z "$SERIAL_NO" ]; then
-        local expected_internal=none expected_php=$php_previous
-        if [ "$server" != nginx-proxy ]; then
-            expected_internal=nginx-proxy
-            expected_php=account
-        fi
-        if [ "$internal_previous" = "$expected_internal" ] && [ "$php_previous" = "$expected_php" ]; then
-            echo ""
-            echo "The proxy server is already '$server'; nothing was changed."
-            echo ""
-            exit 0
-        fi
+    if [ "$previous" = "$server" ] && [ -z "$SERIAL_NO" ] && proxy_server_running_as "$server" "$internal_previous" "$php_previous"; then
+        echo ""
+        echo "The proxy server is already '$server'; nothing was changed."
+        echo ""
+        exit 0
     fi
 
     if [ "$server" != nginx-proxy ] && ! internal_port_usable; then

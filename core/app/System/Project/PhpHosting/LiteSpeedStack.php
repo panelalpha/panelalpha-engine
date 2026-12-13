@@ -6,6 +6,7 @@ use App\Models\User as ModelsUser;
 use App\System\ProcessRunner;
 use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\Services\Service;
+use Illuminate\Support\Facades\Log;
 
 final class LiteSpeedStack implements PhpStack
 {
@@ -47,6 +48,12 @@ final class LiteSpeedStack implements PhpStack
         $this->system->runProcess($project->execArgv($project->services()->restartArgv("lsphp{$phpVersion}")));
     }
 
+    /** lsphp reads its ini only when its service restarts. */
+    public function reloadPhpConfig(PhpHosting $project, string $phpVersion): void
+    {
+        $this->restartPhpHandler($project, $phpVersion);
+    }
+
     /** lsphp replaces its children only when its service restarts. */
     public function reloadPhpHandler(PhpHosting $project, string $phpVersion): void
     {
@@ -54,14 +61,12 @@ final class LiteSpeedStack implements PhpStack
     }
 
     /**
-     * @return list<Service>
+     * The PHP versions the account's domains use, in the order they first appear.
+     *
+     * @return list<string>
      */
-    private function phpServices(): array
+    public function usedPhpVersions(): array
     {
-        $services = [];
-        $settings = $this->model->getLsPhpSettings();
-        $children = $settings['PHP_LSAPI_CHILDREN'];
-        $maxRequests = $settings['PHP_LSAPI_MAX_REQUESTS'];
         $usedPhpVersions = [];
         foreach ($this->model->getDomains() as $domain) {
             $ver = $domain->getPhpVersion();
@@ -72,12 +77,57 @@ final class LiteSpeedStack implements PhpStack
                 $usedPhpVersions[] = $ver;
             }
         }
-        foreach ($usedPhpVersions as $phpVersion) {
+
+        return $usedPhpVersions;
+    }
+
+    /**
+     * Every LSPHP setting of the plan is an environment variable of lsphp, so lsphp reads its own
+     * (PHP_LSAPI_*) and php.ini can read the rest as ${NAME}.
+     *
+     * @return list<Service>
+     */
+    private function phpServices(): array
+    {
+        $services = [];
+        $env = self::lsphpEnv($this->model->username, $this->model->getLsPhpSettings());
+        foreach ($this->usedPhpVersions() as $phpVersion) {
             $phpVersionShort = str_replace('.', '', $phpVersion);
-            $command = "exec runuser -u {$this->model->username} -- env LSPHP_ENABLE_USER_INI=on PHP_LSAPI_CHILDREN={$children} PHP_LSAPI_MAX_REQUESTS={$maxRequests} /usr/local/lsws/lsphp{$phpVersionShort}/bin/lsphp -b *:90{$phpVersionShort}";
+            $command = "exec runuser -u {$this->model->username} -- env {$env} /usr/local/lsws/lsphp{$phpVersionShort}/bin/lsphp -b *:90{$phpVersionShort}";
             $services[] = new Service("lsphp{$phpVersionShort}", $command);
         }
 
         return $services;
+    }
+
+    /**
+     * `NAME=value` words for `env`: LSPHP_ENABLE_USER_INI=on first, then the settings, which may override it.
+     * A name that is not a shell variable name is skipped; a value with anything but plain characters is quoted.
+     *
+     * @param  array<string, string>  $settings
+     */
+    public static function lsphpEnv(string $username, array $settings): string
+    {
+        $env = ['LSPHP_ENABLE_USER_INI' => 'on'];
+        foreach ($settings as $name => $value) {
+            $name = (string) $name;
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name) !== 1) {
+                Log::warning('Skipped an LSPHP setting whose name is not an environment variable name', [
+                    'username' => $username,
+                    'name' => $name,
+                ]);
+
+                continue;
+            }
+            $env[$name] = $value;
+        }
+
+        $words = [];
+        foreach ($env as $name => $value) {
+            $word = "{$name}={$value}";
+            $words[] = preg_match('#^[A-Za-z0-9_.,:/@%+=-]*$#', $word) === 1 ? $word : escapeshellarg($word);
+        }
+
+        return implode(' ', $words);
     }
 }

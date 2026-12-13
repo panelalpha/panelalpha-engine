@@ -63,13 +63,31 @@ final class RuntimeSettings
         $parsed = self::lines($raw, '=');
 
         $validated = $default;
-        foreach (['PHP_LSAPI_CHILDREN', 'PHP_LSAPI_MAX_REQUESTS'] as $key) {
-            if (array_key_exists($key, $parsed) && filter_var($parsed[$key], FILTER_VALIDATE_INT) !== false) {
+        foreach (['PHP_LSAPI_CHILDREN' => 1, 'PHP_LSAPI_MAX_REQUESTS' => PHP_INT_MIN] as $key => $least) {
+            if (array_key_exists($key, $parsed) && filter_var($parsed[$key], FILTER_VALIDATE_INT, ['options' => ['min_range' => $least]]) !== false) {
                 $validated[$key] = $parsed[$key];
             }
         }
 
         return array_merge($parsed, $validated);
+    }
+
+    /**
+     * Why stored lsphp settings would not run as written, or null. PHP_LSAPI_CHILDREN is how many requests the
+     * account's PHP serves at once; 0 or a negative count makes the vhost's cap 1.
+     */
+    public static function lsphpProblem(mixed $raw): ?string
+    {
+        if (! is_string($raw) || trim($raw) === '') {
+            return null;
+        }
+        $children = self::lines($raw, '=')['PHP_LSAPI_CHILDREN'] ?? null;
+        if ($children === null || filter_var($children, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false) {
+            return null;
+        }
+
+        return "PHP_LSAPI_CHILDREN={$children} is not a number of PHP workers: it is how many requests the project's PHP "
+            .'serves at once, and takes a whole number of 1 or more, for example PHP_LSAPI_CHILDREN=35.';
     }
 
     /**
@@ -168,7 +186,8 @@ final class RuntimeSettings
     }
 
     /**
-     * `key<separator>value` per line, trimmed; a line without the separator is skipped, a repeated key keeps its last.
+     * `key<separator>value` per line, key and value trimmed; a `#` comment line or a line without the separator is skipped,
+     * a repeated key keeps its last.
      *
      * @return array<string,string>
      */
@@ -176,11 +195,15 @@ final class RuntimeSettings
     {
         $parsed = [];
         foreach (explode("\n", trim($raw)) as $line) {
-            $parts = explode($separator, trim($line), 2);
+            $line = trim($line);
+            if (str_starts_with($line, '#')) {
+                continue;
+            }
+            $parts = explode($separator, $line, 2);
             if (count($parts) < 2) {
                 continue;
             }
-            $parsed[$parts[0]] = $parts[1];
+            $parsed[trim($parts[0])] = trim($parts[1]);
         }
 
         return $parsed;

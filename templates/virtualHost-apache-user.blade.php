@@ -7,9 +7,13 @@
     DocumentRoot /var/www{{ $relative_document_root }}
     ErrorLog ${APACHE_LOG_DIR}/error.log
     CustomLog ${APACHE_LOG_DIR}/access.log combined
+    <Directory /var/www>
+        Options -FollowSymLinks +SymLinksIfOwnerMatch
+        AllowOverride None
+    </Directory>
     <Directory /var/www{{ $relative_document_root }}>
         DirectoryIndex index.php index.html
-        Options -Indexes +FollowSymLinks
+        Options -Indexes -FollowSymLinks +SymLinksIfOwnerMatch
         AllowOverride All
         Require all granted
     </Directory>
@@ -33,9 +37,13 @@
         SSLCertificateFile {{ $ssl_cert_file }}
         SSLCertificateKeyFile {{ $ssl_cert_key_file }}
         SSLCertificateChainFile {{ $ssl_cert_ca_file }}
+        <Directory /var/www>
+            Options -FollowSymLinks +SymLinksIfOwnerMatch
+            AllowOverride None
+        </Directory>
         <Directory /var/www{{ $relative_document_root }}>
             DirectoryIndex index.php index.html
-            Options -Indexes +FollowSymLinks
+            Options -Indexes -FollowSymLinks +SymLinksIfOwnerMatch
             AllowOverride All
             Require all granted
         </Directory>

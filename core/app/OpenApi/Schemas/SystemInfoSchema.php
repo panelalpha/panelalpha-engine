@@ -106,7 +106,14 @@ use OpenApi\Attributes as OA;
             description: 'The request flow, as GET /system/webserver answers it.',
             allOf: [new OA\Schema(ref: '#/components/schemas/WebserverDetails')],
         ),
-        new OA\Property(property: 'latest_webserver_change', type: 'object', nullable: true),
+        new OA\Property(
+            property: 'latest_webserver_change',
+            description: 'The last webserver switch. `finished_at` and `exit_code` stay null while it runs; a run whose '
+                .'process is gone without an exit code (killed, or the host restarted) has `interrupted: true` and '
+                .'`exit_code: -1`, and the switch should be run again.',
+            type: 'object',
+            nullable: true,
+        ),
         new OA\Property(
             property: 'latest_update',
             nullable: true,

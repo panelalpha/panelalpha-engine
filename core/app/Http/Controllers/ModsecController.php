@@ -66,7 +66,7 @@ class ModsecController extends Controller
         $config = Setting::setModsecConfig('mode', $params['mode']);
 
         $system = new System;
-        $system->modsec()->rebuildConfig();
+        $system->modsec()->rebuildConfig(restartOnceAnswered: true);
 
         return new JsonResponse([
             'data' => $config,
@@ -219,7 +219,7 @@ class ModsecController extends Controller
         description: 'The rules go live only after the webserver config test parses them with every enabled ruleset, '
             .'and, when they are loaded, passes the live config with them in place; '
             .'otherwise the call answers 422 with what the test said and the live rules stay as they were. '
-            .'On nginx the test also runs them, and refuses rules that would switch ModSecurity off or to detection-only, '
+            .'On nginx, and on OpenLiteSpeed and LiteSpeed (tested in the internal nginx-proxy behind them), the test also runs them, and refuses rules that would switch ModSecurity off or to detection-only, '
             .'stop the rules around them or the reading of request bodies, or deny an ordinary request; '
             .'SecRuleEngine and ctl:ruleEngine are refused '
             .'anywhere in the rules, skip is refused, and a skipAfter must name a SecMarker after it. '
@@ -231,7 +231,7 @@ class ModsecController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['rules'],
             properties: [new OA\Property(
-                property: 'rules',
+                property: 'rules', maxLength: Modsec::CUSTOM_RULES_MAX_BYTES,
                 type: 'string',
                 nullable: true,
                 description: 'The whole rule file: SecRule, SecAction, SecMarker and SecRuleRemove/Update directives. Empty clears it.',

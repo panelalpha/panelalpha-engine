@@ -38,9 +38,13 @@
     RewriteCond %{REQUEST_URI} ^/phpmyadmin/
     RewriteCond %{ENV:pmapass} =1
     RewriteRule ^/phpmyadmin/(.*)$ http://phpmyadmin-users.shared-hosting.palocal/$1 [P,L]
+    <Directory /home/{{ $user }}>
+        Options -FollowSymLinks +SymLinksIfOwnerMatch
+        AllowOverride None
+    </Directory>
     <Directory /home/{{ $user }}{{ $relative_document_root }}>
         DirectoryIndex index.php index.html
-        Options -Indexes +FollowSymLinks
+        Options -Indexes -FollowSymLinks +SymLinksIfOwnerMatch
         AllowOverride All
         Require all granted
     </Directory>
@@ -106,9 +110,13 @@
     RewriteCond %{REQUEST_URI} ^/phpmyadmin/
     RewriteCond %{ENV:pmapass} =1
     RewriteRule ^/phpmyadmin/(.*)$ http://phpmyadmin-users.shared-hosting.palocal/$1 [P,L]
+    <Directory /home/{{ $user }}>
+        Options -FollowSymLinks +SymLinksIfOwnerMatch
+        AllowOverride None
+    </Directory>
     <Directory /home/{{ $user }}{{ $relative_document_root }}>
         DirectoryIndex index.php index.html
-        Options -Indexes +FollowSymLinks
+        Options -Indexes -FollowSymLinks +SymLinksIfOwnerMatch
         AllowOverride All
         Require all granted
     </Directory>

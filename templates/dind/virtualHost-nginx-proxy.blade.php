@@ -5,6 +5,14 @@
 @if (!empty($overlay_http))
 {!! $overlay_http !!}
 @endif
+@if (!empty($maintenance) && !empty($maintenance['bypass_ips']))
+geo ${{ $maintenance['geo_var'] }} {
+    default 0;
+@foreach ($maintenance['bypass_ips'] as $ip)
+    {{ $ip }} 1;
+@endforeach
+}
+@endif
 {{-- The edge server owns :80 for a Docker domain: it answers ACME, redirects when HTTPS is forced, and forwards the rest here. --}}
 @if (empty($edge_internal))
 server {
@@ -52,6 +60,31 @@ server {
     {!! $cookie_isolation_server !!}
 @endif
     location / {
+@if (!empty($maintenance) && empty($suspended))
+        error_page 503 {{ $maintenance['page'] }};
+        location = {{ $maintenance['page'] }} {
+            root /opt/panelalpha/shared-hosting/webserver-config;
+            add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+        }
+        set $pa_maintenance_block 1;
+@if (!empty($maintenance['geo_var']))
+        if (${{ $maintenance['geo_var'] }}) {
+            set $pa_maintenance_block 0;
+        }
+@endif
+@if (!empty($maintenance['cookie']))
+        if ($cookie_pa_maintenance_bypass = "{{ $maintenance['cookie'] }}") {
+            set $pa_maintenance_block 0;
+        }
+        if ($arg_pa_bypass = "{{ $maintenance['cookie'] }}") {
+            add_header Set-Cookie "pa_maintenance_bypass={{ $maintenance['cookie'] }}; Path=/; HttpOnly; SameSite=Lax";
+            set $pa_maintenance_block 0;
+        }
+@endif
+        if ($pa_maintenance_block) {
+            return 503;
+        }
+@endif
         @if(!empty($suspended))
             error_page 503 /account-suspended.html;
             location = /account-suspended.html {
@@ -61,7 +94,8 @@ server {
         @elseif (!empty($redirect_url))
             return 301 "{!! $redirect_url !!}";
         @elseif (!empty($force_https_redirect) || (!empty($ssl_enabled) && !in_array(443, $https_ports ?? [443], true)))
-            return 301 https://$host{{ ($https_redirect_port ?? 443) !== 443 ? ':'.$https_redirect_port : '' }}$request_uri;
+            {{-- 308, not 301: a client follows it with the same method and body, so a POST to http:// is not turned into a GET. --}}
+            return 308 https://$host{{ ($https_redirect_port ?? 443) !== 443 ? ':'.$https_redirect_port : '' }}$request_uri;
         @elseif (!empty($proxy_http))
 @if (!empty($site_password_enabled))
             {!! $site_password_auth_request !!}
@@ -80,6 +114,8 @@ server {
             proxy_set_header X-Forwarded-Proto $scheme;
             proxy_set_header X-Forwarded-Host $host;
             proxy_set_header X-Forwarded-Port $server_port;
+{{-- A client's own Forwarded (RFC 7239) is dropped: unlike X-Forwarded-*, nothing here overwrites it, so it could name any address. --}}
+            proxy_set_header Forwarded "";
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $pa_connection_upgrade;
             proxy_read_timeout 3600s;
@@ -92,6 +128,10 @@ server {
             # An absolute redirect built upstream (Apache's DirectorySlash, a
             # .htaccess Redirect) carries the container's port. Make it relative.
             proxy_redirect {{ $proxy_http['protocol'] ?? 'http' }}://$host:{{ $proxy_http['port'] }}/ /;
+            {{-- An app that builds it from its own listening address names localhost or its container instead. --}}
+@foreach (['localhost', '127.0.0.1', '[::1]', $proxy_http['host']] as $internal)
+            proxy_redirect {{ $proxy_http['protocol'] ?? 'http' }}://{{ $internal }}:{{ $proxy_http['port'] }}/ /;
+@endforeach
         @else
 @if (!empty($site_password_enabled))
             {!! $site_password_auth_request !!}
@@ -100,6 +140,7 @@ server {
             {!! $overlay_location !!}
 @endif
             root /home/{{ $user }}{{ $relative_document_root }};
+            disable_symlinks if_not_owner from=/home/{{ $user }};
             index index.html index.htm;
             try_files $uri $uri/ =404;
         @endif
@@ -171,6 +212,9 @@ server {
     }
 }
 @endif
+{{-- The second server exists only behind an edge or with a certificate to serve: without either, its body alone
+     would sit at http level, and one such vhost fails `nginx -t` for every site on the host. --}}
+@if (!empty($edge_internal) || !empty($ssl_enabled))
 @if (!empty($edge_internal))
     server {
         listen {{ $internal_http_listen }};
@@ -182,7 +226,7 @@ server {
 @foreach ($trusted_fronts ?? [] as $front)
         set_real_ip_from {{ $front }};
 @endforeach
-@elseif (!empty($ssl_enabled))
+@else
     server {
 @foreach ($https_ports ?? [443] as $https_port)
 @forelse (($proxy_https['ips_v4'] ?? $ips_v4) as $ip)
@@ -225,6 +269,31 @@ server {
         {!! $cookie_isolation_server !!}
 @endif
         location / {
+@if (!empty($maintenance) && empty($suspended))
+            error_page 503 {{ $maintenance['page'] }};
+            location = {{ $maintenance['page'] }} {
+                root /opt/panelalpha/shared-hosting/webserver-config;
+                add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+            }
+            set $pa_maintenance_block 1;
+@if (!empty($maintenance['geo_var']))
+            if (${{ $maintenance['geo_var'] }}) {
+                set $pa_maintenance_block 0;
+            }
+@endif
+@if (!empty($maintenance['cookie']))
+            if ($cookie_pa_maintenance_bypass = "{{ $maintenance['cookie'] }}") {
+                set $pa_maintenance_block 0;
+            }
+            if ($arg_pa_bypass = "{{ $maintenance['cookie'] }}") {
+                add_header Set-Cookie "pa_maintenance_bypass={{ $maintenance['cookie'] }}; Path=/; HttpOnly{{ empty($edge_internal) ? '; Secure' : '' }}; SameSite=Lax";
+                set $pa_maintenance_block 0;
+            }
+@endif
+            if ($pa_maintenance_block) {
+                return 503;
+            }
+@endif
             @if(!empty($suspended))
                 error_page 503 /account-suspended.html;
                 location = /account-suspended.html {
@@ -251,6 +320,7 @@ server {
                 proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
                 proxy_set_header X-Forwarded-Host $host;
                 proxy_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
+                proxy_set_header Forwarded "";
                 proxy_set_header Upgrade $http_upgrade;
                 proxy_set_header Connection $pa_connection_upgrade;
                 proxy_read_timeout 3600s;
@@ -269,6 +339,7 @@ server {
                 grpc_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
                 grpc_set_header X-Forwarded-Host $host;
                 grpc_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
+                grpc_set_header Forwarded "";
 @if (!empty($cookie_isolation_grpc))
                 {!! $cookie_isolation_grpc !!}
 @endif
@@ -286,6 +357,9 @@ server {
                 # saw http, so that is a downgrade of the visitor's https.
                 proxy_redirect {{ $proxy_https['protocol'] ?? 'http' }}://$host:{{ $proxy_https['port'] }}/ /;
                 proxy_redirect http://$host/ /;
+@foreach (['localhost', '127.0.0.1', '[::1]', $proxy_https['host']] as $internal)
+                proxy_redirect {{ $proxy_https['protocol'] ?? 'http' }}://{{ $internal }}:{{ $proxy_https['port'] }}/ /;
+@endforeach
             @else
 @if (!empty($site_password_enabled))
                 {!! $site_password_auth_request !!}
@@ -294,6 +368,7 @@ server {
                 {!! $overlay_location !!}
 @endif
                 root /home/{{ $user }}{{ $relative_document_root }};
+                disable_symlinks if_not_owner from=/home/{{ $user }};
                 index index.html index.htm;
                 try_files $uri $uri/ =404;
             @endif
@@ -363,6 +438,7 @@ server {
             }
         }
     }
+@endif
 @foreach ($proxy_extra ?? [] as $extra)
 server {
 @forelse (($extra['ips_v4'] ?? $ips_v4) as $ip)
@@ -398,6 +474,31 @@ server {
     {!! $cookie_isolation_server !!}
 @endif
     location / {
+@if (!empty($maintenance) && empty($suspended))
+        error_page 503 {{ $maintenance['page'] }};
+        location = {{ $maintenance['page'] }} {
+            root /opt/panelalpha/shared-hosting/webserver-config;
+            add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+        }
+        set $pa_maintenance_block 1;
+@if (!empty($maintenance['geo_var']))
+        if (${{ $maintenance['geo_var'] }}) {
+            set $pa_maintenance_block 0;
+        }
+@endif
+@if (!empty($maintenance['cookie']))
+        if ($cookie_pa_maintenance_bypass = "{{ $maintenance['cookie'] }}") {
+            set $pa_maintenance_block 0;
+        }
+        if ($arg_pa_bypass = "{{ $maintenance['cookie'] }}") {
+            add_header Set-Cookie "pa_maintenance_bypass={{ $maintenance['cookie'] }}; Path=/; HttpOnly; SameSite=Lax";
+            set $pa_maintenance_block 0;
+        }
+@endif
+        if ($pa_maintenance_block) {
+            return 503;
+        }
+@endif
         @if(!empty($suspended))
             return 503;
         @else
@@ -413,6 +514,7 @@ server {
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Forwarded "";
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $pa_connection_upgrade;
             proxy_read_timeout 3600s;
@@ -421,6 +523,9 @@ server {
             set $proxyupstream {{ $extra['host'] }};
             proxy_pass {{ $extra['protocol'] ?? 'http' }}://$proxyupstream:{{ $extra['port'] }};
             proxy_redirect {{ $extra['protocol'] ?? 'http' }}://$host:{{ $extra['port'] }}/ /;
+@foreach (['localhost', '127.0.0.1', '[::1]', $extra['host']] as $internal)
+            proxy_redirect {{ $extra['protocol'] ?? 'http' }}://{{ $internal }}:{{ $extra['port'] }}/ /;
+@endforeach
         @endif
     }
 @if (!empty($site_password_enabled))

@@ -127,7 +127,8 @@ class Apache extends AbstractWebserver implements WebserverInterface
         $templateVars = $this->domainTemplateVars($domain);
         $virtualHost = Blade::render($virtualHostTemplate, $templateVars);
         $virtualHostPath = $this->system->engineDirPath().'/webserver-config/apache/vhosts/'.$domain->domain.'.conf';
-        $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
+        // Renamed into place, as NginxProxy::createDomainConfig() writes its vhost: two renders at once never mix.
+        $this->system->filesystem()->writeFileReplacingPath($virtualHostPath, $virtualHost);
 
         $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/apache/'.$domain->domain));
     }
@@ -151,7 +152,8 @@ class Apache extends AbstractWebserver implements WebserverInterface
             'https_port' => 443,
         ]);
         $virtualHostPath = $this->system->engineDirPath().'/webserver-config/apache/vhosts/'.$domain->domain.'.conf';
-        $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
+        // Renamed into place, as NginxProxy::createDomainConfig() writes its vhost: two renders at once never mix.
+        $this->system->filesystem()->writeFileReplacingPath($virtualHostPath, $virtualHost);
 
         $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/apache/'.$domain->domain));
     }
@@ -231,6 +233,6 @@ class Apache extends AbstractWebserver implements WebserverInterface
     public function toggleModsecurity(): void
     {
         $this->rebuildMainConfig();
-        $this->restart();
+        $this->restartForModsecurity();
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\System\Services;
 
+use App\Exceptions\WebserverConfigRejectedException;
 use App\Lib\Domains\MainDomainRename;
 use App\Models\Domain;
 use App\System as EngineSystem;
@@ -14,11 +15,13 @@ use App\System\Services\Webserver\NginxProxy;
 use App\System\Services\Webserver\Openlitespeed;
 use App\System\Services\Webserver\PhpServer;
 use App\System\Services\Webserver\ProxyServer;
+use App\System\Services\Webserver\VhostLock;
 use App\System\Services\Webserver\WebserverInterface;
 use App\System\Services\Webserver\WebserverServers;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
  * Host webserver container (sites-http) and webserver.sh lifecycle.
@@ -38,6 +41,9 @@ class Webserver implements WebserverInterface
 
     public const CHANGE_INFO_CACHE_SECONDS = 86400;
 
+    /** `exit_code` of a run whose process is gone without one (killed, or the host restarted), with `interrupted`. */
+    public const INTERRUPTED_EXIT_CODE = -1;
+
     protected static ?string $currentWebserver = null;
 
     protected static ?string $currentPhpServer = null;
@@ -46,6 +52,9 @@ class Webserver implements WebserverInterface
 
     /** Set by the constructor, so a double that replaces the reload path without a host is not an error. */
     private bool $hosted = false;
+
+    /** The whole output of the last `nginx -t`, for naming the domain it stopped at. */
+    private string $lastNginxTestOutput = '';
 
     public function __construct(
         private EngineSystem $system,
@@ -386,9 +395,14 @@ class Webserver implements WebserverInterface
 
     public function rebuildDomainConfig(Domain $domain): void
     {
-        foreach ($this->domainDrivers($domain) as $driver) {
-            $driver->rebuildDomainConfig($domain);
-        }
+        VhostLock::run(function () use ($domain): void {
+            if (! VhostLock::stillStored($domain)) {
+                return;
+            }
+            foreach ($this->domainDrivers($domain) as $driver) {
+                $driver->rebuildDomainConfig($domain);
+            }
+        });
     }
 
     /**
@@ -405,8 +419,13 @@ class Webserver implements WebserverInterface
         }
         $internal = $this->internalProxyDriver();
         foreach ($domains as $domain) {
-            $front->rebuildDomainConfig($domain);
-            $internal?->rebuildDomainConfig($domain);
+            VhostLock::run(static function () use ($domain, $front, $internal): void {
+                if (! VhostLock::stillStored($domain)) {
+                    return;
+                }
+                $front->rebuildDomainConfig($domain);
+                $internal?->rebuildDomainConfig($domain);
+            });
         }
         $this->reloadRouting();
     }
@@ -437,6 +456,16 @@ class Webserver implements WebserverInterface
         if ($internal !== null) {
             $internal->rebuildDomainConfig($domain);
             $this->reloadPhpServer($internal);
+        }
+    }
+
+    /**
+     * @param  ?array<Domain>  $domains
+     */
+    public function rebuildAfterDomainsRemoved(?array $domains = null): void
+    {
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->rebuildAfterDomainsRemoved($domains);
         }
     }
 
@@ -605,6 +634,7 @@ class Webserver implements WebserverInterface
      *   finished_at: ?int,
      *   pid: ?int,
      *   exit_code: ?int,
+     *   interrupted: bool,
      *   tail_stdout: ?string,
      *   tail_stderr: ?string,
      *   from_version: ?string,
@@ -650,6 +680,7 @@ class Webserver implements WebserverInterface
      *   finished_at: ?int,
      *   pid: ?int,
      *   exit_code: ?int,
+     *   interrupted: bool,
      *   tail_stdout: ?string,
      *   tail_stderr: ?string,
      *   from_version: ?string,
@@ -683,17 +714,28 @@ class Webserver implements WebserverInterface
             $tailStderr = preg_replace('/\x1B\[[0-9;]*[mK]/', '', $tailStderr);
         }
 
-        return [
+        $info = [
             'started_at' => $fs->mtime($pidFile),
             'finished_at' => $fs->mtime($exitCodeFile),
             'pid' => (is_numeric($pid) ? (int) $pid : null),
             'exit_code' => (is_numeric($exitCode) ? (int) $exitCode : null),
+            'interrupted' => false,
             'tail_stdout' => $tailStdout,
             'tail_stderr' => $tailStderr,
             'from_version' => $fs->cat($fromVersionFile),
             'to_version' => $fs->cat($toVersionFile),
             'logs_path' => $latestLink,
         ];
+
+        // The exit code is written by the run's own shell as it ends: killed, or stopped by a restart of the host, it
+        // never is, and the run would read as in progress for good.
+        if ($info['exit_code'] === null && $info['pid'] !== null && ! $this->isChangeWebserverScriptRunning()) {
+            $info['interrupted'] = true;
+            $info['exit_code'] = self::INTERRUPTED_EXIT_CODE;
+            $info['finished_at'] = $fs->mtime($stdoutFile) ?? $info['started_at'];
+        }
+
+        return $info;
     }
 
     public function runChangeWebserverScript(string $newWebserver, ?string $serialNumber = null): void
@@ -703,10 +745,24 @@ class Webserver implements WebserverInterface
         );
 
         if ($process->getExitCode() !== 0) {
+            self::refuseWhileAnotherChangeRuns($process->getOutput().$process->getErrorOutput());
             $message = 'Failed to run change webserver script: ';
             $message .= ($process->getErrorOutput() ?: $process->getOutput());
             $message .= ' (exit code '.(string) $process->getExitCode().')';
             throw new \Exception($message);
+        }
+    }
+
+    /**
+     * webserver.sh holds a lock for the whole switch. Two requests at once both find no switch running, and the second
+     * script stops at that lock: a conflict, the 409 a request that finds one running gets, not a 500.
+     *
+     * @throws ConflictHttpException
+     */
+    private static function refuseWhileAnotherChangeRuns(string $output): void
+    {
+        if (str_contains($output, 'Another instance is already running')) {
+            throw new ConflictHttpException('Change webserver script is already running');
         }
     }
 
@@ -718,6 +774,7 @@ class Webserver implements WebserverInterface
         );
 
         if ($process->getExitCode() !== 0) {
+            self::refuseWhileAnotherChangeRuns($process->getOutput().$process->getErrorOutput());
             $message = 'Failed to run change proxy server script: ';
             $message .= ($process->getErrorOutput() ?: $process->getOutput());
             $message .= ' (exit code '.(string) $process->getExitCode().')';
@@ -735,7 +792,7 @@ class Webserver implements WebserverInterface
     {
         try {
             $proxyServer = $this->detectWebserver();
-            if (! $this->isRunning()) {
+            if (! $this->isRunning() || $this->topologyProblem() !== null) {
                 return false;
             }
 
@@ -753,19 +810,66 @@ class Webserver implements WebserverInterface
                 return false;
             }
 
-            // A switch whose rollback failed too can leave a shared PHP webserver running behind `account`, none
-            // behind a shared one, or another shared one than the link names (link openlitespeed, litespeed on
-            // 127.0.0.1:8098). Switching again is what puts that right, so none of these is "already active".
-            $backendRunning = $this->system->isComposeServiceRunning(PhpServer::SERVICE);
-            if (! PhpServer::isShared($phpServer)) {
-                return ! $backendRunning;
-            }
-
-            return $backendRunning && PhpServer::runningFromListing(
-                $this->system->exec(Privileged::docker()->containersLabelled(PhpServer::LABEL))
-            ) === [$phpServer];
+            return $this->phpServerRunsAsLinked($phpServer);
         } catch (\Throwable) {
             return false;
+        }
+    }
+
+    /**
+     * A switch whose rollback failed too can leave a shared PHP webserver running behind `account`, none behind a
+     * shared one, or another shared one than the link names (link openlitespeed, litespeed on 127.0.0.1:8098).
+     * Switching again is what puts that right, so none of these is "already active".
+     */
+    private function phpServerRunsAsLinked(string $phpServer): bool
+    {
+        $backendRunning = $this->system->isComposeServiceRunning(PhpServer::SERVICE);
+        if (! PhpServer::isShared($phpServer)) {
+            return ! $backendRunning;
+        }
+
+        return $backendRunning && PhpServer::runningFromListing(
+            $this->system->exec(Privileged::docker()->containersLabelled(PhpServer::LABEL))
+        ) === [$phpServer];
+    }
+
+    /**
+     * What the webserver containers have that the host state does not say, after a proxy-server switch that was
+     * interrupted (the host restarted, or the run was killed): null when they match, or when they cannot be read.
+     * webserver.sh writes the links before it swaps the containers, so they may name nginx-proxy in front while the
+     * edge server still holds 80/443, or leave the internal nginx-proxy of edge mode running beside the front, so
+     * the links alone cannot be taken for the state.
+     */
+    public function topologyProblem(): ?string
+    {
+        try {
+            $containers = (new WebserverServers($this->system, $this))->containers();
+            if ($containers === null) {
+                return null;
+            }
+            $front = $this->getCurrentWebserver();
+            $fronts = [];
+            $internal = ['present' => false, 'running' => false];
+            foreach ($containers as $container) {
+                if ($container['service'] === WebserverServers::FRONT_SERVICE && $container['state'] === 'running') {
+                    $fronts[$container['slug'] ?? 'unknown'] = true;
+                }
+                if ($container['service'] === ProxyServer::INTERNAL_SERVICE) {
+                    $internal['present'] = true;
+                    $internal['running'] = $internal['running'] || $container['state'] === 'running';
+                }
+            }
+            $fronts = array_keys($fronts);
+            if ($fronts !== [] && $fronts !== [$front]) {
+                return "'{$front}' is chosen for 80/443, but '".implode("', '", $fronts)."' holds them";
+            }
+            if ($this->isEdge()) {
+                return $internal['running'] ? null : "the internal nginx-proxy does not run behind '{$front}'";
+            }
+
+            return $internal['present'] ? 'an internal nginx-proxy container is left from edge mode, on the ports the front needs' : null;
+        } catch (\Throwable) {
+            return null;
         }
     }
 
@@ -776,12 +880,15 @@ class Webserver implements WebserverInterface
     public function isProxyServerActive(string $proxyServer): bool
     {
         try {
-            if (! $this->isRunning() || $this->proxyServer() !== $proxyServer) {
+            if (! $this->isRunning() || $this->proxyServer() !== $proxyServer || $this->topologyProblem() !== null) {
+                return false;
+            }
+            if ($this->phpWebserver() !== ProxyServer::phpWebserverFor($proxyServer, $this->phpServer()) || ! $this->isInternalProxyRunning()) {
                 return false;
             }
 
-            return $this->phpWebserver() === ProxyServer::phpWebserverFor($proxyServer, $this->phpServer())
-                && $this->isInternalProxyRunning();
+            // Behind nginx-proxy the PHP webserver the link names has to run too, as for PUT /system/php-webserver.
+            return $this->isEdge() || $this->phpServerRunsAsLinked($this->phpServer());
         } catch (\Throwable) {
             return false;
         }
@@ -799,10 +906,31 @@ class Webserver implements WebserverInterface
         if (! ctype_digit($pid) || (int) $pid < 1) {
             return false;
         }
+        // A run that wrote its exit code is over, and one from before the host last started cannot be running: its
+        // pid may belong to another process by now, and the switch would read as running for good.
+        if (is_numeric(trim((string) $fs->cat("$latestLink/exit_code"))) || $this->startedBeforeBoot($fs->mtime("$latestLink/pid"))) {
+            return false;
+        }
 
         $process = $this->system->runProcess(Privileged::host()->processExists((int) $pid));
 
         return $process->getExitCode() === 0;
+    }
+
+    private function startedBeforeBoot(?int $startedAt): bool
+    {
+        $booted = $this->hostBootedAt();
+
+        // A few seconds' slack: uptime and file times are read from different clocks' roundings.
+        return $startedAt !== null && $booted !== null && $startedAt < $booted - 5;
+    }
+
+    /** When the host last started, from /proc/uptime, which is not namespaced, so it is the host's; null unread. */
+    protected function hostBootedAt(): ?int
+    {
+        $raw = is_readable('/proc/uptime') ? (string) @file_get_contents('/proc/uptime') : '';
+
+        return preg_match('/^(\d+)/', $raw, $m) === 1 ? time() - (int) $m[1] : null;
     }
 
     /**
@@ -832,6 +960,30 @@ class Webserver implements WebserverInterface
     public function rebuildDomains(): void
     {
         $this->renderConfiguration(true);
+    }
+
+    /**
+     * The vhosts of one project's domains, on every webserver that renders them, after a change only those vhosts
+     * show: a suspend or unsuspend (each driver renders `suspended` into the domain's own vhost). Rendering every
+     * site of a host with many domains can outlast the panel's 30-second wait for the engine.
+     * A webserver that rewrites every site from one file (the (Open)LiteSpeed pair) renders that file once.
+     */
+    public function rebuildProjectDomains(Domain ...$domains): void
+    {
+        $whole = [];
+        foreach ($domains as $domain) {
+            foreach ($this->domainDrivers($domain) as $driver) {
+                if ($driver instanceof AbstractWebserver && $driver->rewritesEverySite()) {
+                    $whole[spl_object_id($driver)] = $driver;
+
+                    continue;
+                }
+                $driver->rebuildDomainConfig($domain);
+            }
+        }
+        foreach ($whole as $driver) {
+            $driver->rebuildConfig();
+        }
     }
 
     /**
@@ -895,6 +1047,164 @@ class Webserver implements WebserverInterface
             return null;
         }
 
+        return $this->nginxConfigProblem($service, $webserver);
+    }
+
+    /**
+     * Before an nginx reload: the reload itself only signals the master, which refuses a config it cannot load and
+     * keeps the old one, so the reload "succeeds" while nothing written since is served. A test that cannot run
+     * (a stopped container) does not refuse; the reload then fails or is deferred.
+     *
+     * $service is the internal nginx-proxy (`sites-proxy`) while an edge server is the front.
+     *
+     * @throws WebserverConfigRejectedException
+     */
+    public function assertNginxConfigAccepted(string $service = 'sites-http'): void
+    {
+        $webserver = $service === ProxyServer::INTERNAL_SERVICE ? 'nginx-proxy' : 'nginx';
+        $problem = $this->nginxConfigProblem($service, $webserver);
+        $repaired = [];
+        while ($problem !== null && count($repaired) < self::MAX_VHOSTS_REPAIRED_PER_TEST) {
+            $name = self::domainNamedByNginxVerdict($this->lastNginxTestOutput);
+            if ($name === null || ! $this->renderAgainTheDomainNamedIn($this->lastNginxTestOutput, $repaired)) {
+                break;
+            }
+            $repaired[] = $name;
+            $problem = $this->nginxConfigProblem($service, $webserver);
+        }
+        if ($problem !== null) {
+            Log::error('Webserver reload not sent: the rendered configuration does not pass `nginx -t`; '
+                .'the change is saved but not served until the configuration is fixed.', ['service' => $service]);
+
+            throw new WebserverConfigRejectedException;
+        }
+    }
+
+    /**
+     * `nginx -t` in $service ({@see ProxyServer::INTERNAL_SERVICE} behind an edge): nginx's whole output when it
+     * refuses the configuration, null when it accepts it or the test could not run.
+     */
+    public function nginxConfigRefusal(string $service = 'sites-http'): ?string
+    {
+        $webserver = $service === ProxyServer::INTERNAL_SERVICE ? 'nginx-proxy' : 'nginx';
+
+        return $this->nginxConfigProblem($service, $webserver) === null ? null : $this->lastNginxTestOutput;
+    }
+
+    /**
+     * Each vhost nginx stops at is repaired once per test: nginx names only the first, and a create and delete of
+     * several names a moment apart can leave several. Past this many the render itself is wrong.
+     */
+    public const MAX_VHOSTS_REPAIRED_PER_TEST = 10;
+
+    /**
+     * One domain's vhost decides `nginx -t` for every site on the host: while it names a certificate that is not
+     * there yet, or is left broken, every other project's change would be refused. The vhost nginx named in $output is
+     * rendered once more from what is stored, which makes a missing certificate again or leaves TLS out, and the test
+     * is repeated by the caller. A vhost whose domain is no longer stored is removed instead ({@see removeStrayVhost()}).
+     * A domain whose stored settings render the same refused vhost (the change being made) is still refused. The
+     * domains in $except are the caller's own render, or ones already repaired, which are not done again.
+     *
+     * @param  list<string>  $except
+     * @return bool whether a vhost was rendered again or removed
+     */
+    public function renderAgainTheDomainNamedIn(string $output, array $except = []): bool
+    {
+        $name = self::domainNamedByNginxVerdict($output);
+        if ($name === null || in_array($name, $except, true)) {
+            return false;
+        }
+
+        try {
+            $domain = Domain::query()->whereRaw('LOWER(domain) = ?', [$name])->first();
+            if ($domain === null) {
+                return $this->removeStrayVhost($name);
+            }
+            $this->renderDomainConfigAgain($domain);
+        } catch (\Throwable $e) {
+            Log::warning("Could not render the vhost of {$name} again after nginx refused it: ".$e->getMessage());
+
+            return false;
+        }
+        Log::warning("nginx refused the vhost of {$domain->domain}; it was rendered again from its stored settings and "
+            .'the config test repeated.');
+
+        return true;
+    }
+
+    /** Only writes: the reload that asked for the test sends it once the config passes. */
+    protected function renderDomainConfigAgain(Domain $domain): void
+    {
+        foreach ($this->domainDrivers($domain) as $driver) {
+            $driver->rebuildDomainConfig($domain);
+        }
+    }
+
+    /**
+     * A vhost of a domain that is no longer stored is never rendered again, and while it names the certificate its
+     * delete removed, nginx refuses every reload on the host. Its domain is gone, so it goes too. The engine's own
+     * files are never one.
+     */
+    private function removeStrayVhost(string $name): bool
+    {
+        if (! str_contains($name, '.') || AbstractWebserver::isEngineConfig($name)) {
+            return false;
+        }
+        $this->deleteStrayVhost($name);
+        Log::error("nginx refused the vhost of {$name}, a domain that is no longer stored; the vhost was removed and the "
+            .'config test repeated.');
+
+        return true;
+    }
+
+    /** Only nginx loads it: the vhost goes from each nginx this host renders for. */
+    protected function deleteStrayVhost(string $name): void
+    {
+        foreach ($this->domainDrivers() as $driver) {
+            if ($driver instanceof NginxProxy || $driver instanceof Nginx) {
+                $driver->deleteDomainConfig($name);
+            }
+        }
+    }
+
+    /**
+     * The domain whose vhost or certificate nginx stopped at: `in /etc/nginx/conf.d/<domain>.conf:<line>`, or a
+     * certificate of `<project dir>/ssl-certs/<domain>.pem|key` it could not load. Null for anything else.
+     */
+    public static function domainNamedByNginxVerdict(string $output): ?string
+    {
+        foreach (preg_split('/\R/', $output) ?: [] as $line) {
+            if (! self::isNginxTestVerdict($line)) {
+                continue;
+            }
+            if (preg_match('~cannot load certificate(?: key)? "[^"]*/ssl-certs/([^/"]+)\.(?:pem|key|crt)"~', $line, $m) === 1
+                || preg_match('~ in /etc/nginx/conf\.d/([^/\s:]+)\.conf:\d+~', $line, $m) === 1) {
+                $name = strtolower($m[1]);
+
+                return filter_var($name, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false ? $name : null;
+            }
+        }
+
+        return null;
+    }
+
+    /** The file in the vhosts directory (`/etc/nginx/conf.d/<file>:<line>`) nginx's verdict stops at, if any. */
+    public static function confFileNamedByNginxVerdict(string $output): ?string
+    {
+        foreach (preg_split('/\R/', $output) ?: [] as $line) {
+            if (self::isNginxTestVerdict($line) && preg_match('~ in /etc/nginx/conf\.d/([^/\s:]+):\d+~', $line, $m) === 1) {
+                return $m[1];
+            }
+        }
+
+        return null;
+    }
+
+    /** `nginx -t` in $service, as webserverConfigProblem() describes. */
+    private function nginxConfigProblem(string $service, string $webserver): ?string
+    {
+        $this->lastNginxTestOutput = '';
+        $internal = $service === ProxyServer::INTERNAL_SERVICE;
         $services = Privileged::engineServices($this->system->composeFilePath());
         try {
             $process = $this->system->runProcessOnHost(
@@ -903,6 +1213,7 @@ class Webserver implements WebserverInterface
                 self::CONFIG_TEST_TIMEOUT
             );
             $output = trim($process->getErrorOutput()."\n".$process->getOutput());
+            $this->lastNginxTestOutput = $output;
             $problem = self::configProblemFrom($process->getExitCode(), $output);
         } catch (\Throwable $e) {
             Log::warning('Webserver config test could not be run: '.$e->getMessage());

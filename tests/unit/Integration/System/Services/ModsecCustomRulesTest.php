@@ -346,8 +346,18 @@ class ModsecCustomRulesTest extends TestCase
         $this->assertSame([
             LocalRoot::CLIENT, 'compose.modsecurityApacheCheck', '--', $this->root . '/docker-compose.yml', $dir,
         ], $services->modsecurityApacheCheck($dir));
-        $this->assertFalse(Modsec::canTestOn('litespeed'));
-        $this->assertFalse(Modsec::canTestOn('openlitespeed'));
+        // (Open)LiteSpeed: the same nginx check, in the internal nginx-proxy behind the edge.
+        foreach (['litespeed', 'openlitespeed'] as $webserver) {
+            $this->assertTrue(Modsec::canTestOn($webserver));
+            $this->assertTrue(Modsec::testsInInternalProxy($webserver));
+        }
+        foreach (['nginx', 'nginx-proxy', 'apache'] as $webserver) {
+            $this->assertFalse(Modsec::testsInInternalProxy($webserver));
+        }
+        $this->assertFalse(Modsec::canTestOn('caddy'));
+        $this->assertSame([
+            LocalRoot::CLIENT, 'compose.proxyModsecurityNginxCheck', '--', $this->root . '/docker-compose.yml', $dir,
+        ], $services->proxyModsecurityNginxCheck($dir));
 
         $nginx = Modsec::configTestConfig('nginx-proxy', $dir);
         $this->assertStringContainsString('load_module modules/ngx_http_modsecurity_module.so;', $nginx);
@@ -400,17 +410,113 @@ class ModsecCustomRulesTest extends TestCase
         $modsec = new class ($this->system()) extends Modsec {
             protected function currentWebserver(): string
             {
-                return 'litespeed';
+                return 'caddy';
             }
         };
 
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('cannot be checked on the litespeed webserver');
+        $this->expectExceptionMessage('cannot be checked on the caddy webserver');
         try {
             $modsec->saveCustomRules('SecMarker A');
         } finally {
             $this->assertFileDoesNotExist($this->live());
         }
+    }
+
+    public function test_litespeed_without_the_internal_proxy_refuses_the_rules(): void
+    {
+        foreach (['litespeed', 'openlitespeed'] as $webserver) {
+            $modsec = new class ($this->system(), $webserver) extends Modsec {
+                public function __construct(System $system, private string $webserver)
+                {
+                    parent::__construct($system);
+                }
+
+                protected function currentWebserver(): string
+                {
+                    return $this->webserver;
+                }
+            };
+
+            try {
+                $modsec->saveCustomRules('SecMarker A');
+                $this->fail("{$webserver} took rules it could not check");
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame(
+                    "The webserver refused the rules: custom rules on the {$webserver} webserver are checked in the "
+                    . 'internal nginx-proxy (sites-proxy), which this engine does not run, so they are not applied',
+                    $e->getMessage()
+                );
+            }
+            $this->assertFileDoesNotExist($this->live());
+            $this->assertSame([], glob($this->root . '/config/modsecurity/.custom-rules-test-*'));
+        }
+    }
+
+    public function test_litespeed_at_the_edge_saves_rules_the_internal_proxy_passed(): void
+    {
+        symlink('docker-compose.yml-proxy-internal-nginx-proxy', $this->root . '/docker-compose.yml-proxy-internal');
+        $answers = implode("\n", [
+            'modsecurity-check first 418', 'modsecurity-check phase1 418', 'modsecurity-check phase2 418',
+            'modsecurity-check phase3 418', 'modsecurity-check body 418', 'modsecurity-check plain 204', '',
+        ]);
+        $host = new class ($this->root, $answers) extends System {
+            /** @var list<?string> */
+            public array $actions = [];
+
+            public function __construct(private string $root, private string $answers)
+            {
+            }
+
+            public function engineDirPath(): string
+            {
+                return $this->root;
+            }
+
+            public function composeFilePath(): string
+            {
+                return $this->root . '/docker-compose.yml';
+            }
+
+            public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+            {
+                $process = new Process(LocalRoot::argv((array) $cmd), null, ['PA_ROOT_LOCAL_ROOTS' => (string) getenv('PA_ROOT_LOCAL_ROOTS')]);
+                $process->run();
+
+                return $process;
+            }
+
+            public function runProcessOnHost(string|array $cmd, array $env = [], int $timeout = 600): Process
+            {
+                $this->actions[] = LocalRoot::action((array) $cmd);
+                $process = new Process(['sh', '-c', 'printf %s "$0"', $this->answers]);
+                $process->run();
+
+                return $process;
+            }
+        };
+        $modsec = new class ($host) extends Modsec {
+            public int $restarts = 0;
+
+            protected function currentWebserver(): string
+            {
+                return 'openlitespeed';
+            }
+
+            public function restartWebserver(): void
+            {
+                $this->restarts++;
+            }
+        };
+        $this->modsecSettings('on', ['owasp-crs', 'custom']);
+
+        $modsec->saveCustomRules('SecRule REQUEST_URI "@beginsWith /xyz" "id:1100001,phase:1,deny,status:403,log"');
+
+        // The scratch check, then the live rules, both in the internal nginx-proxy.
+        $this->assertSame(['compose.proxyModsecurityNginxCheck', 'compose.proxyModsecurityNginxCheck'], $host->actions);
+        $this->assertStringContainsString('id:1100001', (string) file_get_contents($this->live()));
+        $this->assertSame(1, $modsec->restarts);
+        $this->assertSame([], glob($this->root . '/config/modsecurity/.custom-rules-test-*'));
     }
 
     public function test_an_operator_modsecurity_does_not_know_is_refused(): void
