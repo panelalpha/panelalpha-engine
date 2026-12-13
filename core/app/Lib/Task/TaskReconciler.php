@@ -2,9 +2,17 @@
 
 namespace App\Lib\Task;
 
+use App\Jobs\CreateBackup;
+use App\Jobs\CreateStaging;
+use App\Jobs\DeleteBackup;
+use App\Jobs\DeployProject;
+use App\Jobs\PushState;
+use App\Jobs\RestoreBackup;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\ProcessIdentity;
 use App\Models\Task;
+use App\Models\User;
+use App\System\Project\Deployment\FailureRetention;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -20,8 +28,10 @@ final class TaskReconciler
     public const RETIRED_CANCELLED = 'cancelled';
 
     /**
-     * `$olderThanSeconds` spares a task between `markRunning()` and its job being pushed. Retired ids come back
-     * under `cancelled` when the task's deploy log says it was cancelled, and under `orphaned` otherwise.
+     * `$olderThanSeconds` spares a task between `markRunning()` and its job being pushed. A task whose recorded worker
+     * is gone is past that point, so it is not spared and its project does not stay busy. Retired ids come back under
+     * `cancelled` when the task's deploy log says it was cancelled, and under `orphaned` otherwise. `$username` limits
+     * the sweep to one project.
      *
      * @param  null|callable(Task): ?bool  $isPending  overrides the queue check
      * @return array{orphaned: list<int>, cancelled: list<int>}
@@ -30,16 +40,20 @@ final class TaskReconciler
         bool $dryRun = false,
         ?int $olderThanSeconds = null,
         ?callable $isPending = null,
+        ?string $username = null,
     ): array {
         $query = Task::query()->where('status', Task::STATUS_RUNNING);
-
-        if ($olderThanSeconds !== null && $olderThanSeconds > 0) {
-            $query->where('started_at', '<', now()->subSeconds($olderThanSeconds));
+        if ($username !== null) {
+            $query->where('username', $username);
         }
+        $spareFrom = $olderThanSeconds !== null && $olderThanSeconds > 0 ? now()->subSeconds($olderThanSeconds) : null;
 
         $retired = [self::RETIRED_ORPHANED => [], self::RETIRED_CANCELLED => []];
         foreach ($query->get() as $task) {
-            $kind = self::retire($task, $dryRun, $isPending);
+            if ($spareFrom !== null && ($task->started_at === null || ! $task->started_at->lt($spareFrom)) && ! self::workerGone($task)) {
+                continue;
+            }
+            $kind = self::retireOrWarn($task, $dryRun, $isPending);
             if ($kind !== null) {
                 $retired[$kind][] = (int) $task->id;
             }
@@ -53,6 +67,23 @@ final class TaskReconciler
     }
 
     /**
+     * One task that cannot be read or retired is logged and left for the next run, so it does not stop the sweep for
+     * every task after it.
+     *
+     * @param  null|callable(Task): ?bool  $isPending
+     */
+    private static function retireOrWarn(Task $task, bool $dryRun, ?callable $isPending): ?string
+    {
+        try {
+            return self::retire($task, $dryRun, $isPending);
+        } catch (\Throwable $e) {
+            Log::warning('Could not reconcile task '.$task->id.' ('.$task->job_type.'): '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
      * How the task is to be retired, or null to leave it; outside a dry run it is, along with
      * a dead worker's queue row.
      *
@@ -61,6 +92,9 @@ final class TaskReconciler
     private static function retire(Task $task, bool $dryRun, ?callable $isPending): ?string
     {
         $latest = self::deployLogOf($task);
+        if (! $dryRun && self::workerGone($task) && ($latest['status'] ?? null) === DeployLogger::STATUS_RUNNING) {
+            $latest = self::closeTheDeadWorkersLog($task) ?? $latest;
+        }
         $decision = self::decide($task, $latest, $isPending);
 
         if ($decision === null) {
@@ -77,6 +111,28 @@ final class TaskReconciler
         }
 
         return $kind;
+    }
+
+    /**
+     * A deploy whose worker died (a reboot, an OOM kill) is closed as failed with {@see DeployLogger::INTERRUPTED_MESSAGE}
+     * before its task is judged, and the task takes that verdict, so the task and its log agree. Null when the log
+     * stays open: a child still holds its lock.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function closeTheDeadWorkersLog(Task $task): ?array
+    {
+        try {
+            if (DeployLogger::settleOrphaned((string) $task->username) === null) {
+                return null;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Could not close the deploy log of task '.$task->id.' ('.$task->username.'): '.$e->getMessage());
+
+            return null;
+        }
+
+        return self::deployLogOf($task);
     }
 
     /**
@@ -148,7 +204,7 @@ final class TaskReconciler
         }
 
         if ($status === Task::STATUS_FAILED) {
-            self::failWithTheLogsReason($task, $latest);
+            self::recordOnTheCreatedProject($task, self::failWithTheLogsReason($task, $latest));
 
             return;
         }
@@ -160,6 +216,126 @@ final class TaskReconciler
         }
 
         self::retireWithoutVerdict($task);
+        self::recordOnTheCreatedProject($task, self::ORPHAN_MESSAGE);
+        self::failWhatTheJobWasWriting($task, self::ORPHAN_MESSAGE);
+    }
+
+    /**
+     * A backup, staging or push job that died with its worker never ran its own failed(), so what it was writing would
+     * stay `running` for good and block deletes, new copies or pushes. Its failed() runs now: the backup row records
+     * the failure, a staging copy is recorded failed, its source resumed and the half-made destination removed; a push
+     * target is recorded failed and both projects resumed.
+     */
+    private static function failWhatTheJobWasWriting(Task $task, string $message): void
+    {
+        try {
+            $job = self::jobOf($task);
+            $job?->failed(new \RuntimeException($message));
+        } catch (\Throwable $e) {
+            Log::warning('Could not close what task '.$task->id.' ('.$task->job_type.') was writing: '.$e->getMessage());
+
+            return;
+        }
+        if ($job !== null) {
+            Log::warning('Task '.$task->id.' ('.$task->job_type.') stopped without finishing; what it was writing was recorded failed.');
+        }
+    }
+
+    /** The job a retired backup, staging or push task ran, rebuilt from the task's own details; null for any other task. */
+    private static function jobOf(Task $task): CreateBackup|RestoreBackup|DeleteBackup|CreateStaging|PushState|null
+    {
+        $details = $task->details ?? [];
+        $backupId = $details['backup_id'] ?? null;
+
+        return match ($task->job_type) {
+            CreateBackup::class => is_int($backupId) ? new CreateBackup($backupId) : null,
+            RestoreBackup::class => is_int($backupId) ? new RestoreBackup($backupId) : null,
+            DeleteBackup::class => is_int($backupId) ? new DeleteBackup($backupId) : null,
+            CreateStaging::class => self::stagingJobOf($task),
+            PushState::class => self::pushJobOf($task),
+            default => null,
+        };
+    }
+
+    /** Only while its target still reads the push as running: a push that settled since is left as it ended. */
+    private static function pushJobOf(Task $task): ?PushState
+    {
+        $details = $task->details ?? [];
+        $source = $details['source'] ?? null;
+        $target = $details['target'] ?? $task->username;
+        if (! is_string($source) || $source === '' || ! is_string($target) || $target === '') {
+            return null;
+        }
+        $to = User::findByUsername($target);
+        if ($to === null || ($to->asyncStatus()['push'] ?? null) !== 'running') {
+            return null;
+        }
+
+        return new PushState(
+            $source,
+            $target,
+            (bool) ($details['files'] ?? true),
+            (bool) ($details['databases'] ?? true),
+            is_array($details['tables'] ?? null) ? $details['tables'] : null,
+        );
+    }
+
+    /**
+     * Retires a running task whose recorded worker is gone (a core restart, an OOM kill) now, as the scheduled sweep
+     * would a few minutes later; false when the worker still runs, none was recorded, or a child of it still holds the
+     * deploy lock.
+     */
+    public static function retireIfWorkerGone(Task $task): bool
+    {
+        if ($task->status !== Task::STATUS_RUNNING || ! self::workerGone($task)) {
+            return false;
+        }
+
+        return self::retireOrWarn($task, false, static fn (Task $t): bool => false) !== null;
+    }
+
+    /** Only while its destination is still the pending copy this task made: a later project under the name is not. */
+    private static function stagingJobOf(Task $task): ?CreateStaging
+    {
+        $dest = $task->details['dest'] ?? $task->username;
+        if (! is_string($dest) || $dest === '') {
+            return null;
+        }
+        $user = User::findByUsername($dest);
+        $queuedAt = $task->queued_at ?? $task->started_at;
+        if ($user === null || $user->status !== 'pending' || ($queuedAt !== null && $user->created_at->gt($queuedAt))) {
+            return null;
+        }
+
+        return new CreateStaging($dest, (int) $user->getKey(), (bool) ($task->details['copy_databases'] ?? true));
+    }
+
+    /**
+     * A create whose first deploy died with its worker (a reboot, an OOM kill) never reached the workflow's own
+     * failure handling, so the project would read as a working one with nothing in it. It is recorded failed as a
+     * failed first deploy is, unless it already served; a project created again under the name after the task is not
+     * the one it deployed.
+     */
+    private static function recordOnTheCreatedProject(Task $task, string $message): void
+    {
+        if ($task->job_type !== DeployProject::class || ! is_string($task->username) || $task->username === '') {
+            return;
+        }
+        try {
+            $user = User::findByUsername($task->username);
+        } catch (\Throwable $e) {
+            Log::warning('Could not read project '.$task->username.' to record its interrupted first deploy: '.$e->getMessage());
+
+            return;
+        }
+        $queuedAt = $task->queued_at ?? $task->started_at;
+        if ($user === null || ($queuedAt !== null && $user->created_at->gt($queuedAt))) {
+            return;
+        }
+        FailureRetention::retainAfterDeployCancelled($user, $message);
+        if ($user->getDeploymentStatus() === 'failed') {
+            Log::warning('Project '.$task->username.' was recorded failed: its first deploy (task '.$task->id.') stopped without finishing.');
+        }
     }
 
     /**
@@ -180,10 +356,13 @@ final class TaskReconciler
     /**
      * @param  array<string, mixed>|null  $latest
      */
-    private static function failWithTheLogsReason(Task $task, ?array $latest): void
+    private static function failWithTheLogsReason(Task $task, ?array $latest): string
     {
         $reason = $latest['error'] ?? null;
-        $task->markFailed(is_string($reason) && $reason !== '' ? $reason : self::ORPHAN_MESSAGE);
+        $reason = is_string($reason) && $reason !== '' ? $reason : self::ORPHAN_MESSAGE;
+        $task->markFailed($reason);
+
+        return $reason;
     }
 
     /**
@@ -259,10 +438,31 @@ final class TaskReconciler
 
         $deployId = $task->details['deploy_id'] ?? null;
         if (is_string($deployId) && $deployId !== '') {
-            return ($latest['id'] ?? null) === $deployId ? $latest : null;
+            return ($latest['id'] ?? null) === $deployId ? $latest : self::ownVerdict($username, $deployId);
         }
 
         return self::startedBeforeTheTask($task, $latest) ? null : $latest;
+    }
+
+    /**
+     * The verdict the task's own deploy log ends with, once a later deploy has taken latest.json over: that deploy could
+     * only start after this one freed the lock, so this one is over, and its task settles by its verdict as it would
+     * have by latest.json. Null when the log ends without one.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function ownVerdict(string $username, string $deployId): ?array
+    {
+        try {
+            $own = DeployLogger::forDeploy($username, $deployId)->ownStatus();
+        } catch (\Throwable $e) {
+            Log::warning('Could not read deploy '.$deployId.' of '.$username.': '.$e->getMessage());
+
+            return null;
+        }
+        $status = $own['status'] ?? null;
+
+        return is_string($status) && $status !== '' && $status !== DeployLogger::STATUS_RUNNING ? $own : null;
     }
 
     /**

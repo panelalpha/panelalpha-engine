@@ -132,7 +132,7 @@ sqlite3.connect(db).close()
 os.environ["DB_CONNECTION"] = "sqlite"
 os.environ["DB_DATABASE"] = db
 os.environ["METRICS_SNAPSHOT_INTERVAL"] = "3"
-mod.wait_for_metrics_table = lambda connection, timeout=0: True
+mod.wait_for_metrics_table = lambda connection, timeout=0: False
 threading.Thread(target=mod.main, daemon=True).start()
 time.sleep(4)
 c = sqlite3.connect(db)
@@ -142,9 +142,29 @@ time.sleep(4.5)
 rows = c.execute("SELECT COUNT(*) FROM server_metrics").fetchone()[0]
 c.close()
 log = stream.getvalue()
+say("recording server metrics every 3s" not in log, "a wait that gave up does not say metrics are recorded")
 say("ERROR" not in log, "an insert before the migration logs no ERROR")
 say("not there yet" in log, "the loop says the table is not there yet and tries again")
 say(rows >= 1, "and the metrics land once it exists (%d rows)" % rows)
+
+# The table is there from the start: the last line of a healthy service's log says it records, not that it waits.
+stream.truncate(0)
+stream.seek(0)
+ready = os.path.join(tmp, "ready.sqlite")
+c = sqlite3.connect(ready)
+c.execute(COLUMNS)
+c.commit()
+c.close()
+os.environ["DB_DATABASE"] = ready
+spec2 = importlib.util.spec_from_file_location("server_metrics_ready", path)
+fresh = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(fresh)
+threading.Thread(target=fresh.main, daemon=True).start()
+time.sleep(1)
+log = stream.getvalue()
+say("recording server metrics every 3s" in log, "once the table is there it says metrics are being recorded")
+say(log.strip().splitlines()[-1:] != [] and "Waiting for core's migrations" not in log.strip().splitlines()[-1],
+    "the log does not end on the wait")
 sys.exit(1 if failures else 0)
 PY
 PY_RC=$?

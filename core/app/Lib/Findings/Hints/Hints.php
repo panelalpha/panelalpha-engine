@@ -2,6 +2,7 @@
 
 namespace App\Lib\Findings\Hints;
 
+use App\Auth\ApiSurface;
 use App\Lib\Findings\Hints\Actions\AddDomain;
 use App\Lib\Findings\Hints\Actions\AllowHostDomain;
 use App\Lib\Findings\Hints\Actions\AllowHttpsPorts;
@@ -25,6 +26,7 @@ use App\Lib\Findings\Hints\Actions\PruneHostImages;
 use App\Lib\Findings\Hints\Actions\RaiseDiskLimit;
 use App\Lib\Findings\Hints\Actions\RaiseMemoryLimit;
 use App\Lib\Findings\Hints\Actions\ReadAppLogs;
+use App\Lib\Findings\Hints\Actions\ReadContainerLogs;
 use App\Lib\Findings\Hints\Actions\ReadDeployLog;
 use App\Lib\Findings\Hints\Actions\ReadTaskLogs;
 use App\Lib\Findings\Hints\Actions\RecreateProjectContainer;
@@ -64,6 +66,7 @@ final class Hints
         FollowTask::class,
         CancelTask::class,
         ReadTaskLogs::class,
+        ReadContainerLogs::class,
         AddDomain::class,
         RouteDomainToPort::class,
         RoutePortHttp::class,
@@ -86,6 +89,12 @@ final class Hints
         ReadDeployLog::class,
         Redeploy::class,
     ];
+
+    /**
+     * The part of an operation key ({@see ApiSurface::keyFor()}) that every route of one project carries,
+     * as in `PUT /projects/{username}/suspend`.
+     */
+    public const PROJECT_ROUTE = ' /projects/{username}';
 
     /** @var array<string, list<Hint>>|null */
     private static ?array $byCode = null;

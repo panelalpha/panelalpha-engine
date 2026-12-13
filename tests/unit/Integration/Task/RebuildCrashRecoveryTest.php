@@ -18,8 +18,8 @@ use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * A worker killed during a project's first redeploy. The killed job's queue row stays reserved for a day, so the task reads
- * `running` for that day and every rebuild in it answered 409 with the dead task's id. The minutely `task:reconcile` retires it.
+ * A worker killed during a project's first redeploy. The killed job's queue row stays reserved for a day, so the task
+ * reads `running` for that day. The minutely `task:reconcile` retires it, and so does the next deploy asked for.
  */
 class RebuildCrashRecoveryTest extends TestCase
 {
@@ -69,7 +69,7 @@ class RebuildCrashRecoveryTest extends TestCase
      * A worker reserves the queued job and starts it, then is killed: its queue
      * row stays reserved, and its process is gone.
      */
-    private function workerTakesItAndDies(int $taskId, ?\Closure $before = null): Task
+    private function workerTakesItAndDies(int $taskId, ?\Closure $before = null, int $startedSecondsAgo = 300): Task
     {
         $row = DB::table('jobs')->orderBy('id')->first();
         DB::table('jobs')->where('id', $row->id)->update(['reserved_at' => time(), 'attempts' => 1]);
@@ -79,14 +79,14 @@ class RebuildCrashRecoveryTest extends TestCase
         $job->markRunning();
         $task = Task::findOrFail($taskId);
         $task->job_id = (string) json_decode((string) $row->payload, true)['uuid'];
-        $task->started_at = now()->subMinutes(5);
+        $task->started_at = now()->subSeconds($startedSecondsAgo);
         $task->save();
 
         if ($before !== null) {
             $before($task);
         }
 
-        // kill -9: the recorded worker is no longer that process.
+        // kill -9: the recorded worker is not that process any more.
         $task->refresh();
         $task->details = array_merge($task->details ?? [], [Task::WORKER => ['pid' => getmypid(), 'start' => '0']]);
         $task->save();
@@ -95,7 +95,8 @@ class RebuildCrashRecoveryTest extends TestCase
         return $task->refresh();
     }
 
-    public function test_a_worker_killed_mid_first_redeploy_blocks_rebuilds_only_until_the_sweep(): void
+    /** Started by the sweep; the deploy asked for next needs no sweep: it is accepted at once. */
+    private function interruptedFirstRedeploy(int $startedSecondsAgo = 300): Task
     {
         $createId = $this->createWaitingForFiles();
         $queued = $this->rebuild();
@@ -108,14 +109,17 @@ class RebuildCrashRecoveryTest extends TestCase
             $task->save();
             $logger->info('Deploy started (source: rebuild)');
             $logger->stage(DeployLogger::STAGE_CLONING);
-        });
+        }, $startedSecondsAgo);
 
         $this->assertTrue(TaskReconciler::queueCheck()($task));
         $this->assertSame(DeployLogger::STATUS_RUNNING, DeployLogger::readLatestFor($this->user->username)['status']);
 
-        $blocked = $this->rebuild();
-        $this->assertSame(409, $blocked->getStatusCode());
-        $blocked->assertJsonPath('task_id', $task->id);
+        return $task;
+    }
+
+    public function test_a_worker_killed_mid_first_redeploy_is_retired_by_the_sweep(): void
+    {
+        $task = $this->interruptedFirstRedeploy();
 
         $this->assertSame(0, Artisan::call('task:reconcile', ['--older-than' => 120]));
 
@@ -124,6 +128,30 @@ class RebuildCrashRecoveryTest extends TestCase
         $this->assertSame(DeployLogger::INTERRUPTED_MESSAGE, $task->details['error']);
         $this->assertSame(DeployLogger::STATUS_FAILED, DeployLogger::readLatestFor($this->user->username)['status']);
         $this->assertSame(202, $this->rebuild()->getStatusCode());
+    }
+
+    public function test_the_deploy_asked_for_after_the_worker_died_retires_its_task_and_is_accepted(): void
+    {
+        $task = $this->interruptedFirstRedeploy();
+
+        $retry = $this->rebuild();
+
+        $this->assertSame(202, $retry->getStatusCode(), (string) $retry->getContent());
+        $this->assertNotSame($task->id, (int) $retry->json('data.id'));
+        $task->refresh();
+        $this->assertSame(Task::STATUS_FAILED, $task->status);
+        $this->assertSame(DeployLogger::INTERRUPTED_MESSAGE, $task->details['error']);
+    }
+
+    /** The sweep's age guard is for a task its worker has not taken yet; one whose recorded worker died is retired at once. */
+    public function test_the_sweep_retires_a_dead_workers_task_however_recently_it_started(): void
+    {
+        $task = $this->interruptedFirstRedeploy(startedSecondsAgo: 10);
+
+        Artisan::call('task:reconcile', ['--older-than' => 120]);
+
+        $this->assertSame(Task::STATUS_FAILED, $task->refresh()->status);
+        $this->assertSame(DeployLogger::INTERRUPTED_MESSAGE, $task->details['error']);
     }
 
     /**
@@ -162,7 +190,6 @@ class RebuildCrashRecoveryTest extends TestCase
         $createId = $this->createWaitingForFiles();
         $queued = $this->rebuild();
         $task = $this->workerTakesItAndDies((int) $queued->json('data.id'));
-        $this->assertSame(409, $this->rebuild()->getStatusCode());
 
         Artisan::call('task:reconcile', ['--older-than' => 120]);
 
@@ -171,6 +198,19 @@ class RebuildCrashRecoveryTest extends TestCase
         $latest = DeployLogger::readLatestFor($this->user->username);
         $this->assertSame([$createId, DeployLogger::STATUS_WAITING], [$latest['id'], $latest['status']], 'still waiting for files');
         $this->assertSame(202, $this->rebuild()->getStatusCode());
+    }
+
+    /** Without the sweep, the next rebuild retires it the same way and is accepted. */
+    public function test_a_rebuild_after_a_worker_killed_before_it_opened_the_log_is_accepted(): void
+    {
+        $createId = $this->createWaitingForFiles();
+        $queued = $this->rebuild();
+        $task = $this->workerTakesItAndDies((int) $queued->json('data.id'));
+
+        $this->assertSame(202, $this->rebuild()->getStatusCode());
+
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+        $this->assertSame(TaskReconciler::ORPHAN_MESSAGE, $task->details['reconciled']);
     }
 
     /** A template project's rebuild writes no deploy log at all. */
@@ -205,5 +245,10 @@ class RebuildCrashRecoveryTest extends TestCase
 
         $this->assertSame(Task::STATUS_RUNNING, $task->refresh()->status);
         $this->assertSame(409, $this->rebuild()->getStatusCode());
+
+        $task->started_at = now()->subSeconds(10);
+        $task->save();
+        Artisan::call('task:reconcile', ['--older-than' => 120]);
+        $this->assertSame(Task::STATUS_RUNNING, $task->refresh()->status, 'a recent task with a live worker is still spared');
     }
 }

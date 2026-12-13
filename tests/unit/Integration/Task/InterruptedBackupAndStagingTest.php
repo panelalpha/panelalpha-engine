@@ -1,0 +1,220 @@
+<?php
+
+namespace Tests\Integration\Task;
+
+use App\Jobs\CreateBackup;
+use App\Jobs\CreateStaging;
+use App\Jobs\DeleteBackup;
+use App\Jobs\PushState;
+use App\Jobs\RestoreBackup;
+use App\Lib\Task\TaskReconciler;
+use App\Models\Backup as BackupRecord;
+use App\Models\BackupContainer;
+use App\Models\BackupItem;
+use App\Models\Task;
+use App\Models\User;
+use App\System;
+use App\System\Project;
+use Mockery;
+use Tests\Support\InMemoryDatabase;
+use Tests\TestCase;
+
+/**
+ * When a killed worker or a core restart retires the task, the reconciler runs the job's own failed() for it, so a
+ * backup or a staging copy does not stay `running` for good.
+ */
+class InterruptedBackupAndStagingTest extends TestCase
+{
+    use InMemoryDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->bootInMemoryDatabase();
+    }
+
+    private static function gone(): callable
+    {
+        return static fn (Task $t): bool => false;
+    }
+
+    /** @param array<string, mixed> $details */
+    private function runningTask(string $jobType, string $username, array $details): Task
+    {
+        $task = Task::start(jobType: $jobType, queue: 'default', username: $username, details: $details);
+        $task->markRunning('h-'.bin2hex(random_bytes(4)));
+        $task->queued_at = now()->subMinutes(5);
+        $task->started_at = now()->subMinutes(5);
+        $task->save();
+
+        return $task->refresh();
+    }
+
+    private function backup(User $user, string $operation): BackupRecord
+    {
+        $container = new BackupContainer;
+        $container->name = 'store-'.bin2hex(random_bytes(4));
+        $container->driver = 'local';
+        $container->location = sys_get_temp_dir();
+        $container->credentials = null;
+        $container->save();
+        $backup = BackupRecord::prepare($user, $container, 'api', kind: 'manual');
+        if ($operation !== 'backup') {
+            $backup->setBackupStatus('completed');
+        }
+        match ($operation) {
+            'backup' => $backup->setBackupStatus('running'),
+            'restore' => $backup->setRestoreStatus('running'),
+            'delete' => $backup->setDeleteStatus('running'),
+        };
+        $backup->save();
+
+        return $backup;
+    }
+
+    public function test_a_backup_whose_worker_died_is_recorded_failed_and_can_be_deleted(): void
+    {
+        $user = $this->makeUser('wp1', ['template' => 'default']);
+        foreach ([CreateBackup::class => 'backup', RestoreBackup::class => 'restore', DeleteBackup::class => 'delete'] as $job => $operation) {
+            $backup = $this->backup($user, $operation);
+            $task = $this->runningTask($job, $user->username, ['backup_id' => $backup->id, 'action' => $operation]);
+            $backup->recordTask($operation, $task);
+
+            TaskReconciler::reconcile(isPending: self::gone());
+
+            $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status, $job);
+            $backup->refresh();
+            $status = match ($operation) {
+                'backup' => $backup->backupStatus(),
+                'restore' => $backup->restoreStatus(),
+                'delete' => $backup->deleteStatus(),
+            };
+            $this->assertSame('failed', $status, $job);
+            $this->assertSame(TaskReconciler::ORPHAN_MESSAGE, $backup->error, $job);
+        }
+    }
+
+    /** Its failed() removes what it had uploaded too, as a backup that fails while running does: no items, no size. */
+    public function test_a_backup_whose_worker_died_keeps_no_partial_items(): void
+    {
+        $user = $this->makeUser('wp5', ['template' => 'default']);
+        $backup = $this->backup($user, 'backup');
+        BackupItem::query()->create(['backup_id' => $backup->id, 'remote_path' => 'wp5/'.$backup->id.'/home.tar.gz', 'size_bytes' => 88080384, 'details' => []]);
+        $task = $this->runningTask(CreateBackup::class, $user->username, ['backup_id' => $backup->id, 'action' => 'backup']);
+        $backup->recordTask('backup', $task);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $backup->refresh();
+        $this->assertSame('failed', $backup->backupStatus());
+        $this->assertSame(TaskReconciler::ORPHAN_MESSAGE, $backup->error);
+        $this->assertSame(0, BackupItem::query()->where('backup_id', $backup->id)->count());
+    }
+
+    public function test_a_finished_backup_is_left_as_it_is(): void
+    {
+        $user = $this->makeUser('wp2', ['template' => 'default']);
+        $backup = $this->backup($user, 'backup');
+        $backup->setBackupStatus('completed');
+        $backup->save();
+        $this->runningTask(CreateBackup::class, $user->username, ['backup_id' => $backup->id, 'action' => 'backup']);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $this->assertSame('completed', $backup->refresh()->backupStatus());
+        $this->assertNull($backup->error);
+    }
+
+    public function test_a_staging_copy_whose_worker_died_is_failed_and_its_destination_removed(): void
+    {
+        $source = $this->makeUser('wp3', ['template' => 'default']);
+        $dest = $this->makeUser('wp3s', ['template' => 'default', 'async_status' => ['staging' => 'running']]);
+        $dest->status = 'pending';
+        $dest->staging = $source->id;
+        $dest->created_at = now()->subMinutes(6);
+        $dest->save();
+        $destroyed = $this->fakeProjects();
+        $task = $this->runningTask(CreateStaging::class, 'wp3s', ['source' => 'wp3', 'dest' => 'wp3s', 'action' => 'staging', 'copy_databases' => true]);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+        $this->assertSame(['wp3s'], $destroyed->getArrayCopy());
+        $this->assertSame('failed', User::findByUsername('wp3s')?->getDetails()['async_status']['staging'] ?? null);
+    }
+
+    public function test_a_staging_destination_that_is_no_longer_pending_is_left_alone(): void
+    {
+        $this->makeUser('wp4', ['template' => 'default']);
+        $dest = $this->makeUser('wp4s', ['template' => 'default']);
+        $dest->status = 'active';
+        $dest->created_at = now()->subMinutes(6);
+        $dest->save();
+        $destroyed = $this->fakeProjects();
+        $this->runningTask(CreateStaging::class, 'wp4s', ['source' => 'wp4', 'dest' => 'wp4s', 'action' => 'staging']);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $this->assertSame([], $destroyed->getArrayCopy());
+        $this->assertSame('active', User::findByUsername('wp4s')?->status);
+    }
+
+    /**
+     * A push killed mid-flight must not leave its target at `async_status.push: running`, which blocks push, rebuild,
+     * create-staging and delete on both projects.
+     */
+    public function test_a_push_whose_worker_died_settles_its_target_as_failed(): void
+    {
+        $this->makeUser('live1', ['template' => 'default', 'async_status' => ['push' => 'completed']]);
+        $this->makeUser('stg1', ['template' => 'default', 'async_status' => ['staging' => 'completed', 'push' => 'running']]);
+        $this->fakeProjects();
+        $task = $this->runningTask(PushState::class, 'stg1', [
+            'action' => 'push', 'source' => 'live1', 'target' => 'stg1', 'files' => true, 'databases' => true, 'tables' => null,
+        ]);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+        $target = User::findByUsername('stg1');
+        $this->assertSame('failed', $target?->asyncStatus()['push'] ?? null);
+        $this->assertSame(TaskReconciler::ORPHAN_MESSAGE, $target?->getDetails()['error'] ?? null);
+    }
+
+    public function test_a_push_that_settled_before_the_sweep_is_left_as_it_ended(): void
+    {
+        $this->makeUser('live2', ['template' => 'default']);
+        $this->makeUser('stg2', ['template' => 'default', 'async_status' => ['push' => 'completed']]);
+        $this->fakeProjects();
+        $this->runningTask(PushState::class, 'stg2', ['action' => 'push', 'source' => 'live2', 'target' => 'stg2']);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $target = User::findByUsername('stg2');
+        $this->assertSame('completed', $target?->asyncStatus()['push'] ?? null);
+        $this->assertNull($target?->getDetails()['error'] ?? null);
+    }
+
+    /** @return \ArrayObject<int, string> the projects destroyed */
+    private function fakeProjects(): \ArrayObject
+    {
+        $destroyed = new \ArrayObject;
+        $this->app->instance(System::class, new class($destroyed) extends System
+        {
+            /** @param \ArrayObject<int, string> $destroyed */
+            public function __construct(private \ArrayObject $destroyed) {}
+
+            public function project(User $model): Project
+            {
+                $project = Mockery::mock(Project::class);
+                $project->allows('destroy')->andReturnUsing(function () use ($model): void {
+                    $this->destroyed[] = $model->username;
+                });
+                $project->allows('copyVolumesForClone')->andReturnNull();
+
+                return $project;
+            }
+        });
+
+        return $destroyed;
+    }
+}

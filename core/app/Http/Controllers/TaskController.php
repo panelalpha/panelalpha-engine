@@ -40,14 +40,30 @@ class TaskController extends Controller
 
     private float $lastFrameAt = 0.0;
 
-    private function taskOr404(int $id): Task
+    /**
+     * The id comes from the path as a string: one that is not digits, or too long for an int, is no task's, and as an
+     * `int` parameter it was a TypeError (500) before this could answer.
+     */
+    private function taskOr404(string $id): Task
     {
-        $task = Task::find($id);
-        if (! $task) {
+        $task = preg_match('/^[0-9]{1,18}$/D', $id) === 1 ? Task::find((int) $id) : null;
+        if (! $task || ! self::mayRead($task, TokenAbilities::forCurrentRequest())) {
             abort(new JsonResponse(['message' => 'Not found'], 404));
         }
 
         return $task;
+    }
+
+    /**
+     * A token limited to part of the API reads the tasks it started and the engine's own, as GET /tasks lists them for
+     * it (and scope=all is refused to it): another token's task, on a project it may reach, was hidden from the list
+     * and still read in full, logs included, by its id.
+     */
+    private static function mayRead(Task $task, TokenAbilities $abilities): bool
+    {
+        return $abilities->isUnrestricted()
+            || $task->api_token_id === null
+            || (int) $task->api_token_id === Task::currentTokenId();
     }
 
     /** The `since` filter, or a 422. An array counts as no filter. */
@@ -109,7 +125,7 @@ class TaskController extends Controller
         $this->applyFilters($query, $request);
         $this->applyScope($query, $request, $abilities);
 
-        return new TaskSummaryCollection($query->paginate($request->perPage()));
+        return new TaskSummaryCollection($query->paginate($request->perPage())->withQueryString());
     }
 
     private function refuseScopeAllUnlessUnrestricted(TaskListRequest $request, TokenAbilities $abilities): void
@@ -129,7 +145,8 @@ class TaskController extends Controller
         $filters = $request->validated();
 
         if (isset($filters['username'])) {
-            $query->where('username', $filters['username']);
+            // A project name is lower case and resolves in any case; a task holds the name as stored.
+            $query->where('username', strtolower((string) $filters['username']));
         }
         if (isset($filters['action'])) {
             $query->where('details->action', $filters['action']);
@@ -219,7 +236,7 @@ class TaskController extends Controller
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function show(int $id, TaskLogPageRequest $request): TaskResource|JsonResponse
+    public function show(string $id, TaskLogPageRequest $request): TaskResource|JsonResponse
     {
         $task = $this->taskOr404($id);
 
@@ -278,7 +295,7 @@ class TaskController extends Controller
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function logs(int $id, TaskLogPageRequest $request): TaskLogCollection|JsonResponse
+    public function logs(string $id, TaskLogPageRequest $request): TaskLogCollection|JsonResponse
     {
         $task = $this->taskOr404($id);
 
@@ -293,7 +310,9 @@ class TaskController extends Controller
             .'a final `{"type":"finish","status":"..."}` frame closes the stream when the task '
             .'is terminal and no further lines remain. While the task logs nothing, a `{"type":"heartbeat"}` '
             .'frame follows every 2 seconds without a line; skip it. Optional `since` / `after_id` skip the '
-            .'backlog. Long-lived: MCP clients should poll GET /tasks/{id}/logs instead.',
+            .'backlog. A stream ends after '.LogStreamLimiter::MAX_SECONDS.' seconds with '
+            .'`{"type":"reconnect","after_id":N}` while the task still runs: open the next one with that `after_id`. '
+            .'Long-lived: MCP clients should poll GET /tasks/{id}/logs instead.',
         summary: 'Stream task log lines as NDJSON until the task finishes',
         // A tool answers once; this never does. task_log_list is the MCP way.
         x: ['mcp-hide' => true],
@@ -317,22 +336,28 @@ class TaskController extends Controller
             new OA\Response(response: 404, description: 'Task not found', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string')],
             )),
+            new OA\Response(response: 422, description: 'A negative or non-integer `after_id`, or a `since` that is no time', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 503, description: 'All log stream slots are in use', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string')],
             )),
         ],
     )]
-    public function streamLogs(int $id, Request $request): StreamedResponse|JsonResponse
+    /**
+     * `after_id` is refused as GET /tasks/{id}/logs refuses it, before a stream slot is taken: it was read as another
+     * value, so `after_id=-1` streamed from the first line.
+     */
+    public function streamLogs(string $id, Request $request): StreamedResponse|JsonResponse
     {
         $task = $this->taskOr404($id);
+        $request->validate(['after_id' => ['sometimes', 'nullable', 'integer', 'min:0']]);
+        $since = $this->since($request);
 
         $slot = LogStreamLimiter::acquire();
         if ($slot === null) {
             return $this->tooManyStreams($task);
         }
 
-        $afterId = max(0, (int) $request->query('after_id', 0));
-        $since = $this->since($request);
+        $afterId = (int) $request->query('after_id', 0);
 
         return $this->ndjsonStream($task, $afterId, $since, $slot);
     }
@@ -369,6 +394,7 @@ class TaskController extends Controller
     {
         $this->dropOutputBuffers();
         $this->lastFrameAt = microtime(true);
+        $deadline = $this->lastFrameAt + self::streamSeconds();
         $cursor = $afterId;
         $sinceCursor = $since;
 
@@ -382,18 +408,31 @@ class TaskController extends Controller
                 $sinceCursor = null;
             }
 
-            if ($page->isEmpty()) {
-                if ($task->isTerminal()) {
-                    $this->emitFrame([
-                        'type' => 'finish',
-                        'status' => $task->status,
-                    ]);
+            if ($page->isEmpty() && $task->isTerminal()) {
+                $this->emitFrame([
+                    'type' => 'finish',
+                    'status' => $task->status,
+                ]);
 
-                    return;
-                }
+                return;
+            }
+            if (microtime(true) >= $deadline) {
+                $this->emitFrame(['type' => 'reconnect', 'after_id' => $cursor]);
+
+                return;
+            }
+            if ($page->isEmpty()) {
                 $this->waitQuietly();
             }
         }
+    }
+
+    /** A follower of a task that runs for hours would otherwise hold its worker and its slot for all of them. */
+    private static function streamSeconds(): float
+    {
+        $seconds = config('system.log_stream_seconds');
+
+        return is_numeric($seconds) ? (float) $seconds : (float) LogStreamLimiter::MAX_SECONDS;
     }
 
     /**
@@ -460,7 +499,7 @@ class TaskController extends Controller
             )),
         ],
     )]
-    public function cancel(int $id): JsonResponse
+    public function cancel(string $id): JsonResponse
     {
         $task = $this->taskOr404($id);
 

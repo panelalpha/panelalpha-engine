@@ -74,7 +74,7 @@ def counter_rate(prev, cur, field, elapsed):
             total += max(0, counters[field] - prev[name][field])
     return total / elapsed
 
-# Share of the disk no longer available, as core's /metrics/current computes
+# Share of the disk not available, as core's /metrics/current computes
 # it: (total - available) / total. psutil's own percent leaves the root
 # reserve out, like df, and would disagree with the live figure by ~2 points.
 def data_disk_percent():
@@ -217,8 +217,12 @@ def main():
 
     cursor = connection.cursor()
 
-    # Before anything is collected: core may still be migrating.
-    wait_for_metrics_table(connection)
+    interval = get_interval()
+
+    # Before anything is collected: core may still be migrating. A successful insert logs nothing, so without this line
+    # the log of a healthy service ended on "Waiting for core's migrations..." for good, and read as a service stuck there.
+    if wait_for_metrics_table(connection):
+        logging.info(f"The server_metrics table is there; recording server metrics every {interval}s.")
 
     prev_metrics = {
         "timestamp": time.time(),
@@ -226,7 +230,6 @@ def main():
         "net": net_snapshot(),
     }
 
-    interval = get_interval()
     placeholder = "%s" if mysql_mode else "?"
     values_clause = ", ".join([placeholder] * 16)
 

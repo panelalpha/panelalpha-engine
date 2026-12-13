@@ -90,7 +90,7 @@ class PushState implements ShouldQueue
 
         $from = User::findByUsername($this->fromUsername);
         $to = User::findByUsername($this->toUsername);
-        $system = new System;
+        $system = app(System::class);
 
         if ($to !== null) {
             $this->markPushFailed($to, $e->getMessage());

@@ -66,6 +66,7 @@ class DeployHistoryController extends Controller
         }
 
         $page = DeployHistory::page($user, $request->page(), $request->perPage())
+            ->withQueryString()
             ->through(static fn (array $entry): array => self::withHints($entry, $username));
 
         return JsonResource::collection($page)->response();
@@ -100,15 +101,24 @@ class DeployHistoryController extends Controller
             )),
             new OA\Response(response: 403, description: 'Not a container project: it keeps no deploy log'),
             new OA\Response(response: 404, description: 'Project or deploy not found'),
+            new OA\Response(response: 422, description: 'A negative `offset`, or a `max_bytes` below 1024', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
+    /**
+     * `offset` and `max_bytes` are refused as GET deploy-log refuses them: they were read as another value, so
+     * `offset=-5` or `offset=abc` answered the first page as if it had been asked for.
+     */
     public function log(string $username, string $deploy, Request $request): JsonResponse
     {
         $entry = DeployHistory::find($this->deployLogProject($username), $deploy)
             ?? abort(new JsonResponse(['message' => 'Deploy not found'], 404));
 
-        $offset = max(0, (int) $request->query('offset', 0));
-        $maxBytes = $request->filled('max_bytes') ? max(1024, (int) $request->query('max_bytes')) : null;
+        $request->validate([
+            'offset' => 'sometimes|nullable|integer|min:0',
+            'max_bytes' => 'sometimes|nullable|integer|min:'.DeployLogController::MIN_PAGE_BYTES,
+        ]);
+        $offset = (int) $request->query('offset', 0);
+        $maxBytes = $request->filled('max_bytes') ? (int) $request->query('max_bytes') : null;
 
         return new JsonResponse(['data' => self::withHints($entry, $username) + DeployLogger::forDeploy($username, $deploy)->read($offset, maxBytes: $maxBytes)]);
     }

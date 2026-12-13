@@ -6,6 +6,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Task\TaskLogSink;
 use App\Models\Task;
 use App\Models\TaskLog;
+use Illuminate\Support\Carbon;
 
 class TaskLogSinkTest extends SqliteTaskTestCase
 {
@@ -131,5 +132,42 @@ class TaskLogSinkTest extends SqliteTaskTestCase
         }
 
         $this->assertSame(TaskLogSink::BATCH_SIZE, TaskLog::count());
+    }
+
+    /** A deploy rarely writes fifty lines in a row: flushed only by size, the task's logs showed nothing while it ran. */
+    public function test_a_line_waiting_past_the_flush_delay_is_written_with_the_next_line(): void
+    {
+        $task = Task::start(jobType: 'App\\Jobs\\DeployProject', queue: 'default');
+        $sink = new TaskLogSink($task);
+        Carbon::setTestNow('2026-12-12 12:00:00');
+
+        try {
+            $sink(['type' => 'line', 'ts' => time(), 'stage' => 'building', 'level' => 'info', 'msg' => 'one']);
+            $this->assertSame(0, TaskLog::count());
+
+            Carbon::setTestNow('2026-12-12 12:00:05');
+            $sink(['type' => 'line', 'ts' => time(), 'stage' => 'building', 'level' => 'info', 'msg' => 'two']);
+
+            $this->assertSame(['one', 'two'], TaskLog::query()->orderBy('id')->pluck('log')->map(static fn (string $log) => json_decode($log, true)['msg'])->all());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_a_waiting_line_is_written_by_a_frame_that_is_not_a_line(): void
+    {
+        $task = Task::start(jobType: 'App\\Jobs\\DeployProject', queue: 'default');
+        $sink = new TaskLogSink($task);
+        Carbon::setTestNow('2026-12-12 12:00:00');
+
+        try {
+            $sink(['type' => 'line', 'ts' => time(), 'stage' => 'building', 'level' => 'info', 'msg' => 'one']);
+            Carbon::setTestNow('2026-12-12 12:00:30');
+            $sink(['type' => 'stage', 'ts' => time(), 'stage' => 'running']);
+
+            $this->assertSame(1, TaskLog::count());
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }

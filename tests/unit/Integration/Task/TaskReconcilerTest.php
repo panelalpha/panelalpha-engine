@@ -60,7 +60,7 @@ class TaskReconcilerTest extends SqliteTaskTestCase
         return static fn (Task $t): ?bool => null;
     }
 
-    // ---- a terminal deploy log is a real verdict -------------------------
+    // a terminal deploy log is a real verdict
 
     public function test_a_deploy_log_that_finished_completes_the_row(): void
     {
@@ -182,7 +182,7 @@ class TaskReconcilerTest extends SqliteTaskTestCase
         );
     }
 
-    // ---- the queue decides the rest --------------------------------------
+    // the queue decides the rest
 
     public function test_a_job_the_queue_no_longer_holds_is_cancelled_with_no_log(): void
     {
@@ -194,9 +194,8 @@ class TaskReconcilerTest extends SqliteTaskTestCase
 
     public function test_a_job_the_queue_still_holds_is_left_alone(): void
     {
-        // This is the regression that mattered: a deploy midway through its
-        // rollback has already deleted its deploy log, and an earlier version
-        // of this class read that as death and cancelled it.
+        // A deploy midway through its rollback has already deleted its deploy
+        // log, which is not death.
         $task = $this->runningTask();
 
         $this->assertNull(TaskReconciler::decide($task, null, $this->queued()));
@@ -265,7 +264,7 @@ class TaskReconcilerTest extends SqliteTaskTestCase
         }
     }
 
-    // ---- a rebuild resumes a log it did not start; its worker may die ----
+    // a rebuild resumes a log it did not start; its worker may die
 
     /** A finished deploy, its log backdated as a create's waiting log would be. */
     private function finishedLogStartedAnHourAgo(string $username, string $status, string $error): string
@@ -319,6 +318,48 @@ class TaskReconcilerTest extends SqliteTaskTestCase
         }
     }
 
+    /**
+     * A later deploy took latest.json over (it could only start once this one freed the lock): the task is still
+     * judged by the verdict its own log ends with, rather than left running for good.
+     */
+    public function test_a_rebuild_whose_deploy_a_later_one_took_over_is_judged_by_its_own_log(): void
+    {
+        $username = 'rec-' . bin2hex(random_bytes(4));
+        try {
+            $first = DeployLogger::start($username);
+            $id = $first->getDeployId();
+            $first->finish(DeployLogger::STATUS_SUCCESS);
+            $later = DeployLogger::start($username);
+            $task = $this->runningRebuild($username, ['deploy_id' => $id]);
+
+            $this->assertSame(self::retired([(int) $task->id]), TaskReconciler::reconcile(isPending: $this->queued()));
+            $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
+            $later->finish(DeployLogger::STATUS_SUCCESS);
+        } finally {
+            DeployLogger::deleteUserLogs($username);
+        }
+    }
+
+    public function test_a_superseded_deploy_whose_log_ends_without_a_verdict_leaves_its_task_to_the_queue(): void
+    {
+        $username = 'rec-' . bin2hex(random_bytes(4));
+        try {
+            $first = DeployLogger::start($username);
+            $id = $first->getDeployId();
+            $first->info('Building');
+            unset($first); // the process that ran it is gone: its lock goes, its log ends without a verdict
+            gc_collect_cycles();
+            $later = DeployLogger::start($username);
+            $task = $this->runningRebuild($username, ['deploy_id' => $id]);
+
+            $this->assertSame(self::retired(), TaskReconciler::reconcile(isPending: $this->queued()));
+            $this->assertSame(Task::STATUS_RUNNING, $task->refresh()->status);
+            $later->finish(DeployLogger::STATUS_SUCCESS);
+        } finally {
+            DeployLogger::deleteUserLogs($username);
+        }
+    }
+
     /** The killed job's queue row stays reserved for a day; its dead worker says it is gone. */
     public function test_a_task_whose_worker_died_is_retired_though_its_job_is_still_reserved(): void
     {
@@ -346,7 +387,7 @@ class TaskReconcilerTest extends SqliteTaskTestCase
         $this->assertNull(TaskReconciler::decide($task, null, $this->queued()));
     }
 
-    // ---- the sweep -------------------------------------------------------
+    // the sweep
 
     public function test_reconcile_retires_only_the_orphan_and_is_dry_run_safe(): void
     {
@@ -361,6 +402,24 @@ class TaskReconcilerTest extends SqliteTaskTestCase
         $this->assertSame(Task::STATUS_CANCELLED, $orphan->refresh()->status);
         $this->assertNotNull($orphan->cancelled_at);
         $this->assertStringContainsString('stopped without finishing', $orphan->details['reconciled']);
+    }
+
+    /** One task that cannot be judged stopped the sweep: every task after it stayed running for good. */
+    public function test_a_task_that_cannot_be_reconciled_does_not_stop_the_sweep(): void
+    {
+        $broken = $this->runningTask();
+        $orphan = $this->runningTask();
+        $isPending = static function (Task $t) use ($broken): bool {
+            if ($t->id === $broken->id) {
+                throw new \LogicException('unreadable');
+            }
+
+            return false;
+        };
+
+        $this->assertSame(self::retired([(int) $orphan->id]), TaskReconciler::reconcile(false, 0, $isPending));
+        $this->assertSame(Task::STATUS_RUNNING, $broken->refresh()->status);
+        $this->assertSame(Task::STATUS_CANCELLED, $orphan->refresh()->status);
     }
 
     public function test_reconcile_leaves_queued_jobs_alone(): void
@@ -400,7 +459,7 @@ class TaskReconcilerTest extends SqliteTaskTestCase
         $this->assertSame(Task::STATUS_CANCELLED, TaskReconciler::decide($backup, null, $this->gone()));
     }
 
-    // ---- the real queue read ------------------------------------------
+    // the real queue read
     //
     // Every test above injects a queue verdict. These read a real `jobs`
     // table, because the uuid lives inside the payload and a lookup keyed by

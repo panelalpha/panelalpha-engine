@@ -222,7 +222,7 @@ class DeployArchiveCommandTest extends TestCase
         $apply->forceFill(['status' => Task::STATUS_RUNNING])->save();
 
         $this->artisan('project:deploy-archive', ['--project' => 'alice', '--file' => $this->archive])
-            ->expectsOutputToContain("Project 'alice' is busy: API access apply task {$apply->id} is running. Wait for it to finish, or cancel it if it is stuck.")
+            ->expectsOutputToContain("Project 'alice' is busy: API access apply task {$apply->id} is running. Wait for it to finish.")
             ->doesntExpectOutputToContain('ApplyEnvVars')
             ->assertExitCode(1);
 

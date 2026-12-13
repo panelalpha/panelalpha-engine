@@ -134,6 +134,7 @@ final class FindingCodes
             DeployBusyException::TASK,
             ProjectBusyException::TASK,
             LogStreamLimiter::CODE,
+            LogStreamLimiter::CONTAINER_CODE,
             EnsureTokenMayUseApi::NOT_FOR_API,
             McpAuthMiddleware::NOT_FOR_MCP,
             EnsureProjectNotProtected::CODE,

@@ -12,6 +12,8 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -127,6 +129,26 @@ class Task extends Model
             'status' => self::STATUS_QUEUED,
             'queued_at' => now(),
         ]);
+    }
+
+    /**
+     * The tasks still filed under $username, which a project created just now has not started: an earlier project's
+     * of that name, deleted since. They stay readable by id and on the unfiltered list, but no longer match the name.
+     * A failure is only logged: it must not fail the create that called it.
+     */
+    public static function detachFromEarlierProject(string $username): int
+    {
+        if ($username === '' || ! Schema::hasTable((new self)->getTable())) {
+            return 0;
+        }
+
+        try {
+            return self::query()->where('username', $username)->update(['username' => null]);
+        } catch (\Throwable $e) {
+            Log::warning("The tasks an earlier project '{$username}' left could not be detached from its name: {$e->getMessage()}");
+
+            return 0;
+        }
     }
 
     /** The bearer that started this task, or null for work the engine began itself. */

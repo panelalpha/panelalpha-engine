@@ -103,6 +103,19 @@ class DeployHistoryHttpTest extends TestCase
         $this->assertSame(array_slice($all, 0, 2), array_column($this->getJson("/api/projects/{$user->username}/deploys?per_page=2")->json('data'), 'id'));
     }
 
+    /** The page links dropped `per_page`, and without it the list is not paged at all: `next` answered every deploy. */
+    public function test_the_page_links_keep_the_page_size(): void
+    {
+        $user = $this->project();
+        foreach (range(1, 3) as $ignored) {
+            $this->deploy($user, 1);
+        }
+
+        $next = (string) $this->getJson("/api/projects/{$user->username}/deploys?per_page=2")->assertOk()->json('links.next');
+
+        $this->assertStringContainsString('per_page=2', $next);
+    }
+
     public function test_a_page_size_out_of_range_is_refused(): void
     {
         $user = $this->project();
@@ -139,6 +152,19 @@ class DeployHistoryHttpTest extends TestCase
         $page->assertJsonPath('data.lines.0.msg', 'step 1');
         $page->assertJsonPath('data.more', false);
         $this->assertSame(5, $page->json('data.next_offset'), 'four lines and the finish line');
+    }
+
+    /** `offset=-5` and `offset=abc` answered the first page as if asked for, where GET deploy-log refuses them. */
+    public function test_an_offset_or_page_size_the_log_cannot_use_is_refused(): void
+    {
+        $user = $this->project();
+        $first = $this->deploy($user, 2);
+
+        foreach (['offset=-5' => 'offset', 'offset=abc' => 'offset', 'max_bytes=10' => 'max_bytes', 'max_bytes=abc' => 'max_bytes'] as $query => $field) {
+            $this->getJson("/api/projects/{$user->username}/deploys/{$first}/log?{$query}")
+                ->assertStatus(422)
+                ->assertJsonValidationErrors($field);
+        }
     }
 
     public function test_an_unknown_project_or_deploy_is_404(): void

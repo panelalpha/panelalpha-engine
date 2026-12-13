@@ -14,7 +14,10 @@ class DeployBusyException extends \RuntimeException
     /** A deploy is running with no task to follow; its log follows it. */
     public const CODE = 'deploy_busy';
 
-    /** A deploy is queued or running as a task, which can be followed and cancelled. */
+    /**
+     * A deploy is queued or running as a task, which can be followed and cancelled. A running task nothing can stop is
+     * answered `project_busy` with its `task_id`, so no cancel is offered that TaskCanceller then refuses.
+     */
     public const TASK = 'deploy_busy_task';
 
     public readonly string $problemCode;
@@ -22,16 +25,17 @@ class DeployBusyException extends \RuntimeException
     public function __construct(string $username, public readonly ?Task $task)
     {
         $holder = $task === null ? DeployLock::heldBy($username) : null;
+        $cancellable = $task !== null && ProjectBusyException::canBeCancelled($task);
 
         $this->problemCode = match (true) {
-            $task !== null => self::TASK,
-            $holder !== null => ProjectBusyException::CODE,
+            $cancellable => self::TASK,
+            $task !== null, $holder !== null => ProjectBusyException::CODE,
             default => self::CODE,
         };
 
         parent::__construct(match (true) {
             $task !== null => "Project '{$username}' is busy: ".ProjectBusyException::describe($task)
-                .'. Wait for it to finish, or cancel it if it is stuck.',
+                .($cancellable ? '. Wait for it to finish, or cancel it if it is stuck.' : '. Wait for it to finish.'),
             $holder === DeployLock::HOLDER_DELETE => "Project '{$username}' is being deleted.",
             $holder !== null => "Project '{$username}' is busy: a {$holder} is running.",
             default => 'A deploy of this project is already running; its deploy log follows it.',

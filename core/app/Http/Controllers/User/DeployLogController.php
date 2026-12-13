@@ -24,6 +24,9 @@ class DeployLogController extends Controller
 {
     use ReadsDeployLogs;
 
+    /** The smallest page `max_bytes` asks for: below it a page cannot hold an ordinary log line. */
+    public const MIN_PAGE_BYTES = 1024;
+
     #[OA\Get(
         path: '/projects/{username}/deploy-log',
         summary: 'Poll the deploy log (JSON-lines) from a byte-like line offset',
@@ -54,7 +57,7 @@ class DeployLogController extends Controller
         tags: ['Deploy'],
         parameters: [
             new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
-            new OA\Parameter(name: 'offset', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 0)),
+            new OA\Parameter(name: 'offset', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 0, minimum: 0)),
             new OA\Parameter(
                 name: 'max_bytes',
                 in: 'query',
@@ -68,14 +71,20 @@ class DeployLogController extends Controller
             new OA\Response(response: 200, description: 'Deploy log chunk', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
+            new OA\Response(response: 422, description: 'A negative `offset`, or a `max_bytes` below 1024', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function show(string $username, Request $request): JsonResponse
     {
         $this->deployLogProject($username);
 
-        $offset = max(0, (int) $request->query('offset', 0));
-        $maxBytes = $request->filled('max_bytes') ? max(1024, (int) $request->query('max_bytes')) : null;
+        // Refused as the schema declares them, as every other paged read does, not quietly read as another value.
+        $request->validate([
+            'offset' => 'sometimes|nullable|integer|min:0',
+            'max_bytes' => 'sometimes|nullable|integer|min:'.self::MIN_PAGE_BYTES,
+        ]);
+        $offset = (int) $request->query('offset', 0);
+        $maxBytes = $request->filled('max_bytes') ? (int) $request->query('max_bytes') : null;
 
         $logger = DeployLogger::current($username);
         if ($logger === null) {
@@ -192,7 +201,7 @@ class DeployLogController extends Controller
             return new JsonResponse(['message' => 'No running or queued deploy to cancel'], 409);
         }
 
-        if (! (new TaskCanceller(new ProcessTreeKiller(new System)))->cancelQueued($task)) {
+        if (! (new TaskCanceller(new ProcessTreeKiller(new System)))->withdrawQueued($task)) {
             return new JsonResponse(['message' => "Deploy task {$task->id} has just started; cancel it again."], 409);
         }
 

@@ -3,6 +3,7 @@
 namespace Tests\Integration\Task;
 
 use App\Jobs\RebuildProject;
+use App\Lib\Deploy\DeployLog\ProcessIdentity;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Deploy\DeployLog\DeployStatus;
@@ -25,6 +26,46 @@ class TaskCancellerTest extends SqliteTaskTestCase
         $this->assertFalse($result['cancelled']);
         $this->assertSame('Task cannot be cancelled', $result['message']);
         $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
+    }
+
+    /**
+     * A core restart during a deploy left the task running with no pid: the project refused every task with "cancel it
+     * if it is stuck", and the cancel answered "wait for it to finish" until the reconciler ran minutes later.
+     */
+    public function test_a_running_task_whose_worker_died_with_the_core_is_cancelled_at_once(): void
+    {
+        $task = $this->runningWithWorker(['pid' => getmypid(), 'start' => '0']);
+        $killer = Mockery::mock(ProcessTreeKiller::class);
+        $killer->shouldNotReceive('kill');
+
+        $result = (new TaskCanceller($killer))->cancel($task);
+
+        $this->assertTrue($result['cancelled']);
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+    }
+
+    public function test_a_running_task_nothing_can_stop_whose_worker_lives_is_still_refused(): void
+    {
+        $pid = getmypid();
+        $task = $this->runningWithWorker(['pid' => $pid, 'start' => ProcessIdentity::startTime($pid)]);
+        $killer = Mockery::mock(ProcessTreeKiller::class);
+        $killer->shouldNotReceive('kill');
+
+        $result = (new TaskCanceller($killer))->cancel($task);
+
+        $this->assertFalse($result['cancelled']);
+        $this->assertSame(Task::STATUS_RUNNING, $task->refresh()->status);
+    }
+
+    /** @param array{pid: int, start: ?string} $worker */
+    private function runningWithWorker(array $worker): Task
+    {
+        $task = Task::start(jobType: RebuildProject::class, queue: 'default', username: 'gone-'.bin2hex(random_bytes(4)));
+        $task->markRunning('h-'.bin2hex(random_bytes(4)));
+        $task->details = array_merge($task->details ?? [], [Task::WORKER => $worker]);
+        $task->save();
+
+        return $task->refresh();
     }
 
     public function test_cancel_on_queued_task_marks_cancelled_without_kill(): void
@@ -97,8 +138,7 @@ class TaskCancellerTest extends SqliteTaskTestCase
 
     /**
      * A running backup/restore/staging job sets no pid and checks for
-     * cancellation nowhere, so it cannot be stopped. Marking it cancelled
-     * answered 200 while nothing was killed and the job ran to the end.
+     * cancellation nowhere, so it cannot be stopped.
      */
     public function test_cancelling_a_running_non_deploy_job_is_refused(): void
     {
@@ -109,6 +149,24 @@ class TaskCancellerTest extends SqliteTaskTestCase
         $killer->shouldNotReceive('kill');
 
         $result = (new TaskCanceller($killer))->cancel($task);
+
+        $this->assertFalse($result['cancelled']);
+        $this->assertStringContainsString('cannot be stopped', $result['message']);
+        $this->assertSame(Task::STATUS_RUNNING, $task->refresh()->status);
+        $this->assertNull($task->cancelled_at);
+    }
+
+    /**
+     * A classic project's deploy opens no deploy log and sets no pid, so nothing stops it. The cancel
+     * answered `cancelled: true`, the job ran to the end and the task read `cancelled` with
+     * `deployment_status: success`. It is refused, as any running job nothing can stop.
+     */
+    public function test_cancelling_a_running_deploy_with_no_log_and_no_pid_is_refused(): void
+    {
+        $task = Task::start(jobType: \App\Jobs\DeployProject::class, queue: 'default', username: $this->username());
+        $task->markRunning('h-1');
+
+        $result = (new TaskCanceller($this->noKill()))->cancel($task);
 
         $this->assertFalse($result['cancelled']);
         $this->assertStringContainsString('cannot be stopped', $result['message']);

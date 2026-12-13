@@ -10,10 +10,15 @@ use Illuminate\Support\Carbon;
 /**
  * Batched tee from DeployLogger frames into task_logs, invokable for {@see DeployLogger::streamTo()}.
  * Only `line` frames are kept: a stage change already produces its own "Starting stage: …" line.
+ *
+ * A batch is written when it is full or its oldest line has waited {@see FLUSH_AFTER_SECONDS}, so
+ * `GET /tasks/{id}/logs` shows lines while a deploy runs, which rarely writes fifty in a row.
  */
 final class TaskLogSink
 {
     public const BATCH_SIZE = 50;
+
+    public const FLUSH_AFTER_SECONDS = 2;
 
     /** @var list<array{task_id: int, log: string, created_at: Carbon}> */
     private array $buffer = [];
@@ -29,6 +34,8 @@ final class TaskLogSink
             return;
         }
         if (($frame['type'] ?? null) !== 'line') {
+            $this->flushIfWaiting();
+
             return;
         }
 
@@ -45,6 +52,16 @@ final class TaskLogSink
         ];
 
         if (count($this->buffer) >= self::BATCH_SIZE) {
+            $this->flush();
+
+            return;
+        }
+        $this->flushIfWaiting();
+    }
+
+    private function flushIfWaiting(): void
+    {
+        if ($this->buffer !== [] && $this->buffer[0]['created_at']->diffInSeconds(now(), true) >= self::FLUSH_AFTER_SECONDS) {
             $this->flush();
         }
     }
