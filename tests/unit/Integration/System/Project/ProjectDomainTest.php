@@ -466,6 +466,70 @@ class ProjectDomainTest extends TestCase
         }
     }
 
+    /**
+     * A create that failed after it made `<home>/<domain>` (here the in-container vhost) took the row and
+     * the vhost away again but left that folder behind, an orphan the account never asked for.
+     */
+    public function test_a_failed_create_removes_the_domain_folder_it_made(): void
+    {
+        $tmpRoot = sys_get_temp_dir() . '/pa-domain-failed-create-' . bin2hex(random_bytes(4));
+        $home = $tmpRoot . '/home/alice';
+        mkdir($home, 0777, true);
+        $system = $this->phpHostingDomainRootSystem($tmpRoot);
+        $domainDir = $home . '/alice.example.test';
+
+        try {
+            $failed = $this->createThatFailsAfterTheFolder($system);
+
+            $this->assertSame('vhost render failed', $failed?->getMessage());
+            $this->assertContains($this->homeEntry($domainDir), $system->journal, 'the create made the folder first');
+            $this->assertContains(Privileged::files()->removeTree($domainDir), $system->requests);
+        } finally {
+            $this->removeTree($tmpRoot);
+        }
+    }
+
+    public function test_a_failed_create_keeps_a_domain_folder_that_was_there_before(): void
+    {
+        $tmpRoot = sys_get_temp_dir() . '/pa-domain-failed-create-kept-' . bin2hex(random_bytes(4));
+        $home = $tmpRoot . '/home/alice';
+        $domainDir = $home . '/alice.example.test';
+        mkdir($domainDir . '/public_html', 0777, true);
+        $system = $this->phpHostingDomainRootSystem($tmpRoot);
+
+        try {
+            $failed = $this->createThatFailsAfterTheFolder($system);
+
+            $this->assertSame('vhost render failed', $failed?->getMessage());
+            $this->assertNotContains(Privileged::files()->removeTree($domainDir), $system->requests);
+            $this->assertNotContains(Privileged::files()->removeTree($domainDir . '/public_html'), $system->requests);
+        } finally {
+            $this->removeTree($tmpRoot);
+        }
+    }
+
+    /** create() on alice.example.test (SSL off) whose in-container vhost write fails; returns what it threw. */
+    private function createThatFailsAfterTheFolder(System $system): ?\RuntimeException
+    {
+        $domainModel = $this->phpHostingAliceDomain();
+        $domainModel->details = ['ssl_disabled' => true];
+
+        $project = new class ($system, $this->phpHostingAlice()) extends Project {
+            public function createDomainConfig(DomainModel $domain): void
+            {
+                throw new \RuntimeException('vhost render failed');
+            }
+        };
+
+        try {
+            $project->domain($domainModel)->create();
+        } catch (\RuntimeException $e) {
+            return $e;
+        }
+
+        return null;
+    }
+
     public function test_put_certificate_stores_leaf_key_chain_and_pem_under_project_ssl_certs(): void
     {
         $tmpRoot = sys_get_temp_dir() . '/pa-domain-ssl-' . bin2hex(random_bytes(4));
@@ -495,6 +559,32 @@ class ProjectDomainTest extends TestCase
             );
             $this->assertTrue($domain->hasSslCertificate());
             $this->assertTrue($domain->hasServableCertificate());
+        } finally {
+            $this->removeTree($tmpRoot);
+        }
+    }
+
+    public function test_put_certificate_without_a_ca_bundle_serves_the_leaf_once_and_reports_no_bundle(): void
+    {
+        $tmpRoot = sys_get_temp_dir() . '/pa-domain-ssl-leaf-' . bin2hex(random_bytes(4));
+        mkdir($tmpRoot . '/users/alice', 0777, true);
+
+        $user = $this->createStub(ModelsUser::class);
+        $user->method('__get')->willReturnCallback(
+            static fn (string $key): mixed => $key === 'username' ? 'alice' : null
+        );
+        $domainModel = new DomainModel();
+        $domainModel->forceFill(['domain' => 'leaf.example.test']);
+        $domain = (new Project($this->systemWithDirectHostOps($tmpRoot), $user))->domain($domainModel);
+        $leaf = $this->selfSignedPem('leaf.example.test');
+
+        try {
+            $domain->putCertificate($leaf, "-----BEGIN KEY-----", '');
+
+            $certDir = $tmpRoot . '/users/alice/ssl-certs';
+            $this->assertSame(trim($leaf) . "\n", file_get_contents($certDir . '/leaf.example.test.pem'), 'the leaf is served once');
+            $this->assertSame(trim($leaf) . "\n", file_get_contents($certDir . '/leaf.example.test.ca'), 'Apache still finds a chain file');
+            $this->assertSame('', $domain->getSslCertificateInfo()['cabundle']);
         } finally {
             $this->removeTree($tmpRoot);
         }
@@ -597,10 +687,41 @@ class ProjectDomainTest extends TestCase
             $info = $domain->getSslCertificateInfo();
 
             $this->assertSame($pem, $info['certificate']);
-            $this->assertSame($pem, $info['cabundle']);
+            $this->assertSame('', $info['cabundle'], 'a .ca that repeats the leaf is no bundle');
             $this->assertSame('info.example.test', $info['common_name']);
             $this->assertTrue($info['covers_domain']);
             $this->assertTrue($info['self_signed']);
+            $this->assertSame([], $info['uncovered_aliases']);
+        } finally {
+            $this->removeTree($tmpRoot);
+        }
+    }
+
+    /** An apex-only certificate left the panel-added www. alias serving a hostname mismatch while the domain read as covered. */
+    public function test_get_ssl_certificate_info_names_the_aliases_the_certificate_does_not_cover(): void
+    {
+        $tmpRoot = sys_get_temp_dir() . '/pa-domain-alias-' . bin2hex(random_bytes(4));
+        $certDir = $tmpRoot . '/users/alice/ssl-certs';
+        mkdir($certDir, 0777, true);
+
+        $pem = $this->selfSignedPem('apex.example.test');
+        file_put_contents($certDir . '/apex.example.test.crt', $pem);
+        file_put_contents($certDir . '/apex.example.test.ca', $pem);
+
+        $user = $this->createStub(ModelsUser::class);
+        $user->method('__get')->willReturnCallback(
+            static fn (string $key): mixed => $key === 'username' ? 'alice' : null
+        );
+        $domainModel = new DomainModel();
+        $domainModel->forceFill(['domain' => 'apex.example.test']);
+        $domainModel->setDetails(['aliases' => ['www.apex.example.test', 'APEX.example.test.']]);
+        $domain = (new Project($this->systemWithDirectHostOps($tmpRoot), $user))->domain($domainModel);
+
+        try {
+            $info = $domain->getSslCertificateInfo();
+
+            $this->assertTrue($info['covers_domain']);
+            $this->assertSame(['www.apex.example.test'], $info['uncovered_aliases']);
         } finally {
             $this->removeTree($tmpRoot);
         }

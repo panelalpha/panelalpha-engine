@@ -116,6 +116,32 @@ class AcmeIssuerIssueTest extends TestCase
         Log::shouldHaveReceived('info')->withArgs(fn (string $message): bool => str_starts_with($message, '[acme] '));
     }
 
+    /**
+     * A rehearsal runs the same order, challenge and all, and hands the certificate back without installing its
+     * untrusted certificate on the live domain.
+     */
+    public function test_a_rehearsal_runs_the_whole_order_and_installs_nothing(): void
+    {
+        $root = TestCertificates::authority('Fake ACME Root');
+        $intermediate = TestCertificates::intermediate($root, 'Fake ACME Intermediate');
+        $leaf = TestCertificates::signedBy([self::NAME], $intermediate);
+        $directory = $this->authority($leaf."\n".$intermediate['cert']);
+        $host = self::host();
+
+        $installed = [];
+        $domain = $this->domain($installed);
+        $issuer = new AcmeIssuer($directory, null, new HttpAcmeChallengeStore($host), $host);
+
+        $issued = $issuer->rehearse($domain);
+
+        $this->assertSame(trim($leaf), $issued['certificate']);
+        $this->assertSame(trim($intermediate['cert']), $issued['intermediates']);
+        $this->assertArrayNotHasKey('cert', $installed, 'a rehearsal installs no certificate');
+        $this->assertSame(2, $installed['published'], 'only the challenge was published, and taken down again');
+        $this->assertContains('POST /challenge/1', $this->requests());
+        $this->assertArrayNotHasKey(self::CHALLENGES.'/tok_1', $host->files);
+    }
+
     public function test_an_authority_that_returns_no_certificate_installs_nothing(): void
     {
         $directory = $this->authority('');

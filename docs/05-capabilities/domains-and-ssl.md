@@ -19,6 +19,8 @@ certificate for it.
 
 Open `https://shop.example.com/` in a browser. You want a padlock with no warning.
 
+A name below a domain another project on this server holds is refused, as an addon domain and as an alias, with the code `domain_in_other_project`: while another project has `example.com`, only that project can add `shop.example.com`. A live project and its staging copies count as one project here.
+
 ### The certificate comes by itself
 
 A domain starts on a certificate the engine signs itself, so adding it never waits for Let's Encrypt. Every five minutes the engine looks for domains still on that certificate, and once a domain resolves to this server and answers on port 80, it requests a Let's Encrypt certificate for it, the same one a manual request gets. A domain added before its DNS was ready gets one minutes after the DNS takes effect, with nobody pressing anything.
@@ -142,7 +144,7 @@ A project on the server's name shares cookies with the engine's own `:2011`, sin
 Every domain of a container project answers with its application, not only the main one. The main domain is the address the application is told (`PA_PUBLIC_URL`). Moving to another name takes three steps, and the old address keeps working until the last one:
 
 1. **Add** the new domain and request its certificate.
-2. **Make it the main domain.** The old main domain becomes an addon domain and keeps answering. The project is redeployed so the application is told its new address.
+2. **Make it the main domain.** The old main domain becomes an addon domain and keeps answering. The project is redeployed so the application is told its new address. An env var you set to the old address (`APP_URL=https://shop.panelalpha.online`, or another port or path on that name) follows to the new one; any other value stays as you set it.
 3. **Delete** the old domain. Its name is free for another project.
 
 ```text
@@ -170,9 +172,9 @@ pae project:domain:https-ports shop.example.com --project=shop --ports=8443
 
 Every deploy routes all of a container project's domains to its application again, so a domain you added is served without further steps.
 
-A project's main domain cannot be deleted. To change it, make another domain the main one first ([above](#moving-a-project-to-another-domain-or-https-port)), or ask for it to be renamed. If the rename fails part way, the engine puts the routing back as it was. A name given with `www.` is taken as the name under it, the way adding a domain takes it: renaming to `www.shop.example.com` makes `shop.example.com` the main domain and keeps `www.shop.example.com` answering as its alias, never `www.www.shop.example.com`. The old main domain's own `www.` alias moves to the new name and its other aliases stay. A rename keeps the certificate of the old name for ten minutes, and so does deleting a domain: add that name again as a domain, or rename the main domain to it, within them, as a primary-domain switch and the switch back do, and it keeps the certificate it had. Added any later, the name gets a certificate of its own, never the one it had before. A main domain is not renamed to a name under `panelalpha.online`: add that name as a tunnel instead. Renaming a main domain that is a `panelalpha.online` name releases that name on PanelAlpha Online; any other tunnel of the main domain has to be deleted before the rename. A subdomain remembers the domain it belongs to, so the domain above it cannot be removed while the subdomain exists: remove the subdomain first.
+A project's main domain cannot be deleted. To change it, make another domain the main one first ([above](#moving-a-project-to-another-domain-or-https-port)), or ask for it to be renamed. If the rename fails part way, the engine puts the routing back as it was. A name given with `www.` is taken as the name under it, the way adding a domain takes it: renaming to `www.shop.example.com` makes `shop.example.com` the main domain and keeps `www.shop.example.com` answering as its alias, never `www.www.shop.example.com`. The old main domain's own `www.` alias moves to the new name and its other aliases stay. A rename keeps the certificate of the old name for ten minutes: add that name again as a domain, or rename the main domain to it, within them, and it keeps the certificate it had. Added any later, the name gets a certificate of its own, never the one it had before. Deleting a domain removes its certificate and private key at once, so a name deleted and added again always gets a certificate of its own. A main domain is not renamed to a name under `panelalpha.online`: add that name as a tunnel instead. Renaming a main domain that is a `panelalpha.online` name releases that name on PanelAlpha Online; any other tunnel of the main domain has to be deleted before the rename. A subdomain remembers the domain it belongs to, so the domain above it cannot be removed while the subdomain exists: remove the subdomain first.
 
-A name no project holds any more, once it is deleted, renamed or its project is gone, answers 404 on ports 80 and 443. It does not show the panel. The panel answers there only on the server's own addresses (any IP address in the `Host`), `localhost`, the host name in the engine's `APP_URL` and the engine's own name (`cert_domain`, else its `.panelalpha.direct` name), as well as on its own domains. This holds whichever webserver is at the edge: Apache, nginx, LiteSpeed and OpenLiteSpeed forward such names to nginx-proxy, which decides.
+A name no project holds any more, once it is deleted, renamed or its project is gone, answers 404 on ports 80 and 443. It does not show the panel. The panel answers there only on the server's own addresses (any IP address in the `Host`), `localhost`, the host name in the engine's `APP_URL` and the engine's own name (`cert_domain`, else its `.panelalpha.direct` name), as well as on its own domains. Once the panel has a domain of its own, the host name in `APP_URL` and the engine's own name redirect to the panel's address instead, so a panel moved off the server's own name by Change Domain does not keep answering there. This holds whichever webserver is at the edge: Apache, nginx, LiteSpeed and OpenLiteSpeed forward such names to nginx-proxy, which decides.
 
 Deleting a domain keeps its files. Its folder (`~/<domain>`) and its document root stay in the project home, because they may hold the site's files or be shared with another domain. The answer lists them in `files_kept`. Delete them with the file tools or over SFTP when you no longer need them.
 
@@ -192,7 +194,7 @@ Mail a site sends ends up in spam when its domain does not vouch for the server 
 Check the mail DNS records for shop.example.com.
 ```
 
-Each record comes back as ok, missing, wrong or unknown, with the value to publish where the engine knows it. The records belong to the domain itself: a project's mail keeps the domain it owns once the engine can show the domain is this server's (it resolves here, it is below the server's own names, or a tunnel of the project holds it), and any other sender leaves as the relay's sender domain ([sending mail](projects.md#sending-mail-through-the-server)).
+Each record comes back as ok, missing, wrong or unknown, with the value to publish where the engine knows it. The records belong to the domain itself: a project sends mail only from its own domains and their subdomains, and the relay refuses any other sender ([sending mail](projects.md#sending-mail-through-the-server)).
 
 The engine does not sign mail itself. A DKIM signature comes from a relay (SendGrid, Amazon SES, MailChannels or your own SMTP server) that signs for the domain. Give the assistant the relay's DKIM selector to check that record too.
 
@@ -215,6 +217,10 @@ The installed certificate is the file the webserver was told to load. What a bro
 The top of the answer repeats what matters most about the certificate visitors get: `issuer`, `signer` (the authority's name, organization and country), `valid_from`, `expires_at` and `days_remaining`. Each certificate also carries its serial number, signature algorithm, key type and size, SHA-256 fingerprint and the `chain` of certificates the server sent with it.
 
 `refused_address` means DNS points at a private or reserved address that is not this server's. The engine does not connect there.
+
+`ssl_disabled` means the domain was added without SSL (`no_ssl`): it has no HTTPS site, so nothing is checked.
+
+Each check waits up to a few seconds on a handshake, so the engine runs only a few at once; one more answers 429 with `Retry-After`.
 
 ```text
 Is the certificate on shop.example.com really working for visitors?
@@ -268,7 +274,7 @@ Try the certificate request for shop.example.com against Let's Encrypt staging
 first, without installing anything. Then do the real one.
 ```
 
-Mode: modify. Tools: `ssl_cert_request` with `staging` or `dry_run`. Check: the dry run installs nothing, and the real request follows only after it passes. A name that does not resolve here fails with a DNS reason, and the assistant stops retrying (rate limit).
+Mode: modify. Tools: `ssl_cert_request` with `staging` or `dry_run`. Check: neither installs anything (a staging request answers `installed: false` and the domain keeps its certificate), and the real request follows only after it passes. A name that does not resolve here fails with a DNS reason, and the assistant stops retrying (rate limit).
 
 **Domain details and search**
 

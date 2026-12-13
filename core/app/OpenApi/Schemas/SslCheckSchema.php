@@ -59,7 +59,7 @@ use OpenApi\Attributes as OA;
     schema: 'SslCheck',
     properties: [
         new OA\Property(property: 'domain', type: 'string', example: 'shop.example.com'),
-        new OA\Property(property: 'status', type: 'string', enum: ['trusted', 'self_signed', 'untrusted_issuer', 'expired', 'not_yet_valid', 'domain_mismatch', 'unreadable', 'not_resolving', 'refused_address', 'unreachable']),
+        new OA\Property(property: 'status', type: 'string', enum: ['trusted', 'self_signed', 'untrusted_issuer', 'expired', 'not_yet_valid', 'domain_mismatch', 'unreadable', 'not_resolving', 'refused_address', 'unreachable', 'ssl_disabled']),
         new OA\Property(property: 'checked_at', type: 'string', format: 'date-time'),
         new OA\Property(property: 'issuer', description: 'Of the certificate visitors get; null when there was none', type: 'string', nullable: true),
         new OA\Property(property: 'signer', ref: '#/components/schemas/SslCheckName', nullable: true),

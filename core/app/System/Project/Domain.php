@@ -6,8 +6,8 @@ use App\Integrations\Statistics\Statistics;
 use App\Integrations\Tunnels\TunnelManager;
 use App\Lib\Domains\MainDomainRename;
 use App\Lib\HttpAcmeChallengeStore;
-use App\Lib\Project\AccountFile;
 use App\Lib\Project\PhpErrorLog;
+use App\Lib\Ssl\CertificateChain;
 use App\Lib\Ssl\CertificateFacts;
 use App\Lib\Ssl\CertificateStatus;
 use App\Lib\Ssl\EngineCertificate;
@@ -26,6 +26,7 @@ use App\System\Project as UserProject;
 use App\System\Project\Dind\WelcomeBootstrap;
 use App\System\Services\Webserver;
 use App\System\Services\Webserver\NginxProxy;
+use App\System\Services\Webserver\VhostLock;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -39,6 +40,9 @@ class Domain implements IssuableDomain
 
     /** Beside the certificate files, the mark that an authority issued them through the engine. */
     private const ISSUED_MARK = 'issued';
+
+    /** The `<home>/<domain>` folder this object's create made, removed again when that create fails. */
+    private ?string $madeDomainDir = null;
 
     public function __construct(
         private readonly UserProject $project,
@@ -64,7 +68,13 @@ class Domain implements IssuableDomain
      */
     public function create(bool $renderOnHost = true): void
     {
+        VhostLock::run(fn () => $this->createLocked($renderOnHost));
+    }
+
+    private function createLocked(bool $renderOnHost): void
+    {
         $carried = $this->carriesKeptCertificate();
+        $this->madeDomainDir = null;
         try {
             $this->forgetAcmeChallenges();
             if (! $carried) {
@@ -84,7 +94,28 @@ class Domain implements IssuableDomain
             $this->syncStatisticsConfig();
         } catch (\Exception $e) {
             $this->deleteAfterFailedCreate(keepCertificate: $carried);
+            $this->removeDomainDirAfterFailedCreate();
             throw $e;
+        }
+    }
+
+    /**
+     * The `<home>/<domain>` folder a failed create made holds only the template it was filled from: the row and the vhost
+     * are gone, so it was left as an orphan the account never asked for (a create that failed under load).
+     * A folder that was there before the create, with the account's files, is kept. Best-effort, as the rest of the cleanup.
+     */
+    private function removeDomainDirAfterFailedCreate(): void
+    {
+        $dir = $this->madeDomainDir;
+        $this->madeDomainDir = null;
+        if ($dir === null) {
+            return;
+        }
+
+        try {
+            $this->system()->exec(Privileged::files()->removeTree($dir));
+        } catch (\Throwable $cleanup) {
+            Log::warning("Cleanup after failed domain create could not remove {$dir}: ".$cleanup->getMessage());
         }
     }
 
@@ -133,11 +164,13 @@ class Domain implements IssuableDomain
 
     public function rebuild(): void
     {
-        if ($this->model->sslEnabled() && ! $this->hasSslCertificate()) {
-            $this->generateCertificate();
-        }
-        $this->project->rebuildDomain($this->model);
-        $this->hostWebserver()->rebuildDomainConfig($this->model);
+        VhostLock::run(function (): void {
+            if ($this->model->sslEnabled() && ! $this->hasSslCertificate()) {
+                $this->generateCertificate();
+            }
+            $this->project->rebuildDomain($this->model);
+            $this->hostWebserver()->rebuildDomainConfig($this->model);
+        });
     }
 
     /**
@@ -151,18 +184,12 @@ class Domain implements IssuableDomain
     }
 
     /**
-     * A delete the client asked for. The name keeps its certificate for a re-add moments later ({@see KeptCertificate}):
-     * the panel's primary-domain switch deletes the addon it then makes the main domain.
+     * A delete the client asked for takes the name's certificate and private key with it, so the name added again
+     * starts from a certificate of its own. The engine's primary-domain switch deletes nothing.
      */
     public function deleteOnRequest(): void
     {
-        $keep = $this->hasSslCertificate();
-        $this->delete(keepCertificate: $keep);
-        if ($keep) {
-            $user = $this->userModel();
-            KeptCertificate::keep($user, $this->model->domain);
-            $user->save();
-        }
+        $this->delete();
     }
 
     /**
@@ -172,6 +199,11 @@ class Domain implements IssuableDomain
      *                              is saved ({@see MainDomainRename}), so the name is taken off the host without it.
      */
     public function delete(bool $keepCertificate = false, bool $renderOnHost = true): void
+    {
+        VhostLock::run(fn () => $this->deleteLocked($keepCertificate, $renderOnHost));
+    }
+
+    private function deleteLocked(bool $keepCertificate, bool $renderOnHost): void
     {
         $this->forgetAcmeChallenges();
         $this->tearDownTunnel();
@@ -199,13 +231,20 @@ class Domain implements IssuableDomain
     /** The vhosts are gone, so the certificate material the engine installed for this name has no reader left. */
     private function deleteCertificates(): void
     {
-        $this->system()->exec(Privileged::files()->removeIfExists(
-            $this->certFile('crt'),
-            $this->certFile('key'),
-            $this->certFile('ca'),
-            $this->certFile('pem'),
-            $this->certFile(self::ISSUED_MARK),
-        ));
+        $this->system()->exec(Privileged::files()->removeIfExists(...self::certificateMaterial($this->certDir(), $this->model->domain)));
+    }
+
+    /**
+     * Every file the engine keeps a name's certificate in.
+     *
+     * @return list<string>
+     */
+    public static function certificateMaterial(string $certDir, string $domain): array
+    {
+        return array_map(
+            static fn (string $ext): string => "{$certDir}/{$domain}.{$ext}",
+            ['crt', 'key', 'ca', 'pem', self::ISSUED_MARK],
+        );
     }
 
     private function tearDownTunnel(): void
@@ -254,7 +293,11 @@ class Domain implements IssuableDomain
         $domainRootDir = $home.$this->model->getDocumentRoot();
 
         if (! self::rootsElsewhere($home, $domainDir, $domainRootDir)) {
+            $domainDirMissing = ! $system->filesystem()->isDir($domainDir);
             $this->makeAccountDir($home, $domainDir, $uid, $gid);
+            if ($domainDirMissing) {
+                $this->madeDomainDir = $domainDir;
+            }
         }
 
         $documentRootMissing = ! $system->filesystem()->isDir($domainRootDir);
@@ -478,15 +521,44 @@ class Domain implements IssuableDomain
             'chain_trusted' => null,
         ];
 
-        return ['certificate' => $cert, 'cabundle' => $ca]
+        // A `.ca` that only repeats the leaf is no bundle anybody supplied ({@see putCertificate()}).
+        return ['certificate' => $cert, 'cabundle' => trim($ca) === trim($cert) ? '' : $ca]
             + $facts
-            + CertificateStatus::of($facts, $this->model->domain);
+            + CertificateStatus::of($facts, $this->model->domain)
+            + ['uncovered_aliases' => $this->uncoveredAliases($facts['domains'])];
     }
 
+    /**
+     * The aliases the vhost also serves on this certificate (the panel adds `www.` itself) that it does not name:
+     * their visitors got a hostname mismatch while the domain read as covered. They are reported, not refused, as a
+     * certificate for the apex alone can be what the operator meant to install.
+     *
+     * @param  mixed  $names  the certificate's names
+     * @return list<string>
+     */
+    private function uncoveredAliases(mixed $names): array
+    {
+        $uncovered = [];
+        foreach ($this->model->getAliases() as $alias) {
+            if ($alias !== '' && ! CertificateStatus::covers($names, $alias)) {
+                $uncovered[] = $alias;
+            }
+        }
+
+        return $uncovered;
+    }
+
+    /**
+     * With no CA bundle the `.ca` file holds the leaf, as Apache's SSLCertificateChainFile needs a file, but the `.pem`
+     * nginx serves holds it once: leaf and leaf again is a chain no client asked for.
+     */
     public function putCertificate(string $cert, string $key, string $ca = ''): void
     {
-        if (empty($ca)) {
+        $chain = trim($cert).PHP_EOL;
+        if (trim($ca) === '') {
             $ca = $cert;
+        } else {
+            $chain .= trim($ca).PHP_EOL;
         }
 
         $certFile = $this->certFile('crt');
@@ -500,7 +572,7 @@ class Domain implements IssuableDomain
         $this->installCertFile(trim($cert).PHP_EOL, $certFile);
         $this->installCertFile(trim($key).PHP_EOL, $keyFile);
         $this->installCertFile(trim($ca).PHP_EOL, $caFile);
-        $this->installCertFile(trim($cert).PHP_EOL.trim($ca).PHP_EOL, $pemFile);
+        $this->installCertFile($chain, $pemFile);
         $system->exec(Privileged::files()->changeMode('a+r', $certFile, $caFile, $pemFile));
         $system->exec(Privileged::files()->changeMode('600', $keyFile));
     }
@@ -512,9 +584,51 @@ class Domain implements IssuableDomain
         $this->installCertFile(self::ISSUED_MARK.PHP_EOL, $this->certFile(self::ISSUED_MARK));
     }
 
-    /** A certificate somebody installed: the engine's issued mark goes, as the engine did not make it. */
+    /**
+     * The certificate files as they are now, null for one that is not there: what {@see restoreCertificateSnapshot()}
+     * puts back when the webserver refuses a certificate that replaced them.
+     *
+     * @return array<string, ?string> contents by extension
+     */
+    public function certificateSnapshot(): array
+    {
+        $files = [];
+        foreach (['crt', 'key', 'ca', 'pem', self::ISSUED_MARK] as $ext) {
+            $path = $this->certFile($ext);
+            $files[$ext] = $this->fileExists($path) ? $this->system()->exec(Privileged::files()->read($path)) : null;
+        }
+
+        return $files;
+    }
+
+    /**
+     * Puts back what {@see certificateSnapshot()} read. The vhost of this domain names these files, so a certificate the
+     * webserver cannot load, left in place, fails `nginx -t` for every site on the host and not only this one.
+     *
+     * @param  array<string, ?string>  $files
+     */
+    public function restoreCertificateSnapshot(array $files): void
+    {
+        $system = $this->system();
+        foreach ($files as $ext => $contents) {
+            $path = $this->certFile($ext);
+            if ($contents === null) {
+                $system->exec(Privileged::files()->removeIfExists($path));
+
+                continue;
+            }
+            $this->installCertFile($contents, $path);
+            $system->exec(Privileged::files()->changeMode($ext === 'key' ? '600' : 'a+r', $path));
+        }
+    }
+
+    /**
+     * A certificate somebody installed: the engine's issued mark goes, as the engine did not make it. Its chain is served
+     * in signing order, however the bundle was sent ({@see CertificateChain}).
+     */
     public function installCertificate(string $cert, string $key, string $ca = ''): void
     {
+        ['cert' => $cert, 'ca' => $ca] = CertificateChain::inSigningOrder($cert, $ca);
         $this->putCertificate($cert, $key, $ca);
         $this->system()->exec(Privileged::files()->removeIfExists($this->certFile(self::ISSUED_MARK)));
     }
@@ -634,25 +748,14 @@ class Domain implements IssuableDomain
     }
 
     /**
-     * The PHP handlers write one error log for the whole project; it is
-     * offered beside the webserver logs so the existing download serves it.
+     * The PHP handlers write one error log for the whole project; it is offered beside the webserver logs so the
+     * existing download serves it, with its rotations, as the rotated access and error logs are.
      *
      * @return list<array{file: string, path: string, mtime: int, size: int}>
      */
     private function phpErrorLogFiles(): array
     {
-        $path = $this->projectDirPath().'/log/php/'.PhpErrorLog::FILE_NAME;
-        $stat = AccountFile::ownedRegular($path, $this->userModel()->getUid());
-        if ($stat === null) {
-            return [];
-        }
-
-        return [[
-            'file' => PhpErrorLog::FILE_NAME,
-            'path' => $path,
-            'mtime' => (int) $stat['mtime'],
-            'size' => (int) $stat['size'],
-        ]];
+        return PhpErrorLog::files($this->projectDirPath().'/log/php', $this->userModel()->getUid());
     }
 
     /**

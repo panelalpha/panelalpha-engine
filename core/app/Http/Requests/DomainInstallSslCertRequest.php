@@ -12,9 +12,47 @@ class DomainInstallSslCertRequest extends FormRequest
 {
     use ResolvesVaultFields;
 
+    /**
+     * The most the certificate and its CA bundle may come to as the TLS Certificate message carries them (each
+     * certificate's DER plus its 3-byte length). A message larger than one 16 KB TLS record is refused by clients
+     * with small handshake buffers, and past OpenSSL's 100 KB default every client fails with "excessive message
+     * size" and sees no certificate at all; a real chain (a leaf and two or three intermediates) is 4 to 8 KB.
+     */
+    public const int MAX_CHAIN_BYTES = 16384;
+
+    /**
+     * The most characters a field may carry: a chain at {@see MAX_CHAIN_BYTES} is about 22 KB as PEM, a key under 7 KB,
+     * so this leaves room for comment lines and never cuts a real one. Text around the PEM blocks is stored and read
+     * back as sent, so it needs a cap.
+     */
+    public const int MAX_FIELD_CHARACTERS = 65536;
+
+    /**
+     * The smallest keys the webserver's OpenSSL loads at its default security level (2): it refuses a certificate
+     * with a smaller one ("ee key too small", "ca key too small") and with it the whole configuration, so no site's
+     * change is served any more. EC keys are counted in curve bits.
+     */
+    private const int MIN_RSA_BITS = 2048;
+
+    private const int MIN_EC_BITS = 224;
+
     protected function prepareForValidation(): void
     {
         $this->resolveVaultFields(['key']);
+        $this->merge(array_map(self::withoutIndentation(...), array_filter(
+            $this->only(['cert', 'key', 'ca']),
+            is_string(...),
+        )));
+    }
+
+    /**
+     * A PEM pasted out of a document, an e-mail or a YAML block comes indented, and OpenSSL reads no block whose lines
+     * do not start at the margin, so a matching key would be refused as "Invalid certificate/key". The spaces
+     * around each line carry nothing in PEM, so they go before anything reads it.
+     */
+    private static function withoutIndentation(string $pem): string
+    {
+        return trim((string) preg_replace('/^[ \t]+|[ \t]+$/m', '', $pem));
     }
 
     /**
@@ -31,16 +69,16 @@ class DomainInstallSslCertRequest extends FormRequest
     public function rules()
     {
         return [
-            'cert' => 'string|required',
-            'key' => 'string|required',
-            'ca' => 'string|nullable',
+            'cert' => 'string|required|max:'.self::MAX_FIELD_CHARACTERS,
+            'key' => 'string|required|max:'.self::MAX_FIELD_CHARACTERS,
+            'ca' => 'string|nullable|max:'.self::MAX_FIELD_CHARACTERS,
         ];
     }
 
     /** A certificate the served name would fail verification on is refused before it replaces a working one. */
     public function after(): array
     {
-        return [$this->checkCertificate(...), $this->checkChain(...)];
+        return [$this->checkCertificate(...), $this->checkStrength(...), $this->checkChain(...)];
     }
 
     private function checkCertificate(Validator $validator): void
@@ -50,6 +88,13 @@ class DomainInstallSslCertRequest extends FormRequest
         }
 
         $cert = (string) $this->input('cert');
+        if (! self::onlyReadableCertificates($cert)) {
+            // Only the first block is checked below; the webserver loads every one, and one it cannot read stops it
+            // loading its whole configuration, so no site's change applies any more.
+            $validator->errors()->add('cert', 'The certificate holds a PEM block that is not a readable certificate');
+
+            return;
+        }
         if (openssl_x509_check_private_key($cert, (string) $this->input('key')) === false) {
             $validator->errors()->add('cert', 'Invalid certificate/key');
 
@@ -70,16 +115,87 @@ class DomainInstallSslCertRequest extends FormRequest
     }
 
     /**
+     * A key or signature the webserver's OpenSSL refuses to load is refused here, before the files are written: once
+     * written, `nginx -t` fails at it for every site on the host.
+     */
+    private function checkStrength(Validator $validator): void
+    {
+        if ($validator->errors()->isNotEmpty()) {
+            return;
+        }
+
+        $weakness = self::weakness((string) $this->input('cert'));
+        if ($weakness !== null) {
+            $validator->errors()->add('cert', 'The certificate '.$weakness);
+
+            return;
+        }
+
+        foreach (self::certificateBlocks((string) $this->input('ca')) as $block) {
+            $weakness = self::weakness($block);
+            if ($weakness !== null) {
+                $name = (CertificateFacts::fromPem($block) ?? [])['common_name'] ?? '';
+                $validator->errors()->add('ca', 'The CA bundle\'s certificate'.($name === '' ? '' : " {$name}").' '.$weakness);
+
+                return;
+            }
+        }
+    }
+
+    /**
+     * Why the webserver would refuse to load this certificate: a key below its minimum size, or a signature made with
+     * MD5 or SHA-1 (not checked on a self-signed certificate, as OpenSSL does not check it there). Null when it loads.
+     */
+    public static function weakness(string $pem): ?string
+    {
+        $key = @openssl_pkey_get_public($pem);
+        $details = $key === false ? false : openssl_pkey_get_details($key);
+        if (is_array($details)) {
+            $bits = (int) ($details['bits'] ?? 0);
+            $type = $details['type'] ?? null;
+            if (in_array($type, [OPENSSL_KEYTYPE_RSA, OPENSSL_KEYTYPE_DSA, OPENSSL_KEYTYPE_DH], true) && $bits < self::MIN_RSA_BITS) {
+                return sprintf('has a %d-bit %s key; the webserver refuses keys under %d bits', $bits, self::keyTypeName($type), self::MIN_RSA_BITS);
+            }
+            if ($type === OPENSSL_KEYTYPE_EC && $bits < self::MIN_EC_BITS) {
+                return sprintf('has a %d-bit EC key; the webserver refuses EC keys under %d bits', $bits, self::MIN_EC_BITS);
+            }
+        }
+
+        if (self::isSelfIssued($pem)) {
+            return null;
+        }
+        $parsed = @openssl_x509_parse($pem);
+        // signatureTypeSN is RSA-SHA1, ecdsa-with-SHA1, RSA-MD5 and the like.
+        $signature = is_array($parsed) ? strtolower((string) ($parsed['signatureTypeSN'] ?? '')) : '';
+        if (preg_match('/\b(md2|md4|md5|sha1)\b/', $signature, $match) === 1) {
+            $digest = strtoupper($match[1]);
+
+            return sprintf('is signed with %s; the webserver refuses MD5 and SHA-1 signatures', $digest === 'SHA1' ? 'SHA-1' : $digest);
+        }
+
+        return null;
+    }
+
+    private static function keyTypeName(int $type): string
+    {
+        return match ($type) {
+            OPENSSL_KEYTYPE_DSA => 'DSA',
+            OPENSSL_KEYTYPE_DH => 'DH',
+            default => 'RSA',
+        };
+    }
+
+    /**
      * Every browser refuses a certificate outside its validity window, so serving one breaks the site as surely as a
      * wrong name does, and the site loses the certificate it had.
      */
-    private static function outOfDate(?int $notBefore, ?int $notAfter, int $now): ?string
+    private static function outOfDate(?int $notBefore, ?int $notAfter, int $now, string $subject = 'The certificate'): ?string
     {
         if ($notBefore === null || $notAfter === null) {
-            return 'The certificate\'s validity dates cannot be read';
+            return "{$subject}'s validity dates cannot be read";
         }
 
-        $window = 'The certificate is valid from '.self::utc($notBefore).' to '.self::utc($notAfter);
+        $window = "{$subject} is valid from ".self::utc($notBefore).' to '.self::utc($notAfter);
         if ($now > $notAfter) {
             return "{$window}, so it expired on ".self::utc($notAfter);
         }
@@ -100,21 +216,32 @@ class DomainInstallSslCertRequest extends FormRequest
             return;
         }
 
+        $cert = (string) $this->input('cert');
         $ca = trim((string) $this->input('ca'));
         if ($ca === '') {
+            // A chain sent in the certificate field is served as one too.
+            if ($this->checkChainSize($validator, 'cert', self::certificateBlocks($cert))) {
+                $this->checkBundleDates($validator, 'cert', array_slice(self::certificateBlocks($cert), 1));
+            }
+
             return;
         }
 
         // Bundles often carry a vendor's comment lines between the blocks; webservers skip those, so only the blocks count.
         $blocks = self::certificateBlocks($ca);
-        $unreadable = array_filter($blocks, static fn (string $block): bool => @openssl_x509_read($block) === false);
-        if ($blocks === [] || $unreadable !== []) {
+        if ($blocks === [] || ! self::onlyReadableCertificates($ca)) {
             $validator->errors()->add('ca', 'The CA bundle is not a list of readable PEM certificates');
 
             return;
         }
 
-        $cert = (string) $this->input('cert');
+        if (! $this->checkChainSize($validator, 'ca', [...self::certificateBlocks($cert), ...$blocks])) {
+            return;
+        }
+        if (! $this->checkBundleDates($validator, 'ca', $blocks)) {
+            return;
+        }
+
         if (self::isSelfIssued($cert)) {
             return;
         }
@@ -130,12 +257,90 @@ class DomainInstallSslCertRequest extends FormRequest
             : "The CA bundle does not hold {$issuer}, which signed this certificate");
     }
 
+    /**
+     * Every client checks the dates of each certificate in the chain it builds, not only the leaf's: an intermediate
+     * that has expired fails the handshake as surely as an expired leaf, and was installed and reported as installed.
+     * The first one outside its window is refused on $field, named.
+     *
+     * @param  list<string>  $blocks
+     */
+    private function checkBundleDates(Validator $validator, string $field, array $blocks): bool
+    {
+        foreach ($blocks as $block) {
+            $facts = CertificateFacts::fromPem($block) ?? [];
+            $name = (string) ($facts['common_name'] ?? '');
+            $subject = 'The CA bundle\'s certificate'.($name === '' ? '' : " {$name}");
+            $outOfDate = self::outOfDate($facts['not_before'] ?? null, $facts['not_after'] ?? null, now()->getTimestamp(), $subject);
+            if ($outOfDate !== null) {
+                $validator->errors()->add($field, $outOfDate);
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the certificates served together fit the limit; when they do not, the refusal goes on $field.
+     *
+     * @param  list<string>  $blocks
+     */
+    private function checkChainSize(Validator $validator, string $field, array $blocks): bool
+    {
+        $size = self::chainBytes($blocks);
+        if ($size <= self::MAX_CHAIN_BYTES) {
+            return true;
+        }
+        $validator->errors()->add($field, sprintf(
+            'The certificate and its CA bundle come to %d bytes (%d certificates); the limit is %d, as TLS clients refuse a longer '
+            .'chain and the site would serve no certificate. Send only the intermediates that sign this certificate.',
+            $size,
+            count($blocks),
+            self::MAX_CHAIN_BYTES,
+        ));
+
+        return false;
+    }
+
+    /** Every PEM block is a complete certificate OpenSSL can read: no other block type, no block left open. */
+    private static function onlyReadableCertificates(string $pem): bool
+    {
+        $blocks = self::certificateBlocks($pem);
+        if (substr_count($pem, '-----BEGIN ') !== count($blocks)) {
+            return false;
+        }
+        foreach ($blocks as $block) {
+            if (@openssl_x509_read($block) === false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** @return list<string> */
     private static function certificateBlocks(string $pem): array
     {
         preg_match_all('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', $pem, $matches);
 
         return $matches[0];
+    }
+
+    /**
+     * The Certificate handshake message's list: each block's DER and a 3-byte length.
+     *
+     * @param  list<string>  $blocks
+     */
+    private static function chainBytes(array $blocks): int
+    {
+        $bytes = 0;
+        foreach ($blocks as $block) {
+            $body = preg_replace('/-----(BEGIN|END) CERTIFICATE-----|\s+/', '', $block) ?? '';
+            $bytes += strlen((string) base64_decode($body)) + 3;
+        }
+
+        return $bytes;
     }
 
     private static function isSelfIssued(string $cert): bool

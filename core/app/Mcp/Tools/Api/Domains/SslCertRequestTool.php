@@ -71,7 +71,7 @@ class SslCertRequestTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'domain' => $schema->string()->required(),
-            'staging' => $schema->boolean()->description('Untrusted test certificate; spends no rate limit.'),
+            'staging' => $schema->boolean()->description('Rehearse against the untrusted staging authority; nothing is installed, no rate limit spent.'),
             'dry_run' => $schema->boolean()->description('Check eligibility only (issuable name, shared zone); does NOT verify DNS. A name that does not resolve to this host still reports no reason here.'),
         ];
     }

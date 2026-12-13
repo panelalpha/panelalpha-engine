@@ -71,13 +71,30 @@ final class TestCertificates
     }
 
     /**
+     * A pair with an RSA key of $bits, signed with $digest by $authority, or self-signed without one.
+     *
+     * @param  list<string>  $names
+     * @param  ?array{cert: string, key: string}  $authority
+     * @return array{cert: string, key: string}
+     */
+    public static function pairWith(array $names, int $bits, string $digest = 'sha256', ?array $authority = null): array
+    {
+        $key = openssl_pkey_new(['private_key_bits' => $bits, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        assert($key instanceof \OpenSSLAsymmetricKey);
+        $issuerKey = $authority === null ? $key : openssl_pkey_get_private($authority['key']);
+        assert($issuerKey instanceof \OpenSSLAsymmetricKey);
+
+        return ['cert' => self::sign($names, $key, $authority['cert'] ?? null, $issuerKey, 30, $digest), 'key' => self::export($key)];
+    }
+
+    /**
      * @param  list<string>  $names
      */
-    private static function sign(array $names, \OpenSSLAsymmetricKey $key, ?string $issuer, \OpenSSLAsymmetricKey $issuerKey, int $days): string
+    private static function sign(array $names, \OpenSSLAsymmetricKey $key, ?string $issuer, \OpenSSLAsymmetricKey $issuerKey, int $days, string $digest = 'sha256'): string
     {
         $config = self::configWithNames($names);
         try {
-            $options = ['digest_alg' => 'sha256', 'config' => $config, 'x509_extensions' => 'leaf'];
+            $options = ['digest_alg' => $digest, 'config' => $config, 'x509_extensions' => 'leaf'];
             $csr = openssl_csr_new(['commonName' => $names[0]], $key, $options);
             $cert = openssl_csr_sign($csr, $issuer, $issuerKey, $days, $options, random_int(1, PHP_INT_MAX));
             openssl_x509_export($cert, $pem);

@@ -25,6 +25,15 @@ final class SslCheck
     /** Nothing completed a TLS handshake at the resolved address. */
     public const UNREACHABLE = 'unreachable';
 
+    /**
+     * How many checks run at once on the engine, across every caller: each holds a PHP-FPM worker of the pool the REST
+     * API and MCP share for up to two handshakes of {@see TlsHandshake::TIMEOUT_SECONDS}.
+     */
+    public const CONCURRENT_CHECKS = 4;
+
+    /** The domain was added without SSL: it has no HTTPS site, so nothing is probed. */
+    public const SSL_DISABLED = 'ssl_disabled';
+
     public function __construct(
         private readonly TlsHandshake $handshake = new TlsHandshake,
         private readonly ?int $now = null,
@@ -48,10 +57,14 @@ final class SslCheck
     public function forDomain(Domain $model): array
     {
         $addresses = $model->user?->getIpAddresses() ?? ['ipv4' => [], 'ipv6' => []];
+        $expected = array_values(array_merge($addresses['ipv4'], $addresses['ipv6']));
+        if (! $model->sslEnabled()) {
+            return $this->sslDisabled($model->domain, $expected);
+        }
 
         return $this->check(
             $model->domain,
-            array_values(array_merge($addresses['ipv4'], $addresses['ipv6'])),
+            $expected,
             DestinationProbe::engineAddress($model->domain),
             self::installedCertificate($model),
             HttpsPorts::main($model),
@@ -83,6 +96,29 @@ final class SslCheck
             ],
             'public' => $public,
             'engine' => $engine,
+        ];
+    }
+
+    /**
+     * A domain without SSL has no site on 443; a probe there would only meet the host's default certificate.
+     *
+     * @param  list<string>  $expected
+     * @return array<string, mixed>
+     */
+    private function sslDisabled(string $domain, array $expected): array
+    {
+        return [
+            'domain' => $domain,
+            'status' => self::SSL_DISABLED,
+            'checked_at' => gmdate('Y-m-d\TH:i:s\Z', $this->now()),
+            ...self::summary(null),
+            'dns' => [
+                'addresses' => [],
+                'expected' => $expected,
+                'points_here' => false,
+            ],
+            'public' => null,
+            'engine' => null,
         ];
     }
 

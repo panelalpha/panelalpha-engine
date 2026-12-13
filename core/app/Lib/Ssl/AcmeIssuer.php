@@ -60,6 +60,34 @@ final class AcmeIssuer implements Issuer
      */
     public function issue(IssuableDomain $domain): void
     {
+        [$certificate, $leafKey, $intermediates] = $this->order($domain);
+
+        $domain->putIssuedCertificate($certificate, $leafKey, $intermediates);
+
+        $this->publish($domain);
+    }
+
+    /**
+     * The whole order, challenge included, with the certificate it ends in handed back instead of installed: the domain
+     * keeps serving the certificate it has. A rehearsal against a staging authority proves a request would pass
+     * without leaving a live site on a certificate no browser trusts.
+     *
+     * @return array{certificate: string, intermediates: string}
+     *
+     * @throws RateLimited when the authority refuses on a rate limit; the order is not sent again
+     */
+    public function rehearse(IssuableDomain $domain): array
+    {
+        [$certificate, , $intermediates] = $this->order($domain);
+
+        return ['certificate' => $certificate, 'intermediates' => $intermediates];
+    }
+
+    /**
+     * @return array{0: string, 1: string, 2: string} the leaf, its key and the intermediates
+     */
+    private function order(IssuableDomain $domain): array
+    {
         $name = $domain->model()->domain;
 
         $reason = $this->ineligibleReason($name);
@@ -82,11 +110,7 @@ final class AcmeIssuer implements Issuer
             throw new RuntimeException("The authority returned no certificate for {$name}");
         }
 
-        $intermediates = self::intermediates($parts);
-
-        $domain->putIssuedCertificate($certificate, $leafKey, $intermediates);
-
-        $this->publish($domain);
+        return [$certificate, $leafKey, self::intermediates($parts)];
     }
 
     private function registeredClient(): AcmeClient

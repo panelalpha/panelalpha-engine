@@ -13,19 +13,12 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Keep the real certificates real.
+ * Renew the Let's Encrypt certificates the engine issued. Renewals are exempt from the new-certificate rate
+ * limit, so this runs daily.
  *
- * A Let's Encrypt certificate lasts 90 days, so an engine that issues one and
- * forgets it has simply moved the outage 90 days out — and unlike the first
- * issuance, nobody is watching when it happens. Renewals are exempt from the
- * new-certificate rate limit, so running this daily costs nothing.
- *
- * It renews only what it already issued: a domain still on the self-signed
- * certificate is left to `ssl:project-cert:auto`, which waits for its DNS and
- * backs off, or to `ssl:project-cert:request`, the deliberate first attempt.
- *
- * A name the engine's own certificate covers, the server's own name first, gets that certificate again: the
- * engine renews it, even in a shared zone the project issuer refuses.
+ * An installed certificate is left alone; a domain still on the self-signed certificate is left to
+ * `ssl:project-cert:auto` or `ssl:project-cert:request`. A name the engine's own certificate covers, the
+ * server's own name first, gets that certificate again, even in a shared zone the project issuer refuses.
  */
 class ProjectCertRenew extends Command
 {
@@ -79,7 +72,12 @@ class ProjectCertRenew extends Command
                 continue;
             }
 
-            $status = CertificateStatus::of($connection->getSslCertificateInfo(), $name);
+            $info = $connection->getSslCertificateInfo();
+            if ($this->installedByHand($connection, $info, $name)) {
+                continue;
+            }
+
+            $status = CertificateStatus::of($info, $name);
 
             if (! $this->isDue($status, $threshold)) {
                 continue;
@@ -131,6 +129,31 @@ class ProjectCertRenew extends Command
         }
 
         return $status['days_remaining'] !== null && $status['days_remaining'] < $threshold;
+    }
+
+    /**
+     * A certificate somebody installed is theirs to renew: the issuer here asks for the domain's own name
+     * alone, so a renewal would drop names the installed one had. One the engine issued carries its mark; an
+     * unmarked Let's Encrypt certificate for this name alone is also taken as the engine's.
+     *
+     * @param  array<string, mixed>  $info
+     */
+    private function installedByHand(ProjectDomain $connection, array $info, string $name): bool
+    {
+        if ($this->certificateKind($connection) !== 'custom') {
+            return false;
+        }
+        $names = array_values(array_unique(array_map(
+            static fn (mixed $n): string => strtolower(rtrim((string) $n, '.')),
+            (array) ($info['domains'] ?? [])
+        )));
+
+        return ! ($names === [strtolower($name)] && str_contains((string) ($info['issuer_name'] ?? ''), "Let's Encrypt"));
+    }
+
+    protected function certificateKind(ProjectDomain $connection): string
+    {
+        return $connection->certificateKind();
     }
 
     protected function issuer(bool $staging): Issuer

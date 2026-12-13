@@ -7,6 +7,7 @@ use App\Models\Domain;
 use App\Models\User;
 use App\System;
 use App\System\Project\Dind;
+use App\System\Services\Webserver\VhostLock;
 use RuntimeException;
 
 /**
@@ -19,13 +20,13 @@ final class ProjectCertificate
      * Request, install and report. The array is the same shape
      * {@see CertificateStatus} returns everywhere else.
      *
-     *
      * @return array<string, mixed>
      *
      * @throws RuntimeException when the name is one no authority will issue
      *                          for; the caller turns that into its own kind of refusal
      * @throws \Throwable when the authority declined — the site keeps the
      *                    certificate it already had
+     * @throws ProblemException 409 certificate_order_running while another order for the name runs
      */
     public static function request(Domain $domain, bool $staging = false): array
     {
@@ -37,13 +38,37 @@ final class ProjectCertificate
             throw new RuntimeException($reason);
         }
 
-        $connection = $domain->projectDomain();
-        $issuer->issue($connection);
+        return CertificateOrderLock::forOrder($name, function () use ($domain, $name, $issuer, $staging): array {
+            // A delete that ran while this order waited for its turn took the vhost and the files with it.
+            if (! Domain::query()->whereKey($domain->getKey())->exists()) {
+                throw new RuntimeException("{$name} was deleted, so no certificate was ordered for it.");
+            }
 
-        $connection->rebuild();
-        self::remember($domain->user);
+            $connection = $domain->projectDomain();
+            if ($staging) {
+                return self::rehearsed($issuer->rehearse($connection), $name);
+            }
+            $issuer->issue($connection);
 
-        return CertificateStatus::of($connection->getSslCertificateInfo(), $name);
+            $connection->rebuild();
+            self::remember($domain->user);
+
+            return CertificateStatus::of($connection->getSslCertificateInfo(), $name) + ['installed' => true];
+        });
+    }
+
+    /**
+     * A staging order is a rehearsal: it is run to the end, and the certificate it ends in is reported, not installed,
+     * so the live site never carries a certificate no browser trusts.
+     *
+     * @param  array{certificate: string, intermediates: string}  $issued
+     * @return array<string, mixed>
+     */
+    private static function rehearsed(array $issued, string $name): array
+    {
+        $facts = CertificateFacts::fromPem($issued['certificate'], $issued['intermediates']) ?? [];
+
+        return CertificateStatus::of($facts, $name) + ['installed' => false, 'rehearsal' => true];
     }
 
     /**
@@ -65,7 +90,8 @@ final class ProjectCertificate
      *
      * @return array<string, mixed> the certificate the domain carries now, as `installed-ssl-cert` reports it
      *
-     * @throws ProblemException ssl_disabled, when the domain has SSL turned off and so no certificate to put back
+     * @throws ProblemException ssl_disabled, when the domain has SSL turned off and so no certificate to put back; 409
+     *                          domain_deleted, when the domain was deleted while the removal waited for the vhost lock
      */
     public static function remove(Domain $domain): array
     {
@@ -77,13 +103,24 @@ final class ProjectCertificate
             );
         }
 
-        $connection = $domain->getUser()->project(app(System::class))->domain($domain);
-        if (! $connection->carriesEngineCertificate()) {
-            $connection->resetCertificate();
-            self::remember($domain->getUser());
-        }
+        // An install of the same name writes these files under the vhost lock: without it a removal sent alongside wrote
+        // its own certificate over the install's half way, and one of the two answered a bare 500 (502 in the panel).
+        return VhostLock::run(static function () use ($domain): array {
+            if (! VhostLock::stillStored($domain)) {
+                throw ProblemException::conflict(
+                    'domain',
+                    'domain_deleted',
+                    "{$domain->domain} was deleted while its certificate was being removed."
+                );
+            }
+            $connection = $domain->getUser()->project(app(System::class))->domain($domain);
+            if (! $connection->carriesEngineCertificate()) {
+                $connection->resetCertificate();
+                self::remember($domain->getUser());
+            }
 
-        return $connection->getSslCertificateInfo();
+            return $connection->getSslCertificateInfo();
+        });
     }
 
     /**

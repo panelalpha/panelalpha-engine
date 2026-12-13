@@ -8,7 +8,7 @@ namespace App\Lib\Ssl;
  */
 class TlsHandshake
 {
-    private const TIMEOUT_SECONDS = 5;
+    public const TIMEOUT_SECONDS = 5;
 
     /**
      * The leaf is null, with the reason in error, when nothing answered or the handshake failed.

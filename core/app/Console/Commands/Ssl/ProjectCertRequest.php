@@ -7,29 +7,23 @@ use App\Models\Domain;
 use Illuminate\Console\Command;
 
 /**
- * Obtain a real certificate for one project domain, on demand.
+ * Obtain a real certificate for one project domain on demand. The deploy asks once, usually before DNS points
+ * here, and gets the self-signed one; run this once the name resolves here.
  *
- * The deploy asks for a certificate once, when the domain is created — which
- * is usually before its DNS points at this host, so the first answer is the
- * self-signed one. This is the second answer: run it when the name resolves
- * here and the site starts serving a certificate browsers accept, with no
- * redeploy and no downtime.
- *
- * `--dry-run` reports what would be attempted and why, without spending an
- * authorization against a rate limit that counts failures.
- *
- * The same thing over the API is `POST /projects/{u}/domains/{d}/request-ssl-cert`;
- * both go through {@see ProjectCertificate}.
+ * `--dry-run` reports what would be attempted without spending an authorization against a rate limit that
+ * counts failures. The API equivalent is `POST /projects/{u}/domains/{d}/request-ssl-cert`; both go through
+ * {@see ProjectCertificate}.
  */
 class ProjectCertRequest extends Command
 {
     protected $signature = 'ssl:project-cert:request
         {domain : the project domain to certify}
-        {--staging : use Let\'s Encrypt staging: untrusted, but spends no production rate limit}
+        {--staging : rehearse against Let\'s Encrypt staging: nothing is installed, no production rate limit is spent}
         {--dry-run : say what would be attempted, request nothing}';
 
     protected $description = "Obtain a Let's Encrypt certificate for one project domain over HTTP-01";
 
+    /** A staging request is a rehearsal: the certificate is never installed, so the site keeps the one it has. */
     public function handle(): int
     {
         $name = strtolower(trim((string) $this->argument('domain')));
@@ -67,6 +61,13 @@ class ProjectCertRequest extends Command
             $this->line('The site keeps the certificate it already had.');
 
             return self::FAILURE;
+        }
+
+        if ($staging) {
+            $this->info("Rehearsed a certificate request for {$name} against the staging authority; nothing was installed");
+            $this->line("  status:  {$status['status']} (issuer: {$status['issuer']})");
+
+            return self::SUCCESS;
         }
 
         $this->info("Installed a certificate for {$name}");

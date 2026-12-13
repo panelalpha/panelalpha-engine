@@ -9,9 +9,12 @@ use App\Lib\Ssl\CertificateFacts;
 use App\System;
 use App\System\Project;
 use App\System\Services\Webserver;
+use App\System\Services\Webserver\VhostLock;
 use App\System\Services\Webserver\WebserverInterface;
 use ArrayObject;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
@@ -208,6 +211,108 @@ class DomainSslResetTest extends TestCase
 
         $this->assertSame(1, Artisan::call('ssl:project-cert:remove', ['domain' => self::DOMAIN]));
         $this->assertStringContainsString('SSL turned off', Artisan::output());
+    }
+
+    /**
+     * An install and a removal of the same name sent together wrote over each other's files, and one of
+     * them answered a bare 500 (the panel's 502). The removal waits for the vhost lock an install or a domain change
+     * holds, as the install does.
+     */
+    public function test_a_certificate_removal_waits_for_a_change_holding_the_vhost_lock(): void
+    {
+        config(['webserver.vhost_lock_wait_seconds' => 1]);
+        $this->project();
+        $this->installCustomCertificate();
+        Log::spy();
+        $install = Cache::lock(VhostLock::KEY, 10);
+        $this->assertTrue($install->get());
+
+        try {
+            $this->deleteJson(self::URL)->assertOk()->assertJsonPath('data.status', 'self_signed');
+        } finally {
+            $install->release();
+        }
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(static fn (string $message): bool => str_contains($message, 'without their lock'))
+            ->once();
+    }
+
+    /**
+     * A chain sent leaf, root, intermediate was installed and served in that order, so a client that takes
+     * the chain as given could not verify the site the engine reported as installed.
+     */
+    public function test_a_chain_sent_with_the_root_before_its_intermediate_is_installed_in_signing_order(): void
+    {
+        $this->project();
+        [$leaf, $intermediate, $root] = $this->chain();
+
+        $this->putJson('/api/projects/alice/domains/'.self::DOMAIN.'/install-ssl-cert', [
+            'cert' => $leaf['cert'].$root['cert'].$intermediate['cert'],
+            'key' => $leaf['key'],
+        ])->assertOk();
+
+        $expected = [self::block($leaf['cert']), self::block($intermediate['cert']), self::block($root['cert'])];
+        $this->assertSame($expected, $this->blocksIn('pem'), 'served leaf, intermediate, root');
+        $this->assertSame($expected, $this->blocksIn('crt'), 'the certificate field keeps all three, in order');
+    }
+
+    public function test_a_ca_bundle_sent_root_first_is_installed_in_signing_order(): void
+    {
+        $this->project();
+        [$leaf, $intermediate, $root] = $this->chain();
+
+        $this->putJson('/api/projects/alice/domains/'.self::DOMAIN.'/install-ssl-cert', [
+            'cert' => $leaf['cert'],
+            'key' => $leaf['key'],
+            'ca' => $root['cert'].$intermediate['cert'],
+        ])->assertOk();
+
+        $this->assertSame(
+            [self::block($leaf['cert']), self::block($intermediate['cert']), self::block($root['cert'])],
+            $this->blocksIn('pem'),
+        );
+        $this->assertSame([self::block($leaf['cert'])], $this->blocksIn('crt'), 'the certificate file holds the leaf alone');
+        $this->assertSame([self::block($intermediate['cert']), self::block($root['cert'])], $this->blocksIn('ca'));
+    }
+
+    public function test_a_ca_bundle_in_signing_order_is_installed_as_sent(): void
+    {
+        $this->project();
+        [$leaf, $intermediate, $root] = $this->chain();
+        $bundle = "# Issuing CA\n".$intermediate['cert']."subject=Throwaway Test Root\n".$root['cert'];
+
+        $this->putJson('/api/projects/alice/domains/'.self::DOMAIN.'/install-ssl-cert', [
+            'cert' => $leaf['cert'],
+            'key' => $leaf['key'],
+            'ca' => $bundle,
+        ])->assertOk();
+
+        $this->assertSame(trim($bundle).PHP_EOL, (string) file_get_contents($this->certFile('ca')), 'comment lines and all');
+    }
+
+    /** @return array{array{cert: string, key: string}, array{cert: string, key: \OpenSSLAsymmetricKey}, array{cert: string, key: \OpenSSLAsymmetricKey}} */
+    private function chain(): array
+    {
+        $root = TestCertificates::authority();
+        $intermediate = TestCertificates::intermediate($root);
+
+        return [TestCertificates::signedPairBy([self::DOMAIN], $intermediate), $intermediate, $root];
+    }
+
+    /** @return list<string> the certificates in one of the domain's files, in the order they are written */
+    private function blocksIn(string $extension): array
+    {
+        preg_match_all('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', (string) file_get_contents($this->certFile($extension)), $m);
+
+        return $m[0];
+    }
+
+    private static function block(string $pem): string
+    {
+        preg_match('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', $pem, $m);
+
+        return $m[0];
     }
 
     /** @return list<list<string>> */

@@ -29,6 +29,9 @@ class ProjectCertRenewDueTest extends TestCase
     /** @var list<string> */
     private array $engineCovers = [];
 
+    /** @var array<string, string> domain => certificate kind, `issued` when not listed */
+    private array $kinds = [];
+
     /** @var list<string> */
     private array $ineligible = [];
 
@@ -84,6 +87,11 @@ class ProjectCertRenewDueTest extends TestCase
     public function certificateOf(string $name): ?array
     {
         return $this->certificates[$name] ?? null;
+    }
+
+    public function kindOf(string $name): string
+    {
+        return $this->kinds[$name] ?? 'issued';
     }
 
     public function engineCoversName(string $name): bool
@@ -178,6 +186,11 @@ class ProjectCertRenewDueTest extends TestCase
             {
                 return $this->test->hostOf($model);
             }
+
+            protected function certificateKind(ProjectDomain $connection): string
+            {
+                return $this->test->kindOf($connection->model()->domain);
+            }
         };
         $command->setLaravel($this->app);
         $output = new BufferedOutput();
@@ -259,5 +272,39 @@ class ProjectCertRenewDueTest extends TestCase
         $this->assertSame(['issue broken.example.test', 'issue fine.example.test', 'rebuild fine.example.test'], $this->calls);
         $this->assertStringContainsString('could not renew broken.example.test: authority unavailable', $this->printed);
         $this->assertStringContainsString('1 renewed, 1 failed', $this->printed);
+    }
+
+    public function test_a_certificate_somebody_installed_is_never_renewed_by_the_engine(): void
+    {
+        $uploaded = ['issuer_name' => 'Hunt Renewal Root CA', 'domains' => ['uploaded.example.test', 'www.uploaded.example.test']]
+            + self::issued('uploaded.example.test', 19);
+        $this->domain('uploaded.example.test', $uploaded);
+        $this->kinds['uploaded.example.test'] = 'custom';
+        $this->domain('engine.example.test', self::issued('engine.example.test', 19));
+        $this->engineCovers = ['engine.example.test'];
+        $this->domain('custom-on-engine.example.test', self::issued('custom-on-engine.example.test', 19));
+        $this->engineCovers[] = 'custom-on-engine.example.test';
+        $this->kinds['custom-on-engine.example.test'] = 'custom';
+
+        $this->assertSame(0, $this->renew());
+        $this->assertSame(['engine engine.example.test', 'rebuild engine.example.test'], $this->calls);
+
+        $this->calls = [];
+        $this->renew(['--force' => true, '--dry-run' => true]);
+        $this->assertStringNotContainsString('uploaded.example.test', $this->printed);
+        $this->assertStringNotContainsString('custom-on-engine.example.test', $this->printed);
+    }
+
+    public function test_a_lets_encrypt_certificate_for_the_name_alone_from_before_the_issued_mark_is_still_renewed(): void
+    {
+        $this->domain('legacy.example.test', ['issuer_name' => "Let's Encrypt"] + self::issued('legacy.example.test', 10));
+        $this->kinds['legacy.example.test'] = 'custom';
+        $this->domain('wider.example.test', ['issuer_name' => "Let's Encrypt", 'domains' => ['wider.example.test', 'www.wider.example.test']]
+            + self::issued('wider.example.test', 10));
+        $this->kinds['wider.example.test'] = 'custom';
+
+        $this->assertSame(0, $this->renew());
+
+        $this->assertSame(['issue legacy.example.test', 'rebuild legacy.example.test'], $this->calls);
     }
 }
