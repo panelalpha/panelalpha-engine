@@ -73,12 +73,37 @@ class GitBranchChangeTest extends TestCase
             $this->fail('A change over an untracked file must be refused.');
         } catch (GitException $e) {
             $this->assertSame(422, $e->httpStatus);
-            $this->assertSame('Working tree is dirty.', $e->getMessage());
+            $this->assertSame('Working tree is dirty: local changes at upload.zip. Nothing was changed. Commit and push them, or remove them, before changing the branch.', $e->getMessage());
         }
 
         $this->assertSame('release', trim($this->command(['git', '-C', $this->checkout, 'branch', '--show-current'])));
         $this->assertFileExists($this->checkout.'/only-release.txt');
         $this->assertFileExists($this->checkout.'/upload.zip');
+    }
+
+    /**
+     * The refusal named nothing, so a customer whose app wrote one file into the checkout could not
+     * find what blocked every branch change. It names each changed path, a tracked edit and an untracked file alike,
+     * and still starts with the words the panel matches.
+     */
+    public function test_the_refusal_names_every_path_in_the_way(): void
+    {
+        $this->write($this->checkout.'/index.html', "edited here\n");
+        mkdir($this->checkout.'/cache');
+        $this->write($this->checkout.'/cache/page one.html', "written by the app\n");
+
+        try {
+            $this->git()->assertBranchChangeable('main');
+            $this->fail('A change over local changes must be refused.');
+        } catch (GitException $e) {
+            $this->assertSame(422, $e->httpStatus);
+            $this->assertStringStartsWith('Working tree is dirty', $e->getMessage());
+            $this->assertStringContainsString('index.html', $e->getMessage());
+            $this->assertStringContainsString('cache/', $e->getMessage());
+        }
+
+        $this->assertSame("edited here\n", file_get_contents($this->checkout.'/index.html'));
+        $this->assertSame('release', trim($this->command(['git', '-C', $this->checkout, 'branch', '--show-current'])));
     }
 
     private function withTwoBranchesOnARemote(): void

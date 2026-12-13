@@ -227,6 +227,7 @@ class DeployHookController extends Controller
                     new OA\Property(property: 'registration_warning', type: 'string'),
                 ])],
             )),
+            new OA\Response(response: 409, description: 'Another request rotated the hook at the same time; its answer holds the secret in use', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project or hook not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],

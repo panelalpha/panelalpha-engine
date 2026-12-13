@@ -55,6 +55,22 @@ class GitUrlTest extends TestCase
         ];
     }
 
+    /** A query string makes every address redirect again: advising one sent the caller round the same refusal. */
+    public function test_a_redirect_to_an_address_with_a_query_string_is_not_advised(): void
+    {
+        $target = GitUrl::redirectedTo("warning: redirecting to https://github.com/octocat/Hello-World?x=1/info/refs?service=git-upload-pack\n");
+        $this->assertSame('https://github.com/octocat/Hello-World?x=1', $target);
+
+        $message = GitUrl::redirectRefusal($target);
+
+        $this->assertStringNotContainsString('use https://github.com/octocat/Hello-World?x=1 instead', $message);
+        $this->assertStringContainsString('cannot carry a query string', $message);
+        $this->assertSame(
+            'The repository redirects to https://gitlab.example.test/acme/app.git. This engine does not follow Git redirects; use https://gitlab.example.test/acme/app.git instead.',
+            GitUrl::redirectRefusal('https://gitlab.example.test/acme/app.git'),
+        );
+    }
+
     public function test_the_network_command_is_pinned_and_does_not_follow_redirects(): void
     {
         $command = GitUrl::withResolve(
@@ -130,13 +146,7 @@ class GitUrlTest extends TestCase
 
     // ---- git may never stop and ask a human ----------------------------
 
-    /**
-     * The guard the tokenless clone was missing.
-     *
-     * It used to live only inside withAskPass(), so it applied exactly when a
-     * credential had already been supplied and was skipped in the one case
-     * that prompts: a private repository with no token.
-     */
+    /** A tokenless clone cannot prompt either: the guard applies outside withAskPass() too. */
     public function test_a_command_without_a_token_still_cannot_prompt(): void
     {
         $command = GitUrl::withoutPrompts(['git', 'clone', '--depth=1', 'https://h/o/r.git', '/p']);

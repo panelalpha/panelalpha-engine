@@ -4,6 +4,10 @@ namespace App\Lib\Deploy\Source;
 
 use App\Lib\Http\OutboundUrl;
 use App\Lib\Net\EgressRefusedException;
+use App\Models\IpSubnet;
+use App\Models\Setting;
+use Symfony\Component\HttpFoundation\IpUtils;
+use Throwable;
 
 /**
  * Whether a repository host is one core must not connect to: the {@see OutboundUrl} guard for the git
@@ -59,19 +63,52 @@ final class RepositoryAddress
     public static function checkedAddress(string $host): string
     {
         try {
-            return OutboundUrl::target(self::checkedUrl($host))->address() ?? $host;
-        } catch (EgressRefusedException) {
-            throw new EgressRefusedException(self::reasonRefusing($host));
+            $address = OutboundUrl::target(self::checkedUrl($host))->address() ?? $host;
+        } catch (EgressRefusedException $e) {
+            // The guard's sentence names the refused address and the setting that would allow it, if any
+            // (EGRESS_ALLOW_PRIVATE for a private range); a sentence built here would drop that advice.
+            throw OutboundUrl::refusedAddressOf($host) === null ? new EgressRefusedException(self::unresolved($host)) : $e;
         } catch (\InvalidArgumentException) {
             throw new EgressRefusedException(self::unresolved($host));
         }
+
+        if (self::isEngineAddress($address) && ! OutboundUrl::allowsHost($host)) {
+            throw new EgressRefusedException(
+                "{$address} is this engine's own address, which it does not fetch from: a remote there reaches the "
+                .'engine\'s own services. A repository on a project of this engine needs its name in EGRESS_ALLOW_HOSTS.'
+            );
+        }
+
+        return $address;
     }
 
-    private static function reasonRefusing(string $host): string
+    /**
+     * The host's public addresses are not in the ranges the guard refuses, yet a remote on them reaches what listens on
+     * the host itself, the engine's API and admin ports among them, as loopback would.
+     */
+    private static function isEngineAddress(string $address): bool
     {
-        $refused = OutboundUrl::refusedAddressOf($host);
+        $address = trim($address, '[]');
+        if (filter_var($address, FILTER_VALIDATE_IP) === false) {
+            return false;
+        }
 
-        return $refused === null ? self::unresolved($host) : self::message($host, $refused);
+        try {
+            $own = array_filter([trim((string) Setting::get('default_ipv4')), trim((string) Setting::get('default_ipv6'))]);
+        } catch (Throwable) {
+            $own = [];
+        }
+        if (in_array(inet_pton($address), array_map(static fn (string $ip): string|false => @inet_pton($ip), $own), true)) {
+            return true;
+        }
+
+        try {
+            $subnets = IpSubnet::query()->get()->map(fn (IpSubnet $subnet): string => $subnet->getCidr())->all();
+        } catch (Throwable) {
+            return false;
+        }
+
+        return $subnets !== [] && IpUtils::checkIp($address, $subnets);
     }
 
     /** A URL carrying the host to the guard; only its host is read. */
@@ -116,19 +153,6 @@ final class RepositoryAddress
         $ssh = GitRepoInput::sshHost($raw);
 
         return $ssh === null ? null : self::unbracket(preg_replace('/^\[([^\]]+)\].*$/', '$1', $ssh) ?? $ssh);
-    }
-
-    /**
-     * The address is the one place the problem is reported; a `host` that is
-     * itself the address is named, not said to resolve to itself.
-     */
-    private static function message(string $host, string $address): string
-    {
-        $isLiteral = filter_var($host, FILTER_VALIDATE_IP) !== false;
-
-        return $isLiteral
-            ? "{$address} is an address this engine does not fetch from."
-            : "{$host} resolves to {$address}, which this engine does not fetch from.";
     }
 
     private static function unbracket(string $host): string

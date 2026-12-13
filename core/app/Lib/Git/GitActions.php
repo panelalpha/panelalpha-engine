@@ -21,6 +21,7 @@ use App\System\Project\Git;
 use App\System\Project\Git\CheckoutRedeploy;
 use App\System\Project\Git\CouldNotRun;
 use App\System\Project\Git\Exception as GitException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -34,6 +35,9 @@ class GitActions
      * is read whole into memory, and core runs with `memory_limit = -1`.
      */
     public const MAX_COMMITS = 1000;
+
+    /** How long a connect's lock outlives a holder that died; longer than a connect's fetch. */
+    public const CONNECT_LOCK_SECONDS = 900;
 
     public function __construct(private readonly DeployHooks $hooks) {}
 
@@ -76,12 +80,46 @@ class GitActions
         $this->assertSshRemoteUsable($user, (string) ($params['repo_url'] ?? ''));
         $this->assertRemoteAllowed((string) ($params['repo_url'] ?? ''));
 
-        return $this->run($user, $params['path'] ?? null, fn (Git $git) => $git->connect(
-            $params['repo_url'] ?? '',
-            $params['branch'] ?? '',
-            $params['token'] ?? null,
-            (bool) ($params['repair'] ?? false),
-        ));
+        return $this->run($user, $params['path'] ?? null, function (Git $git) use ($user, $params): array {
+            $git->refuseEngineOwnedPath();
+
+            return $this->oneConnectAtATime($user, $git, fn (): array => $git->connect(
+                $params['repo_url'] ?? '',
+                $params['branch'] ?? '',
+                $params['token'] ?? null,
+                (bool) ($params['repair'] ?? false),
+            ));
+        });
+    }
+
+    public static function connectLockKey(User $user, string $pathKey): string
+    {
+        return 'git-connect:'.$user->id.':'.$pathKey;
+    }
+
+    /**
+     * One connect of a checkout at a time, since two at once interleave the remote and the branch. The marker a
+     * connect writes comes only after `git init`, too late to stop the second one.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     *
+     * @throws GitException 409 while another connect of the checkout runs
+     */
+    private function oneConnectAtATime(User $user, Git $git, callable $work): mixed
+    {
+        $lock = Cache::lock(self::connectLockKey($user, $git->pathKey()), self::CONNECT_LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw new GitException('Another git connect of this checkout is running; try again when it has finished.', 409);
+        }
+
+        try {
+            return $work();
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -139,7 +177,11 @@ class GitActions
     {
         CheckoutChangeGuard::refuseWhileCreating($user);
 
-        return $this->run($user, $params['path'] ?? null, fn (Git $git) => $git->push());
+        return $this->run($user, $params['path'] ?? null, function (Git $git): array {
+            $git->refuseEngineOwnedPath();
+
+            return $git->push();
+        });
     }
 
     /**
@@ -166,7 +208,8 @@ class GitActions
 
     /**
      * The connect runs git on the host, whose network reaches the metadata and internal services: a host the
-     * egress guard refuses, or cannot resolve to check, is a 422 before anything is connected.
+     * egress guard refuses, or cannot resolve to check, or one of the host's own addresses, is a 422 before anything
+     * is connected.
      *
      * @throws ProblemException
      */
@@ -181,7 +224,7 @@ class GitActions
             return;
         }
 
-        $problem = EgressGuard::problem('repo_url', $repoUrl);
+        $problem = EgressGuard::problem('repo_url', $repoUrl) ?? RepositoryAddress::problem($repoUrl, 'repo_url');
         if ($problem !== null) {
             throw ProblemException::of([$problem]);
         }
@@ -393,6 +436,7 @@ class GitActions
     private function changeHere(User $user, string $action, array $params): array
     {
         return $this->onCheckout($user, $params['path'] ?? null, function (Git $git, ProjectAggregate $project) use ($user, $action, $params): array {
+            $git->refuseEngineOwnedPath();
             if (! self::rebuildsInTheAccount($git, $project)) {
                 return $this->changeAndRebuild($git, $project, $this->checkoutChange($action, $this->queuedInput($git, $action, $params)), null)['checkout'];
             }

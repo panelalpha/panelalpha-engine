@@ -39,7 +39,8 @@ class GitConnectRequest extends FormRequest
     }
 
     /**
-     * An SSH remote is not a URL to Laravel; GitActions decides whether this project can use one.
+     * An SSH remote is not a URL to Laravel; GitActions decides whether this project can use one. A value that is not
+     * a string goes to the `url` rule, which refuses it, so an array is never cast.
      *
      * @return list<mixed>
      */
@@ -48,7 +49,11 @@ class GitConnectRequest extends FormRequest
         return [
             'required_unless:repair,true',
             Rule::when(
-                fn (Fluent $input): bool => ! GitRepoInput::isSsh((string) $input->get('repo_url', '')),
+                static function (Fluent $input): bool {
+                    $repoUrl = $input->get('repo_url');
+
+                    return ! is_string($repoUrl) || ! GitRepoInput::isSsh($repoUrl);
+                },
                 ['url'],
                 ['string', 'max:'.GitRepoInput::MAX_LENGTH],
             ),

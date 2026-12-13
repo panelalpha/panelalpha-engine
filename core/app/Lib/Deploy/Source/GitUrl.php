@@ -6,7 +6,7 @@ use App\Lib\Deploy\Template\Template;
 
 /**
  * Git remote URL helpers used at clone time. A private HTTPS remote takes its token from a short-lived GIT_ASKPASS script,
- * so the URL stays clean in process arguments and .git/config. No Laravel dependencies.
+ * so the URL stays clean in process arguments and .git/config.
  */
 class GitUrl
 {
@@ -215,9 +215,18 @@ class GitUrl
         return preg_match('/returned error: 30[1278]\b/', $output) === 1 || self::redirectedTo($output) !== null;
     }
 
-    /** What to tell a caller whose repository redirects, naming the address when it is known. */
+    /**
+     * What to tell a caller whose repository redirects, naming the address when it is known. An address with a query
+     * string is never advised: git adds `/info/refs` after the query, so that address redirects again and the caller
+     * was told to use the very URL that had just been refused.
+     */
     public static function redirectRefusal(?string $target): string
     {
+        if ($target !== null && str_contains($target, '?')) {
+            return "The repository redirects to {$target}. A repository URL cannot carry a query string or a fragment "
+                .'(the part from ? or #): git adds its own path after it. Send the URL without it.';
+        }
+
         return $target === null
             ? 'The repository redirects to another address. This engine does not follow Git redirects; use the address '
                 .'it redirects to (on GitLab, the one ending in .git).'

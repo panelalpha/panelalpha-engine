@@ -151,6 +151,19 @@ abstract class WorkTree
         return self::isAbsolutePath($path) ? $path : $this->absolutePath.'/'.$path;
     }
 
+    /**
+     * {@see Commands::untrackedEntries()}: what `git status` shows as untracked, a directory with nothing tracked in it
+     * as `dir/`.
+     *
+     * @return list<string> checkout-relative
+     */
+    public function untrackedEntries(): array
+    {
+        $out = $this->quietly(fn (): string => $this->git($this->commands()->untrackedEntries()));
+
+        return array_values(array_filter(explode("\0", $out), static fn (string $path): bool => $path !== ''));
+    }
+
     private static function isAbsolutePath(string $path): bool
     {
         return preg_match('#^(/|[A-Za-z]:[\\\\/])#', $path) === 1;
@@ -288,7 +301,7 @@ abstract class WorkTree
         try {
             $this->system()->exec(Privileged::files()->emptyDirectory($target));
         } catch (\Throwable) {
-            // Best effort: a retry that cannot clear the target fails with git's own "already exists", as it did before.
+            // Best effort: a retry that cannot clear the target fails with git's own "already exists".
         }
     }
 
@@ -819,8 +832,41 @@ abstract class WorkTree
         }
 
         $this->resetHardTo($ref);
+        if ($ref !== 'HEAD') {
+            $this->reconnectShallowHistory(null, $this->fetchToken());
+        }
 
         return $this->status();
+    }
+
+    /**
+     * A depth-1 clone that fetched an older commit on its own, as a revert does, holds it as a second root: git then
+     * reads HEAD as unrelated to origin's branch and refuses every fast-forward as diverged. The whole history is
+     * fetched once, which joins them again. Best-effort: a remote that cannot be reached leaves the checkout as it
+     * was. A null $branch is the one checked out.
+     */
+    private function reconnectShallowHistory(?string $branch, ?string $token): void
+    {
+        try {
+            $branch ??= self::remoteBranchOf($this->currentBranchName());
+            if ($branch === '' || ! $this->isShallowRepository() || ! $this->headCommitExists() || $this->headIsAncestorOf($branch)) {
+                return;
+            }
+            $this->fetchFullHistory($token);
+        } catch (GitException $e) {
+            Log::warning('git: could not fetch the whole history to join a shallow checkout to its branch', [
+                'branch' => $branch,
+                'error' => GitUrl::sanitize($e->getMessage()),
+            ]);
+        }
+    }
+
+    /** The token the checkout fetches with: its own connection's, else a deploy-managed project's. */
+    private function fetchToken(): ?string
+    {
+        $siteGit = $this->user()->getSiteGit($this->pathKey);
+
+        return $siteGit['token'] ?? ($this->isDeployManaged() ? $this->user()->getGitToken() : null);
     }
 
     /**
@@ -1024,7 +1070,7 @@ abstract class WorkTree
 
     /**
      * A host git older than 2.37 cannot pin a name the operator has not allowed, so the remote is left unchecked
-     * here: the connect's own fetch refuses it with that reason, as it always has.
+     * here: the connect's own fetch refuses it with that reason.
      */
     private function hostGitCannotPin(GitException $e): bool
     {
@@ -1334,6 +1380,7 @@ abstract class WorkTree
         $this->createBackup();
 
         if ($strategy === self::STRATEGY_FF) {
+            $this->reconnectShallowHistory($branch, $token);
             $this->fastForwardOnly($branch);
         } else {
             $this->restoringBackupOnFailure(fn () => $this->overwriteOrMerge($strategy, $branch, $token));
@@ -1566,11 +1613,48 @@ abstract class WorkTree
         return $branch;
     }
 
+    /**
+     * The refusal names what is in the way (one untracked file an upload left blocked every branch
+     * change, and nothing said which), so it can be committed, pushed or removed. The text still starts with
+     * "Working tree is dirty", which the panel matches.
+     */
     private function assertCleanWorkTree(): void
     {
-        if ($this->hasWorkingTreeChanges()) {
-            throw new GitException('Working tree is dirty.', 422);
+        $changed = self::pathsInStatus($this->git($this->commands()->status()));
+        if ($changed === []) {
+            return;
         }
+
+        $named = array_slice($changed, 0, self::FF_MAX_NAMED_PATHS);
+        $more = count($changed) - count($named);
+
+        throw new GitException(
+            'Working tree is dirty: local changes at '.implode(', ', $named).($more > 0 ? ' and '.$more.' more' : '')
+            .'. Nothing was changed. Commit and push them, or remove them, before changing the branch.',
+            422,
+        );
+    }
+
+    /**
+     * The paths `git status --porcelain` lists, a rename by its new name.
+     *
+     * @return list<string>
+     */
+    private static function pathsInStatus(string $status): array
+    {
+        $paths = [];
+        foreach (explode("\n", str_replace("\r", '', $status)) as $line) {
+            if (preg_match('/^\s*[MTADRCU?!]{1,2}\s+(.+)$/', $line, $m) !== 1) {
+                continue;
+            }
+            $path = $m[1];
+            if (! str_starts_with($path, '"') && str_contains($path, ' -> ')) {
+                $path = substr($path, strrpos($path, ' -> ') + 4);
+            }
+            $paths[] = self::unquotedPath($path);
+        }
+
+        return $paths;
     }
 
     /** One round trip: the remote answers, and has `$branch`. */
@@ -1890,11 +1974,44 @@ abstract class WorkTree
 
         $this->assertRemoteReadable($repoUrl, $branch, $token);
         $this->initRepositoryOrRemoveIt($branch, $repoUrl);
+        $syncError = $this->adoptOriginBranch($branch, $token);
 
         $this->persistSiteGit($repoUrl, $branch, $token);
         $this->mirrorDeployCredentials($branch, $token);
 
-        return $this->status();
+        $status = $this->status();
+        if ($syncError !== null) {
+            $status['sync_error'] = 'Repaired, but fetching '.$branch.' failed, so the checkout has no commit yet and '
+                .'every file in it reads as new. git said: '.$syncError;
+        }
+
+        return $status;
+    }
+
+    /**
+     * The files a lost .git left behind become the branch's work tree: HEAD and the index move to origin/<branch>
+     * with every file kept, so what differs shows as a change and later deploys and reverts have a branch to work on.
+     * Best-effort, as a fresh connect's sync is.
+     *
+     * @return ?string why the sync failed, null when it did not
+     */
+    private function adoptOriginBranch(string $branch, ?string $token): ?string
+    {
+        try {
+            $this->gitOverNetwork($this->commands()->fetchShallow($branch), $token);
+            $this->git($this->commands()->resetQuiet('origin/'.$branch));
+            $this->setUpstreamTracking($branch);
+
+            return null;
+        } catch (GitException $e) {
+            Log::warning('git_connect: repair fetch failed, checkout left with no commit', [
+                'path' => $this->absolutePath,
+                'branch' => $branch,
+                'error' => $e->getMessage(),
+            ]);
+
+            return $e->getMessage();
+        }
     }
 
     /**

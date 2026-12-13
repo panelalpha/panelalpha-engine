@@ -5,8 +5,10 @@ namespace Tests\Integration\Http;
 use App\Http\Controllers\SystemController;
 use App\Lib\Deploy\Platform\RecipeSource\RecipeSourceSettings;
 use App\Lib\Deploy\Platform\RecipeSource\RecipeStore;
+use App\Lib\Http\OutboundUrl;
 use App\Models\Setting;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /** GET/PUT /system/recipes, what `pae configure recipes` changes, and the `recipes` block of system/info. */
@@ -34,6 +36,7 @@ class SystemRecipesHttpTest extends TestCase
     {
         RecipeStore::removeTree($this->root);
         Setting::flushCache();
+        OutboundUrl::setResolverForTests(null);
         parent::tearDown();
     }
 
@@ -77,6 +80,18 @@ class SystemRecipesHttpTest extends TestCase
         $this->putJson('/api/system/recipes', ['source' => 'https://user:secret@github.com/a/b'])->assertStatus(422)->assertJsonValidationErrors('source');
         $this->putJson('/api/system/recipes', ['branch' => '--upload-pack=x'])->assertStatus(422)->assertJsonValidationErrors('branch');
         $this->putJson('/api/system/recipes', [])->assertStatus(422);
+    }
+
+    /** The downloader clones from core, so an internal host is refused like a deploy's git_repo. */
+    public function test_a_source_on_an_internal_address_is_refused(): void
+    {
+        OutboundUrl::setResolverForTests(static fn (string $host): array => $host === 'recipes.internal.test' ? [TestNetwork::private(7)] : []);
+        foreach (['http://recipes.internal.test:2011/', 'http://'.TestNetwork::private().'/a/b.git', 'https://'.TestNetwork::container().'/a/b.git'] as $source) {
+            $this->putJson('/api/system/recipes', ['source' => $source])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('source');
+        }
+        $this->assertNull(Setting::get('recipes_source'), 'a refused source is not stored');
     }
 
     public function test_system_info_reports_the_recipes(): void

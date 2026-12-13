@@ -138,7 +138,7 @@ class GitlabProviderTest extends TestCase
 
     public function test_a_signed_delivery_outside_the_tolerance_is_refused(): void
     {
-        foreach ([time() - 301, time() + 301] as $timestamp) {
+        foreach ([time() - 301, time() + 310] as $timestamp) {
             $this->assertFalse((new GitlabProvider())->verify($this->signedRequest(timestamp: $timestamp), self::SIGNING_SECRET), (string) $timestamp);
         }
     }

@@ -5,6 +5,7 @@ namespace Tests\Integration\Deploy\Source;
 use App\Lib\Deploy\Source\RepositoryAddress;
 use App\Lib\Http\OutboundUrl;
 use App\Lib\Net\EgressRefusedException;
+use App\Models\Setting;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
@@ -20,6 +21,8 @@ class RepositoryAddressTest extends TestCase
     protected function tearDown(): void
     {
         OutboundUrl::setResolverForTests(null);
+        OutboundUrl::setPolicyForTests(null, null);
+        Setting::clearRuntimeSettings();
         parent::tearDown();
     }
 
@@ -58,6 +61,26 @@ class RepositoryAddressTest extends TestCase
         OutboundUrl::setResolverForTests(static fn (string $host): array => [TestNetwork::public(7), TestNetwork::private(5)]);
 
         $this->assertTrue(RepositoryAddress::refused('https://rebind.example/o/r.git'));
+    }
+
+    /**
+     * The host's own public address is in no refused range, yet a remote on it reached the engine's API and the web
+     * server's admin port on the host itself.
+     */
+    public function test_a_repository_on_the_engines_own_address_is_refused(): void
+    {
+        $own = TestNetwork::routable(9);
+        Setting::setRuntimeSettings(['default_ipv4' => $own, 'default_ipv6' => '']);
+        OutboundUrl::setResolverForTests(static fn (string $host): array => $host === 'self.example' ? [$own] : [TestNetwork::routable(4)]);
+
+        foreach (["http://{$own}:2011/api/system/info", 'https://self.example/o/r.git', "git@{$own}:o/r.git"] as $repo) {
+            $this->assertTrue(RepositoryAddress::refused($repo), $repo);
+            $this->assertStringContainsString("this engine's own address", (string) (RepositoryAddress::problem($repo)['message'] ?? ''));
+        }
+        $this->assertFalse(RepositoryAddress::refused('https://github.com/owner/repo.git'));
+
+        OutboundUrl::setPolicyForTests(null, ['self.example']);
+        $this->assertFalse(RepositoryAddress::refused('https://self.example/o/r.git'), 'EGRESS_ALLOW_HOSTS names it');
     }
 
     public function test_a_public_repository_is_allowed(): void
@@ -136,10 +159,27 @@ class RepositoryAddressTest extends TestCase
             $this->fail('An internal address was allowed.');
         } catch (EgressRefusedException $e) {
             $this->assertSame(
-                'metadata.example.test resolves to ' . TestNetwork::METADATA . ', which this engine does not fetch from.',
+                'metadata.example.test resolves to ' . TestNetwork::METADATA . ', which this engine does not fetch from.'
+                    . ' No setting allows it: loopback, link-local, multicast, reserved and documentation addresses are never fetched from.',
                 $e->getMessage(),
             );
         }
+    }
+
+    /** A git source on a private address kept "does not fetch from" but lost the setting that allows it. */
+    public function test_a_refused_repository_keeps_the_guards_advice(): void
+    {
+        OutboundUrl::setPolicyForTests(false, []);
+
+        $private = RepositoryAddress::problem('http://' . TestNetwork::private(25) . ':2011/o/r.git')['message'] ?? '';
+        $this->assertSame(
+            TestNetwork::private(25) . ' is an address this engine does not fetch from. Set EGRESS_ALLOW_PRIVATE=true to allow a private address.',
+            $private,
+        );
+
+        $loopback = RepositoryAddress::problem('http://' . TestNetwork::LOOPBACK . ':2011/o/r.git')['message'] ?? '';
+        $this->assertStringStartsWith(TestNetwork::LOOPBACK . ' is an address this engine does not fetch from. No setting allows it', $loopback);
+        $this->assertStringNotContainsString('EGRESS_ALLOW_PRIVATE', $loopback);
     }
 
     public function test_a_bracketed_ipv6_scp_remote_yields_its_host_and_is_refused(): void

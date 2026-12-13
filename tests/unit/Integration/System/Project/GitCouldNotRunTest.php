@@ -77,6 +77,25 @@ class GitCouldNotRunTest extends TestCase
         }
     }
 
+    /**
+     * A reboot during a git deploy cut pa-root off from the broker, and the reason recorded was git's first
+     * line, which the panel showed as "The installation failed: Cloning into '[path]'...".
+     */
+    public function test_a_command_the_host_restart_cut_off_says_so_first(): void
+    {
+        $output = "Cloning into '/home/wordpress/project'...\npa-root: account-container.exec: the root broker closed the connection";
+        $git = new ContainerWorkTree(quiet: null, logged: new \RuntimeException($output));
+
+        try {
+            $git->pull();
+            $this->fail('An interrupted pull was read as git\'s answer.');
+        } catch (CouldNotRun $e) {
+            $this->assertSame(503, $e->httpStatus);
+            $this->assertSame(CouldNotRun::INTERRUPTED_MESSAGE, $e->getMessage());
+            $this->assertStringStartsWith('Git was interrupted', strtok($e->getMessage(), "\n"));
+        }
+    }
+
     /** hasRepository() promises no throw, and its callers read "no" as the safe answer. */
     public function test_has_repository_answers_no_without_a_throw_when_git_could_not_run(): void
     {

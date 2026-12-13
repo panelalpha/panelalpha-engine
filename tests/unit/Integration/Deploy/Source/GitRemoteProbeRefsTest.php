@@ -107,6 +107,16 @@ class GitRemoteProbeRefsTest extends TestCase
         $this->assertSame(GitRefsUnavailableException::NOT_FOUND, $e->outcome);
     }
 
+    /** git words a missing repository on some hosts as "repository '<url>' not found", which read as an unreachable host. */
+    public function test_a_repository_the_remote_refuses_to_list_is_unreadable_not_unreachable(): void
+    {
+        $probe = $this->probe("echo \"fatal: repository 'https://example.test/o/nope.git/' not found\" >&2; exit 128");
+
+        $e = $this->refusal($probe, 'https://example.test/o/nope.git', null);
+
+        $this->assertSame('repository_unreadable', $e->outcome);
+    }
+
     public function test_an_unresolvable_host_is_unreachable(): void
     {
         $probe = $this->probe(

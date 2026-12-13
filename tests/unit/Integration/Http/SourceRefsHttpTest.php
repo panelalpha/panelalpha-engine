@@ -96,6 +96,18 @@ class SourceRefsHttpTest extends TestCase
         $response->assertJsonPath('problems.0.code', 'authentication_failed');
     }
 
+    /** The remote answered and would not list the repository: the address is the caller's to fix, not a gateway fault. */
+    public function test_a_repository_the_remote_refuses_to_list_is_a_422(): void
+    {
+        $this->probe->error = 'repository_unreadable';
+
+        $response = $this->postJson('/api/source/refs', ['repository' => 'https://github.com/owner/nope.git']);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('problems.0.field', 'repository');
+        $response->assertJsonPath('problems.0.code', 'repository_unreadable');
+    }
+
     public function test_an_unreachable_remote_is_a_502(): void
     {
         $this->probe->error = GitRefsUnavailableException::UNREACHABLE;

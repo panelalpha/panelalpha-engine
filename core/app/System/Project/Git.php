@@ -2,6 +2,7 @@
 
 namespace App\System\Project;
 
+use App\Exceptions\ProblemException;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
 use App\System\Privileged;
@@ -38,6 +39,30 @@ class Git extends WorkTree
         }
 
         $this->pathKey = GitPath::key($this->absolutePath, $home);
+    }
+
+    /**
+     * The home itself holds the engine's ~/.panelalpha beside every site, so a checkout there, and a revert's
+     * `git clean` of it, takes the engine's own files. It is refused for a change like a path outside the home is;
+     * reading it, or disconnecting one made before, stays possible.
+     *
+     * @throws ProblemException
+     */
+    public function refuseEngineOwnedPath(): void
+    {
+        $home = rtrim($this->homeDirPath(), '/');
+        $path = rtrim($this->absolutePath, '/');
+        $engine = $home.'/.panelalpha';
+
+        if ($path === $home || $path === $engine || str_starts_with($path, $engine.'/')) {
+            throw ProblemException::one(
+                'path',
+                'path_not_a_checkout',
+                $path === $home
+                    ? "The project home itself cannot be a git checkout: it holds the engine's own .panelalpha beside every site. Give a folder inside it, such as the document root."
+                    : 'The .panelalpha folder is the engine\'s own and cannot be a git checkout.',
+            );
+        }
     }
 
     protected function user(): ModelsUser

@@ -68,8 +68,8 @@ class SourceRefsController extends Controller
             new OA\Response(response: 200, description: 'The remote refs', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/SourceRefs')],
             )),
-            new OA\Response(response: 422, description: 'Repository refused or not found', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 502, description: 'The remote could not be reached', content: new OA\JsonContent(
+            new OA\Response(response: 422, description: 'Repository refused, not found, or answered that it cannot be read (`repository_unreadable`), as git reports a missing repository on some hosts', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 502, description: 'The remote could not be reached, or cut the connection before it answered', content: new OA\JsonContent(
                 properties: [
                     new OA\Property(property: 'message', type: 'string'),
                     new OA\Property(property: 'code', type: 'string', example: 'remote_unreachable'),
@@ -110,6 +110,9 @@ class SourceRefsController extends Controller
         }
         if ($e->outcome === GitRefsUnavailableException::AUTHENTICATION_FAILED) {
             throw ProblemException::one('git_token', 'authentication_failed', $e->getMessage());
+        }
+        if ($e->outcome === GitRefsUnavailableException::UNREADABLE) {
+            throw ProblemException::one('repository', GitRefsUnavailableException::UNREADABLE, $e->getMessage());
         }
 
         return new JsonResponse([

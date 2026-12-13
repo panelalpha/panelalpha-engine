@@ -386,12 +386,12 @@ class GitRedeployJobTest extends DeployHookTestCase
         $task = $this->runJob(ProjectRebuild::CHANGE_BRANCH, ['path' => 'project', 'branch' => 'dev']);
 
         $this->assertSame(Task::STATUS_FAILED, $task->status);
-        $this->assertSame('Working tree is dirty.', $task->details['error']);
+        $this->assertSame('Working tree is dirty: local changes at index.html. Nothing was changed. Commit and push them, or remove them, before changing the branch.', $task->details['error']);
         $this->assertSame('git', $task->details['problems'][0]['field']);
         $this->assertSame(['start:locked', 'aside:locked', 'settle:checkout restored'], $this->redeploy->events);
         $this->assertFalse($this->called("'checkout' '-B'"));
         $this->assertDeployClosed(DeployLogger::STATUS_FAILED);
-        $this->assertSame('Could not change the checkout: Working tree is dirty.', DeployLogger::readLatestFor('alice')['error']);
+        $this->assertSame('Could not change the checkout: Working tree is dirty: local changes at index.html. Nothing was changed. Commit and push them, or remove them, before changing the branch.', DeployLogger::readLatestFor('alice')['error']);
     }
 
     public function test_a_task_cancelled_while_queued_never_touches_the_checkout(): void

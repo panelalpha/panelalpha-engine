@@ -5,6 +5,7 @@ namespace Tests\Integration\Git;
 use App\Jobs\DeployProject;
 use App\Exceptions\DeployBusyException;
 use App\Jobs\RebuildProject;
+use App\Lib\Git\GitActions;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Http\OutboundUrl;
@@ -13,6 +14,7 @@ use App\Models\DeployHook;
 use App\Models\Task;
 use App\Models\User;
 use App\System\Project\Git\CheckoutRedeploy;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\TestNetwork;
@@ -311,6 +313,46 @@ class GitEndpointsTest extends DeployHookTestCase
         $this->assertSame('ghp_x', $user->fresh()->getDetails()['git_token']);
     }
 
+    /**
+     * `.` and `/` resolve to the home, which holds the engine's ~/.panelalpha: a checkout there, and its revert's
+     * `git clean`, deleted the engine's own files.
+     */
+    #[DataProvider('theHome')]
+    public function test_the_project_home_is_refused_as_a_checkout_for_any_change(string $path): void
+    {
+        $user = $this->siteGitUser();
+        $this->withRepository();
+
+        $this->postJson(self::URL . '/connect', ['path' => $path, 'repo_url' => self::REPO, 'branch' => 'main'])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'path')
+            ->assertJsonPath('problems.0.code', 'path_not_a_checkout');
+        $this->postJson(self::URL . '/revert', ['path' => $path])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.code', 'path_not_a_checkout');
+
+        $this->assertFalse($this->called("'remote' 'add'"));
+        $this->assertFalse($this->called("'clean'"));
+        $this->assertNull($user->fresh()->getSiteGit(''));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function theHome(): array
+    {
+        return ['dot' => ['.'], 'slash' => ['/'], 'the engine folder' => ['.panelalpha']];
+    }
+
+    public function test_a_repo_url_that_is_not_a_string_is_a_422(): void
+    {
+        $this->siteGitUser();
+
+        foreach ([['https://github.com/octocat/Hello-World.git'], ['a' => 1]] as $repoUrl) {
+            $this->postJson(self::URL . '/connect', ['repo_url' => $repoUrl, 'branch' => 'main'])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('repo_url');
+        }
+    }
+
     /** The repository is read before anything is written, so one that does not exist is never stored as connected. */
     public function test_connect_refuses_a_repository_it_cannot_read(): void
     {
@@ -358,6 +400,27 @@ class GitEndpointsTest extends DeployHookTestCase
             ->assertStatus(200)
             ->assertJsonPath('data.connected', true);
         $this->assertTrue($this->called("'ls-remote' '--heads' '" . self::REPO));
+    }
+
+    /** A second connect of a checkout while the first still runs interleaved their remotes and branches: it waits its turn. */
+    public function test_a_connect_while_another_of_the_same_checkout_runs_is_a_409(): void
+    {
+        $user = $this->user('main', ['git_repo' => '', 'git_branch' => null]);
+        $this->withoutRepository();
+        $running = Cache::lock(GitActions::connectLockKey($user, 'public_html'), GitActions::CONNECT_LOCK_SECONDS);
+        $this->assertTrue($running->get());
+
+        try {
+            $this->postJson(self::URL . '/connect', ['path' => 'public_html', 'repo_url' => self::REPO, 'branch' => 'main'])
+                ->assertStatus(409)
+                ->assertJsonPath('message', 'Another git connect of this checkout is running; try again when it has finished.');
+            $this->assertFalse($this->called("'remote' 'add'"));
+        } finally {
+            $running->release();
+        }
+
+        $this->postJson(self::URL . '/connect', ['path' => 'public_html', 'repo_url' => self::REPO, 'branch' => 'main'])
+            ->assertStatus(200);
     }
 
     /** A private repository is read with the token the project stored, which the request does not have to send again. */
@@ -678,11 +741,7 @@ class GitEndpointsTest extends DeployHookTestCase
         $this->assertCheckoutUntouched();
     }
 
-    /**
-     * Every git command threw while the project's last deploy read `cancelled`,
-     * even after it had finished: the pull answered 422 "No git repository at
-     * path" and the status said there was no repository, until another deploy.
-     */
+    /** A last deploy that reads `cancelled` does not stop git commands from reading the checkout. */
     public function test_after_a_cancelled_deploy_a_pull_is_queued_and_the_status_reads_the_checkout(): void
     {
         Queue::fake();

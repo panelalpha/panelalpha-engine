@@ -102,7 +102,12 @@ class DeployHooks
      * Replace the hook's URL and secret. The old URL stops answering at once, because the lookup is by the opaque id; the
      * delivery history stays, since it is what happened, not what was configured.
      *
+     * The row is replaced only if no other rotation got there first since it was read, so a secret this returns is
+     * the one the hook holds; the loser of two parallel rotations gets a 409 instead of a secret nothing accepts.
+     *
      * @return ?HookRotation null when the checkout has no hook to rotate
+     *
+     * @throws GitException 409 when another rotation replaced the hook at the same time
      */
     public function rotate(User $user, ProjectGit $git): ?HookRotation
     {
@@ -111,11 +116,24 @@ class DeployHooks
             return null;
         }
 
+        $readId = $hook->public_id;
         $secret = DeployHook::newSecret();
         $hook->public_id = DeployHook::newPublicId();
         $hook->setSecret($secret);
         $hook->registered_url = $hook->url();
-        $hook->save();
+        if ($hook->usesTimestamps()) {
+            $hook->updateTimestamps();
+        }
+
+        $replaced = DeployHook::query()
+            ->whereKey($hook->getKey())
+            ->where('public_id', $readId)
+            ->update($hook->getDirty());
+        if ($replaced !== 1) {
+            throw new GitException('Another request rotated this deploy hook at the same time, and its answer holds the '
+                .'secret now in use. Rotate again if you need a secret of your own.', 409);
+        }
+        $hook->syncOriginal();
 
         return new HookRotation($hook, $secret);
     }

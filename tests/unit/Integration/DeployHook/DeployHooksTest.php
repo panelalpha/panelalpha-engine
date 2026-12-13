@@ -164,6 +164,37 @@ class DeployHooksTest extends DeployHookTestCase
         $this->assertSame(0, DeployHook::where('public_id', $created->hook->public_id)->count());
     }
 
+    public function test_a_rotation_that_lost_a_race_is_a_409_and_the_winners_secret_stays(): void
+    {
+        $user = $this->user();
+        $service = new DeployHooks();
+        $created = $service->create($user, $this->git());
+
+        $hook = DeployHook::findOrFail($created->hook->id);
+        DeployHook::retrieved(function (DeployHook $read) use (&$hook): void {
+            if ($hook !== null && $read->id === $hook->id) {
+                $winner = $hook;
+                $hook = null;
+                $winner->public_id = DeployHook::newPublicId();
+                $winner->setSecret('whsec_'.base64_encode(random_bytes(24)));
+                $winner->save();
+            }
+        });
+
+        try {
+            $service->rotate($user, $this->git());
+            $this->fail('A rotation that lost the race was answered with a secret.');
+        } catch (GitException $e) {
+            $this->assertSame(409, $e->httpStatus);
+        } finally {
+            DeployHook::flushEventListeners();
+        }
+
+        $stored = DeployHook::findOrFail($created->hook->id);
+        $this->assertNotSame($created->hook->public_id, $stored->public_id);
+        $this->assertNotNull($stored->secret());
+    }
+
     public function test_rotate_without_a_hook_creates_nothing(): void
     {
         $this->assertNull((new DeployHooks())->rotate($this->user(), $this->git()));

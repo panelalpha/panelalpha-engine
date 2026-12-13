@@ -4,6 +4,8 @@ namespace App\Http\Requests\System;
 
 use App\Http\Requests\Concerns\ChangesSettings;
 use App\Lib\Deploy\Platform\RecipeSource\RecipeSourceSettings;
+use App\Lib\Deploy\Source\RepositoryAddress;
+use App\Lib\Http\OutboundUrl;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -23,6 +25,16 @@ class RecipesUpdateRequest extends FormRequest
             'source' => ['sometimes', 'nullable', 'string', 'max:500', static function (string $attribute, mixed $value, Closure $fail): void {
                 if (is_string($value) && ! RecipeSourceSettings::validSource($value)) {
                     $fail('The source must be an http or https Git URL with no credentials in it.');
+
+                    return;
+                }
+                // The downloader clones from core, which reaches the engine API and every internal service:
+                // the same host guard as a deploy's git_repo.
+                // A name that does not resolve now is left to the download, which fails on it.
+                $host = is_string($value) ? RepositoryAddress::host($value) : null;
+                $refused = $host === null ? null : OutboundUrl::refusedAddressOf($host);
+                if ($refused !== null) {
+                    $fail("The source {$host} leads to {$refused}, an address this engine does not fetch from.");
                 }
             }],
             'branch' => ['sometimes', 'nullable', 'string', 'max:200', static function (string $attribute, mixed $value, Closure $fail): void {

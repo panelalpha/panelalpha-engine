@@ -566,6 +566,73 @@ public function test_connect_when_origin_mismatches_throws_422(): void
         $this->assertStringContainsString('https://github.com/org/repo.git', implode("\n", $joined));
     }
 
+    /** A repair left HEAD unborn: the next deploy failed and a revert found nothing to revert. */
+    public function test_connect_repair_puts_the_kept_files_on_the_fetched_branch(): void
+    {
+        $runner = $this->repairRunner();
+        $git = $this->testable($this->repairModel(), 'public_html', $runner);
+
+        $status = $git->connect('', '', null, true);
+
+        $joined = array_map(fn (array $cmd) => implode(' ', $cmd), $runner->commands);
+        $remoteAdd = $this->commandIndexContaining($joined, 'remote add');
+        $fetch = $this->commandIndexContaining($joined, 'fetch --depth=1 origin main');
+        $reset = $this->commandIndexContaining($joined, 'reset --quiet origin/main');
+        $upstream = $this->commandIndexContaining($joined, 'branch --set-upstream-to=origin/main main');
+        $this->assertNotFalse($fetch);
+        $this->assertNotFalse($reset);
+        $this->assertNotFalse($upstream);
+        $this->assertLessThan($fetch, $remoteAdd);
+        $this->assertLessThan($reset, $fetch);
+        $this->assertLessThan($upstream, $reset);
+        $this->assertFalse($this->commandsContain($joined, 'reset --hard'));
+        $this->assertFalse($this->commandsContain($joined, 'clean -fd'));
+        $this->assertArrayNotHasKey('sync_error', $status);
+    }
+
+    /** A fetch that fails still leaves the checkout connected, and says the files have no commit to compare with. */
+    public function test_connect_repair_whose_fetch_fails_says_so(): void
+    {
+        $model = $this->repairModel();
+        $runner = $this->repairRunner();
+        $runner->failIfContains = ['fetch --depth=1'];
+        $git = $this->testable($model, 'public_html', $runner);
+
+        $status = $git->connect('', '', null, true);
+
+        $this->assertStringStartsWith('Repaired, but fetching main failed', $status['sync_error'] ?? '');
+        $this->assertSame('https://github.com/org/repo.git', $model->getSiteGit('public_html')['repo_url'] ?? null);
+        $joined = array_map(fn (array $cmd) => implode(' ', $cmd), $runner->commands);
+        $this->assertFalse($this->commandsContain($joined, 'reset --'));
+    }
+
+    private function repairModel(): ModelsUser
+    {
+        $model = new ModelsUser();
+        $model->username = 'alice';
+        $model->details = [
+            'site_git' => [
+                'public_html' => ['repo_url' => 'https://github.com/org/repo.git', 'branch' => 'main', 'token' => null],
+            ],
+        ];
+
+        return $model;
+    }
+
+    private function repairRunner(): FakeGitRunner
+    {
+        $runner = new FakeGitRunner();
+        $runner->stdout = [
+            'status --porcelain' => '',
+            'config --get remote.origin.url' => "https://github.com/org/repo.git\n",
+            'branch --show-current' => "main\n",
+            'rev-parse --abbrev-ref @{upstream}' => '',
+            'ls-remote --heads' => "abc\trefs/heads/main\n",
+        ];
+
+        return $runner;
+    }
+
     public function test_connect_repair_failed_ls_remote_does_not_init(): void
     {
         $model = new ModelsUser();
@@ -816,7 +883,7 @@ public function test_change_branch_when_dirty_throws_without_reset(): void
             $this->fail('Expected GitException');
         } catch (GitException $e) {
             $this->assertSame(422, $e->httpStatus);
-            $this->assertSame('Working tree is dirty.', $e->getMessage());
+            $this->assertSame('Working tree is dirty: local changes at x. Nothing was changed. Commit and push them, or remove them, before changing the branch.', $e->getMessage());
         }
 
         $joined = array_map(fn (array $cmd) => implode(' ', $cmd), $runner->commands);
@@ -935,6 +1002,91 @@ public function test_push_on_deploy_managed_path_is_refused(): void
         $this->assertTrue($this->commandsContain($commands, "fetch --depth=1 origin {$parent}"));
         $this->assertTrue($this->commandsContain($commands, "reset --hard {$parent}"));
         $this->assertFalse($this->commandsContain($commands, '--unshallow'), 'the whole history was not needed');
+    }
+
+    /**
+     * The commit fetched alone is a root of its own in the shallow clone, unrelated to origin/main for git. Once the
+     * checkout is reset, the whole history is fetched, which joins them.
+     */
+    public function test_a_revert_on_a_shallow_clone_joins_the_fetched_commit_to_its_branch(): void
+    {
+        $parent = str_repeat('c0ffee12', 5);
+        $runner = new FakeGitRunner();
+        $runner->stdout = $this->connectedRepoStdout([
+            'rev-parse --is-shallow-repository' => "true\n",
+        ]);
+        $haveParent = false;
+        $whole = false;
+        $commands = [];
+        $execute = function (array $argv, ?string $token, int $timeout = 600) use ($runner, $parent, &$haveParent, &$whole, &$commands): string {
+            $joined = implode(' ', $argv);
+            $commands[] = $joined;
+            if (str_contains($joined, "{$parent}^{commit}")) {
+                if (! $haveParent) {
+                    throw new GitException('fatal: bad object '.$parent, 400);
+                }
+
+                return $parent."\n";
+            }
+            if (str_contains($joined, "fetch --depth=1 origin {$parent}")) {
+                $haveParent = true;
+
+                return '';
+            }
+            if (str_contains($joined, 'merge-base --is-ancestor HEAD origin/main') && ! $whole) {
+                throw new GitException('', 400);
+            }
+            if (str_contains($joined, 'fetch --unshallow --tags origin')) {
+                $whole = true;
+
+                return '';
+            }
+
+            return $runner->run($argv, $token, $timeout);
+        };
+        $git = $this->testable($this->deployManagedUser(), 'project', $execute);
+
+        $git->revert($parent);
+
+        $this->assertTrue($whole, 'the whole history was fetched');
+        $reset = array_key_first(array_filter($commands, fn (string $c): bool => str_contains($c, "reset --hard {$parent}")));
+        $unshallow = array_key_first(array_filter($commands, fn (string $c): bool => str_contains($c, 'fetch --unshallow')));
+        $this->assertIsInt($reset);
+        $this->assertGreaterThan($reset, $unshallow, 'after the checkout was reset to the commit');
+    }
+
+    /** A checkout a revert left split from its branch is joined on its next fast-forward pull. */
+    public function test_an_ff_pull_on_a_shallow_checkout_split_from_its_branch_joins_them_first(): void
+    {
+        $runner = new FakeGitRunner();
+        $runner->stdout = $this->connectedRepoStdout([
+            'rev-parse --is-shallow-repository' => "true\n",
+        ]);
+        $whole = false;
+        $commands = [];
+        $execute = function (array $argv, ?string $token, int $timeout = 600) use ($runner, &$whole, &$commands): string {
+            $joined = implode(' ', $argv);
+            $commands[] = $joined;
+            if (! $whole && str_contains($joined, 'merge-base --is-ancestor HEAD origin/main')) {
+                throw new GitException('', 400);
+            }
+            if (! $whole && str_contains($joined, 'merge --ff-only')) {
+                throw new GitException('fatal: Not possible to fast-forward, aborting.', 400);
+            }
+            if (str_contains($joined, 'fetch --unshallow --tags origin')) {
+                $whole = true;
+
+                return '';
+            }
+
+            return $runner->run($argv, $token, $timeout);
+        };
+        $git = $this->testable($this->connectedUser(), 'public_html', $execute);
+
+        $git->pull();
+
+        $this->assertTrue($whole, 'the whole history was fetched before the fast-forward');
+        $this->assertTrue($this->commandsContain($commands, 'merge --ff-only'));
     }
 
     /** A host that refuses a fetch by an unadvertised commit still reaches it on the whole branch history. */

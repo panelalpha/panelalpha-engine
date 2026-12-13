@@ -976,7 +976,7 @@ class GitCommandsTest extends DeployHookTestCase
         $this->withRepository();
         $this->respond("'status' '--porcelain'", 0, " M index.php\n");
 
-        $this->assertSame("Working tree is dirty.\n", $this->failureOf('git:change-branch', ['username' => 'alice', '--branch' => 'dev']));
+        $this->assertSame("Working tree is dirty: local changes at index.php. Nothing was changed. Commit and push them, or remove them, before changing the branch.\n", $this->failureOf('git:change-branch', ['username' => 'alice', '--branch' => 'dev']));
     }
 
     // -- what a failed rebuild turns into -----------------------------------

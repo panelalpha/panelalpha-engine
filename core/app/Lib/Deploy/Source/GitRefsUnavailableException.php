@@ -14,6 +14,9 @@ final class GitRefsUnavailableException extends \RuntimeException
 
     public const UNREACHABLE = 'remote_unreachable';
 
+    /** The remote answered and refused to list the repository: the caller's address, not the engine's reach. */
+    public const UNREADABLE = 'repository_unreadable';
+
     public function __construct(public readonly string $outcome, string $message)
     {
         parent::__construct($message);

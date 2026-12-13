@@ -13,7 +13,7 @@ use Symfony\Component\Process\Process;
 
 /**
  * Ask the forge whether it will hand a repository to these credentials, from core (no account exists yet) and before a create
- * spends anything: found at clone time, "private, and no token" came after a panelalpha.online label, never released, was taken.
+ * spends anything, such as a panelalpha.online label.
  */
 class GitRemoteProbe
 {
@@ -559,6 +559,7 @@ class GitRemoteProbe
             str_ends_with($code, '_not_found') => GitRefsUnavailableException::NOT_FOUND,
             str_ends_with($code, '_rejected'),
             str_ends_with($code, '_requires_token') => GitRefsUnavailableException::AUTHENTICATION_FAILED,
+            $probe->outcome === GitProbeResult::REFUSED => GitRefsUnavailableException::UNREADABLE,
             default => GitRefsUnavailableException::UNREACHABLE,
         };
 
