@@ -11,6 +11,15 @@ abstract class AbstractStorage implements BackupStorage
 
     abstract public static function fromContainer(BackupContainer $container): self;
 
+    /**
+     * The storage as a connection test opens it. The test runs in an API worker, so a driver that dials out bounds how
+     * long the dial and the probe may take there; a backup itself keeps the driver's own limits.
+     */
+    public static function forProbe(BackupContainer $container): self
+    {
+        return static::fromContainer($container);
+    }
+
     abstract public function put(string $key, $stream): void;
 
     /** @return resource */

@@ -38,6 +38,9 @@ use Illuminate\Support\Carbon;
  */
 class Backup extends Model
 {
+    /** {@see cleanupStatus()} of a failed backup whose objects are still in its store. */
+    public const CLEANUP_PENDING = 'pending';
+
     protected $fillable = [
         'user_id',
         'username',
@@ -210,6 +213,20 @@ class Backup extends Model
     public function setBackupStatus(?string $status): void
     {
         $this->setAsyncStatusValue('backup', $status);
+    }
+
+    /**
+     * What a failed backup uploaded is still in its store: its cleanup failed, and backup:failed:clean retries it.
+     * Kept beside the backup status, so a failed backup carries it until the objects are gone.
+     */
+    public function cleanupStatus(): ?string
+    {
+        return $this->asyncStatusValue('cleanup');
+    }
+
+    public function setCleanupStatus(?string $status): void
+    {
+        $this->setAsyncStatusValue('cleanup', $status);
     }
 
     public function restoreStatus(): ?string

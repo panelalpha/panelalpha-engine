@@ -106,10 +106,11 @@ class ScheduledBackups
         $backup->recordTask('backup', $task);
         CreateBackup::dispatch($backup->id)->attachTask($task);
 
-        $schedule->last_run_at = Carbon::now('UTC');
+        $now = Carbon::now('UTC');
+        $schedule->last_run_at = $now;
         $schedule->last_backup_id = $backup->id;
         $schedule->last_error = null;
-        $schedule->advanceNextRun();
+        $schedule->advanceAfterRun($now);
         $schedule->save();
 
         return ScheduledBackupRun::started($schedule, $backup, $task);

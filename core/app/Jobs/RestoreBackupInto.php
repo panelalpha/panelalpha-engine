@@ -77,6 +77,20 @@ class RestoreBackupInto implements ShouldQueue
         $this->logTaskStep($line);
     }
 
+    /**
+     * The task was cancelled before a worker took it: the new project is left as a failed restore leaves it, there to
+     * inspect or delete with the reason in its error, not `pending` for good.
+     */
+    protected function cancelledBeforeWork(): void
+    {
+        $target = User::findByUsername($this->targetUsername);
+        if ($target === null || in_array($target->asyncStatus()['restore'] ?? null, ['completed', 'failed'], true)) {
+            return;
+        }
+
+        app(ProjectRestore::class)->markFailed($target, 'The restore was cancelled before it started; nothing was restored.');
+    }
+
     public function failed(?Throwable $e): void
     {
         $target = User::findByUsername($this->targetUsername);

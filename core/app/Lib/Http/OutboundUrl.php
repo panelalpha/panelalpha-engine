@@ -216,6 +216,21 @@ final class OutboundUrl
     }
 
     /**
+     * The first address of $host that no setting lets core contact (loopback, link-local, multicast, reserved,
+     * documentation), as {@see refusedAddressOf()} but with the private ranges left to the caller; null when there is
+     * none, or the name does not resolve.
+     */
+    public static function neverReachableAddressOf(string $host): ?string
+    {
+        $host = trim($host, '[]');
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return self::refusesForAllowedHost($host) ? $host : null;
+        }
+
+        return self::firstRefused(self::resolve($host), true);
+    }
+
+    /**
      * IPv4 goes through {@see TenantNetwork::refuses()} and the documentation
      * ranges; IPv6 mirrors them, and a NAT64 address is judged as the IPv4 address it reaches.
      */
@@ -388,11 +403,34 @@ final class OutboundUrl
         $where = $host === null || $host === $address
             ? "{$address} is an address this engine does not fetch from."
             : "{$host} resolves to {$address}, which this engine does not fetch from.";
-        $hint = $allowListed
-            ? ' EGRESS_ALLOW_HOSTS does not allow loopback, link-local, multicast or reserved addresses.'
-            : ' Set EGRESS_ALLOW_PRIVATE=true to allow a private address.';
+        $hint = match (true) {
+            $allowListed => ' EGRESS_ALLOW_HOSTS does not allow loopback, link-local, multicast or reserved addresses.',
+            self::privateSettingWouldAllow($address) => ' Set EGRESS_ALLOW_PRIVATE=true to allow a private address.',
+            default => ' No setting allows it: loopback, link-local, multicast, reserved and documentation addresses are never fetched from.',
+        };
 
         return new EgressRefusedException($where.$hint);
+    }
+
+    /**
+     * Whether EGRESS_ALLOW_PRIVATE=true would let core fetch from $address: only a private range (RFC 1918, ULA,
+     * site-local, local-use NAT64) that is not allowed yet. Advising it for the loopback or the metadata address
+     * sent the operator to a setting that never allows them.
+     */
+    private static function privateSettingWouldAllow(string $address): bool
+    {
+        if (self::allowsPrivate()) {
+            return false;
+        }
+        $address = self::translated(trim($address, '[]'));
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            return IpUtils::checkIp($address, self::PRIVATE_IPV4_RANGES);
+        }
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            return ! self::refusesIpv6($address, true);
+        }
+
+        return false;
     }
 
     /** A comma list from config, tolerant of a bare PHPUnit run with no booted application. */

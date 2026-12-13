@@ -14,8 +14,12 @@ use App\Integrations\Storage\BackupStorage;
 use App\Jobs\CreateBackup;
 use App\Jobs\DeleteBackup;
 use App\Jobs\RestoreBackup;
+use App\Lib\Backup\BackupUse;
+use App\Lib\Project\ClassicAppType;
+use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\ProjectRestore;
 use App\Models\Backup as BackupRecord;
+use App\Models\BackupItem;
 use App\Models\Task;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
@@ -71,7 +75,7 @@ class BackupController extends Controller
     #[OA\Post(
         path: '/projects/{username}/backups',
         summary: 'Create a project backup',
-        description: 'Supported for PHP hosting and DinD projects alike. On DinD the `databases` flag also controls the project volumes. A request that selects neither files nor databases is refused with 422 `nothing_to_back_up`.',
+        description: 'Supported for PHP hosting and DinD projects alike. On DinD the `databases` flag also controls the project volumes. A request that selects neither files nor databases, or only the databases of a PHP hosting project that has none, is refused with 422 `nothing_to_back_up`. A field not listed here is refused with 422 `unknown_field`.',
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
@@ -100,20 +104,25 @@ class BackupController extends Controller
         if (! $contents['files'] && ! $contents['databases']) {
             throw ProblemException::one('files', 'nothing_to_back_up', 'Choose files or databases to back up.');
         }
+        $this->refuseDatabasesOfNone($user, $contents['files']);
 
         $container = $request->backupContainer()
             ?? throw ProblemException::one('container', 'container_not_found', 'Backup container not found');
         $container->assertWritable("no backup of '{$user->username}' was taken into it");
 
-        $backup = BackupRecord::prepare($user, $container, 'api', $contents, $request->note());
-        $task = Task::start(
-            jobType: CreateBackup::class,
-            queue: 'default',
-            username: $backup->username,
-            details: ['backup_id' => $backup->id, 'action' => 'backup', 'kind' => $backup->kind],
-        );
-        $backup->recordTask('backup', $task);
-        CreateBackup::dispatch($backup->id)->attachTask($task);
+        $backup = $this->startWhileIdle($user, function () use ($user, $container, $contents, $request): BackupRecord {
+            $backup = BackupRecord::prepare($user, $container, 'api', $contents, $request->note());
+            $task = Task::start(
+                jobType: CreateBackup::class,
+                queue: 'default',
+                username: $backup->username,
+                details: ['backup_id' => $backup->id, 'action' => 'backup', 'kind' => $backup->kind],
+            );
+            $backup->recordTask('backup', $task);
+            CreateBackup::dispatch($backup->id)->attachTask($task);
+
+            return $backup;
+        });
 
         return (new BackupResource($backup->fresh(['container', 'items'])))
             ->response()
@@ -178,7 +187,7 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Restore accepted', content: new OA\JsonContent(ref: '#/components/schemas/Backup')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: ApiDefinitions::BUSY_RESPONSE.'. Backup is not completed. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: ApiDefinitions::BUSY_RESPONSE.'. Backup is not completed. `backup_deleting`: a delete of this backup is queued or running. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -192,6 +201,10 @@ class BackupController extends Controller
             return $this->notCompleted();
         }
 
+        if ($request->onlyNamesNothing()) {
+            throw ProblemException::one('only', 'no_matching_items', 'The only filter names no part of the backup. '
+                .'Name files, volumes or databases to restore, or leave only out to restore the whole backup.');
+        }
         $only = $request->onlyFilter();
         $exclude = $request->excludeFilter();
         $this->assertVolumesApplicable($user, $only, $exclude);
@@ -199,24 +212,31 @@ class BackupController extends Controller
         $deleteExistingFiles = $request->deleteExistingFiles();
 
         $this->assertIdle($user);
+        // Checked and recorded under the lock the delete takes: a delete sent half a second after the restore passed its
+        // check before the restore had recorded its task, and both were queued.
+        BackupUse::locked($backup->id, function () use ($user, $id, $only, $exclude, $deleteExistingFiles, &$backup): void {
+            $backup = $this->backupOr404($user, $id);
+            $this->assertNoActiveTask($backup, 'delete', 'backup_deleting', 'This backup is being deleted, so it cannot be restored.');
+            $this->startWhileIdle($user, function () use ($backup, $only, $exclude, $deleteExistingFiles): void {
+                $backup->restore_details = [
+                    'only' => $only,
+                    'exclude' => $exclude,
+                    'delete_existing_files' => $deleteExistingFiles,
+                ];
+                $backup->setRestoreStatus('pending');
+                $backup->error = null;
+                $backup->save();
 
-        $backup->restore_details = [
-            'only' => $only,
-            'exclude' => $exclude,
-            'delete_existing_files' => $deleteExistingFiles,
-        ];
-        $backup->setRestoreStatus('pending');
-        $backup->error = null;
-        $backup->save();
-
-        $task = Task::start(
-            jobType: RestoreBackup::class,
-            queue: 'default',
-            username: $backup->username,
-            details: ['backup_id' => $backup->id, 'action' => 'restore'],
-        );
-        $backup->recordTask('restore', $task);
-        RestoreBackup::dispatch($backup->id, $only, $exclude, $deleteExistingFiles)->attachTask($task);
+                $task = Task::start(
+                    jobType: RestoreBackup::class,
+                    queue: 'default',
+                    username: $backup->username,
+                    details: ['backup_id' => $backup->id, 'action' => 'restore'],
+                );
+                $backup->recordTask('restore', $task);
+                RestoreBackup::dispatch($backup->id, $only, $exclude, $deleteExistingFiles)->attachTask($task);
+            });
+        });
 
         return (new BackupResource($backup->fresh(['container', 'items'])))
             ->response()
@@ -288,8 +308,8 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Restore accepted; the new project is in the body', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Backup is not completed, its manifest is sealed with a backup key this engine does not hold (`backup_key_mismatch`), or a database or database user the new project would get already exists', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `restore_into_database_unsupported` or `restore_into_pgsql_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Backup is not completed, its manifest is sealed with a backup key this engine does not hold (`backup_key_mismatch`), a database or database user the new project would get already exists, or a delete of the backup is queued or running (`backup_deleting`)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `restore_into_database_unsupported`, `restore_into_pgsql_unsupported`, `backup_has_no_files` (the backup holds no files) or `backup_has_no_database` (a WordPress backup without its database)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function restoreInto(string $username, string $id, BackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse
@@ -301,6 +321,7 @@ class BackupController extends Controller
         if ($backup->backupStatus() !== 'completed' || $backup->items->isEmpty()) {
             return $this->notCompleted();
         }
+        $this->assertRestorableAsNewProject($user, $backup);
 
         $task = $request->answering(fn (): Task => $restore->queue($user, $backup, $request->newProjectInput()));
 
@@ -324,7 +345,7 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Delete accepted', content: new OA\JsonContent(ref: '#/components/schemas/Backup')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: '`backup_container_read_only`: the backup is in a read-only store, so it stays', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: '`backup_container_read_only`: the backup is in a read-only store, so it stays. `backup_restoring`: a restore of this backup, or a restore of it into a new project, is queued or running. `backup_creating`: the backup is still being created. `backup_deleting`: a delete of this backup is already queued or running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function destroy(string $username, string $id): JsonResponse
@@ -334,18 +355,32 @@ class BackupController extends Controller
         $backup = $this->backupOr404($user, $id);
         $backup->container?->assertWritable("backup {$backup->id} was not deleted");
 
-        $backup->setDeleteStatus('pending');
-        $backup->error = null;
-        $backup->save();
+        // Checked and recorded under one lock: five deletes sent together all passed the checks and queued five jobs.
+        BackupUse::locked($backup->id, function () use ($user, $id, &$backup): void {
+            $backup = $this->backupOr404($user, $id);
+            $this->assertNoActiveTask($backup, 'restore', 'backup_restoring', 'This backup is being restored. Delete it after the restore has finished.');
+            if (BackupUse::isRestoredInto($backup)) {
+                abort(new JsonResponse([
+                    'message' => 'This backup is being restored into a new project. Delete it after the restore has finished.',
+                    'code' => BackupUse::RESTORING,
+                ], 409));
+            }
+            $this->assertNoActiveTask($backup, 'backup', 'backup_creating', 'This backup is still being created. Delete it after it has finished.');
+            $this->assertNoActiveTask($backup, 'delete', 'backup_deleting', 'This backup is already being deleted.');
 
-        $task = Task::start(
-            jobType: DeleteBackup::class,
-            queue: 'default',
-            username: $backup->username,
-            details: ['backup_id' => $backup->id, 'action' => 'delete'],
-        );
-        $backup->recordTask('delete', $task);
-        DeleteBackup::dispatch($backup->id)->attachTask($task);
+            $backup->setDeleteStatus('pending');
+            $backup->error = null;
+            $backup->save();
+
+            $task = Task::start(
+                jobType: DeleteBackup::class,
+                queue: 'default',
+                username: $backup->username,
+                details: ['backup_id' => $backup->id, 'action' => 'delete'],
+            );
+            $backup->recordTask('delete', $task);
+            DeleteBackup::dispatch($backup->id)->attachTask($task);
+        });
 
         return (new BackupResource($backup->fresh(['container', 'items'])))
             ->response()
@@ -366,10 +401,11 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Backup item stream: gzip archives and dumps, and `manifest.json` as JSON', content: new OA\MediaType(mediaType: 'application/gzip', schema: new OA\Schema(type: 'string', format: 'binary'))),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Backup is not completed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Backup is not completed, or `backup_deleting`: a delete of this backup is queued or running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 416, description: 'A `Range` none of whose parts starts inside the item (local containers); `Content-Range` names its size', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
-    public function download(string $username, string $id, string $item): BinaryFileResponse|StreamedResponse|JsonResponse
+    public function download(string $username, string $id, string $item, Request $request): BinaryFileResponse|StreamedResponse|JsonResponse
     {
         $user = $this->projectOr404($username);
         $backup = $this->backupOr404($user, $id);
@@ -377,6 +413,8 @@ class BackupController extends Controller
         if ($backup->backupStatus() !== 'completed') {
             return $this->notCompleted();
         }
+        // A delete answers 202 and queues its job, so the archive is still on the store until the job removes it.
+        $this->assertNoActiveTask($backup, 'delete', 'backup_deleting', 'This backup is being deleted, so it cannot be downloaded.');
 
         $backupItem = $backup->items->firstWhere('id', self::recordId($item));
         if ($backupItem === null) {
@@ -391,6 +429,14 @@ class BackupController extends Controller
         $filename = $username.'-backup-'.$backup->id.'-'.basename($remotePath);
         $localPath = $backup->container->localPath($remotePath);
         if ($localPath !== null) {
+            $size = self::sizeOrNull($storage, $remotePath);
+            if ($size !== null && self::rangeUnsatisfiable($request->headers->get('Range'), $request->headers->has('If-Range'), $size)) {
+                return new JsonResponse(
+                    ['message' => "The requested range is not satisfiable: the item has {$size} bytes."],
+                    416,
+                    ['Content-Range' => "bytes */{$size}", 'Accept-Ranges' => 'bytes'],
+                );
+            }
             $response = response()->download($localPath, $filename);
             $response->headers->set('Content-Type', $backupItem->contentType());
 
@@ -408,6 +454,60 @@ class BackupController extends Controller
         );
     }
 
+    /** The item's size as its storage reads it, or null when it cannot. */
+    private static function sizeOrNull(BackupStorage $storage, string $key): ?int
+    {
+        try {
+            return $storage->size($key);
+        } catch (\RuntimeException) {
+            return null;
+        }
+    }
+
+    /**
+     * A byte range none of whose parts starts inside the item answers 416 (RFC 9110 14.4), which the file response does
+     * not do on its own. A malformed or reversed range, or one under If-Range, is left to it, which ignores it.
+     */
+    public static function rangeUnsatisfiable(?string $range, bool $conditional, int $size): bool
+    {
+        if ($range === null || $conditional || preg_match('/^bytes=(.+)$/i', trim($range), $match) !== 1) {
+            return false;
+        }
+        foreach (explode(',', $match[1]) as $spec) {
+            $spec = trim($spec);
+            if (preg_match('/^(\d+)-(\d*)$/', $spec, $bounds) === 1) {
+                if ($bounds[2] !== '' && self::digitsBelow($bounds[2], $bounds[1])) {
+                    return false;
+                }
+                if (self::digitsBelow($bounds[1], (string) $size)) {
+                    return false;
+                }
+
+                continue;
+            }
+            if (preg_match('/^-(\d+)$/', $spec, $suffix) === 1) {
+                if ($size > 0 && ltrim($suffix[1], '0') !== '') {
+                    return false;
+                }
+
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /** Whether one string of digits is the smaller number, at any length: a range may name more bytes than PHP counts. */
+    private static function digitsBelow(string $digits, string $than): bool
+    {
+        $digits = ltrim($digits, '0');
+        $than = ltrim($than, '0');
+
+        return strlen($digits) !== strlen($than) ? strlen($digits) < strlen($than) : strcmp($digits, $than) < 0;
+    }
+
     private function streamBody(BackupStorage $storage, string $remotePath): callable
     {
         return function () use ($storage, $remotePath): void {
@@ -420,6 +520,33 @@ class BackupController extends Controller
                 }
             }
         };
+    }
+
+    /**
+     * A new project has nothing of its own, so a backup without the project's files would leave it empty while the
+     * restore reported success, and a WordPress backup without its database would fail only once the new project
+     * existed, its copied wp-config.php naming a database the new project does not own. Refused before the new project
+     * is created; such a backup still restores into its own project.
+     *
+     * @throws ProblemException 422 `backup_has_no_files` or `backup_has_no_database`
+     */
+    private function assertRestorableAsNewProject(User $user, BackupRecord $backup): void
+    {
+        $types = $backup->items->map(static fn ($item): mixed => $item->details['type'] ?? null)->all();
+        if (! in_array('files', $types, true)) {
+            throw ProblemException::one(
+                'backup',
+                'backup_has_no_files',
+                'This backup holds no files, so a new project restored from it would be empty. Restore it into its own project instead.',
+            );
+        }
+        if (ClassicAppType::of($user) === ClassicAppType::WORDPRESS && ! in_array('database', $types, true)) {
+            throw ProblemException::one(
+                'backup',
+                'backup_has_no_database',
+                'This WordPress backup holds no database, so a new project restored from it could not run WordPress. Restore it into its own project instead.',
+            );
+        }
     }
 
     private function notCompleted(): JsonResponse
@@ -444,11 +571,16 @@ class BackupController extends Controller
         }
     }
 
-    /** Refused now rather than by the restore task, which would fail on the same empty selection. */
+    /**
+     * Refused now rather than by the restore task, which would fail on the same empty selection. Only the items a
+     * restore puts back count, as in the task: the manifest every backup has would let `exclude: {files: true}` pass
+     * here for a backup of the files alone, and the restore of its databases then failed after a 202.
+     */
     private function assertFilterSelectsItems(BackupRecord $backup, array $only, array $exclude): void
     {
         $filtered = ItemFilter::isNonEmpty($only) || ItemFilter::isNonEmpty($exclude);
-        if ($filtered && ItemFilter::select($backup->items, $only, $exclude)->isEmpty()) {
+        $restored = $backup->items->filter(static fn (BackupItem $item): bool => $item->isRestored())->values();
+        if ($filtered && ItemFilter::select($restored, $only, $exclude)->isEmpty()) {
             throw ProblemException::one(
                 ItemFilter::isNonEmpty($only) ? 'only' : 'exclude',
                 'no_matching_items',
@@ -461,6 +593,61 @@ class BackupController extends Controller
     private function assertIdle(User $user): void
     {
         Projects::assertIdle($user);
+    }
+
+    /**
+     * A backup of only the databases of a PHP hosting project that has none is refused here rather than queued to fail
+     * in its job ("Nothing to back up"). A container project's volumes are known only to its Docker, so its job still
+     * decides.
+     */
+    private function refuseDatabasesOfNone(User $user, bool $files): void
+    {
+        if ($files || $user->project()->runsInDind()
+            || $user->mysqlDatabases()->exists() || $user->pgsqlDatabases()->exists()) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'databases',
+            'nothing_to_back_up',
+            "'{$user->username}' has no databases, so a backup of only its databases would hold nothing. "
+                .'Back up its files too, or create a database first.',
+        );
+    }
+
+    /**
+     * A 409 while this backup's last `$operation` task is still queued or running: a delete under a running restore
+     * removes the files the restore reads, and a restore under a delete finds no backup, and either job then fails
+     * after the API answered success.
+     */
+    private function assertNoActiveTask(BackupRecord $backup, string $operation, string $code, string $message): void
+    {
+        $taskId = ($backup->async_status ?? [])[$operation.'_task_id'] ?? null;
+        $task = is_int($taskId) ? Task::query()->find($taskId) : null;
+        if ($task !== null && ! $task->isTerminal()) {
+            abort(new JsonResponse([
+                'message' => $message,
+                'code' => $code,
+            ], 409));
+        }
+    }
+
+    /**
+     * Checks again and starts the task under the project's queue lock, so of two backups or restores sent at once only
+     * one is queued and the other gets the 409; the check before it answers early without the lock.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $start
+     * @return T
+     */
+    private function startWhileIdle(User $user, callable $start): mixed
+    {
+        return app(ProjectRebuild::class)->whileIdle($user, function () use ($user, $start): mixed {
+            Projects::assertIdle($user);
+
+            return $start();
+        });
     }
 
     /** The project's own backup with its container and items loaded, or a 404. */

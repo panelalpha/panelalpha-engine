@@ -95,11 +95,43 @@ class CreateBackup implements ShouldQueue
         $record->save();
     }
 
+    /**
+     * The task was cancelled before a worker took it: the backup never began and is failed with that reason, or it
+     * would stay `pending` for good, shown as a backup still being made.
+     */
+    protected function cancelledBeforeWork(): void
+    {
+        $record = BackupRecord::query()->find($this->backupId);
+        if ($record !== null && ! in_array($record->backupStatus(), ['completed', 'failed'], true)) {
+            $this->recordFailure($record, 'The backup was cancelled before it started.');
+        }
+    }
+
+    /**
+     * A run that died with its worker (the task reconciler calls failed() for it) left what it had uploaded: that goes
+     * here, as run() removes a failed backup's, or the failed row keeps its partial objects and their size.
+     */
+    private function failUnfinished(BackupRecord $record, string $error): void
+    {
+        $user = User::query()->find($record->user_id);
+        if ($user === null) {
+            $this->recordFailure($record, $error);
+
+            return;
+        }
+
+        try {
+            $user->project()->backup($record)->failInterrupted($error);
+        } catch (Throwable $cleanup) {
+            $this->recordFailure($record, $error.'; cleanup failed: '.$cleanup->getMessage());
+        }
+    }
+
     public function failed(?Throwable $e): void
     {
         $record = BackupRecord::query()->find($this->backupId);
         if ($record !== null && ! in_array($record->backupStatus(), ['completed', 'failed'], true)) {
-            $this->recordFailure($record, $e?->getMessage() ?? 'Backup job failed');
+            $this->failUnfinished($record, $e?->getMessage() ?? 'Backup job failed');
         }
 
         $task = $this->task();

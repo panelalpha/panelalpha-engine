@@ -30,15 +30,28 @@ final class Ftp extends AbstractStorage
         private readonly string $rootPath = '',
     ) {}
 
+    /** How long a connection test may wait on the server; FTP's own default is 90 seconds a step. */
+    public const PROBE_TIMEOUT_SECONDS = 10;
+
     public static function fromContainer(BackupContainer $container): self
     {
+        return self::opened($container, null);
+    }
+
+    public static function forProbe(BackupContainer $container): self
+    {
+        return self::opened($container, self::PROBE_TIMEOUT_SECONDS);
+    }
+
+    private static function opened(BackupContainer $container, ?int $timeout): self
+    {
         if ($container->driver === 'sftp') {
-            return new self(self::sftpFilesystem($container));
+            return new self(self::sftpFilesystem($container, $timeout));
         }
 
         return new self(
-            new Filesystem(new FtpAdapter(self::ftpConnectionOptions($container))),
-            new Filesystem(new FtpAdapter(self::ftpConnectionOptions($container, self::ftpStartingDirectory($container->location)))),
+            new Filesystem(new FtpAdapter(self::ftpConnectionOptions($container, null, $timeout))),
+            new Filesystem(new FtpAdapter(self::ftpConnectionOptions($container, self::ftpStartingDirectory($container->location), $timeout))),
             $container->location,
         );
     }
@@ -204,7 +217,7 @@ final class Ftp extends AbstractStorage
         return $normalized;
     }
 
-    private static function sftpFilesystem(BackupContainer $container): FilesystemOperator
+    private static function sftpFilesystem(BackupContainer $container, ?int $timeout = null): FilesystemOperator
     {
         $credentials = self::requireCredentials($container, $container->driver);
         $password = $credentials['password'] ?? '';
@@ -215,6 +228,7 @@ final class Ftp extends AbstractStorage
             privateKey: $credentials['private_key'] ?? null,
             passphrase: $credentials['passphrase'] ?? null,
             port: (int) ($credentials['port'] ?? 22),
+            timeout: $timeout ?? 10,
         );
 
         return new Filesystem(new SftpAdapter($provider, $container->location));
@@ -232,7 +246,7 @@ final class Ftp extends AbstractStorage
      *
      * @internal
      */
-    public static function ftpConnectionOptions(BackupContainer $container, ?string $root = null): FtpConnectionOptions
+    public static function ftpConnectionOptions(BackupContainer $container, ?string $root = null, ?int $timeout = null): FtpConnectionOptions
     {
         $credentials = self::requireCredentials($container, $container->driver);
         $host = self::requireCredential($credentials, 'host', $container->driver);
@@ -245,6 +259,7 @@ final class Ftp extends AbstractStorage
             password: $credentials['password'] ?? '',
             port: (int) ($credentials['port'] ?? 21),
             ssl: $container->driver === 'ftps',
+            timeout: $timeout ?? 90,
             ignorePassiveAddress: true,
         );
     }

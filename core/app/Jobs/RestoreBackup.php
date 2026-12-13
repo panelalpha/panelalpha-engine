@@ -61,6 +61,15 @@ class RestoreBackup implements ShouldQueue
         });
     }
 
+    /** The task was cancelled before a worker took it: nothing was restored, and the restore stays `pending` no more. */
+    protected function cancelledBeforeWork(): void
+    {
+        $record = BackupRecord::query()->find($this->backupId);
+        if ($record !== null && ! in_array($record->restoreStatus(), ['completed', 'failed'], true)) {
+            $this->recordFailure($record, 'The restore was cancelled before it started; nothing was restored.');
+        }
+    }
+
     public function failed(?Throwable $e): void
     {
         $record = BackupRecord::query()->find($this->backupId);

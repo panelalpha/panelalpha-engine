@@ -4,6 +4,8 @@ namespace App\Lib\Project;
 
 use App\Exceptions\ProblemException;
 use App\Jobs\RestoreBackupInto;
+use App\Lib\Backup\BackupUse;
+use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\Restore\LiveProjectSource;
 use App\Lib\Project\Restore\RestoreSource;
 use App\Models\Backup as BackupRecord;
@@ -56,14 +58,15 @@ class ProjectRestore
 
     /**
      * A backup larger than the disk the new project is given would fill its quota part way through the restore, a PHP
-     * hosting backup's home and databases as much as a container's files, volumes and databases.
+     * hosting backup's home and databases as much as a container's files, volumes and databases. A limit of 0 is a real
+     * zero, as on the quota: only UNLIMITED (and no limit at all) skips the check.
      *
      * @throws ProblemException
      */
     private static function assertFitsDiskLimit(BackupRecord $record, NewProjectInput $input): void
     {
         $limitMb = $input->params['disk_space_limit'] ?? null;
-        if (! is_numeric($limitMb) || (int) $limitMb <= 0) {
+        if (! is_numeric($limitMb) || ResourceLimit::isUnlimited((int) $limitMb)) {
             return;
         }
 
@@ -104,24 +107,32 @@ class ProjectRestore
         return $this->queueFrom(LiveProjectSource::of($source, $record, $this->system), $record, $input);
     }
 
+    /**
+     * Refused with 409 `backup_deleting` while a delete of the backup is queued or running; a delete sent while this
+     * runs is refused until the restore has finished ({@see BackupUse}).
+     *
+     * @throws ProblemException
+     */
     public function queueFrom(RestoreSource $source, BackupRecord $record, NewProjectInput $input): Task
     {
-        $target = $this->createTarget($source, $record, $input);
+        return BackupUse::restoringInto($record, function () use ($source, $record, $input): Task {
+            $target = $this->createTarget($source, $record, $input);
 
-        $task = Task::start(
-            jobType: RestoreBackupInto::class,
-            queue: 'default',
-            username: $target->username,
-            details: [
-                'source' => $source->username(),
-                'target' => $target->username,
-                'backup_id' => $record->id,
-                'action' => self::ACTION,
-            ],
-        );
-        RestoreBackupInto::dispatch($record->id, $target->username)->attachTask($task);
+            $task = Task::start(
+                jobType: RestoreBackupInto::class,
+                queue: 'default',
+                username: $target->username,
+                details: [
+                    'source' => $source->username(),
+                    'target' => $target->username,
+                    'backup_id' => $record->id,
+                    'action' => self::ACTION,
+                ],
+            );
+            RestoreBackupInto::dispatch($record->id, $target->username)->attachTask($task);
 
-        return $task;
+            return $task;
+        });
     }
 
     /** The same run for a caller that waits for it, like the CLI. */
@@ -216,17 +227,34 @@ class ProjectRestore
     {
         self::assertRestorable($record);
         self::assertFitsDiskLimit($record, $input);
+        $input = ProjectCreator::named($input);
+        self::assertNameFree($input);
         $prefix = $input->params['username'].'_';
         Projects::assertCopiedNamesFit($source->mysqlPrefix(), $source->databases(), $source->mysqlUsers(), $prefix);
         $this->restoredDatabases()->assertCanCarry($source, $record, $prefix);
 
         $target = $this->creator->provisionForDeploy(self::targetInput($source, $input));
         $target->applyDeploySnapshot($source->deploySnapshot());
+        $target->setDetails($source->siteProtection());
         $target->status = 'pending';
         $target->mergeAsyncStatus(['restore' => 'pending']);
         $target->save();
 
         return $this->target = $target;
+    }
+
+    /**
+     * A taken name also makes every database name under its prefix taken: checked first, the refusal names the project
+     * rather than one of its databases.
+     *
+     * @throws ProblemException 422 `name_taken`
+     */
+    private static function assertNameFree(NewProjectInput $input): void
+    {
+        $username = (string) ($input->params['username'] ?? '');
+        if ($username !== '' && User::existsByUsername($username)) {
+            throw ProblemException::one($input->nameField, 'name_taken', ProjectNameRefusal::taken($username));
+        }
     }
 
     private function restoredDatabases(): RestoredDatabases

@@ -89,6 +89,19 @@ class BackupSettingsHttpTest extends TestCase
         $this->assertSame([], ArchivePriority::configured()->prefix());
     }
 
+    /** `true` passes Laravel's integer rule as 1. */
+    public function test_a_boolean_is_refused_and_changes_nothing(): void
+    {
+        $this->putJson('/api/system/backup-settings', ['nice' => 10, 'ionice_class' => 3])->assertOk();
+        foreach ([['nice' => true], ['nice' => false], ['ionice_class' => true], ['deleted_project_backup_days' => true]] as $body) {
+            $response = $this->putJson('/api/system/backup-settings', $body);
+            $this->assertSame(422, $response->getStatusCode(), json_encode($body).' was accepted');
+            $response->assertJsonValidationErrors(array_keys($body));
+        }
+        $this->assertSame(10, $this->getJson('/api/system/backup-settings')->json('data.nice'));
+        $this->assertSame(3, $this->getJson('/api/system/backup-settings')->json('data.ionice_class'));
+    }
+
     public function test_kept_backups_stay_thirty_days_unless_told_otherwise(): void
     {
         config(['env.DELETED_PROJECT_BACKUP_DAYS' => null]);

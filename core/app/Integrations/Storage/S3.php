@@ -19,13 +19,29 @@ use RuntimeException;
 
 final class S3 extends AbstractStorage
 {
+    /** How long a connection to the endpoint may take to open; the SDK set none, so an address that never answers held its caller for minutes. */
+    public const CONNECT_TIMEOUT_SECONDS = 10;
+
+    /** How long a connection test's request may take in all; a backup's upload has no such bound. */
+    public const PROBE_TIMEOUT_SECONDS = 20;
+
     public function __construct(
         private readonly FilesystemOperator $filesystem,
     ) {}
 
     public static function fromContainer(BackupContainer $container): self
     {
-        return new self(self::filesystem($container));
+        return new self(self::filesystem($container, ['connect_timeout' => self::CONNECT_TIMEOUT_SECONDS]));
+    }
+
+    /** Bounded and tried once: the SDK's retries multiplied every wait of a test that could not connect. */
+    public static function forProbe(BackupContainer $container): self
+    {
+        return new self(self::filesystem(
+            $container,
+            ['connect_timeout' => self::CONNECT_TIMEOUT_SECONDS, 'timeout' => self::PROBE_TIMEOUT_SECONDS],
+            0,
+        ));
     }
 
     public function put(string $key, $stream): void
@@ -130,7 +146,8 @@ final class S3 extends AbstractStorage
         return $normalized;
     }
 
-    private static function filesystem(BackupContainer $container): FilesystemOperator
+    /** @param  array<string, int>  $http  the SDK's `http` options */
+    private static function filesystem(BackupContainer $container, array $http, ?int $retries = null): FilesystemOperator
     {
         $credentials = self::requireCredentials($container, 's3');
         $accessKeyId = self::requireCredential($credentials, 'access_key_id', 's3');
@@ -143,7 +160,11 @@ final class S3 extends AbstractStorage
                 'key' => $accessKeyId,
                 'secret' => $secretAccessKey,
             ],
+            'http' => $http,
         ];
+        if ($retries !== null) {
+            $config['retries'] = $retries;
+        }
 
         if (! empty($credentials['endpoint'])) {
             $config['endpoint'] = $credentials['endpoint'];

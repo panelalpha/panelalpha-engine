@@ -5,6 +5,7 @@ namespace Tests\Integration\Backup;
 use App\Http\Controllers\UserController;
 use App\Http\Middleware\Authenticate;
 use App\Jobs\DeleteBackup;
+use App\Jobs\RestoreBackupInto;
 use App\Lib\Backup\KeptBackupRetention;
 use App\Lib\Host\ApiFeatures;
 use App\Lib\Project\ProjectDeleter;
@@ -109,6 +110,44 @@ class KeptBackupHttpTest extends TestCase
         $this->assertNull($task->username, 'the new project of that name does not get the task');
         $this->assertSame(['backup_id' => $kept->id, 'action' => 'delete', 'project_username' => 'shop'], $task->details);
         Queue::assertPushed(DeleteBackup::class, fn (DeleteBackup $job): bool => $job->backupId === $kept->id);
+    }
+
+    /** Five deletes of one kept backup sent together queued five DeleteBackup jobs. */
+    public function test_a_kept_backup_already_being_deleted_is_not_deleted_again(): void
+    {
+        $kept = $this->kept('shop', '2026-11-20 10:00:00');
+
+        $this->deleteJson("/api/backups/kept/{$kept->id}")->assertStatus(202);
+        foreach (range(1, 4) as $_) {
+            $again = $this->deleteJson("/api/backups/kept/{$kept->id}");
+            $this->assertSame(409, $again->getStatusCode(), (string) $again->getContent());
+            $again->assertJsonPath('code', 'backup_deleting');
+        }
+
+        Queue::assertPushed(DeleteBackup::class, 1);
+        $this->assertSame(1, Task::query()->where('job_type', DeleteBackup::class)->count());
+    }
+
+    /** A delete sent beside a restore-into won, and the new project came up with no files. */
+    public function test_a_kept_backup_is_not_deleted_while_it_is_restored_into_a_new_project(): void
+    {
+        $kept = $this->kept('shop', '2026-11-20 10:00:00');
+        $restoreInto = Task::start(
+            jobType: RestoreBackupInto::class,
+            queue: 'default',
+            username: 'copyproj',
+            details: ['source' => 'shop', 'target' => 'copyproj', 'backup_id' => $kept->id, 'action' => 'restore_into'],
+        );
+
+        $refused = $this->deleteJson("/api/backups/kept/{$kept->id}");
+
+        $this->assertSame(409, $refused->getStatusCode(), (string) $refused->getContent());
+        $refused->assertJsonPath('code', 'backup_restoring');
+        Queue::assertNotPushed(DeleteBackup::class);
+        $this->assertNull($kept->refresh()->deleteStatus());
+
+        $restoreInto->markFailed('done');
+        $this->deleteJson("/api/backups/kept/{$kept->id}")->assertStatus(202);
     }
 
     public function test_a_delete_of_a_live_projects_backup_here_is_not_found(): void

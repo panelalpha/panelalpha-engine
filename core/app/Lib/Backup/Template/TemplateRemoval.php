@@ -5,6 +5,9 @@ namespace App\Lib\Backup\Template;
 use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\ProblemException;
 use App\Jobs\DeleteTemplate;
+use App\Jobs\FillFromStored;
+use App\Jobs\RestoreStoredInto;
+use App\Lib\Project\Create\CreateShape;
 use App\Lib\Task\TaskTrigger;
 use App\Models\BackupContainer;
 use App\Models\Task;
@@ -20,12 +23,13 @@ class TemplateRemoval
 
     public function __construct(private readonly TemplateLibrary $library) {}
 
-    /** @throws ProblemException|BackupContainerReadOnlyException 404 `template_not_found` for a name that holds nothing, 409 `template_busy` or `backup_container_read_only` */
+    /** @throws ProblemException|BackupContainerReadOnlyException 404 `template_not_found` for a name that holds nothing, 409 `template_busy`, `template_in_use` or `backup_container_read_only` */
     public function queue(BackupContainer $container, string $name): Task
     {
         $location = $this->existing($container, $name);
         $container->assertWritable("template '{$name}' was not deleted");
         TemplateCreation::assertNoOtherTask($location);
+        self::assertNotRestored($location);
 
         $task = Task::start(
             jobType: DeleteTemplate::class,
@@ -45,13 +49,14 @@ class TemplateRemoval
     /**
      * The manifest goes last: until then the template still reads as one whose items are missing, never as a whole one.
      *
-     * @throws ProblemException 404 `template_not_found` for a name that holds nothing
+     * @throws ProblemException 404 `template_not_found` for a name that holds nothing, 409 `template_in_use`
      * @throws BackupContainerReadOnlyException
      */
     public function remove(BackupContainer $container, string $name): void
     {
         $location = $this->existing($container, $name);
         $container->assertWritable("template '{$name}' was not deleted");
+        self::assertNotRestored($location);
         $storage = $this->library->storage($container);
         $files = array_keys($this->library->objects($storage, $location));
         usort($files, static fn (string $a, string $b): int => ($a === BackupManifest::FILE) <=> ($b === BackupManifest::FILE));
@@ -62,6 +67,48 @@ class TemplateRemoval
             throw new \RuntimeException("The store kept part of template '{$name}'; delete it again.");
         }
         $storage->deletePrefix($location->prefix());
+    }
+
+    /**
+     * A project made or filled from a template whose delete is queued would find its items gone as its task ran.
+     *
+     * @throws ProblemException 409 `template_busy` on $field
+     */
+    public static function assertNotDeleting(TemplateLocation $location, string $field): void
+    {
+        $task = Task::query()
+            ->where('job_type', DeleteTemplate::class)
+            ->where('details->container_id', $location->container->id)
+            ->where('details->name', $location->name)
+            ->whereNotIn('status', Task::TERMINAL_STATUSES)
+            ->orderBy('id')
+            ->first();
+        if ($task !== null) {
+            throw ProblemException::conflict($field, 'template_busy',
+                "Task {$task->id} is deleting template '{$location->name}' in this store.");
+        }
+    }
+
+    /**
+     * A project being made or filled from the template reads its items as the task runs: deleting them under it leaves
+     * the project half-restored.
+     *
+     * @throws ProblemException 409 `template_in_use`
+     */
+    private static function assertNotRestored(TemplateLocation $location): void
+    {
+        $task = Task::query()
+            ->whereIn('job_type', [RestoreStoredInto::class, FillFromStored::class])
+            ->where('details->source_type', CreateShape::SOURCE_TEMPLATE)
+            ->where('details->container_id', $location->container->id)
+            ->where('details->name', $location->name)
+            ->whereNotIn('status', Task::TERMINAL_STATUSES)
+            ->orderBy('id')
+            ->first();
+        if ($task !== null) {
+            throw ProblemException::conflict('name', 'template_in_use',
+                "Task {$task->id} is restoring template '{$location->name}' into project '{$task->username}'; delete it once that task ends.");
+        }
     }
 
     private function existing(BackupContainer $container, string $name): TemplateLocation

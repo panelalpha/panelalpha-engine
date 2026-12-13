@@ -71,6 +71,11 @@ class ProjectDatabases implements DumpedDatabases
         $this->project->system()->mysql()->databases()->createDatabase($name);
     }
 
+    public function drop(string $name): void
+    {
+        $this->project->system()->mysql()->databases()->deleteDatabase($name);
+    }
+
     /** A database dropped since the dump was taken is recreated, without grants, so its data can come back. */
     public function ensureRow(string $name): void
     {

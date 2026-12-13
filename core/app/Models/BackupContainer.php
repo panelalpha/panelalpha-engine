@@ -207,6 +207,14 @@ class BackupContainer extends Model
         return $this->read_only ? new ReadOnlyStorage($storage, $this->name) : $storage;
     }
 
+    /** {@see storage()} as a connection test opens it ({@see AbstractStorage::forProbe()}). */
+    public function probeStorage(): BackupStorage
+    {
+        $storage = $this->storageClass()::forProbe($this);
+
+        return $this->read_only ? new ReadOnlyStorage($storage, $this->name) : $storage;
+    }
+
     /** Where a local store keeps an object, to serve it as a file; null for a remote store. */
     public function localPath(string $key): ?string
     {

@@ -62,6 +62,29 @@ class RestoreBackupIntoJobTest extends TestCase
         $this->assertSame(['a step of the restore', 'Failed: restore blew up'], $messages);
     }
 
+    /** A restore-into cancelled before it started left its new project `pending` for good. */
+    public function test_a_restore_cancelled_before_it_started_fails_the_new_project_with_the_reason(): void
+    {
+        $source = $this->user('alice');
+        $target = $this->user('bob');
+        $target->status = 'pending';
+        $target->mergeAsyncStatus(['restore' => 'pending']);
+        $target->save();
+        $backup = $this->backup($source);
+        $restore = $this->fakeRestore();
+        app()->instance(ProjectRestore::class, $restore);
+        $task = \App\Models\Task::start(jobType: RestoreBackupInto::class, queue: 'default', username: 'bob');
+        $this->assertTrue($task->cancelIfQueued());
+
+        (new RestoreBackupInto($backup->id, 'bob'))->attachTask($task)->handle();
+
+        $this->assertSame([], $restore->restored);
+        $target = $target->fresh();
+        $this->assertSame('failed', $target->asyncStatus()['restore']);
+        $this->assertSame('active', $target->status);
+        $this->assertSame('The restore was cancelled before it started; nothing was restored.', $target->getDetails()['error'] ?? null);
+    }
+
     public function test_a_backup_that_no_longer_exists_fails_the_job(): void
     {
         $this->expectException(RuntimeException::class);

@@ -164,9 +164,30 @@ trait NormalizesBackupContainerCredentials
 
         $this->refuseUnknownCredentialKeys($credentials, $keys['kept'], $driver);
         $this->requireCredentialKeys($credentials, $keys['required'], 'credentials');
+        self::assertValidPort($credentials);
         $credentials = $this->resolveCredentialSecrets($credentials, $keys['secrets']);
 
         return self::keptCredentials($credentials, $keys['kept']);
+    }
+
+    /**
+     * A port is a number from 1 to 65535, as a number or as digits; anything else would be read as port 0 and fail only
+     * at the store's test or first backup.
+     *
+     * @param  array<string, mixed>  $credentials
+     */
+    private static function assertValidPort(array $credentials): void
+    {
+        $port = $credentials['port'] ?? null;
+        if ($port === null || $port === '') {
+            return;
+        }
+        $number = is_int($port) ? $port : (is_string($port) && preg_match('/\A[0-9]{1,5}\z/', $port) === 1 ? (int) $port : null);
+        if ($number === null || $number < 1 || $number > 65535) {
+            throw ValidationException::withMessages([
+                'credentials.port' => 'The port must be a number from 1 to 65535.',
+            ]);
+        }
     }
 
     /**

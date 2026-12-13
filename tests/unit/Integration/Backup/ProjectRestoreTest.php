@@ -198,7 +198,12 @@ class ProjectRestoreTest extends TestCase
             (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
             $this->fail('A taken name must fail the copy.');
         } catch (RuntimeException $e) {
-            $this->assertSame("The new project's database would be named 'bob_wp', which already exists.", $e->getMessage());
+            $this->assertSame(
+                "The new project's database would be named 'bob_wp', which already exists. Every database and database user "
+                ."restored from the backup is renamed to start with the new project's prefix 'bob_', which comes from the "
+                .'project name, so use a project name for which none of these names is taken yet.',
+                $e->getMessage(),
+            );
         }
 
         $this->assertSame(['provision:bob'], $system->steps);

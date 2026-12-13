@@ -49,6 +49,21 @@ class ProjectPgsqlDatabases implements DumpedDatabases
         $this->pgsql($timeout ?? $this->deadline->stepSeconds())->replaceFromGzip($name, $sqlGzPath, $users);
     }
 
+    public function exists(string $name): bool
+    {
+        return $this->project->system()->pgsql()->databases()->databaseExists($name);
+    }
+
+    public function create(string $name): void
+    {
+        $this->project->system()->pgsql()->databases()->createDatabase($name);
+    }
+
+    public function drop(string $name): void
+    {
+        $this->project->system()->pgsql()->databases()->deleteDatabase($name);
+    }
+
     public function hasRow(string $name): bool
     {
         $model = $this->project->model();

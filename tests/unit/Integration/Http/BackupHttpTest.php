@@ -8,12 +8,16 @@ use App\Jobs\CreateStaging;
 use App\Jobs\DeleteBackup;
 use App\Jobs\PushState;
 use App\Jobs\RestoreBackup;
+use App\Jobs\RestoreBackupInto;
+use App\Lib\Deploy\DeployLog\DeployLogPaths;
+use App\Lib\Project\ProjectRebuild;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupItem;
 use App\Models\BackupSchedule;
 use App\Models\Task;
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
@@ -64,9 +68,53 @@ class BackupHttpTest extends TestCase
         $response->assertJsonPath('problems.0.code', 'nothing_to_back_up');
     }
 
+    public function test_a_backup_field_it_does_not_have_is_refused_before_anything_is_queued(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups", [
+            'container' => (string) $container->id,
+            'contents' => ['files' => false],
+            'container_id' => $container->id,
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'contents');
+        $response->assertJsonPath('problems.0.code', 'unknown_field');
+        $response->assertJsonPath('problems.1.field', 'container_id');
+        Queue::assertNothingPushed();
+        $this->assertSame(0, BackupRecord::query()->where('user_id', $user->id)->count());
+    }
+
+    public function test_a_backup_of_only_the_databases_of_a_project_without_any_is_refused(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups", [
+            'container' => (string) $container->id,
+            'files' => false,
+            'databases' => true,
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'databases');
+        $response->assertJsonPath('problems.0.code', 'nothing_to_back_up');
+        Queue::assertNothingPushed();
+        $this->assertSame(0, BackupRecord::query()->where('user_id', $user->id)->count());
+
+        $user->pgsqlDatabases()->create(['database' => $user->username . '_pg']);
+        $this->assertSame(202, $this->postJson("/api/projects/{$user->username}/backups", [
+            'container' => (string) $container->id,
+            'files' => false,
+        ])->getStatusCode(), 'a PostgreSQL database is one too');
+    }
+
     public function test_creating_a_classic_backup_records_kind_and_contents_and_queues_the_job(): void
     {
         $user = $this->classicUser();
+        $user->mysqlDatabases()->create(['database' => $user->username . '_wp']);
         $container = $this->localContainer();
 
         $response = $this->postJson("/api/projects/{$user->username}/backups", [
@@ -120,6 +168,159 @@ class BackupHttpTest extends TestCase
         $deleted->assertJsonPath('data.async_status.restore_task_id', $restoreTask);
         $deleted->assertJsonPath('data.async_status.delete_task_id', $deleteTask);
         $deleted->assertJsonPath('data.async_status.task_id', $deleteTask);
+    }
+
+    public function test_deleting_a_backup_is_refused_while_its_restore_is_queued_or_running(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+
+        $restored = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", ['confirm' => true]);
+        $this->assertSame(202, $restored->getStatusCode(), (string) $restored->getContent());
+        $restoreTask = Task::query()->findOrFail($this->taskOf(RestoreBackup::class));
+
+        foreach (['queued' => static fn () => null, 'running' => static fn () => $restoreTask->markRunning()] as $state => $enter) {
+            $enter();
+            $deleted = $this->deleteJson("/api/projects/{$user->username}/backups/{$backup->id}");
+            $this->assertSame(409, $deleted->getStatusCode(), $state.': '.$deleted->getContent());
+            $deleted->assertJsonPath('code', 'backup_restoring');
+        }
+
+        Queue::assertNotPushed(DeleteBackup::class);
+        $this->assertNull($backup->refresh()->deleteStatus());
+
+        $restoreTask->markCompleted();
+        $this->assertSame(202, $this->deleteJson("/api/projects/{$user->username}/backups/{$backup->id}")->getStatusCode());
+    }
+
+    public function test_deleting_a_backup_is_refused_while_it_is_restored_into_a_new_project(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+        $restoreInto = Task::start(
+            jobType: RestoreBackupInto::class,
+            queue: 'default',
+            username: 'copyproj',
+            details: ['source' => $user->username, 'target' => 'copyproj', 'backup_id' => $backup->id, 'action' => 'restore_into'],
+        );
+
+        foreach (['queued' => static fn () => null, 'running' => static fn () => $restoreInto->markRunning()] as $state => $enter) {
+            $enter();
+            $deleted = $this->deleteJson("/api/projects/{$user->username}/backups/{$backup->id}");
+            $this->assertSame(409, $deleted->getStatusCode(), $state.': '.$deleted->getContent());
+            $deleted->assertJsonPath('code', 'backup_restoring');
+        }
+        Queue::assertNotPushed(DeleteBackup::class);
+        $this->assertNull($backup->refresh()->deleteStatus());
+
+        $restoreInto->markCompleted();
+        $this->assertSame(202, $this->deleteJson("/api/projects/{$user->username}/backups/{$backup->id}")->getStatusCode());
+    }
+
+    /** A delete sent right after the create ran beside the CreateBackup job writing the same backup. */
+    public function test_deleting_a_backup_is_refused_while_it_is_being_created(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+
+        $created = $this->postJson("/api/projects/{$user->username}/backups", ['container' => (string) $container->id]);
+        $this->assertSame(202, $created->getStatusCode(), (string) $created->getContent());
+        $backupId = (int) $created->json('data.id');
+        $createTask = Task::query()->findOrFail($this->taskOf(CreateBackup::class));
+
+        foreach (['queued' => static fn () => null, 'running' => static fn () => $createTask->markRunning()] as $state => $enter) {
+            $enter();
+            $deleted = $this->deleteJson("/api/projects/{$user->username}/backups/{$backupId}");
+            $this->assertSame(409, $deleted->getStatusCode(), $state.': '.$deleted->getContent());
+            $deleted->assertJsonPath('code', 'backup_creating');
+        }
+        Queue::assertNotPushed(DeleteBackup::class);
+
+        $createTask->markCompleted();
+        $this->assertSame(202, $this->deleteJson("/api/projects/{$user->username}/backups/{$backupId}")->getStatusCode());
+    }
+
+    /** Five deletes of one backup sent together queued five DeleteBackup jobs. */
+    public function test_a_backup_already_being_deleted_is_not_deleted_again(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+
+        $this->assertSame(202, $this->deleteJson("/api/projects/{$user->username}/backups/{$backup->id}")->getStatusCode());
+        foreach (range(1, 4) as $_) {
+            $again = $this->deleteJson("/api/projects/{$user->username}/backups/{$backup->id}");
+            $this->assertSame(409, $again->getStatusCode(), (string) $again->getContent());
+            $again->assertJsonPath('code', 'backup_deleting');
+        }
+
+        Queue::assertPushed(DeleteBackup::class, 1);
+        $this->assertSame(1, Task::query()->where('job_type', DeleteBackup::class)->count());
+    }
+
+    public function test_restoring_a_backup_is_refused_while_it_is_being_deleted(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+
+        $deleted = $this->deleteJson("/api/projects/{$user->username}/backups/{$backup->id}");
+        $this->assertSame(202, $deleted->getStatusCode(), (string) $deleted->getContent());
+
+        $restored = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", ['confirm' => true]);
+        $this->assertSame(409, $restored->getStatusCode(), (string) $restored->getContent());
+        $restored->assertJsonPath('code', 'backup_deleting');
+        Queue::assertNotPushed(RestoreBackup::class);
+        $this->assertNull($backup->refresh()->restoreStatus());
+    }
+
+    /** A delete sent between the restore's check and its record cannot also be queued. */
+    public function test_a_restore_checks_and_records_under_the_lock_a_delete_takes(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+        $probe = new \ArrayObject();
+        $lock = $this->storageRoot . '/queue.lock';
+        // Where the restore records its task: a delete arriving now must wait for the backup's lock.
+        $this->app->instance(ProjectRebuild::class, new class($backup->id, $probe, $lock) extends ProjectRebuild {
+            public function __construct(private int $backupId, private \ArrayObject $probe, private string $lock)
+            {
+            }
+
+            protected function lockQueue(DeployLogPaths $paths)
+            {
+                $delete = Cache::lock('backup-delete:' . $this->backupId, 10);
+                $this->probe['delete_could_lock'] = $delete->get();
+                if ($this->probe['delete_could_lock']) {
+                    $delete->release();
+                }
+
+                return fopen($this->lock, 'c');
+            }
+        });
+
+        $restored = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", ['confirm' => true]);
+
+        $this->assertSame(202, $restored->getStatusCode(), (string) $restored->getContent());
+        $this->assertFalse($probe['delete_could_lock'], 'a delete could take the backup while the restore was being recorded');
+        $this->assertTrue(Cache::lock('backup-delete:' . $backup->id, 10)->get(), 'the lock is let go once the restore is queued');
+    }
+
+    public function test_a_second_backup_while_the_first_is_only_queued_says_queued_not_busy_running(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        $first = $this->postJson("/api/projects/{$user->username}/backups", ['container' => (string) $container->id]);
+        $this->assertSame(202, $first->getStatusCode(), (string) $first->getContent());
+        $task = $this->taskOf(CreateBackup::class);
+
+        $second = $this->postJson("/api/projects/{$user->username}/backups", ['container' => (string) $container->id]);
+
+        $this->assertSame(409, $second->getStatusCode(), (string) $second->getContent());
+        $this->assertSame(
+            "Project '{$user->username}' is busy: backup task {$task} is queued. Cancel task {$task} or wait for it to finish.",
+            $second->json('message'),
+        );
+        $second->assertJsonPath('code', 'project_busy_task');
+        $this->assertSame(1, BackupRecord::query()->count());
     }
 
     public function test_creating_a_backup_is_refused_while_a_push_is_running(): void
@@ -272,6 +473,148 @@ class BackupHttpTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    public function test_an_only_filter_that_names_no_part_is_refused_not_a_full_restore(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        $backup = $this->completedBackup($user, $container);
+
+        foreach ([['files' => false], ['files' => false, 'databases' => []]] as $only) {
+            $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", [
+                'confirm' => true,
+                'only' => $only,
+            ]);
+
+            $this->assertSame(422, $response->getStatusCode(), json_encode($only).' '.$response->getContent());
+            $response->assertJsonPath('problems.0.field', 'only');
+            $response->assertJsonPath('problems.0.code', 'no_matching_items');
+        }
+        Queue::assertNothingPushed();
+        $this->assertNull($backup->fresh()?->restore_details);
+    }
+
+    public function test_an_only_filter_key_that_names_no_part_of_a_backup_is_refused(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+
+        foreach (['bogus' => ['bogus' => true], 'database' => ['files' => true, 'database' => true]] as $key => $only) {
+            $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", [
+                'confirm' => true,
+                'only' => $only,
+            ]);
+
+            $this->assertSame(422, $response->getStatusCode(), json_encode($only).' '.$response->getContent());
+            $response->assertJsonValidationErrors(["only.{$key}"]);
+        }
+        Queue::assertNothingPushed();
+        $this->assertNull($backup->fresh()?->restore_details);
+    }
+
+    public function test_an_empty_only_object_still_restores_the_whole_backup(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        $backup = $this->completedBackup($user, $container);
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", [
+            'confirm' => true,
+            'only' => [],
+        ]);
+
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+    }
+
+    /**
+     * Five identical restores sent at once started two: the idle check and the task start must be one
+     * step under the project's lock. Here a rival restore queues between the early check and the lock.
+     */
+    public function test_a_restore_that_lost_the_race_to_the_projects_lock_is_a_409_and_queues_nothing(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+        $this->rivalStartsUnderTheLock($user, RestoreBackup::class);
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", ['confirm' => true]);
+
+        $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
+        Queue::assertNothingPushed();
+        $this->assertSame(1, Task::query()->where('job_type', RestoreBackup::class)->count(), 'only the rival');
+        $this->assertNull($backup->fresh()->restoreStatus());
+    }
+
+    public function test_a_backup_that_lost_the_race_to_the_projects_lock_is_a_409_and_queues_nothing(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        $this->rivalStartsUnderTheLock($user, CreateBackup::class);
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups", ['container' => (string) $container->id]);
+
+        $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
+        Queue::assertNothingPushed();
+        $this->assertSame(0, BackupRecord::query()->where('user_id', $user->id)->count());
+    }
+
+    public function test_a_restore_without_the_projects_lock_is_a_503_and_queues_nothing(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+        $this->app->instance(ProjectRebuild::class, new class extends ProjectRebuild {
+            protected function lockQueue(DeployLogPaths $paths)
+            {
+                return null;
+            }
+        });
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", ['confirm' => true]);
+
+        $this->assertSame(503, $response->getStatusCode());
+        Queue::assertNothingPushed();
+    }
+
+    /** @param class-string $jobType */
+    private function rivalStartsUnderTheLock(User $user, string $jobType): void
+    {
+        $lock = $this->storageRoot . '/queue.lock';
+        $this->app->instance(ProjectRebuild::class, new class($user->username, $jobType, $lock) extends ProjectRebuild {
+            public function __construct(private string $username, private string $jobType, private string $lock)
+            {
+            }
+
+            protected function lockQueue(DeployLogPaths $paths)
+            {
+                Task::start(jobType: $this->jobType, queue: 'default', username: $this->username, details: ['action' => 'rival']);
+
+                return fopen($this->lock, 'c');
+            }
+        });
+    }
+
+    public function test_restoring_the_databases_of_a_backup_of_the_files_alone_is_refused(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        $backup = $this->completedBackup($user, $container);
+        $manifest = new BackupItem();
+        $manifest->backup_id = $backup->id;
+        $manifest->remote_path = $backup->username . '/' . $backup->id . '/manifest.json';
+        $manifest->size_bytes = 2;
+        $manifest->details = ['type' => 'manifest', 'name' => 'manifest'];
+        $manifest->save();
+
+        // What the panel sends for "restore the database" alone: everything but the files.
+        $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", [
+            'confirm' => true,
+            'exclude' => ['files' => true],
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'exclude');
+        $response->assertJsonPath('problems.0.code', 'no_matching_items');
+        Queue::assertNothingPushed();
+    }
+
     public function test_restoring_an_incomplete_backup_is_a_409(): void
     {
         $user = $this->classicUser();
@@ -309,6 +652,19 @@ class BackupHttpTest extends TestCase
         );
     }
 
+    /** `Range: bytes=999999999-` on a 9-byte item answers 416, not 200 with the whole item. */
+    public function test_a_range_that_starts_past_the_end_of_a_local_item_is_a_416(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+        $url = "/api/projects/{$user->username}/backups/{$backup->id}/items/{$backup->items->first()->id}/download";
+
+        $response = $this->get($url, ['Range' => 'bytes=999999999-']);
+
+        $this->assertSame(416, $response->getStatusCode());
+        $this->assertSame('bytes */9', $response->headers->get('Content-Range'));
+    }
+
     /** A shared cache in front of the API must not keep one project's archive for the next caller. */
     public function test_a_downloaded_item_is_never_cached_by_a_shared_cache(): void
     {
@@ -336,6 +692,20 @@ class BackupHttpTest extends TestCase
 
         $this->assertSame(404, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('message', "Backup object not found: {$item->remote_path}");
+    }
+
+    /** The delete answers 202 and queues its job; the archive must not stay downloadable until the job ran. */
+    public function test_an_item_of_a_backup_being_deleted_is_not_downloaded(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+        $url = "/api/projects/{$user->username}/backups/{$backup->id}/items/{$backup->items->first()->id}/download";
+
+        $this->deleteJson("/api/projects/{$user->username}/backups/{$backup->id}")->assertStatus(202);
+
+        $response = $this->getJson($url);
+        $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('code', 'backup_deleting');
     }
 
     public function test_downloading_another_projects_item_is_a_404(): void

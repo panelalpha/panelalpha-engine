@@ -3,6 +3,8 @@
 namespace Tests\Integration\System\Project\Backup;
 
 use App\Exceptions\DeployAlreadyRunningException;
+use App\Integrations\Storage\BackupStorage;
+use App\Lib\Backup\FailedBackupCleanup;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
@@ -14,6 +16,7 @@ use App\System\Filesystem;
 use App\System\Project;
 use App\System\Project\Backup;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Process\Process;
@@ -397,6 +400,22 @@ class BackupCreateTest extends TestCase
         );
     }
 
+    public function test_a_databases_only_backup_of_a_project_without_databases_fails_instead_of_holding_only_its_manifest(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $storage = new FakeStorage();
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan', ['files' => false, 'databases' => true]);
+        $backup = new BackupDouble($this->project($user), $record, $storage, volumes: [], databases: []);
+
+        $backup->run();
+
+        $record = $record->fresh();
+        $this->assertSame('failed', $record->backupStatus());
+        $this->assertStringContainsString('Nothing to back up', (string) $record->error);
+        $this->assertSame(0, $record->items()->count());
+        $this->assertNotContains('tarHome', $backup->calls);
+    }
+
     public function test_a_container_account_without_its_config_directory_has_no_config_item(): void
     {
         $user = $this->makeUser('alice');
@@ -553,6 +572,111 @@ class BackupCreateTest extends TestCase
                 };
             }
         };
+    }
+
+    /**
+     * A backup whose worker died (a core restart) is failed by the task reconciler, not by run(): what it had uploaded
+     * goes as run() removes a failed backup's, so the failed row keeps no partial objects and counts no size.
+     */
+    public function test_an_interrupted_backup_is_failed_and_its_partial_upload_removed(): void
+    {
+        $user = $this->makeUser('alice');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $record = BackupRecord::prepare($user, $container, 'artisan');
+        $record->saveBackupStatus('running');
+        BackupItem::query()->create(['backup_id' => $record->id, 'remote_path' => 'alice/1/home.tar.gz', 'size_bytes' => 88080384, 'details' => []]);
+
+        (new BackupDouble($this->project($user), $record, $storage))->failInterrupted('The worker stopped.');
+
+        $record = $record->fresh();
+        $this->assertSame('failed', $record->backupStatus());
+        $this->assertSame('The worker stopped.', $record->error);
+        $this->assertSame(['alice/1/'], $storage->deletePrefixCalls);
+        $this->assertSame(0, BackupItem::query()->where('backup_id', $record->id)->count());
+        $this->assertFalse(\App\Lib\Deploy\DeployLog\DeployLogger::isLockedFor('alice'), 'the lock is released again');
+    }
+
+    /** A failed backup whose cleanup fails is marked, so the hourly backup:failed:clean removes its objects later. */
+    public function test_a_failed_backup_whose_cleanup_fails_is_marked_for_a_later_cleanup(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage(failPutOn: 2, deletePrefixFailureMessage: "Unable to list contents for 'alice/1'");
+        $record = $this->createBackup($user, $this->makeContainer(), $storage)->model()->fresh();
+
+        $this->assertSame('failed', $record->backupStatus());
+        $this->assertStringContainsString("; cleanup failed: Unable to list contents for 'alice/1'", (string) $record->error);
+        $this->assertSame('pending', $record->async_status['cleanup'] ?? null);
+        $this->assertNotSame([], $storage->listFiles('alice/1/'));
+
+        $clean = new FakeStorage;
+        $ended = BackupRecord::prepare($user, $this->makeContainer(), 'artisan');
+        (new BackupDouble($this->project($user), $ended, $clean))->failInterrupted('The worker stopped.');
+        $this->assertArrayNotHasKey('cleanup', $ended->fresh()->async_status ?? [], 'a cleanup that worked leaves no mark');
+    }
+
+    /**
+     * The hourly retry removes the marked backup's objects and its mark once the store answers, and keeps both while
+     * it still refuses.
+     */
+    public function test_the_hourly_cleanup_removes_what_a_failed_backup_left_once_the_store_answers(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage(failPutOn: 2, deletePrefixFailureMessage: 'Unable to connect to host', failDeletePrefixOn: 1);
+        $record = $this->createBackup($user, $this->makeContainer(), $storage)->model()->fresh();
+        $this->assertNotSame([], $storage->listFiles('alice/1/'));
+        $down = new FakeStorage(deletePrefixFailureMessage: 'Unable to connect to host');
+
+        $this->app->instance(FailedBackupCleanup::class, $this->cleanupThrough($down));
+        $this->assertSame(1, Artisan::call('backup:failed:clean'));
+        $this->assertSame('pending', $record->fresh()->async_status['cleanup'] ?? null);
+
+        $this->app->instance(FailedBackupCleanup::class, $this->cleanupThrough($storage));
+        $this->assertSame(0, Artisan::call('backup:failed:clean'));
+
+        $record = $record->fresh();
+        $this->assertSame([], $storage->listFiles('alice/1/'));
+        $this->assertSame(['alice/1/', 'alice/1/'], $storage->deletePrefixCalls);
+        $this->assertArrayNotHasKey('cleanup', $record->async_status ?? []);
+        $this->assertSame('failed', $record->backupStatus());
+        $this->assertStringNotContainsString('cleanup failed', (string) $record->error);
+        $this->assertSame(0, Artisan::call('backup:failed:clean'));
+        $this->assertSame(['alice/1/', 'alice/1/'], $storage->deletePrefixCalls, 'a cleaned backup is not tried again');
+    }
+
+    private function cleanupThrough(FakeStorage $storage): FailedBackupCleanup
+    {
+        return new class($storage) extends FailedBackupCleanup
+        {
+            public function __construct(private readonly FakeStorage $fake) {}
+
+            protected function storage(BackupContainer $container): BackupStorage
+            {
+                return $this->fake;
+            }
+        };
+    }
+
+    /** A process holding the account's lock may be that very backup, still uploading: its objects are left alone. */
+    public function test_an_interrupted_backup_keeps_its_objects_while_the_lock_is_held(): void
+    {
+        $user = $this->makeUser('alice');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $record = BackupRecord::prepare($user, $container, 'artisan');
+        $record->saveBackupStatus('running');
+        BackupItem::query()->create(['backup_id' => $record->id, 'remote_path' => 'alice/1/home.tar.gz', 'size_bytes' => 10, 'details' => []]);
+
+        $held = DeployLock::acquireFor('alice', DeployLock::HOLDER_BACKUP);
+        try {
+            (new BackupDouble($this->project($user), $record, $storage))->failInterrupted('The worker stopped.');
+        } finally {
+            $held->release();
+        }
+
+        $this->assertSame('failed', $record->fresh()->backupStatus());
+        $this->assertSame([], $storage->deletePrefixCalls);
+        $this->assertSame(1, BackupItem::query()->where('backup_id', $record->id)->count());
     }
 
     /**

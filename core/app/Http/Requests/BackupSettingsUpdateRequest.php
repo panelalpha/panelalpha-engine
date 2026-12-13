@@ -24,21 +24,37 @@ class BackupSettingsUpdateRequest extends FormRequest
                 'sometimes',
                 'nullable',
                 'integer',
+                self::notABoolean(),
                 'between:'.ArchivePriority::NICE_MIN.','.ArchivePriority::NICE_MAX,
             ],
             'ionice_class' => [
                 'sometimes',
                 'nullable',
                 'integer',
+                self::notABoolean(),
                 Rule::in(ArchivePriority::IONICE_CLASSES),
             ],
             'deleted_project_backup_days' => [
                 'sometimes',
                 'nullable',
                 'integer',
+                self::notABoolean(),
                 'between:0,'.KeptBackupRetention::MAX_DAYS,
             ],
         ];
+    }
+
+    /**
+     * The integer rule takes `true` as 1 (`nice: true` stored the highest priority), while 3.7 and
+     * [1] are refused: a JSON boolean is no number either.
+     */
+    private static function notABoolean(): \Closure
+    {
+        return static function (string $attribute, mixed $value, \Closure $fail): void {
+            if (is_bool($value)) {
+                $fail("The {$attribute} field must be an integer.");
+            }
+        };
     }
 
     /** Whether the request sets the retention of kept backups, and to what: null puts `.env-core` or the default back. */

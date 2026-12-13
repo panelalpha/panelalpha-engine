@@ -2,6 +2,9 @@
 
 namespace App\Lib\Backup;
 
+use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Project\ProjectRebuild;
+use App\Models\Backup;
 use App\Models\BackupContainer;
 use App\Models\BackupSchedule;
 
@@ -13,6 +16,9 @@ final class ContainerRemoval
     public const HAS_BACKUPS = 'container_has_backups';
 
     public const IS_DEFAULT = 'container_is_default';
+
+    /** A backup or restore that has not finished yet. */
+    private const ACTIVE_STATUSES = ['pending', 'running'];
 
     /**
      * The projects whose enabled schedule backs up into the store, by name.
@@ -92,6 +98,38 @@ final class ContainerRemoval
         }
         $backups = $count === 1 ? 'the 1 backup' : "the {$count} backups";
         $container->assertWritable("it was not deleted, as {$backups} it holds cannot be deleted with it");
+    }
+
+    /**
+     * The backups of the store a backup or restore is writing or reading now, as `<project> (backup <id>)`. Deleting
+     * the store would delete the record under the run, which then fails on a backup that no longer exists. A status
+     * left pending or running by a run that died holds nothing: its project has no backup task and no deploy lock.
+     *
+     * @return list<string>
+     */
+    public static function backupsInUse(BackupContainer $container): array
+    {
+        $names = [];
+        foreach (Backup::query()->where('container_id', $container->id)->get() as $backup) {
+            $active = in_array($backup->backupStatus(), self::ACTIVE_STATUSES, true)
+                || in_array($backup->restoreStatus(), self::ACTIVE_STATUSES, true);
+            if (! $active) {
+                continue;
+            }
+            if (ProjectRebuild::pendingBackupTask($backup->username) === null && ! DeployLogger::isLockedFor($backup->username)) {
+                continue;
+            }
+            $names[] = "{$backup->username} (backup {$backup->id})";
+        }
+
+        return $names;
+    }
+
+    /** @param  list<string>  $backups */
+    public static function inUseRefusal(array $backups): string
+    {
+        return 'Cannot delete backup container while a backup or restore is using it: '.self::namedProjects($backups)
+            .'. Try again when it has finished.';
     }
 
     /** @param  list<string>  $projects */

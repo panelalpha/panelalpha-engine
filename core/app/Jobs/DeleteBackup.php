@@ -51,6 +51,15 @@ class DeleteBackup implements ShouldQueue
         });
     }
 
+    /** The task was cancelled before a worker took it: the backup is still there, and its delete stays `pending` no more. */
+    protected function cancelledBeforeWork(): void
+    {
+        $record = BackupRecord::query()->find($this->backupId);
+        if ($record !== null && ! in_array($record->deleteStatus(), ['completed', 'failed'], true)) {
+            $this->recordFailure($record, 'The delete was cancelled before it started; the backup was kept.');
+        }
+    }
+
     public function failed(?Throwable $e): void
     {
         $record = BackupRecord::query()->find($this->backupId);

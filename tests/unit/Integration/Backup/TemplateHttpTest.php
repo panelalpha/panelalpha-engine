@@ -203,6 +203,42 @@ class TemplateHttpTest extends TestCase
         $this->assertProblem($this->deleteJson("/api/backup-containers/{$this->container->id}/templates/none"), 404, 'name', 'template_not_found');
     }
 
+    /** Its items are read as the task runs, so deleting them would leave the new project half-restored. */
+    public function test_a_template_a_project_is_being_made_from_is_not_deleted_until_that_task_ends(): void
+    {
+        $this->storeTemplate('app', StoredManifestFixture::container());
+        $created = $this->postJson('/api/projects', [
+            'name' => 'copyproj',
+            'domain' => ['name' => 'copyproj.test'],
+            'source' => ['type' => 'template', 'container' => (string) $this->container->id, 'name' => 'app'],
+        ]);
+        $this->assertSame(202, $created->getStatusCode(), (string) $created->getContent());
+
+        $response = $this->deleteJson("/api/backup-containers/{$this->container->id}/templates/app");
+
+        $this->assertProblem($response, 409, 'name', 'template_in_use');
+        $this->assertStringContainsString("into project 'copyproj'", (string) $response->json('problems.0.message'));
+        Queue::assertNotPushed(DeleteTemplate::class);
+        Task::query()->findOrFail((int) $created->json('data.id'))->update(['status' => Task::STATUS_COMPLETED]);
+        $this->deleteJson("/api/backup-containers/{$this->container->id}/templates/app")->assertStatus(202);
+    }
+
+    public function test_no_project_is_made_from_a_template_whose_delete_is_queued(): void
+    {
+        $this->storeTemplate('app', StoredManifestFixture::container());
+        $this->deleteJson("/api/backup-containers/{$this->container->id}/templates/app")->assertStatus(202);
+
+        $response = $this->postJson('/api/projects', [
+            'name' => 'copyproj',
+            'domain' => ['name' => 'copyproj.test'],
+            'source' => ['type' => 'template', 'container' => (string) $this->container->id, 'name' => 'app'],
+        ]);
+
+        $this->assertProblem($response, 409, 'source.name', 'template_busy');
+        $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNotPushed(RestoreStoredInto::class);
+    }
+
     public function test_a_new_project_is_made_from_a_container_template_as_a_container_project(): void
     {
         $this->storeTemplate('app', StoredManifestFixture::container());
@@ -227,6 +263,28 @@ class TemplateHttpTest extends TestCase
         $this->assertSame('copyproj.test', $task->details['domain']);
         Queue::assertPushed(RestoreStoredInto::class, static fn (RestoreStoredInto $job): bool => $job->targetUsername === 'copyproj'
             && $job->source['name'] === 'app' && $job->admin === null);
+    }
+
+    /** The panel sends no name, as it does for every other source. */
+    public function test_a_project_made_from_a_template_without_a_name_is_named_after_its_domain(): void
+    {
+        $this->storeTemplate('wp', StoredManifestFixture::wordPress());
+
+        $response = $this->postJson('/api/projects', [
+            'domain' => ['name' => 'shop.test'],
+            'source' => [
+                'type' => 'template',
+                'container' => 'shared',
+                'name' => 'wp',
+                'wordpress' => ['admin_user' => 'owner', 'admin_email' => 'owner@example.test', 'admin_password' => 'a long passphrase'],
+            ],
+        ]);
+
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $target = User::findByUsername('shop');
+        $this->assertNotNull($target);
+        $this->assertSame(['type' => 'template', 'container' => $this->container->id, 'name' => 'wp'], $target->getDetails()['source']);
+        Queue::assertPushed(RestoreStoredInto::class, static fn (RestoreStoredInto $job): bool => $job->targetUsername === 'shop');
     }
 
     public function test_a_wordpress_template_needs_its_administrator_and_seals_the_password_in_the_job(): void

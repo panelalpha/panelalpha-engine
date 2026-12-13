@@ -42,6 +42,12 @@ class DeleteCommand extends Command
 
             return 1;
         }
+        $inUse = ContainerRemoval::backupsInUse($container);
+        if ($inUse !== []) {
+            $this->error(ContainerRemoval::inUseRefusal($inUse));
+
+            return 1;
+        }
 
         $backups = $container->backups()->count();
         $hasBackups = $backups > 0;

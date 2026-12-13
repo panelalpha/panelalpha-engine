@@ -87,6 +87,21 @@ class BackupSchedule extends Model
         $this->next_run_at = self::nextRun($this->cron, $from);
     }
 
+    /**
+     * After a run started at $ranAt for the occurrence due at next_run_at. A run nearer the following occurrence than
+     * its own stands for that one too, so a clock jumped forward a day does not run the missed occurrence and the next
+     * one a minute apart. The occurrence after it is the next.
+     */
+    public function advanceAfterRun(Carbon $ranAt): void
+    {
+        $due = $this->next_run_at;
+        $next = self::nextRun($this->cron, $ranAt);
+        if ($due !== null && $next->getTimestamp() - $ranAt->getTimestamp() < $ranAt->getTimestamp() - $due->getTimestamp()) {
+            $next = self::nextRun($this->cron, $next);
+        }
+        $this->next_run_at = $next;
+    }
+
     public static function nextRun(string $cron, ?Carbon $from = null): Carbon
     {
         $expression = new CronExpression($cron);

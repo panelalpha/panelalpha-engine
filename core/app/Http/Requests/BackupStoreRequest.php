@@ -2,12 +2,23 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ResolvesBackupContainer;
 use Illuminate\Foundation\Http\FormRequest;
 
+/**
+ * A field the backup does not have is refused: a `contents` or `container_id` sent for what it seems to choose was
+ * dropped, and a full backup into the default store taken instead.
+ */
 class BackupStoreRequest extends FormRequest
 {
+    use RefusesUnknownFields;
     use ResolvesBackupContainer;
+
+    protected function prepareForValidation(): void
+    {
+        $this->refuseUnknownFields();
+    }
 
     public function authorize(): bool
     {

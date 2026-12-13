@@ -30,6 +30,9 @@ class Backup
 {
     private const int CHANGED_FILES_LOGGED = 20;
 
+    /** Joins a failed backup's error and why its uploaded objects could not be removed. */
+    public const CLEANUP_FAILED = '; cleanup failed: ';
+
     private JobDeadline $deadline;
 
     private ?ProjectContent $content = null;
@@ -63,9 +66,7 @@ class Backup
     }
 
     /**
-     * A template's items, read through a record that is never saved, to {@see restore()} into $target as a kept backup
-     * is; each item is checked by $checkStaged once it is downloaded, with $keepAside the files it replaces stay aside,
-     * and $failed is told what failed the restore.
+     * A template's items, read through a record that is never saved, to {@see restore()} into $target.
      *
      * @param  \Closure(BackupItem, string): void  $checkStaged
      * @param  (\Closure(Throwable): void)|null  $failed
@@ -119,6 +120,7 @@ class Backup
 
         try {
             $storage = $this->resolveStorage($container);
+            $this->assertHoldsSomething();
             $this->assertRoomForBackup();
 
             $record->saveBackupStatus('running');
@@ -152,6 +154,46 @@ class Backup
 
             throw $e;
         }
+    }
+
+    /**
+     * A backup whose worker died, by a restart or a kill, never reached the failure handling of {@see run()}: what it
+     * had uploaded is removed and the row failed as run() fails one, so a failed backup keeps no objects and no size.
+     * While another process holds the account's lock, as a backup still running would, only the row is failed.
+     */
+    public function failInterrupted(string $error): void
+    {
+        try {
+            $lock = DeployLock::acquireFor($this->project->username(), DeployLock::HOLDER_BACKUP);
+        } catch (DeployAlreadyRunningException) {
+            $this->recordFailed($error);
+
+            return;
+        }
+
+        try {
+            $container = $this->requireContainer();
+            $storage = $this->resolveStorage($container);
+        } catch (Throwable $e) {
+            $lock->release();
+            $this->record->setCleanupStatus(BackupRecord::CLEANUP_PENDING);
+            $this->recordFailed($error.self::CLEANUP_FAILED.$e->getMessage());
+
+            return;
+        }
+
+        try {
+            $this->markBackupFailed($container, $storage, new \RuntimeException($error));
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function recordFailed(string $error): void
+    {
+        $this->record->setBackupStatus('failed');
+        $this->record->error = $error;
+        $this->record->save();
     }
 
     /**
@@ -255,6 +297,22 @@ class Backup
             'delete_existing_files' => $deleteExistingFiles,
         ];
         $this->record->saveRestoreStatus('running');
+    }
+
+    /**
+     * A backup of only the databases of a project that has none (yet: a site still being installed has none) would
+     * upload just its manifest and complete, offered for restore while there is nothing in it to restore.
+     */
+    private function assertHoldsSomething(): void
+    {
+        if ($this->capture()->manifest('') !== []) {
+            return;
+        }
+
+        throw new \RuntimeException(
+            "Nothing to back up: '{$this->record->username}' has no databases or volumes, and the backup was asked for "
+            .'nothing else.'
+        );
     }
 
     private function assertRoomForBackup(): void
@@ -391,12 +449,13 @@ class Backup
             BackupItem::query()->where('backup_id', $record->id)->delete();
         } catch (Throwable $cleanup) {
             $cleanupError = $cleanup->getMessage();
+            $record->setCleanupStatus(BackupRecord::CLEANUP_PENDING);
         }
 
         $record->setBackupStatus('failed');
         $record->error = $cleanupError === null
             ? $e->getMessage()
-            : $e->getMessage().'; cleanup failed: '.$cleanupError;
+            : $e->getMessage().self::CLEANUP_FAILED.$cleanupError;
         $record->save();
     }
 

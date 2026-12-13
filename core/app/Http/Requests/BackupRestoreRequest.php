@@ -7,6 +7,9 @@ use Illuminate\Validation\Validator;
 
 class BackupRestoreRequest extends FormRequest
 {
+    /** The parts of a backup an `only` or `exclude` filter names. */
+    private const FILTER_KEYS = ['files', 'volumes', 'databases', 'pgsql_databases'];
+
     public function authorize(): bool
     {
         return true;
@@ -42,6 +45,7 @@ class BackupRestoreRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator): void {
+            $this->refuseUnknownFilterKeys($validator);
             if ($validator->errors()->isNotEmpty()) {
                 return;
             }
@@ -59,6 +63,28 @@ class BackupRestoreRequest extends FormRequest
         });
     }
 
+    /**
+     * A key a filter does not know, such as `database` for `databases`, is refused: dropped, it would turn the restore
+     * into a different one than was asked for.
+     */
+    private function refuseUnknownFilterKeys(Validator $validator): void
+    {
+        $data = $validator->getData();
+        foreach (['only', 'exclude'] as $filter) {
+            if (! is_array($data[$filter] ?? null)) {
+                continue;
+            }
+            foreach (array_keys($data[$filter]) as $key) {
+                if (! in_array($key, self::FILTER_KEYS, true)) {
+                    $validator->errors()->add(
+                        "{$filter}.{$key}",
+                        "{$filter}.{$key} is not a part of a backup. Name ".implode(', ', self::FILTER_KEYS).'.',
+                    );
+                }
+            }
+        }
+    }
+
     public function deleteExistingFiles(): bool
     {
         return $this->boolean('delete_existing_files', true);
@@ -73,6 +99,17 @@ class BackupRestoreRequest extends FormRequest
         $only = $this->validated('only') ?? [];
 
         return $this->normalizeRestoreFilter(is_array($only) ? $only : []);
+    }
+
+    /**
+     * Whether the body names an `only` filter that selects no part of a backup, such as `{"files": false}` (an unknown
+     * key is refused by validation before this): restoring "only nothing" is not a request to restore everything.
+     */
+    public function onlyNamesNothing(): bool
+    {
+        $only = $this->input('only');
+
+        return is_array($only) && $only !== [] && ! $this->restoreFilterNonEmpty($this->onlyFilter());
     }
 
     /**

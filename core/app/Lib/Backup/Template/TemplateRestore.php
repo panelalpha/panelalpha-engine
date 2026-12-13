@@ -53,7 +53,7 @@ class TemplateRestore
      * @param  array<string, mixed>|null  $wordpress
      * @return array{StoredBackup, ?WordPressAdmin}
      *
-     * @throws ProblemException 422 naming `source.container`, `source.name` or `source.wordpress`, 409 `backup_key_mismatch`
+     * @throws ProblemException 422 naming `source.container`, `source.name` or `source.wordpress`, 409 `backup_key_mismatch` or `template_busy`
      */
     public function resolve(?string $container, ?string $name, ?array $wordpress): array
     {
@@ -65,6 +65,7 @@ class TemplateRestore
             throw self::asRefusal($e);
         }
         $template->assertReadable('source.name');
+        TemplateRemoval::assertNotDeleting(new TemplateLocation($store, (string) $name), 'source.name');
 
         return [$template, self::admin($template, $wordpress)];
     }

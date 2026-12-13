@@ -154,7 +154,10 @@ class BackupRestoreIntoHttpTest extends TestCase
         Queue::assertPushed(RestoreBackupInto::class, static fn (RestoreBackupInto $job): bool => $job->targetUsername === 'copyproj');
     }
 
-    /** The new project would record the database as its own and drop it when deleted. */
+    /**
+     * The new project would record the database as its own and drop it when deleted. The refusal says the name comes
+     * from the project name, and to choose another one, so it does not read as a fault of the backup.
+     */
     public function test_a_database_name_the_server_already_has_is_a_409(): void
     {
         $source = $this->classicUser();
@@ -167,8 +170,31 @@ class BackupRestoreIntoHttpTest extends TestCase
         $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('problems.0.code', 'database_exists');
         $response->assertJsonPath('problems.0.field', 'new_username');
-        $this->assertStringContainsString("'copyproj_wp'", (string) $response->json('problems.0.message'));
+        $response->assertJsonPath(
+            'problems.0.message',
+            "The new project's database would be named 'copyproj_wp', which already exists. Every database and database "
+            ."user restored from the backup is renamed to start with the new project's prefix 'copyproj_', which comes from "
+            .'the project name, so use a project name for which none of these names is taken yet.',
+        );
         $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNothingPushed();
+    }
+
+    /** Restoring under a name a project already has is refused naming that project, not one of its databases. */
+    public function test_a_project_name_already_taken_is_refused_by_name_before_its_databases(): void
+    {
+        $source = $this->classicUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+        $this->addDatabaseItem($backup, $source->getMysqlPrefix().'wp');
+        $this->makeUser('copyproj', ['template' => 'default', 'mysql_prefix' => 'copyproj_']);
+        $this->mysql->existingDatabases = ['copyproj_wp'];
+
+        $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj2.test']);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.code', 'name_taken');
+        $response->assertJsonPath('problems.0.field', 'new_username');
+        $response->assertJsonPath('problems.0.message', "A project named 'copyproj' already exists. Choose another name.");
         Queue::assertNothingPushed();
     }
 
@@ -386,6 +412,25 @@ class BackupRestoreIntoHttpTest extends TestCase
         $typed->assertJsonPath('problems.0.limit_bytes', 2 * 1024 * 1024);
         $this->assertSame(422, $flat->getStatusCode(), (string) $flat->getContent());
         $flat->assertJsonPath('problems.0.field', 'disk_space_limit');
+        $flat->assertJsonPath('problems.0.code', 'backup_exceeds_disk_limit');
+        $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNothingPushed();
+    }
+
+    /** 0 is a real zero cap (-1 is "no limit"), so it refuses any backup. */
+    public function test_a_disk_limit_of_zero_refuses_any_backup_before_anything_is_created(): void
+    {
+        $source = $this->dindUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+        $this->setFilesSize($backup, 1024);
+
+        $typed = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test', 'limits' => ['disk' => 0]]);
+        $flat = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test', 'disk_space_limit' => 0]);
+
+        $this->assertSame(422, $typed->getStatusCode(), (string) $typed->getContent());
+        $typed->assertJsonPath('problems.0.code', 'backup_exceeds_disk_limit');
+        $typed->assertJsonPath('problems.0.limit_bytes', 0);
+        $this->assertSame(422, $flat->getStatusCode(), (string) $flat->getContent());
         $flat->assertJsonPath('problems.0.code', 'backup_exceeds_disk_limit');
         $this->assertNull(User::findByUsername('copyproj'));
         Queue::assertNothingPushed();

@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Create a project backup
 
-    Supported for PHP hosting and DinD projects alike. On DinD the `databases` flag also controls the project volumes. A request that selects neither files nor databases is refused with 422 `nothing_to_back_up`.
+    Supported for PHP hosting and DinD projects alike. On DinD the `databases` flag also controls the project volumes. A request that selects neither files nor databases, or only the databases of a PHP hosting project that has none, is refused with 422 `nothing_to_back_up`. A field not listed here is refused with 422 `unknown_field`.
     MARKDOWN)]
 #[IsDestructive]
 class BackupCreateTool extends ApiTool

@@ -11,6 +11,9 @@ final class DatabaseRestore
     /** @var array<string, string> database name => pre-restore dump */
     private array $undo = [];
 
+    /** @var array<string, true> databases that were not on the server and were created for the restore */
+    private array $created = [];
+
     private bool $undoFailed = false;
 
     public function __construct(
@@ -29,7 +32,16 @@ final class DatabaseRestore
     public function restoreBehindDump(string $name, callable $load): void
     {
         $preRestoreDump = $this->directory.$this->dumpPrefix.$name.'.sql.gz';
-        $this->databases->dump($name, $preRestoreDump);
+        try {
+            $this->databases->dump($name, $preRestoreDump);
+        } catch (Throwable $e) {
+            if (! $this->isMissing($name)) {
+                throw $e;
+            }
+            $this->restoreIntoNew($name, $load);
+
+            return;
+        }
         $this->undo[$name] = $preRestoreDump;
         try {
             $load();
@@ -44,6 +56,36 @@ final class DatabaseRestore
     {
         foreach ($this->undo as $name => $dumpPath) {
             $this->attempt(fn () => $this->databases->restore($name, $dumpPath, JobBudget::CLEANUP_SECONDS));
+        }
+        foreach (array_keys($this->created) as $name) {
+            $this->attempt(fn () => $this->databases->drop($name));
+        }
+    }
+
+    /** Only when the server says so: a dump that failed for any other reason still fails the restore. */
+    private function isMissing(string $name): bool
+    {
+        try {
+            return ! $this->databases->exists($name);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * A database lost from the server has no state to dump, and that dump would fail every restore of it. It is created
+     * for the backup to fill; undoing that removes it again, as it was.
+     */
+    private function restoreIntoNew(string $name, callable $load): void
+    {
+        $this->databases->create($name);
+        $this->created[$name] = true;
+        try {
+            $load();
+        } catch (Throwable $e) {
+            $this->attempt(fn () => $this->databases->drop($name));
+            unset($this->created[$name]);
+            throw $e;
         }
     }
 

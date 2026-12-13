@@ -44,6 +44,10 @@ class DeleteBackupContainer implements ShouldQueue
                 return;
             }
 
+            $inUse = ContainerRemoval::backupsInUse($container);
+            if ($inUse !== []) {
+                throw new RuntimeException(ContainerRemoval::inUseRefusal($inUse));
+            }
             ContainerRemoval::assertBackupsDeletable($container, $container->backups()->count());
             foreach ($container->backups()->with('container')->get() as $backup) {
                 $this->deleteBackup($backup);

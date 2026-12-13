@@ -1,0 +1,192 @@
+<?php
+
+namespace Tests\Integration\System\Project\Backup;
+
+use App\Models\Backup as BackupRecord;
+use App\Models\BackupContainer;
+use App\Models\User;
+use App\System;
+use App\System\Filesystem;
+use App\System\Project;
+use App\System\Project\PhpHosting\WordPress\SiteDatabase;
+use Symfony\Component\Process\Process;
+use Tests\Support\InMemoryDatabase;
+use Tests\TestCase;
+
+/**
+ * An in-place restore of a backup taken before the site's database was renamed restores into the database the site
+ * uses now, and wp-config.php keeps naming a database the account's user has a grant on.
+ */
+class BackupRestoreRenamedDatabaseTest extends TestCase
+{
+    use InMemoryDatabase;
+
+    /** @var \ArrayObject<int, list<string>> */
+    private \ArrayObject $ran;
+
+    private string $engineDir;
+
+    /** @var list<string> DB_NAME as the site reads it, one answer per read; the last one repeats */
+    public array $dbNameReads = [];
+
+    /** @var list<string> */
+    public array $pointedAt = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->bootInMemoryDatabase();
+        $this->ran = new \ArrayObject;
+        $this->engineDir = sys_get_temp_dir().'/pa-restore-renamed-db-'.bin2hex(random_bytes(4));
+        mkdir($this->engineDir.'/homes/alice', 0755, true);
+        $this->app->instance(SiteDatabase::class, new class($this) extends SiteDatabase
+        {
+            public function __construct(private readonly BackupRestoreRenamedDatabaseTest $test) {}
+
+            public function nameOf(User $user): ?string
+            {
+                return count($this->test->dbNameReads) > 1 ? array_shift($this->test->dbNameReads) : ($this->test->dbNameReads[0] ?? null);
+            }
+
+            public function pointAt(User $user, string $database): void
+            {
+                $this->test->pointedAt[] = $database;
+                $this->test->dbNameReads = [$database];
+            }
+        });
+    }
+
+    protected function tearDown(): void
+    {
+        exec('rm -rf '.escapeshellarg($this->engineDir));
+        parent::tearDown();
+    }
+
+    public function test_a_database_only_restore_goes_into_the_database_under_its_new_name(): void
+    {
+        $this->dbNameReads = ['alice_renamed'];
+
+        $restore = $this->restore(['files' => false, 'volumes' => [], 'databases' => ['alice_app']], ['alice_renamed']);
+
+        $this->assertSame('completed', $restore->model()->fresh()->restoreStatus());
+        $this->assertContains('restoreDatabase:alice_renamed', $restore->calls);
+        $this->assertNotContains('restoreDatabase:alice_app', $restore->calls, 'the dump went into a database nothing uses');
+        $this->assertNotContains('createDatabase:alice_app', $restore->calls);
+    }
+
+    public function test_a_restore_with_the_files_points_the_site_back_at_the_database_it_runs_on(): void
+    {
+        // Before the restore the site runs on alice_renamed; the restored wp-config.php names alice_app.
+        $this->dbNameReads = ['alice_renamed', 'alice_app'];
+
+        $restore = $this->restore([], ['alice_renamed']);
+
+        $this->assertSame('completed', $restore->model()->fresh()->restoreStatus());
+        $this->assertContains('restoreDatabase:alice_renamed', $restore->calls);
+        $this->assertSame(['alice_renamed'], $this->pointedAt, 'wp-config.php was left naming a database the account cannot use');
+    }
+
+    public function test_a_database_under_the_name_it_was_backed_up_with_is_restored_as_before(): void
+    {
+        $this->dbNameReads = ['alice_app'];
+
+        $restore = $this->restore([], ['alice_app']);
+
+        $this->assertSame('completed', $restore->model()->fresh()->restoreStatus());
+        $this->assertContains('restoreDatabase:alice_app', $restore->calls);
+        $this->assertSame([], $this->pointedAt);
+    }
+
+    public function test_a_deleted_database_of_several_is_restored_under_its_own_name(): void
+    {
+        $this->dbNameReads = ['alice_renamed'];
+
+        $restore = $this->restore(['files' => false, 'volumes' => [], 'databases' => ['alice_app']], ['alice_renamed'], ['alice_app', 'alice_crm']);
+
+        $this->assertContains('restoreDatabase:alice_app', $restore->calls);
+        $this->assertNotContains('restoreDatabase:alice_renamed', $restore->calls, 'the dump of another database went over the site');
+    }
+
+    public function test_a_dump_that_is_not_wordpress_is_restored_under_its_own_name(): void
+    {
+        $this->dbNameReads = ['alice_wp'];
+
+        $restore = $this->restore([], ['alice_wp'], ['alice_app'], "CREATE TABLE `invoices` (\n");
+
+        $this->assertContains('restoreDatabase:alice_app', $restore->calls);
+        $this->assertNotContains('restoreDatabase:alice_wp', $restore->calls, 'the dump of another database went over the site');
+    }
+
+    /**
+     * @param  array<string, mixed>  $only
+     * @param  list<string>  $rows  the MySQL databases the project has when it is restored
+     * @param  list<string>  $backedUp  the MySQL databases in the backup
+     */
+    private function restore(array $only, array $rows, array $backedUp = ['alice_app'], string $dump = "-- dump\nCREATE TABLE `wp_options` (\n"): BackupDouble
+    {
+        $user = $this->makeUser('alice', ['template' => 'default', 'UID' => 1001, 'GID' => 1002], 'alice.test');
+        $container = BackupContainer::query()->create(['name' => 'local', 'driver' => 'local', 'location' => '/tmp/backups']);
+        $storage = new FakeStorage;
+        $project = new Project($this->system(), $user);
+
+        $created = new BackupDouble($project, BackupRecord::prepare($user, $container, 'artisan'), $storage, databases: $backedUp);
+        $created->dumpContents = $dump;
+        $created->run();
+
+        $restore = new BackupDouble($project, $created->model()->fresh(['items']), $storage);
+        $restore->databaseRows = $rows;
+        $restore->restore($only, [], true);
+
+        return $restore;
+    }
+
+    private function system(): System
+    {
+        return new class($this->engineDir, $this->ran) extends System
+        {
+            /** @param \ArrayObject<int, list<string>> $ran */
+            public function __construct(private string $engineDir, private \ArrayObject $ran) {}
+
+            public function engineDirPath(): string
+            {
+                return $this->engineDir;
+            }
+
+            public function homesDirPath(): string
+            {
+                return $this->engineDir.'/homes';
+            }
+
+            public function filesystem(): Filesystem
+            {
+                return new class($this) extends Filesystem
+                {
+                    public function assertFreeSpace(int $bytes): void {}
+                };
+            }
+
+            public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
+            {
+                $this->ran[] = (array) $cmd;
+
+                return '';
+            }
+
+            public function execOnHost(string|array $cmd, array $env = [], int $timeout = 600): string
+            {
+                $this->ran[] = (array) $cmd;
+
+                return '';
+            }
+
+            public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+            {
+                $this->ran[] = (array) $cmd;
+                $process = new Process(['true']);
+                $process->run();
+
+                return $process;
+            }
+        };
+    }
+}

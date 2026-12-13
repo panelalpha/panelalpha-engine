@@ -2,6 +2,7 @@
 
 namespace App\Lib\Backup;
 
+use App\Lib\Http\OutboundUrl;
 use App\Models\BackupContainer;
 use RuntimeException;
 use Throwable;
@@ -17,13 +18,36 @@ final class StorageProbe
 
     private const MASK = '***';
 
+    /**
+     * The store's server is refused first when it is an address no backup store can be (loopback, link-local
+     * metadata), since the test sends a signed request from core and an endpoint that never answers holds an API
+     * worker. A private address stays allowed: a store on the operator's own network is an ordinary setup.
+     */
     public static function check(BackupContainer $container): void
     {
+        $refused = self::unreachableServer($container);
+        if ($refused !== null) {
+            throw new RuntimeException(self::answer($container, $refused));
+        }
+
         try {
-            $container->storage()->test();
+            $container->probeStorage()->test();
         } catch (Throwable $e) {
             throw new RuntimeException(self::answer($container, $e->getMessage()));
         }
+    }
+
+    private static function unreachableServer(BackupContainer $container): ?string
+    {
+        $credentials = $container->credentials ?? [];
+        $server = $container->driver === 's3' ? ($credentials['endpoint'] ?? null) : ($credentials['host'] ?? null);
+        if (! is_string($server) || trim($server) === '') {
+            return null;
+        }
+        $host = $container->driver === 's3' ? (string) parse_url(str_contains($server, '://') ? $server : 'https://'.$server, PHP_URL_HOST) : $server;
+        $address = $host === '' ? null : OutboundUrl::neverReachableAddressOf($host);
+
+        return $address === null ? null : "{$host} is {$address}, a loopback, link-local, multicast, reserved or documentation address, which a backup store cannot be.";
     }
 
     private static function answer(BackupContainer $container, string $reason): string

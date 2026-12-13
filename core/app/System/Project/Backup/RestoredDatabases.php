@@ -13,15 +13,11 @@ use App\System\Services\Mysql\DatabaseCopier;
 use App\System\Services\Mysql\DatabaseCopyResult;
 
 /**
- * The databases and logins a backup restored into a new project is loaded into, made before its dumps are: each of the
- * backup's databases under the new project's prefix, owned by it.
+ * The databases and logins a restored backup is loaded into, under the new project's prefix and owned by it.
  *
- * A PHP hosting copy gets every user of the source with a password of its own and the grants it held, as a project copy
- * does; its WordPress is pointed at them once its files are back. In a container copy the application database is the
- * new project's own, as a deploy provisions it, and what a copy runs rewrites the restored files' login to it. Another
- * database keeps the logins the source has on it, each under the new prefix and with the same password (its
- * mysql_native_password hash), so a restored file that names one needs only its names changed. A login that signs in any
- * other way cannot be carried, and the database it uses is refused.
+ * A PHP hosting copy gets every source user with its own password and grants. In a container copy the application
+ * database is the new project's own. Other databases keep their logins under the new prefix with the same
+ * mysql_native_password hash; a login that signs in any other way cannot be carried and its database is refused.
  */
 final class RestoredDatabases
 {
@@ -40,7 +36,7 @@ final class RestoredDatabases
 
         $taken = $this->namesTaken($source, $record, $targetPrefix);
         if ($taken !== []) {
-            throw ProblemException::conflict('new_username', 'database_exists', self::takenMessage($taken[0]));
+            throw ProblemException::conflict('new_username', 'database_exists', self::takenMessage($taken[0], $targetPrefix));
         }
     }
 
@@ -52,7 +48,7 @@ final class RestoredDatabases
     {
         $taken = $this->namesTaken($source, $record, $target->getMysqlPrefix());
         if ($taken !== []) {
-            throw new \RuntimeException(self::takenMessage($taken[0]));
+            throw new \RuntimeException(self::takenMessage($taken[0], $target->getMysqlPrefix()));
         }
     }
 
@@ -230,10 +226,17 @@ final class RestoredDatabases
         return DatabaseCopier::mapName($name, $source->mysqlPrefix(), $targetPrefix);
     }
 
-    /** @param array{kind: string, name: string} $taken */
-    private static function takenMessage(array $taken): string
+    /**
+     * The name alone read as a fault of the backup; the caller can only change the project name, which is where every
+     * restored name comes from. The field is not named: a typed create, a template and a fill each call it differently.
+     *
+     * @param  array{kind: string, name: string}  $taken
+     */
+    private static function takenMessage(array $taken, string $targetPrefix): string
     {
-        return "The new project's {$taken['kind']} would be named '{$taken['name']}', which already exists.";
+        return "The new project's {$taken['kind']} would be named '{$taken['name']}', which already exists. "
+            ."Every database and database user restored from the backup is renamed to start with the new project's prefix "
+            ."'{$targetPrefix}', which comes from the project name, so use a project name for which none of these names is taken yet.";
     }
 
     private function copier(): DatabaseCopier

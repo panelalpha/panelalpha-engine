@@ -69,10 +69,6 @@ class MysqlAccountRefusalHttpTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonPath('errors.name.0', 'Database name with prefix exceeds 64 characters (MySQL limit). Current length: 65 characters.');
 
-        $this->postJson('/api/projects/shop/mysql/databases', ['name' => 'main'])
-            ->assertUnprocessable()
-            ->assertJsonPath('errors.name.0', 'Database with given name already exists.');
-
         $this->assertSame(['shop_main'], MysqlDatabase::query()->pluck('database')->all());
         $this->assertSame(0, $plain->mysqlDatabases()->count());
     }

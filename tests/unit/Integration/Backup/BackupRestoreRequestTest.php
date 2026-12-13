@@ -106,6 +106,19 @@ class BackupRestoreRequestTest extends TestCase
         );
     }
 
+    public function test_a_filter_key_that_names_no_part_of_a_backup_is_refused(): void
+    {
+        $errors = $this->validatorErrors(['confirm' => true, 'only' => ['files' => true, 'database' => true]]);
+        $this->assertArrayHasKey('only.database', $errors);
+        $this->assertStringContainsString('files, volumes, databases, pgsql_databases', $errors['only.database'][0]);
+
+        $this->assertArrayHasKey('exclude.file', $this->validatorErrors(['confirm' => true, 'exclude' => ['file' => true]]));
+        $this->assertFalse($this->validatorFails([
+            'confirm' => true,
+            'only' => ['files' => true, 'volumes' => ['v'], 'databases' => ['d'], 'pgsql_databases' => ['p']],
+        ]));
+    }
+
     public function test_postgresql_databases_are_a_filter_of_their_own(): void
     {
         $request = $this->makeRequest([

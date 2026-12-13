@@ -10,6 +10,7 @@ use App\Support\JobDeadline;
 use App\System\Project as UserProject;
 use App\System\Project\OtherDomainRoots;
 use App\System\Project\PhpHosting;
+use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Project\PhpHosting\WpConfigRestriction;
 use Illuminate\Support\Collection;
 use Throwable;
@@ -41,6 +42,9 @@ final class BackupRestore
 
     /** @var list<string> */
     private array $skippedPaths = [];
+
+    /** The database the site ran on before an in-place classic restore (DB_NAME of its wp-config.php), if known. */
+    private ?string $siteDatabase = null;
 
     private StagingDirectory $staging;
 
@@ -119,6 +123,7 @@ final class BackupRestore
             $this->announce($selectedItems);
             $stagedPaths = $this->download($selectedItems, $storage, $stagingDir);
             $this->copy?->checkStaged($selectedItems, $stagedPaths);
+            $this->copy?->assertFitsDiskLimit($selectedItems, $stagedPaths);
             $this->restoreClassicItems($selectedItems, $stagedPaths, $stagingDir, $deleteExistingFiles);
 
             $this->saveStatus('completed');
@@ -145,6 +150,7 @@ final class BackupRestore
     ): void {
         $databases = $this->startDatabaseRestore($stagingDir);
         $pgsqlDatabases = $this->startPgsqlRestore($stagingDir);
+        $this->siteDatabase = $this->copy === null ? app(SiteDatabase::class)->nameOf($this->project->model()) : null;
 
         try {
             $this->restoreClassicDatabases($selectedItems, $stagedPaths, $databases, $pgsqlDatabases);
@@ -153,6 +159,7 @@ final class BackupRestore
             if ($filesItem !== null) {
                 $this->step($deleteExistingFiles ? 'Putting the files back' : 'Putting the files back over the ones there now');
                 $this->restoreClassicFiles($stagedPaths[$filesItem->id], $deleteExistingFiles);
+                $this->keepSiteOnItsDatabase();
             }
         } catch (Throwable $e) {
             $databases->rollBack();
@@ -258,10 +265,62 @@ final class BackupRestore
             $type = $item->details['type'] ?? null;
             $name = (string) ($item->details['name'] ?? '');
             if ($type === self::MYSQL) {
+                $name = $this->renamedSiteDatabase($name, $stagedPaths[$item->id]);
                 $this->restoreClassicDatabaseItem($databases, $name, $stagedPaths[$item->id]);
             } elseif ($type === self::PGSQL) {
                 $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
             }
+        }
+    }
+
+    /**
+     * The database a backup's only MySQL database is restored into in place: the site's database under its current
+     * name when the one in the backup was renamed since (no row of the project has the old name any more, the site
+     * runs on another, and the dump is a WordPress one). Any other database keeps its name: a dump of one the project
+     * deleted never lands on the site's.
+     */
+    private function renamedSiteDatabase(string $name, string $sqlGzPath): string
+    {
+        $site = $this->siteDatabase;
+        if ($this->copy !== null || $site === null || $site === $name || $this->content->databases->hasRow($name)
+            || $this->mysqlDatabasesInBackup() !== 1 || ! (new WordPressDump($sqlGzPath))->isOne()) {
+            return $name;
+        }
+        $this->step("The database {$name} in the backup is now {$site}; restoring it into {$site}");
+
+        return $site;
+    }
+
+    private function mysqlDatabasesInBackup(): int
+    {
+        return $this->record->items
+            ->filter(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === self::MYSQL)
+            ->count();
+    }
+
+    /**
+     * The restored files carry the wp-config.php of the backup, which names the database under the name it had then.
+     * When that database is no longer the account's, the site is pointed back at the one it ran on, instead of
+     * answering "Error establishing a database connection".
+     */
+    private function keepSiteOnItsDatabase(): void
+    {
+        $before = $this->siteDatabase;
+        if ($this->copy !== null || $before === null) {
+            return;
+        }
+        $site = app(SiteDatabase::class);
+        $account = $this->project->model();
+        $after = $site->nameOf($account);
+        if ($after === null || $after === $before || $this->content->databases->hasRow($after)) {
+            return;
+        }
+        $this->step("The restored wp-config.php names the database {$after}, which the project no longer has; it is pointed at {$before} again");
+        try {
+            $site->pointAt($account, $before);
+        } catch (Throwable $e) {
+            // The files and databases are back; a failed edit is reported, not rolled back over them.
+            $this->step("Pointing wp-config.php at {$before} failed: {$e->getMessage()}; set DB_NAME to {$before} by hand");
         }
     }
 
@@ -298,6 +357,7 @@ final class BackupRestore
     {
         $stagedPaths = $this->download($selectedItems->concat($this->accountStateItems($selectedItems)), $storage, $stagingDir);
         $this->copy?->checkStaged($selectedItems, $stagedPaths);
+        $this->copy?->assertFitsDiskLimit($selectedItems, $stagedPaths);
 
         $filesItem = $this->findItemByType($selectedItems, 'files');
         if ($filesItem !== null) {

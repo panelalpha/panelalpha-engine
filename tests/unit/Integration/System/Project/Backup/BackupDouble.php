@@ -37,10 +37,19 @@ final class BackupDouble extends Backup
     /** @var array<string, array{from: string, account: string}> a copied database => the account it was loaded as */
     public array $copiedDatabases = [];
 
+    /** The SQL of every MySQL dump; null = a stub that is no SQL. */
+    public ?string $dumpContents = null;
+
     public bool $restoreAccountConfigThrows = false;
+
+    /** @var list<string>|null the MySQL databases the project has a row for; null = every one asked about */
+    public ?array $databaseRows = null;
 
     /** @var list<string> what the files archive's tar warned about, as a live site's writes make it */
     public array $tarWarnings = [];
+
+    /** What the home and project archives unpack to, gzipped as tar writes them; null = a stub that is no gzip. */
+    public ?string $filesContents = null;
 
     /** The docker name of the one volume whose restore fails, beside $restoreVolumeThrows failing them all. */
     public ?string $failingVolume = null;
@@ -197,6 +206,9 @@ final class BackupDouble extends Backup
     {
         $this->calls[] = 'dumpDatabase';
         $this->writeStubFile($dest);
+        if ($this->dumpContents !== null) {
+            file_put_contents($dest, (string) gzencode($this->dumpContents));
+        }
     }
 
     public function restoreDatabase(string $name, string $sqlGzPath, ?int $timeout = null): void
@@ -238,7 +250,7 @@ final class BackupDouble extends Backup
     public function tarProject(string $dest): array
     {
         $this->calls[] = 'tarProject';
-        $this->writeStubFile($dest);
+        $this->writeFilesArchive($dest);
 
         return $this->tarWarnings;
     }
@@ -247,7 +259,7 @@ final class BackupDouble extends Backup
     public function tarHome(string $dest): array
     {
         $this->calls[] = 'tarHome';
-        $this->writeStubFile($dest);
+        $this->writeFilesArchive($dest);
 
         return $this->tarWarnings;
     }
@@ -327,6 +339,16 @@ final class BackupDouble extends Backup
     public function discardProjectAside(string $asideDir): void
     {
         $this->calls[] = 'discardProjectAside:' . $asideDir;
+    }
+
+    private function writeFilesArchive(string $dest): void
+    {
+        if ($this->filesContents === null) {
+            $this->writeStubFile($dest);
+
+            return;
+        }
+        file_put_contents($dest, (string) gzencode($this->filesContents, 9));
     }
 
     private function writeStubFile(string $dest): void
@@ -555,7 +577,7 @@ final class BackupDouble extends Backup
 
             public function hasRow(string $name): bool
             {
-                return true;
+                return $this->double->databaseRows === null || in_array($name, $this->double->databaseRows, true);
             }
 
             public function create(string $name): void

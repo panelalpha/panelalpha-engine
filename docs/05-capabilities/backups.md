@@ -102,7 +102,7 @@ You get a backup ID, a status and the ID of the task that takes it (`backup_task
 
 A backup that names no store goes to the default one. On a server that has no default store it is refused with `no_default_container`: create a store, or name one.
 
-A backup, a restore, a push and a staging copy never run on the same project at the same time. The second one is refused as busy, and a scheduled backup tries again.
+A backup, a restore, a push and a staging copy never run on the same project at the same time. The second one is refused as busy, and a scheduled backup tries again. A backup is not deleted while it is being restored (409 `backup_restoring`), while it is still being created (409 `backup_creating`) or while a delete of it is already running (409 `backup_deleting`), nor restored while it is being deleted (409 `backup_deleting`).
 
 A backup or restore stops the app while it works and always starts it again, also when it fails. A long backup or restore has one time limit for all its steps, so it cannot hang with the app stopped.
 
@@ -361,7 +361,7 @@ Make a new project shop2 from the template wp-shop in the store offsite.
 | `POST /projects/{username}/templates` `{"container", "name"}` | Writes the project, suspended or not, into the store. 202 with a task; the finished task carries `container_id`, `name` and `size_bytes`; the manifest is read with the inspect request below. A failed one removes what it wrote. |
 | `GET /backup-containers/{container}/templates` | The folders under `templates/`, read from the store: `name`, `complete` (false without a manifest, such as one a failed write left), `size_bytes` and `encryption` (null for plain secret values, else `{cipher, key_fingerprint, readable}`, as the inspect gives it). Each manifest is read once for that, so the list costs one small read per template beside the listing; a template whose manifest this Engine does not take is listed with `error` (`manifest_invalid` or `manifest_schema_unsupported`). Every store driver lists, so this works on local, S3, FTP and SFTP stores alike. |
 | `GET /backup-containers/{container}/templates/{name}` | `name`, `container_id`, `size_bytes`, `created_at`, the `manifest`, `items_present` and `missing`. 404 `template_not_found` without a manifest, 422 `manifest_invalid` for one this engine does not take, or `manifest_schema_unsupported` for one a later engine wrote. |
-| `DELETE /backup-containers/{container}/templates/{name}` | Deletes the items, then the manifest, then the folder, as a task. 404 `template_not_found` when the name holds nothing. |
+| `DELETE /backup-containers/{container}/templates/{name}` | Deletes the items, then the manifest, then the folder, as a task. 404 `template_not_found` when the name holds nothing; 409 `template_in_use` while a project is being made or filled from it, and a create or fill from a template whose delete is queued is refused with 409 `template_busy`. |
 | `POST /projects` with `"source": {"type": "template", "container", "name"}` | A new project made from the template, with the usual `name`, `domain`, `email`, `limits` and `settings`. It is of the template's runtime, and it never starts suspended. |
 | `PUT /projects/{username}/source` with the same source | Fills a project that holds nothing yet, under the rules of a fill from another project, and puts it back to empty when it fails. A template of the other runtime is refused with 422 `source_kind_mismatch`. |
 

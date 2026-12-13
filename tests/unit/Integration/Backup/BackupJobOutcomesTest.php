@@ -291,6 +291,53 @@ class BackupJobOutcomesTest extends TestCase
         $this->assertSame('failed', $record->refresh()->deleteStatus());
     }
 
+    /** A backup whose task was cancelled before it started stayed `pending` for good. */
+    public function test_a_backup_cancelled_before_it_started_is_failed_with_the_reason(): void
+    {
+        $record = $this->backup();
+        $task = $this->task(CreateBackup::class);
+        $this->assertTrue($task->cancelIfQueued());
+
+        (new CreateBackup($record->id))->attachTask($task)->handle();
+
+        $record->refresh();
+        $this->assertSame('failed', $record->backupStatus());
+        $this->assertSame('The backup was cancelled before it started.', $record->error);
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+    }
+
+    public function test_a_restore_cancelled_before_it_started_is_failed_and_restores_nothing(): void
+    {
+        $record = $this->completedBackup();
+        $record->setRestoreStatus('pending');
+        $record->save();
+        $task = $this->task(RestoreBackup::class);
+        $this->assertTrue($task->cancelIfQueued());
+
+        (new RestoreBackup($record->id))->attachTask($task)->handle();
+
+        $record->refresh();
+        $this->assertSame('failed', $record->restoreStatus());
+        $this->assertSame('completed', $record->backupStatus());
+        $this->assertSame('The restore was cancelled before it started; nothing was restored.', $record->error);
+    }
+
+    public function test_a_delete_cancelled_before_it_started_keeps_the_backup(): void
+    {
+        $record = $this->completedBackup();
+        $record->setDeleteStatus('pending');
+        $record->save();
+        $task = $this->task(DeleteBackup::class);
+        $this->assertTrue($task->cancelIfQueued());
+
+        (new DeleteBackup($record->id))->attachTask($task)->handle();
+
+        $record = BackupRecord::query()->find($record->id);
+        $this->assertNotNull($record);
+        $this->assertSame('failed', $record->deleteStatus());
+        $this->assertSame('The delete was cancelled before it started; the backup was kept.', $record->error);
+    }
+
     public function test_a_container_delete_removes_each_backup_then_the_container(): void
     {
         $record = $this->backup(['backup' => 'completed']);

@@ -140,7 +140,8 @@ class TemplateController extends Controller
         description: 'Deletes the template\'s items, then its manifest, then its folder, as a task: answered 202 with '
             .'the task. Any engine attached to the store may delete it, whichever engine wrote it. A folder a failed '
             .'write left without a manifest is deleted the same way. 404 `template_not_found` when the name holds '
-            .'nothing; 409 `template_busy` while a create or delete of it runs. This cannot be undone. Refused with 403 '
+            .'nothing; 409 `template_busy` while a create or delete of it runs, `template_in_use` while a project is being made '
+            .'or filled from it. This cannot be undone. Refused with 403 '
             .'for a token scoped to some projects.',
         security: [['bearerAuth' => []]],
         tags: ['Backups'],
@@ -155,7 +156,7 @@ class TemplateController extends Controller
             )),
             new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: '`template_not_found`, or the backup container does not exist', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: '`template_busy`, or `backup_container_read_only` for a read-only store', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: '`template_busy`, `template_in_use`, or `backup_container_read_only` for a read-only store', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 502, description: '`store_unreachable`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

@@ -3,13 +3,18 @@
 namespace Tests\Integration\Backup;
 
 use App\Http\Middleware\Authenticate;
+use App\Jobs\CreateBackup;
 use App\Jobs\DeleteBackupContainer;
+use App\Jobs\RestoreBackup;
+use App\Lib\Http\OutboundUrl;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupSchedule;
+use App\Models\Task;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\InMemoryDatabase;
-use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -31,6 +36,69 @@ class BackupContainerApiTest extends TestCase
     private function container(string $name, string $driver = 'local', ?array $credentials = null): BackupContainer
     {
         return BackupContainer::create(['name' => $name, 'driver' => $driver, 'location' => "/opt/panelalpha/backups/{$name}", 'credentials' => $credentials]);
+    }
+
+    /**
+     * Creates of one name sent together can all pass the unique rule before any inserts; the loser gets a 422, not a
+     * 500 from the unique index. Here the other create inserts right after this one's check.
+     */
+    public function test_a_name_another_create_takes_after_the_check_is_refused_with_422(): void
+    {
+        $inserted = false;
+        DB::listen(function (QueryExecuted $query) use (&$inserted): void {
+            if ($inserted || ! str_contains($query->sql, 'from "backup_containers"') || ! in_array('race', $query->bindings, true)) {
+                return;
+            }
+            $inserted = true;
+            $this->container('race');
+        });
+
+        $this->postJson('/api/backup-containers', ['name' => 'race', 'driver' => 'local', 'location' => '/opt/panelalpha/backups/race-two'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['name']);
+
+        $this->assertTrue($inserted, 'the other create ran in the window');
+        $this->assertSame(['/opt/panelalpha/backups/race'], BackupContainer::query()->where('name', 'race')->pluck('location')->all());
+    }
+
+    public function test_a_rename_to_a_name_another_request_takes_after_the_check_is_refused_with_422(): void
+    {
+        $mine = $this->container('mine');
+        $inserted = false;
+        DB::listen(function (QueryExecuted $query) use (&$inserted): void {
+            if ($inserted || ! str_contains($query->sql, 'from "backup_containers"') || ! in_array('race', $query->bindings, true)) {
+                return;
+            }
+            $inserted = true;
+            $this->container('race');
+        });
+
+        $this->putJson("/api/backup-containers/{$mine->id}", ['name' => 'race'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['name']);
+
+        $this->assertTrue($inserted, 'the other request ran in the window');
+        $this->assertSame('mine', $mine->fresh()?->name);
+    }
+
+    public function test_a_port_that_is_no_port_is_refused_and_nothing_is_stored(): void
+    {
+        foreach (['abc', '0', '70000', '21a', -1, 1.5] as $port) {
+            $this->postJson('/api/backup-containers', [
+                'name' => 'ftp-box',
+                'driver' => 'ftp',
+                'location' => 'backups',
+                'credentials' => ['host' => 'ftp.example.test', 'username' => 'u', 'port' => $port],
+            ])->assertUnprocessable()->assertJsonValidationErrors(['credentials.port']);
+        }
+        $this->assertSame(0, BackupContainer::query()->count());
+
+        $this->postJson('/api/backup-containers', [
+            'name' => 'ftp-box',
+            'driver' => 'ftp',
+            'location' => 'backups',
+            'credentials' => ['host' => 'ftp.example.test', 'username' => 'u', 'port' => '2121'],
+        ])->assertCreated();
     }
 
     public function test_the_list_is_ordered_by_name_and_never_shows_credentials(): void
@@ -138,13 +206,18 @@ class BackupContainerApiTest extends TestCase
         $box = BackupContainer::create(['name' => 'bucket', 'driver' => 's3', 'location' => 'my-bucket', 'credentials' => [
             'access_key_id' => 'AKIAIOSFODNN7EXAMPLE',
             'secret_access_key' => 'wJalrXUtnFEMI-K7MDENG',
-            'endpoint' => 'http://'.TestNetwork::LOOPBACK.':1',
+            'endpoint' => 'http://store.invalid:1',
             'use_path_style_endpoint' => true,
         ]]);
+        OutboundUrl::setResolverForTests(static fn (): array => []);
 
-        $response = $this->postJson("/api/backup-containers/{$box->id}/test")->assertUnprocessable();
+        try {
+            $response = $this->postJson("/api/backup-containers/{$box->id}/test")->assertUnprocessable();
+        } finally {
+            OutboundUrl::setResolverForTests(null);
+        }
 
-        $this->assertStringContainsString('http://'.TestNetwork::LOOPBACK.':1/my-bucket/', (string) $response->json('message'));
+        $this->assertStringContainsString('http://store.invalid:1/my-bucket/', (string) $response->json('message'));
         $this->assertStringNotContainsString('wJalrXUtnFEMI-K7MDENG', (string) $response->getContent());
     }
 
@@ -191,6 +264,49 @@ class BackupContainerApiTest extends TestCase
         Queue::assertPushed(DeleteBackupContainer::class, fn (DeleteBackupContainer $job): bool => $job->containerId === $box->id);
 
         $this->assertNotNull(BackupContainer::query()->find($box->id), 'the job deletes it, not the request');
+    }
+
+    /**
+     * Deleting a store while a backup writes into it deleted the record under the run, which then crashed on
+     * `Attempt to read property "id" on null`. The store is kept until the backup or restore has finished.
+     */
+    public function test_a_container_a_backup_or_restore_is_using_is_kept(): void
+    {
+        Queue::fake();
+        $box = $this->container('box');
+        foreach (['backup' => CreateBackup::class, 'restore' => RestoreBackup::class] as $operation => $job) {
+            $user = $this->makeUser("u{$operation}");
+            $record = BackupRecord::create(['user_id' => $user->id, 'username' => $user->username, 'container_id' => $box->id]);
+            $operation === 'backup' ? $record->setBackupStatus('running') : $record->setRestoreStatus('running');
+            $record->save();
+            $task = Task::start(jobType: $job, queue: 'default', username: $user->username, details: ['backup_id' => $record->id]);
+
+            $this->deleteJson("/api/backup-containers/{$box->id}?delete_backups=1")
+                ->assertStatus(409)
+                ->assertExactJson([
+                    'message' => "Cannot delete backup container while a backup or restore is using it: {$user->username} (backup {$record->id}). Try again when it has finished.",
+                    'code' => 'container_in_use',
+                ]);
+            $this->artisan("backup:container:delete {$box->id} --delete-backups --force")->assertExitCode(1);
+            Queue::assertNothingPushed();
+
+            $task->markFailed(new \RuntimeException('done'));
+        }
+
+        $this->deleteJson("/api/backup-containers/{$box->id}?delete_backups=1")->assertStatus(202);
+    }
+
+    /** A status a run that died left behind holds nothing: no backup task and no deploy lock is left for its project. */
+    public function test_a_backup_left_running_by_a_run_that_died_does_not_keep_the_container(): void
+    {
+        Queue::fake();
+        $box = $this->container('box');
+        $user = $this->makeUser('alice');
+        $record = BackupRecord::create(['user_id' => $user->id, 'username' => 'alice', 'container_id' => $box->id]);
+        $record->setBackupStatus('running');
+        $record->save();
+
+        $this->deleteJson("/api/backup-containers/{$box->id}?delete_backups=1")->assertStatus(202);
     }
 
     /** Nothing is moved, so a store that holds backups would lose every one of them. */

@@ -91,6 +91,29 @@ class KeptBackupRestoreIntoHttpTest extends TestCase
         $this->assertNotNull(BackupRecord::query()->kept()->find($backup->id), 'the kept backup stays');
     }
 
+    /** The other order: a restore-into sent while a delete of the backup is queued found no backup. */
+    public function test_a_backup_being_deleted_is_not_restored_and_no_project_is_created(): void
+    {
+        $backup = $this->keptShop();
+        $this->deleteJson("/api/backups/kept/{$backup->id}")->assertStatus(202);
+
+        $response = $this->postJson($this->uri($backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
+
+        $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.code', 'backup_deleting');
+        $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNotPushed(RestoreBackupInto::class);
+    }
+
+    /** A restore-into being started holds the backup: a delete is refused until its task is queued and has finished. */
+    public function test_a_delete_is_refused_once_a_restore_into_was_queued(): void
+    {
+        $backup = $this->keptShop();
+        $this->postJson($this->uri($backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test'])->assertStatus(202);
+
+        $this->deleteJson("/api/backups/kept/{$backup->id}")->assertStatus(409)->assertJsonPath('code', 'backup_restoring');
+    }
+
     public function test_a_kept_php_hosting_backup_restores_into_a_php_hosting_project_with_the_limits_its_kind_takes(): void
     {
         $backup = $this->keptBlog();

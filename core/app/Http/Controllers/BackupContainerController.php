@@ -12,8 +12,12 @@ use App\Lib\Backup\StorageProbe;
 use App\Models\BackupContainer;
 use App\Models\Task;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 use RuntimeException;
 
@@ -103,14 +107,18 @@ class BackupContainerController extends Controller
          */
         $validated = $request->validated();
 
-        /** @var BackupContainer $container */
-        $container = BackupContainer::create([
-            'name' => $validated['name'],
-            'driver' => $validated['driver'],
-            'location' => $validated['location'],
-            'credentials' => $request->credentials(),
-            'read_only' => $request->readOnly(),
-        ]);
+        try {
+            /** @var BackupContainer $container */
+            $container = BackupContainer::create([
+                'name' => $validated['name'],
+                'driver' => $validated['driver'],
+                'location' => $validated['location'],
+                'credentials' => $request->credentials(),
+                'read_only' => $request->readOnly(),
+            ]);
+        } catch (UniqueConstraintViolationException $e) {
+            self::refuseTakenName($validated['name'], null, $e);
+        }
         $container->claimDefaultWhenNone();
 
         return new BackupContainerResource($container);
@@ -162,13 +170,30 @@ class BackupContainerController extends Controller
         $this->applyCredentials($container, $validated, $request);
         $container->read_only = $request->readOnly($container);
 
-        $container->save();
+        try {
+            $container->save();
+        } catch (UniqueConstraintViolationException $e) {
+            self::refuseTakenName((string) $container->name, $container->id, $e);
+        }
 
         if ($request->makesDefault()) {
             $container->makeDefault();
         }
 
         return new BackupContainerResource($container);
+    }
+
+    /**
+     * Requests sent together with one name all pass the unique rule before any of them writes; the index refuses all
+     * but the first, and each of those gets the 422 the rule gives instead of a 500.
+     *
+     * @throws ValidationException
+     */
+    private static function refuseTakenName(string $name, ?int $ignoreId, UniqueConstraintViolationException $e): never
+    {
+        Validator::make(['name' => $name], ['name' => [Rule::unique('backup_containers', 'name')->ignore($ignoreId)]])->validate();
+
+        throw $e;
     }
 
     /**
@@ -229,6 +254,13 @@ class BackupContainerController extends Controller
         if ($projects !== []) {
             return new JsonResponse([
                 'message' => ContainerRemoval::scheduleRefusal($projects),
+                'code' => ContainerRemoval::IN_USE,
+            ], 409);
+        }
+        $inUse = ContainerRemoval::backupsInUse($container);
+        if ($inUse !== []) {
+            return new JsonResponse([
+                'message' => ContainerRemoval::inUseRefusal($inUse),
                 'code' => ContainerRemoval::IN_USE,
             ], 409);
         }

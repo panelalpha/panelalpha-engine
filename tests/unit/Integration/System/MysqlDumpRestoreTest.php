@@ -109,13 +109,64 @@ class MysqlDumpRestoreTest extends TestCase
 
         $this->assertCount(1, $recorded);
         $this->assertSame(
-            ['bash', '-c', "set -o pipefail; gunzip -c '/tmp/alice_app.sql.gz' | ".self::CLIENT.' compose.sitesDbRestore -- /opt/panelalpha/shared-hosting alice_app'],
+            ['bash', '-c', "set -o pipefail; gunzip -c '/tmp/alice_app.sql.gz' | sed -e 's/^INSERT INTO /REPLACE INTO /' | ".self::CLIENT.' compose.sitesDbRestore -- /opt/panelalpha/shared-hosting alice_app'],
             $recorded[0]['cmd'],
         );
         $this->assertSame(
             self::CLIENT.' compose.sitesDbRestore -- /opt/panelalpha/shared-hosting alice_app',
             self::request($recorded[0]['cmd'][2]),
         );
+    }
+
+    public function test_the_restore_loads_the_dump_rows_as_replace_so_a_row_the_site_wrote_meanwhile_does_not_fail_it(): void
+    {
+        $dump = "DROP TABLE IF EXISTS `wp_options`;\n"
+            ."CREATE TABLE `wp_options` (`option_id` int, `option_name` varchar(191), PRIMARY KEY (`option_id`));\n"
+            ."LOCK TABLES `wp_options` WRITE;\n"
+            ."INSERT INTO `wp_options` VALUES (1,'cron'),(2,'INSERT INTO kept as data');\n"
+            ."UNLOCK TABLES;\n";
+        $recorded = [];
+        (new Mysql($this->recordingSystem($recorded, successful: true)))->restoreFromGzip('alice_app', '/tmp/alice_app.sql.gz');
+        $script = substr($recorded[0]['cmd'][2], strlen('set -o pipefail; '));
+        $filter = explode(' | ', $script)[1];
+
+        $process = Process::fromShellCommandline($filter);
+        $process->setInput($dump);
+        $process->mustRun();
+
+        $this->assertSame(
+            str_replace("INSERT INTO `wp_options` VALUES", "REPLACE INTO `wp_options` VALUES", $dump),
+            $process->getOutput(),
+        );
+    }
+
+    public function test_a_failed_restore_reports_the_client_error_and_never_the_rows_it_was_fed(): void
+    {
+        $rows = "INSERT INTO `wp_options` VALUES (1,'cron','".str_repeat('a:1:{s:4:\"hook\";}', 3000)."','yes');";
+        $stderr = "--------------\n{$rows}\n--------------\n\n"
+            ."ERROR 1062 (23000) at line 158: Duplicate entry 'cron' for key 'option_name'\n";
+        $recorded = [];
+        $mysql = new Mysql($this->recordingSystem($recorded, successful: false, errorOutput: $stderr));
+
+        try {
+            $mysql->restoreFromGzip('alice_app', '/tmp/alice_app.sql.gz');
+            $this->fail('the restore should have failed');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(
+                "database restore failed: ERROR 1062 (23000) at line 158: Duplicate entry 'cron' for key 'option_name'",
+                $e->getMessage(),
+            );
+        }
+    }
+
+    public function test_a_failure_reason_without_a_client_error_keeps_the_last_lines_cut_short(): void
+    {
+        $reason = Mysql::failureReason("one\ntwo\n\nthree\nfour ".str_repeat('x', 1000)."\n");
+
+        $lines = explode("\n", $reason);
+        $this->assertSame(['two', 'three'], array_slice($lines, 0, 2));
+        $this->assertSame(300, mb_strlen($lines[2]));
+        $this->assertStringEndsWith('…', $lines[2]);
     }
 
     public function test_a_dump_of_another_database_is_rewritten_in_sites_db_as_it_is_loaded(): void
@@ -176,14 +227,15 @@ class MysqlDumpRestoreTest extends TestCase
     /**
      * @param list<array{cmd: list<string>, env: array<string, string>, timeout: int}> $recorded
      */
-    private function recordingSystem(array &$recorded, bool $successful, string $lastLine = ''): System
+    private function recordingSystem(array &$recorded, bool $successful, string $lastLine = '', string $errorOutput = 'boom'): System
     {
-        return new class ($recorded, $successful, $lastLine) extends System {
+        return new class ($recorded, $successful, $lastLine, $errorOutput) extends System {
             /** @param list<array{cmd: list<string>, env: array<string, string>, timeout: int}> $recorded */
             public function __construct(
                 private array &$recorded,
                 private bool $successful,
                 private string $lastLine,
+                private string $errorOutput,
             ) {
             }
 
@@ -194,8 +246,8 @@ class MysqlDumpRestoreTest extends TestCase
                 $successful = $this->successful;
                 $output = str_contains($argv[2] ?? '', 'tail -n 1') ? $this->lastLine : '';
 
-                return new class ($successful, $output) extends Process {
-                    public function __construct(private bool $ok, private string $out)
+                return new class ($successful, $output, $this->errorOutput) extends Process {
+                    public function __construct(private bool $ok, private string $out, private string $err)
                     {
                         parent::__construct(['php', '-r', '']);
                     }
@@ -207,7 +259,7 @@ class MysqlDumpRestoreTest extends TestCase
 
                     public function getErrorOutput(): string
                     {
-                        return $this->ok ? '' : 'boom';
+                        return $this->ok ? '' : $this->err;
                     }
 
                     public function getOutput(): string
