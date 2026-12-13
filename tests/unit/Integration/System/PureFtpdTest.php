@@ -94,6 +94,30 @@ class PureFtpdTest extends TestCase
         );
     }
 
+    /**
+     * An update racing the delete of its login ran `pure-pw` on a login already gone, a 500: the lookup and the change
+     * hold the lock together, and a login that is gone is reported, not changed.
+     */
+    public function test_an_update_of_a_login_a_delete_removed_changes_nothing(): void
+    {
+        $system = $this->recordingSystem(exitCode: 16);
+
+        $this->assertFalse($system->ftp()->updateUserIfExists('ftp@example.com', 'n3w-Secret!', 100));
+        $this->assertSame([], $system->requestJournal);
+    }
+
+    public function test_an_update_of_an_existing_login_sets_both_under_the_lock(): void
+    {
+        $system = $this->recordingSystem(exitCode: 0);
+
+        $this->assertTrue($system->ftp()->updateUserIfExists('ftp@example.com', 'n3w-Secret!', 100));
+
+        $this->assertCount(2, $system->requestJournal);
+        $this->assertContains('compose.ftpSetPassword', $system->requestJournal[0]);
+        $this->assertContains('compose.ftpSetQuota', $system->requestJournal[1]);
+        $this->assertSame([false, false], $system->lockFreeJournal, 'another process could take the lock between the lookup and the change');
+    }
+
     public function test_usermod_quota_passes_empty_string_for_unlimited(): void
     {
         $system = $this->recordingSystem();
@@ -114,13 +138,13 @@ class PureFtpdTest extends TestCase
             'secret',
             1001,
             1001,
-            '/home/ftpuser/alice/public_html',
+            '/home/ftpuser/alice/./public_html',
             $quota,
         );
 
         $this->assertSame(
             [LocalRoot::CLIENT, '--env', 'PA_FTP_PASSWORD', 'compose.ftpAddUser', '--', $this->tmpRoot . '/docker-compose.yml',
-                'ftp@example.com', '1001', '1001', '/home/ftpuser/alice/public_html', ''],
+                'ftp@example.com', '1001', '1001', '/home/ftpuser/alice/./public_html', ''],
             $system->requestJournal[0],
         );
     }
@@ -151,14 +175,14 @@ class PureFtpdTest extends TestCase
             'secret',
             1001,
             1001,
-            '/home/ftpuser/alice/public_html',
+            '/home/ftpuser/alice/./public_html',
             512,
         );
 
         $this->assertCount(2, $system->requestJournal);
         $this->assertSame([
             LocalRoot::CLIENT, '--env', 'PA_FTP_PASSWORD', 'compose.ftpAddUser', '--', $this->tmpRoot . '/docker-compose.yml',
-            'ftp@example.com', '1001', '1001', '/home/ftpuser/alice/public_html', '512',
+            'ftp@example.com', '1001', '1001', '/home/ftpuser/alice/./public_html', '512',
         ], $system->requestJournal[0]);
         $this->assertNotContains('secret', $system->requestJournal[0], 'the password is on a command line');
         $this->assertSame(['PA_FTP_PASSWORD' => 'secret'], $system->envJournal[0]);
@@ -173,7 +197,7 @@ class PureFtpdTest extends TestCase
         $system = $this->recordingSystem();
         $ftp = $system->ftp();
 
-        $ftp->useradd('ftp@example.com', 'secret', 1001, 1001, '/home/ftpuser/alice/public_html');
+        $ftp->useradd('ftp@example.com', 'secret', 1001, 1001, '/home/ftpuser/alice/./public_html');
         $ftp->passwd('ftp@example.com', 'other');
         $ftp->usermodQuota('ftp@example.com', 128);
         $ftp->deleteUser('ftp@example.com');

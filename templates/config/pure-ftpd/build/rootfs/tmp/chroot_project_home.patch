@@ -1,0 +1,23 @@
+diff --git a/src/ftpd.c b/src/ftpd.c
+--- a/src/ftpd.c
++++ b/src/ftpd.c
+@@ -1762,12 +1762,15 @@
+         if (chrooted != 0) {
+             die(421, LOG_DEBUG, MSG_CANT_DO_TWICE);
+         }
+-        if (create_home_and_chdir(root_directory)) {
+-            die(421, LOG_ERR, MSG_NO_HOMEDIR);
+-        }
+         *++hd = 0;
+         hd++;
+-        if (chroot(root_directory) || chdir(hd)) {
++        /*
++         * PanelAlpha: chroot to the part before the first "/./" (the project home, which root owns), enter the rest
++         * inside that chroot and make it the root. Entered from outside, the rest followed a symlink the tenant had put
++         * in its place out of the home, to "/" and every other account's files.
++         */
++        if (create_home_and_chdir(root_directory) || chroot(".") ||
++            create_home_and_chdir(hd) || chroot(".") || chdir("/")) {
+             die(421, LOG_ERR, MSG_NO_HOMEDIR);
+         }
+         chrooted = 1;

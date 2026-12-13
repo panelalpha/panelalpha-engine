@@ -19,7 +19,8 @@ class SshController extends Controller
         summary: 'Run a shell command inside the project container',
         description: 'Runs one command as the project user inside its container, the way an SSH session would — '
             .'the command line reaches bash intact, so pipes, redirection and globs work. '
-            .'A non-zero exit is reported in the response, not as an HTTP error. Dind projects only.',
+            .'A non-zero exit is reported in the response, not as an HTTP error. '
+            .'Output bytes that are not UTF-8 (binary output, a latin-1 file) read as U+FFFD. Dind projects only.',
         security: [['bearerAuth' => []]],
         tags: ['SSH'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -48,11 +49,12 @@ class SshController extends Controller
         $user = $this->projectOr404($username);
         $params = $request->validated();
 
+        // Any command may print any bytes: they must not fail the JSON encoding with a 500 and lose the output.
         return new JsonResponse(ProjectShell::run(
             $user,
             $params['command'],
             $params['cwd'] ?? null,
             (int) ($params['timeout'] ?? SshCommandRunRequest::DEFAULT_TIMEOUT)
-        ));
+        ), 200, [], JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 }

@@ -6,6 +6,7 @@ use App\Models\SftpAccount;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
 use App\System\Privileged;
+use App\System\Project\FileLogins;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -13,6 +14,8 @@ use Illuminate\Support\Facades\Log;
  */
 class Sftp
 {
+    public const LOGINS_MODE = '0600';
+
     public function __construct(
         private EngineSystem $system,
     ) {}
@@ -22,9 +25,13 @@ class Sftp
         return $this->system->engineDirPath().'/config/sftp/logins.conf';
     }
 
+    /**
+     * Every account's SFTP password hash is in this file, and only the sftp container (root) reads it. Written with
+     * the default mode it was world-readable on the host, to every other account and to the web server.
+     */
     public function writeLogins(string $config): void
     {
-        $this->system->filesystem()->filePutContents($this->loginsConfPath(), $config);
+        $this->system->filesystem()->filePutContents($this->loginsConfPath(), $config, null, self::LOGINS_MODE);
     }
 
     public function syncLogins(): void
@@ -84,6 +91,9 @@ class Sftp
         return array_values(array_unique($valid));
     }
 
+    /**
+     * A suspended or switched-off project's logins stay locked ({@see loginLine()}) until it is unsuspended or switched on.
+     */
     public function rebuildSftpAccounts(): void
     {
         $config = '';
@@ -98,8 +108,9 @@ class Sftp
                 $osUser = $project->syncLinuxUser();
                 $home = $project->homeDirPath();
                 $accs = $user->getSftpAccounts();
+                $allowed = FileLogins::allowed($user);
                 foreach ($accs as $acc) {
-                    $config .= self::loginLine($acc, $osUser, $home);
+                    $config .= self::loginLine($acc, $osUser, $home, $allowed);
                 }
             } catch (\Exception $e) {
                 Log::warning('Could not rebuild SFTP accounts for user '.$user->username, [
@@ -112,14 +123,22 @@ class Sftp
     }
 
     /**
+     * A login that may not log in keeps its line, so sync-logins keeps the account (it deletes the ones a line no
+     * longer names): its stored hash behind `!`, which no password matches and chpasswd stores as a locked one, and no
+     * key.
+     *
      * @param  array{UID: int, GID: int}  $osUser
      */
-    private static function loginLine(SftpAccount $acc, array $osUser, string $home): string
+    public static function loginLine(SftpAccount $acc, array $osUser, string $home, bool $allowed = true): string
     {
         $auth = $acc->getAuthMethods();
         $username = $acc->username;
-        $password = in_array('password', $auth, true) ? $acc->password : '';
+        $password = in_array('password', $auth, true) ? (string) $acc->password : '';
         $pubKey = in_array('public_key', $auth, true) ? $acc->public_key : '';
+        if (! $allowed) {
+            $password = '!'.$password;
+            $pubKey = '';
+        }
 
         return "{$username}:{$password}:{$osUser['UID']}:{$osUser['GID']}:{$home}:{$pubKey}\n";
     }

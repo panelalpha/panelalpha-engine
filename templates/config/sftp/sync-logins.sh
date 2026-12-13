@@ -1,12 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 
-USERCONF="/etc/sftp/logins.conf"
-SSH_KEYS_CONF="/etc/ssh/sshd_config.d/user_keys.conf"
+# /etc of the sftp container; tests/scripts/sftp-sync-logins.test.sh points it at a directory of its own.
+ETC="${SFTP_SYNC_ETC:-/etc}"
+USERCONF="$ETC/sftp/logins.conf"
+SSH_KEYS_CONF="$ETC/ssh/sshd_config.d/user_keys.conf"
 
-mkdir -p /etc/ssh/sshd_config.d
-if ! grep -q '^Include /etc/ssh/sshd_config.d/\*\.conf' /etc/ssh/sshd_config; then
-    echo 'Include /etc/ssh/sshd_config.d/*.conf' >> /etc/ssh/sshd_config
+mkdir -p "$ETC/ssh/sshd_config.d"
+if ! grep -q '^Include /etc/ssh/sshd_config.d/\*\.conf' "$ETC/ssh/sshd_config"; then
+    echo 'Include /etc/ssh/sshd_config.d/*.conf' >> "$ETC/ssh/sshd_config"
 fi
 
 declare -A conf_users conf_uids conf_gids conf_homes conf_pass conf_keys
@@ -25,7 +27,7 @@ done < "$USERCONF"
 PROTECTED_USERS=("nobody")
 
 # Delete system users not in config (UID >= 1000)
-for sysuser in $(awk -F: '$3 >= 1000 {print $1}' /etc/passwd); do
+for sysuser in $(awk -F: '$3 >= 1000 {print $1}' "$ETC/passwd"); do
     if [[ -z "${conf_users[$sysuser]:-}" ]]; then
         if [[ ! " ${PROTECTED_USERS[*]} " =~ " $sysuser " ]]; then
             echo "Removing user $sysuser"
@@ -63,6 +65,33 @@ for user in "${!conf_users[@]}"; do
         usermod -p '*' "$user"
     fi
 
+done
+
+# A project's logins share its gid, and its group is named after the login that made it (groupadd above). userdel
+# removes only a group named as the user and no other login has as its group, so the group outlived the project's
+# logins, and the project's files kept a deleted login's name as their group. A group no login has any more is
+# deleted; one named after a deleted login takes the name of a login that has it.
+declare -A gid_login
+for user in "${!conf_users[@]}"; do
+    gid=${conf_gids[$user]}
+    if [[ -z "${gid_login[$gid]:-}" || "$user" < "${gid_login[$gid]}" ]]; then
+        gid_login["$gid"]=$user
+    fi
+done
+PROTECTED_GROUPS=("nogroup" "nobody")
+for sysgroup in $(awk -F: '$3 >= 1000 {print $1 ":" $3}' "$ETC/group"); do
+    name=${sysgroup%%:*}
+    gid=${sysgroup#*:}
+    if [[ " ${PROTECTED_GROUPS[*]} " =~ " $name " ]]; then
+        continue
+    fi
+    if [[ -z "${gid_login[$gid]:-}" ]]; then
+        echo "Removing group $name"
+        groupdel "$name" || true
+    elif [[ -z "${conf_users[$name]:-}" ]]; then
+        echo "Renaming group $name to ${gid_login[$gid]}"
+        groupmod -n "${gid_login[$gid]}" "$name" || true
+    fi
 done
 
 # Generate sshd_config.d file for public keys

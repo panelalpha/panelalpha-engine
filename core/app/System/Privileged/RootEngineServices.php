@@ -299,6 +299,37 @@ final class RootEngineServices
     }
 
     /**
+     * Puts `!` before the password hash of each login in the passwd file, or takes it away; the database is made
+     * separately ({@see ftpMakeDatabase()}).
+     *
+     * @param  list<string>  $users
+     * @return list<string>
+     */
+    public function ftpLockLogins(bool $locked, array $users): array
+    {
+        if ($users === []) {
+            throw InvalidArgument::of('FTP logins', '');
+        }
+
+        return $this->root(__FUNCTION__, [$locked ? 'locked' : '', ...$users]);
+    }
+
+    /**
+     * Ends every FTP session running as $uid and prints how many it ended. pure-ftpd names no login on a session, so
+     * this is every session of the account's uid.
+     *
+     * @return list<string>
+     */
+    public function ftpKillSessions(int $uid): array
+    {
+        if ($uid < 1) {
+            throw InvalidArgument::of('FTP session uid', (string) $uid);
+        }
+
+        return $this->root(__FUNCTION__, [(string) $uid]);
+    }
+
+    /**
      * The password comes from PA_FTP_PASSWORD in the caller's environment. An empty $quota sets none.
      *
      * @return list<string>

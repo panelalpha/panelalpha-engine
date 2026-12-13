@@ -62,7 +62,7 @@ These settings live in `/opt/panelalpha/shared-hosting/.env-core`. If you edit t
 
 | Value | What the assistant can do |
 |---|---|
-| `readonly` | Look at what is switched on, change nothing. Inspecting a repository and running a Lighthouse report on one of this engine's sites still work. The tools that hand out a password or a login (`app_credentials_get`, `file_download`, and `wp_config_list` and `wp_config_get`, which return `DB_PASSWORD` and the WordPress keys and salts) are not offered. |
+| `readonly` | Look at what is switched on, change nothing. Inspecting a repository and running a Lighthouse report on one of this engine's sites still work. The tools that hand out a password or a login (`app_credentials_get`, `file_download`, and `wp_config_list` and `wp_config_get`, which return `DB_PASSWORD` and the WordPress keys and salts) are not offered. `wp_cli_run` and `ssh_run` can print the same values, so where a token's commands are chosen they are listed as `secret`, not as `write`. |
 | `modify` | Create and change things, and blocks only DELETE routes. It is **not** a "no destructive actions" setting: the write tools that are not plain creations (`ssh_run`, `wp_cli_run`, `backup_restore`, `file_write`, `system_update`, `firewall_disable`, `project_rebuild`) still run. |
 | `full` | Everything, including deletion. **This is the default.** |
 
@@ -114,7 +114,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 360 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 366 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -432,6 +432,8 @@ pae mcp:tool:list
 | `project_staging` | Create a linked staging mirror of a live project |
 | `project_suspend` | Suspend a project |
 | `project_unsuspend` | Unsuspend a project |
+| `project_file_logins_disable` | Turn off the FTP and SFTP logins of a project |
+| `project_file_logins_enable` | Turn the FTP and SFTP logins of a project back on |
 | `project_update` | Update a project |
 | `project_verify_name` | Check that a project name is available |
 
@@ -490,6 +492,7 @@ pae mcp:tool:list
 |---|---|
 | `mysql_database_create` | Create a MySQL database |
 | `mysql_database_delete` | Delete a MySQL database |
+| `mysql_database_export` | Export a MySQL database to a gzip dump in the project home |
 | `mysql_database_get` | Get a MySQL database |
 | `mysql_database_import` | Import a SQL dump into a MySQL database |
 | `mysql_database_list` | List MySQL databases of a project |

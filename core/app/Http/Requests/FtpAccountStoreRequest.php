@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Http\Requests\Concerns\ReadsFtpQuota;
+use App\Http\Requests\Concerns\RefusesMissingProject;
 use App\Http\Requests\Concerns\ResolvesVaultFields;
 use App\Rules\DomainName;
 use Illuminate\Foundation\Http\FormRequest;
@@ -10,10 +11,21 @@ use Illuminate\Foundation\Http\FormRequest;
 class FtpAccountStoreRequest extends FormRequest
 {
     use ReadsFtpQuota;
+    use RefusesMissingProject;
     use ResolvesVaultFields;
+
+    /**
+     * A tab, CR, line break or other control character in an FTP or SFTP password. pure-pw reads the password as a line,
+     * so a line break failed the create with a 500, and pure-ftpd never accepted a tab or CR at login: the account was
+     * created and could not log in.
+     */
+    public const CONTROL_CHARACTERS = '/[\x00-\x1F\x7F]/';
+
+    public const CONTROL_CHARACTERS_MESSAGE = 'Password cannot contain a tab, a line break or another control character.';
 
     protected function prepareForValidation(): void
     {
+        $this->refuseMissingProject();
         $this->resolveVaultFields(['password']);
     }
 
@@ -27,10 +39,10 @@ class FtpAccountStoreRequest extends FormRequest
         return [
             'user' => 'string|required|alpha_num:ascii|max:32',
             'domain' => 'string|required|regex:'.DomainName::REGEX,
-            'password' => 'required|string|min:8|max:255',
+            'password' => 'required|string|min:8|max:255|not_regex:'.self::CONTROL_CHARACTERS,
             'directory' => 'string|nullable|max:4096',
             'unlimited_quota' => 'boolean',
-            'quota' => 'int|nullable|min:0',
+            'quota' => self::quotaRules(),
         ];
     }
 
@@ -43,8 +55,10 @@ class FtpAccountStoreRequest extends FormRequest
             'password.required' => 'Password is required.',
             'password.min' => 'Password must be at least 8 characters long.',
             'password.max' => 'Password cannot be longer than 255 characters.',
+            'password.not_regex' => self::CONTROL_CHARACTERS_MESSAGE,
             'directory.max' => 'Directory path is too long (maximum 4096 characters).',
             'quota.min' => 'Quota must be a positive number.',
+            'quota.required_if_declined' => self::QUOTA_REQUIRED_MESSAGE,
         ];
     }
 }

@@ -52,11 +52,54 @@ class ProjectFtpTest extends TestCase
         $this->assertGreaterThanOrEqual(2, count($system->requests));
         $this->assertSame([
             LocalRoot::CLIENT, '--env', 'PA_FTP_PASSWORD', 'compose.ftpAddUser', '--', $this->composeFile(),
-            'ftp@example.com', '1001', '1001', '/home/ftpuser/alice/public_html', '256',
+            'ftp@example.com', '1001', '1001', '/home/ftpuser/alice/./public_html', '256',
         ], $system->requests[0]);
         $this->assertNotContains('secret', $system->requests[0], 'the password is on a command line');
         $this->assertSame(['PA_FTP_PASSWORD' => 'secret'], $system->envJournal[0]);
         $this->assertSame(['compose.ftpAddUser', 'compose.ftpMakeDatabase'], $system->actions());
+    }
+
+    /**
+     * pure-ftpd counts usage in `/.ftpquota` of the chroot and makes it as the account; the project
+     * home is root's, so the engine makes it for an account with the whole home.
+     */
+    public function test_a_quota_on_the_whole_home_makes_the_counter_pure_ftpd_cannot_make(): void
+    {
+        $system = $this->recordingSystem();
+        $project = new Project($system, $this->userModel('alice', 1001, 1001));
+
+        $project->ftp()->create('ftp@example.com', 'secret', '/', 1);
+
+        $this->assertSame([[$this->tmpRoot.'/home/alice/.ftpquota', '', '1001:1001', '0600']], $system->written);
+    }
+
+    public function test_no_counter_is_made_without_a_quota_in_a_sub_directory_or_over_one_that_counts_already(): void
+    {
+        $system = $this->recordingSystem();
+        $project = new Project($system, $this->userModel('alice', 1001, 1001));
+
+        $project->ftp()->create('a@example.com', 'secret', '/', null);
+        $project->ftp()->create('b@example.com', 'secret', '/public_html', 5);
+        file_put_contents($this->tmpRoot.'/home/alice/.ftpquota', "3 4096\n");
+        $project->ftp()->keepQuotaCounter('/', 5);
+
+        $this->assertSame([], $system->written);
+        $this->assertSame("3 4096\n", file_get_contents($this->tmpRoot.'/home/alice/.ftpquota'));
+    }
+
+    /** The client cannot delete `.ftpquota` over FTP (553), so the directory could not be removed. */
+    public function test_forgetting_the_counter_removes_it_as_the_account_and_leaves_the_home_alone(): void
+    {
+        $system = $this->recordingSystem();
+        $project = new Project($system, $this->userModel('alice', 1001, 1001));
+
+        $project->ftp()->forgetQuotaCounter('/public_html');
+        $project->ftp()->forgetQuotaCounter('/');
+
+        $this->assertSame(
+            [implode(' ', Privileged::accountFiles(1001, 1001)->removeIfExists($this->tmpRoot.'/home/alice/public_html/.ftpquota'))],
+            $system->processJournal,
+        );
     }
 
     public function test_a_login_created_meanwhile_is_refused_as_the_check_refuses_it(): void
@@ -83,6 +126,27 @@ class ProjectFtpTest extends TestCase
         $project->ftp()->create('race@example.com', 'secret', '/public_html', null);
     }
 
+    /**
+     * pure-ftpd chroots to the part before `/./` at every login. Chrooted to the directory itself, the tenant swapped it
+     * for a symlink to `/` and the account read the ftp container and every other home: the chroot is the
+     * root-owned project home, and the directory is entered inside it.
+     */
+    public function test_an_account_is_chrooted_to_the_project_home_and_enters_its_directory_inside_it(): void
+    {
+        mkdir($this->tmpRoot . '/home/alice/example.com/d3', 0777, true);
+        $system = $this->recordingSystem();
+        $project = new Project($system, $this->userModel('alice', 1001, 1001));
+
+        $project->ftp()->create('sub@example.com', 'secret', '/example.com/d3/', null);
+        $project->ftp()->create('all@example.com', 'secret', '/', null);
+
+        $homes = array_map(
+            static fn (array $request): string => $request[9],
+            array_values(array_filter($system->requests, static fn (array $r): bool => LocalRoot::action($r) === 'compose.ftpAddUser')),
+        );
+        $this->assertSame(['/home/ftpuser/alice/./example.com/d3', '/home/ftpuser/alice'], $homes);
+    }
+
     public function test_create_rejects_missing_directory(): void
     {
         $system = $this->recordingSystem();
@@ -97,14 +161,22 @@ class ProjectFtpTest extends TestCase
         $system = $this->recordingSystem();
         $project = new Project($system, $this->userModel('alice', 1001, 1001));
 
-        $project->ftp()->update('ftp@example.com', 'newpass', 128);
+        $this->assertTrue($project->ftp()->update('ftp@example.com', 'newpass', 128));
 
-        $this->assertSame(['compose.ftpSetPassword', 'compose.ftpSetQuota', 'compose.ftpMakeDatabase'], $system->actions());
-        $this->assertNotContains('newpass', $system->requests[0], 'the password is on a command line');
+        // A session logged in with the old password kept uploading; it ends after the new one is in place.
+        $this->assertSame(
+            ['compose.ftpShowUser', 'compose.ftpSetPassword', 'compose.ftpSetQuota', 'compose.ftpMakeDatabase', 'compose.ftpKillSessions'],
+            $system->actions(),
+        );
+        $this->assertSame(
+            [LocalRoot::CLIENT, 'compose.ftpKillSessions', '--', $this->composeFile(), '1001'],
+            $system->requests[4],
+        );
+        $this->assertNotContains('newpass', $system->requests[1], 'the password is on a command line');
         $this->assertSame(['PA_FTP_PASSWORD' => 'newpass'], $system->envJournal[0]);
         $this->assertSame(
             [LocalRoot::CLIENT, 'compose.ftpSetQuota', '--', $this->composeFile(), 'ftp@example.com', '128'],
-            $system->requests[1],
+            $system->requests[2],
         );
     }
 
@@ -113,12 +185,12 @@ class ProjectFtpTest extends TestCase
         $system = $this->recordingSystem();
         $project = new Project($system, $this->userModel('alice', 1001, 1001));
 
-        $project->ftp()->update('ftp@example.com', null, null);
+        $this->assertTrue($project->ftp()->update('ftp@example.com', null, null));
 
-        $this->assertSame(['compose.ftpSetQuota', 'compose.ftpMakeDatabase'], $system->actions());
+        $this->assertSame(['compose.ftpShowUser', 'compose.ftpSetQuota', 'compose.ftpMakeDatabase'], $system->actions());
         $this->assertSame(
             [LocalRoot::CLIENT, 'compose.ftpSetQuota', '--', $this->composeFile(), 'ftp@example.com', ''],
-            $system->requests[0],
+            $system->requests[1],
         );
     }
 
@@ -130,13 +202,31 @@ class ProjectFtpTest extends TestCase
         $project->ftp()->delete('ftp@example.com');
 
         $this->assertSame(
-            ['compose.ftpShowUser', 'compose.ftpDeleteUser', 'compose.ftpTouchPasswordFile', 'compose.ftpMakeDatabase'],
+            ['compose.ftpShowUser', 'compose.ftpDeleteUser', 'compose.ftpTouchPasswordFile', 'compose.ftpMakeDatabase',
+                'compose.ftpKillSessions'],
             $system->actions(),
         );
         $this->assertSame(
             [LocalRoot::CLIENT, 'compose.ftpDeleteUser', '--', $this->composeFile(), 'ftp@example.com'],
             $system->requests[1],
         );
+        // A session opened before the delete kept reading and writing: it ends after the reload.
+        $this->assertSame(
+            [LocalRoot::CLIENT, 'compose.ftpKillSessions', '--', $this->composeFile(), '1001'],
+            $system->requests[4],
+        );
+    }
+
+    public function test_a_delete_looks_the_login_up_while_holding_the_lock_its_userdel_takes(): void
+    {
+        // Two deletes of one account at once both saw the login and the second userdel failed: a 500.
+        $system = $this->recordingSystem(userExistsExitCode: 0);
+        $project = new Project($system, $this->userModel('alice', 1001, 1001));
+
+        $project->ftp()->delete('ftp@example.com');
+
+        $this->assertSame([true], $system->lookupsHoldingTheLock);
+        $this->assertContains('compose.ftpDeleteUser', $system->actions());
     }
 
     public function test_delete_skips_userdel_when_missing_but_still_reloads(): void
@@ -164,6 +254,7 @@ class ProjectFtpTest extends TestCase
         $this->assertSame(2, count(array_keys($actions, 'compose.ftpDeleteUser', true)));
         $this->assertSame(1, count(array_keys($actions, 'compose.ftpTouchPasswordFile', true)));
         $this->assertSame(1, count(array_keys($actions, 'compose.ftpMakeDatabase', true)));
+        $this->assertSame('compose.ftpKillSessions', end($actions));
     }
 
     public function test_disk_usage_of_a_dind_account_leaves_out_the_inner_daemon_data(): void
@@ -234,17 +325,21 @@ class ProjectFtpTest extends TestCase
         $project->ftp()->diskUsage('/');
     }
 
-    public function test_disk_usage_creates_missing_directory_and_returns_zero(): void
+    /**
+     * The FTP account list reads the disk usage of every account without making a directory deleted since the account
+     * was made again.
+     */
+    public function test_disk_usage_of_a_missing_directory_is_zero_and_makes_nothing(): void
     {
         $system = $this->recordingSystem();
         $project = new Project($system, $this->userModel('alice', 1001, 1001));
 
-        $this->assertSame('0', $project->ftp()->diskUsage('/newdir/sub'));
-        $home = $this->tmpRoot.'/home/alice';
-        $this->assertSame([
-            implode(' ', Privileged::scripts()->makeHomeEntry($home.'/newdir', '0755', '1001:1001')),
-            implode(' ', Privileged::accountFiles(1001, 1001)->makeDirectories($home.'/newdir/sub')),
-        ], $system->processJournal);
+        foreach (['/newdir/sub', '/./newdir', 'public_html/gone'] as $directory) {
+            $this->assertSame('0', $project->ftp()->diskUsage($directory), $directory);
+        }
+        $this->assertSame([], $system->processJournal);
+        $this->assertDirectoryDoesNotExist($this->tmpRoot.'/home/alice/newdir');
+        $this->assertDirectoryDoesNotExist($this->tmpRoot.'/home/alice/public_html/gone');
     }
 
     public function test_disk_usage_makes_nothing_for_the_home_itself(): void
@@ -254,19 +349,6 @@ class ProjectFtpTest extends TestCase
 
         $this->assertSame('0', $project->ftp()->diskUsage('/'));
         $this->assertSame([], $system->processJournal);
-    }
-
-    public function test_disk_usage_makes_the_first_named_entry_of_a_dotted_path(): void
-    {
-        $system = $this->recordingSystem();
-        $project = new Project($system, $this->userModel('alice', 1001, 1001));
-
-        $this->assertSame('0', $project->ftp()->diskUsage('/./newdir'));
-        $home = $this->tmpRoot.'/home/alice';
-        $this->assertSame(
-            implode(' ', Privileged::scripts()->makeHomeEntry($home.'/newdir', '0755', '1001:1001')),
-            $system->processJournal[0] ?? null,
-        );
     }
 
     private function userModel(string $username, int $uid, int $gid, ?string $template = null): ModelsUser
@@ -303,6 +385,12 @@ class ProjectFtpTest extends TestCase
 
             /** @var list<list<string>> */
             public array $requests = [];
+
+            /** @var list<array{string, string, ?string, ?string}> every writeFileReplacingPath: path, contents, owner, mode */
+            public array $written = [];
+
+            /** @var list<bool> whether this process held the pure-pw lock during each `pure-pw show` */
+            public array $lookupsHoldingTheLock = [];
 
             public function __construct(
                 private string $engineRoot,
@@ -360,6 +448,15 @@ class ProjectFtpTest extends TestCase
             {
                 $this->requests[] = (array) $cmd;
                 $this->processJournal[] = is_array($cmd) ? implode(' ', $cmd) : $cmd;
+                if (is_array($cmd) && LocalRoot::action($cmd) === 'compose.ftpShowUser') {
+                    $probe = @fopen('/tmp/panelalpha-pureftpd.lock', 'r');
+                    $free = $probe === false || flock($probe, LOCK_EX | LOCK_NB);
+                    if ($probe !== false) {
+                        flock($probe, LOCK_UN);
+                        fclose($probe);
+                    }
+                    $this->lookupsHoldingTheLock[] = ! $free;
+                }
 
                 if (is_array($cmd) && LocalRoot::action($cmd) === 'account.diskUsageInMegabytes') {
                     // du runs as a process: its total is on stdout also when it exits 1.
@@ -400,9 +497,25 @@ class ProjectFtpTest extends TestCase
             public function filesystem(): Filesystem
             {
                 return new class ($this) extends Filesystem {
+                    /** @param System&object{written: list<array{string, string, ?string, ?string}>} $recorder */
+                    public function __construct(private System $recorder)
+                    {
+                        parent::__construct($recorder);
+                    }
+
                     public function directoryExists(string $path): bool
                     {
                         return is_dir($path);
+                    }
+
+                    public function fileExists(string $path): bool
+                    {
+                        return is_file($path);
+                    }
+
+                    public function writeFileReplacingPath(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
+                    {
+                        $this->recorder->written[] = [$path, $contents, $chown, $chmod];
                     }
                 };
             }

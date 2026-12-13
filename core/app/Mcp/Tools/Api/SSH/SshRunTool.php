@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Run a shell command inside the project container
 
-    Runs one command as the project user inside its container, the way an SSH session would — the command line reaches bash intact, so pipes, redirection and globs work. A non-zero exit is reported in the response, not as an HTTP error. Dind projects only.
+    Runs one command as the project user inside its container, the way an SSH session would — the command line reaches bash intact, so pipes, redirection and globs work. A non-zero exit is reported in the response, not as an HTTP error. Output bytes that are not UTF-8 (binary output, a latin-1 file) read as U+FFFD. Dind projects only.
     MARKDOWN)]
 #[IsDestructive]
 class SshRunTool extends ApiTool
@@ -70,9 +70,9 @@ class SshRunTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'command' => $schema->string()->description('Example: ls -la && cat composer.json.')->required(),
-            'cwd' => $schema->string()->description('Directory to run in; defaults to the account home directory. Example: /home/demo/project.'),
-            'timeout' => $schema->integer()->description('Seconds before the command is killed (1-900, default 300); a killed command answers exit_code 124, or 137 when it ignored SIGTERM.'),
+            'command' => $schema->string()->max(65535)->description('Example: ls -la && cat composer.json.')->required(),
+            'cwd' => $schema->string()->max(4096)->description('Directory to run in; defaults to the account home directory. Example: /home/demo/project.'),
+            'timeout' => $schema->integer()->max(900)->description('Seconds before the command is killed (1-900, default 300); a killed command answers exit_code 124, or 137 when it ignored SIGTERM.'),
         ];
     }
 }

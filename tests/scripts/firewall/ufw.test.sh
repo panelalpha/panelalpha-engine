@@ -9,7 +9,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/firewall" && pwd)"
 # The scenarios' addresses, from the test network config.
 PUB5=$(tn_host PUBLIC 5) PUB7=$(tn_host PUBLIC 7) PUB9=$(tn_host PUBLIC 9) PUB10=$(tn_host PUBLIC 10)
 PUB14=$(tn_host PUBLIC 14) PUB15=$(tn_host PUBLIC 15) PUB16=$(tn_host PUBLIC 16) PUB17=$(tn_host PUBLIC 17)
-PUB2_4=$(tn_host PUBLIC_2 4) PUB2_7=$(tn_host PUBLIC_2 7) PUB2_9=$(tn_host PUBLIC_2 9) PUB2_10=$(tn_host PUBLIC_2 10)
+PUB2_4=$(tn_host PUBLIC_2 4) PUB2_7=$(tn_host PUBLIC_2 7) PUB2_9=$(tn_host PUBLIC_2 9) PUB2_10=$(tn_host PUBLIC_2 10) PUB2_11=$(tn_host PUBLIC_2 11)
 PUB2_58=$(tn_host PUBLIC_2 58) PUB2_59=$(tn_host PUBLIC_2 59) PUB2_88=$(tn_host PUBLIC_2 88) PUB2_96=$(tn_host PUBLIC_2 96)
 PUB2_99=$(tn_host PUBLIC_2 99) PUB2_231=$(tn_host PUBLIC_2 231) PUB2_NET=$(tn_net PUBLIC_2)
 PUB3_5=$(tn_host PUBLIC_3 5) PUB3_7=$(tn_host PUBLIC_3 7) PUB3_9=$(tn_host PUBLIC_3 9) PUB3_99=$(tn_host PUBLIC_3 99)
@@ -365,12 +365,15 @@ expect "sshd jail on every ssh port" "port = 22,2200" "$(section sshd | grep '^p
 expect "the host's sshd only" "filter = panelalpha-sshd" "$(section sshd | grep '^filter')"
 expect "sftp jail" "filter = panelalpha-sftp|backend = systemd|port = 2222" "$(section sftp | grep -E '^(filter|port|backend)' | tr '\n' '|' | sed 's/|$//')"
 expect "ftp jail" "filter = panelalpha-ftp|backend = systemd|port = 21" "$(section ftp | grep -E '^(filter|port|backend)' | tr '\n' '|' | sed 's/|$//')"
+expect "a ban by the sftp jail closes SFTP's port alone" "banaction = panelalpha-ufw-port|port = 2222|protocol = tcp" "$(section sftp | grep -E '^(banaction|port|protocol)' | tr '\n' '|' | sed 's/|$//')"
+expect "and the ftp jail FTP's" "banaction = panelalpha-ufw-port|port = 21|protocol = tcp" "$(section ftp | grep -E '^(banaction|port|protocol)' | tr '\n' '|' | sed 's/|$//')"
 expect "engine API jail on its own log" "logpath = $W/engine/logs/core/nginx/api-access.log" "$(section engine-api | grep '^logpath')"
 expect "which exists before fail2ban looks" "yes" "$([ -f "$W/engine/logs/core/nginx/api-access.log" ] && echo yes)"
 expect "the API takes more retries" "maxretry = 10" "$(section engine-api | grep '^maxretry')"
 expect "and a past ban does not make one 401 ban again" "bantime.increment = false" "$(section engine-api | grep '^bantime.increment')"
 expect "site-password jail on sites-http's shared log" "filter = panelalpha-site-password|logpath = $W/engine/webserver-logs/nginx-proxy/site-password.log|port = 80,443|maxretry = 10|bantime.increment = false" "$(section site-password | grep -E '^(filter|logpath|port|maxretry|bantime.increment)' | tr '\n' '|' | sed 's/|$//')"
 expect "which exists before fail2ban looks" "yes" "$([ -f "$W/engine/webserver-logs/nginx-proxy/site-password.log" ] && echo yes)"
+expect "a ban by the site-password jail closes 80 and 443 alone, SSH and the API stay open" "banaction = panelalpha-ufw-port|port = 80,443|protocol = tcp" "$(section site-password | grep -E '^(banaction|port|protocol)' | tr '\n' '|' | sed 's/|$//')"
 expect "nor the host's containers, a tunnel's cloudflared among them" "ignoreip = $TN_LOOPBACK/8 ::1 $PUB14 $PUB5 $(sorted "$PRIV_NET" "$TN_DOCKER_BRIDGE_CIDR" fd00:1::/64)" "$(section site-password | grep '^ignoreip')"
 # The filter's regex as fail2ban applies it, <HOST> being the address.
 site_re=$(sed -n 's/^failregex = //p' "$W/etc/fail2ban/filter.d/panelalpha-site-password.conf" | sed 's/<HOST>/([^ ]+)/')
@@ -1118,7 +1121,9 @@ reset
 rules "${ENGINE_ROUTES[@]}" "deny any any $TN_ANY_CIDR any $PUB2_9 in comment=$(hex 'by Fail2Ban after 5 attempts against sshd')" \
     "deny any any $TN_ANY_CIDR any $PUB2_10 in comment=$(hex 'by Fail2Ban after 5 attempts against ftp')" \
     "route:deny any any $TN_ANY_CIDR any $PUB2_10 in comment=$(hex 'by Fail2Ban after 5 attempts against ftp')" \
-    "deny any any $TN_ANY_CIDR any $PUB7 in comment=$(hex 'spam')"
+    "deny any any $TN_ANY_CIDR any $PUB2_11 in comment=$(hex 'by Fail2Ban after 5 attempts against sftp')" \
+    "deny any any $TN_ANY_CIDR any $PUB7 in comment=$(hex 'spam')" \
+    "deny any any $TN_ANY_CIDR any $PUB2_96 in comment=$(hex 'by Fail2Ban after 10 attempts against site-password')"
 rules6 "deny any any ::/0 any 2001:db8::7 in comment=$(hex 'by Fail2Ban after 10 attempts against engine-api')"
 run install >/dev/null
 expect "an earlier ban is extended to published ports" "1" "$(calls "ufw route prepend deny from $PUB2_9 to any comment by Fail2Ban after 5 attempts against sshd")"
@@ -1126,9 +1131,13 @@ expect "an engine API ban from before is narrowed to :2011, on the host" "1" "$(
 expect "and on the published port" "1" "$(calls 'ufw route prepend deny proto tcp from 2001:db8::7 to any port 2011 comment by Fail2Ban after 10 attempts against engine-api')"
 expect "then its rule for every port goes" "1" "$(calls 'ufw delete deny from 2001:db8::7 to any comment by Fail2Ban after 10 attempts against engine-api')"
 expect "after the narrow rules are in" "1" "$([ "$(line_of 'ufw delete deny from 2001:db8::7')" -gt "$(line_of 'ufw route prepend deny proto tcp from 2001:db8::7')" ] && echo 1)"
-expect "and a ban by another jail keeps every port" "0" "$(calls "ufw prepend deny proto tcp from $PUB2_9")"
+expect "and a ban by another jail keeps every port" "0" "$(calls "ufw prepend deny proto tcp from $PUB2_9 to ")"
 expect "one that has it is left alone" "0" "$(calls "ufw route prepend deny from $PUB2_10")"
+expect "an FTP ban from before is narrowed to :21, once per rule it had (ufw skips the repeat)" "2|2" "$(calls "ufw prepend deny proto tcp from $PUB2_10 to any port 21 comment by Fail2Ban after 5 attempts against ftp")|$(calls "ufw route prepend deny proto tcp from $PUB2_10 to any port 21 comment by Fail2Ban after 5 attempts against ftp")"
+expect "both of its rules for every port go" "1|1" "$(calls "ufw delete deny from $PUB2_10 to any comment by Fail2Ban after 5 attempts against ftp")|$(calls "ufw route delete deny from $PUB2_10 to any comment by Fail2Ban after 5 attempts against ftp")"
+expect "an SFTP ban from before is narrowed to :2222" "1|1|1" "$(calls "ufw prepend deny proto tcp from $PUB2_11 to any port 2222 comment by Fail2Ban after 5 attempts against sftp")|$(calls "ufw route prepend deny proto tcp from $PUB2_11 to any port 2222 comment by Fail2Ban after 5 attempts against sftp")|$(calls "ufw delete deny from $PUB2_11 to any comment by Fail2Ban after 5 attempts against sftp")"
 expect "and so is a deny that is not a ban" "0" "$(calls "ufw route prepend deny from $PUB7")"
+expect "a site-password ban from before is narrowed to 80 and 443" "1|1|1" "$(calls "ufw prepend deny proto tcp from $PUB2_96 to any port 80,443 comment by Fail2Ban after 10 attempts against site-password")|$(calls "ufw route prepend deny proto tcp from $PUB2_96 to any port 80,443 comment by Fail2Ban after 10 attempts against site-password")|$(calls "ufw delete deny from $PUB2_96 to any comment by Fail2Ban after 10 attempts against site-password")"
 expect "after fail2ban takes the new action" "1" "$([ "$(line_of "ufw route prepend deny from $PUB2_9")" -gt "$(line_of 'systemctl restart fail2ban')" ] && echo 1)"
 
 reset

@@ -51,6 +51,11 @@ PUBLISHED_JUMP=(-m conntrack --ctstate NEW -m conntrack --ctstate DNAT -j "$CHAI
 MANAGED="panelalpha:"
 # The engine API's port: its fail2ban jail bans this one alone.
 API_PORT=2011
+# SFTP's and FTP's ports: their jails ban those alone too.
+SFTP_PORT=2222
+FTP_PORT=21
+# The sites' ports: the site-password jail bans these alone.
+SITE_PORTS=80,443
 # ufw rewrites user.rules whole on every call, so two writers at once lose or
 # resurrect each other's rules. Every ufw write takes this lock: this script's,
 # core's (App\System\Firewall\Ufw\UfwFirewall::LOCK) and fail2ban's ban action.
@@ -971,7 +976,7 @@ route_rules() {
 mirror_bans() {
     local rules action proto dport dst sport src dir hex comment
     local -A routed=()
-    narrow_api_bans
+    narrow_port_bans
     rules=$(tuples)
     while read -r action proto dport dst sport src dir hex; do
         [ "$action" = route:deny ] && routed[$src]=1
@@ -987,25 +992,31 @@ mirror_bans() {
     done <<<"$rules"
 }
 
-# An engine-api ban from before that jail closed :2011 alone covers every port,
-# and its unban now lifts only :2011's rules: each of its rules is replaced by
-# the :2011 pair (ufw skips the half already there, as it does the pair when
-# fail2ban's restore of the ban wrote it first).
-narrow_api_bans() {
-    local action proto dport dst sport src dir hex comment route
+# A ban an engine-api, sftp, ftp or site-password jail wrote while it still
+# closed every port is narrowed to its own ports, so its unban lifts it: each of
+# its rules is replaced by the ports' pair (ufw skips the half already there, as
+# it does the pair when fail2ban's restore of the ban wrote it first).
+narrow_port_bans() {
+    local action proto dport dst sport src dir hex comment route port
     while read -r action proto dport dst sport src dir hex; do
         [ "$proto $dport $sport $dir" = "any any any in" ] && [ "$(any "$dst")" = any ] || continue
         case "$action" in deny) route= ;; route:deny) route=route ;; *) continue ;; esac
         [ "$hex" != - ] || continue
         comment=$(unhex "$hex")
-        case "$comment" in 'by Fail2Ban after '*' attempts against engine-api') ;; *) continue ;; esac
-        if ufw prepend deny proto tcp from "$src" to any port "$API_PORT" comment "$comment" </dev/null >/dev/null &&
-            ufw route prepend deny proto tcp from "$src" to any port "$API_PORT" comment "$comment" </dev/null >/dev/null; then
+        case "$comment" in
+        'by Fail2Ban after '*' attempts against engine-api') port=$API_PORT ;;
+        'by Fail2Ban after '*' attempts against sftp') port=$SFTP_PORT ;;
+        'by Fail2Ban after '*' attempts against ftp') port=$FTP_PORT ;;
+        'by Fail2Ban after '*' attempts against site-password') port=$SITE_PORTS ;;
+        *) continue ;;
+        esac
+        if ufw prepend deny proto tcp from "$src" to any port "$port" comment "$comment" </dev/null >/dev/null &&
+            ufw route prepend deny proto tcp from "$src" to any port "$port" comment "$comment" </dev/null >/dev/null; then
             # shellcheck disable=SC2086 # $route is "route" or nothing
             ufw $route delete deny from "$src" to any comment "$comment" </dev/null >/dev/null ||
-                warn "could not narrow the engine API's ban on $src to port $API_PORT"
+                warn "could not narrow the ban on $src to port $port"
         else
-            warn "could not narrow the engine API's ban on $src to port $API_PORT; it still covers every port"
+            warn "could not narrow the ban on $src to port $port; it still covers every port"
         fi
     done <<<"$(tuples)"
 }
@@ -1126,8 +1137,9 @@ actionunban = <ufwlock>
 comment = by Fail2Ban after <failures> attempts against <name>
 ufwlock = exec 9>>"$UFW_LOCK"; flock -w 50 9 || { echo "panelalpha-ufw: no ufw lock ($UFW_LOCK) after 50 s" >&2; exit 1; }
 EOF
-    # The same for the jail's own port and protocol only: the engine API's
-    # callers keep SSH and the sites when a token of theirs is refused. The
+    # The same for the jail's own ports and protocol only: the engine API's,
+    # SFTP's, FTP's and the sites' callers keep SSH and the rest when a token or
+    # password of theirs is refused. The
     # ports Docker publishes for the engine are the same inside the container,
     # so the route rule names the same port.
     cat >"$F2B_DIR/action.d/panelalpha-ufw-port.conf" <<EOF
@@ -1177,17 +1189,23 @@ backend = systemd
 journalmatch = _SYSTEMD_UNIT=ssh.service + _SYSTEMD_UNIT=sshd.service
 port = $(ssh_ports | sed 's/ $//; s/ /,/g')
 
+# A ban closes the SFTP or FTP port alone: a saved wrong password in an FTP
+# client, or an office behind one address, keeps SSH, the panel and every site.
 [sftp]
 enabled = true
 filter = panelalpha-sftp
 backend = systemd
-port = 2222
+banaction = panelalpha-ufw-port
+port = $SFTP_PORT
+protocol = tcp
 
 [ftp]
 enabled = true
 filter = panelalpha-ftp
 backend = systemd
-port = 21
+banaction = panelalpha-ufw-port
+port = $FTP_PORT
+protocol = tcp
 
 # A client with a stale token retries; it takes more than an SSH guess. No
 # increment: after a few bans it bans on one 401, and a client whose token was
@@ -1211,14 +1229,18 @@ bantime.increment = false
 # every local caller at once.
 ignoreip = ${api_ignore}${containers:+ ${containers}}
 
-# Any site's visitors, often many behind one address, and a ban closes the
-# whole host to them. No increment: a fixed hour is enough to stop guessing.
+# Any site's visitors, often many behind one address (a shared office or NAT
+# egress). A ban closes 80 and 443 alone, so SSH, the panel and the engine API
+# stay reachable for everyone behind it. No increment: a fixed hour is enough to
+# stop guessing.
 [site-password]
 enabled = true
 filter = panelalpha-site-password
 logpath = $site_log
 backend = auto
-port = 80,443
+banaction = panelalpha-ufw-port
+port = $SITE_PORTS
+protocol = tcp
 maxretry = 10
 bantime.increment = false
 ignoreip = ${ignore}${containers:+ ${containers}}

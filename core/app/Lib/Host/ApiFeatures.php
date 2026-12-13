@@ -22,7 +22,7 @@ final class ApiFeatures
 
     /**
      * WordPress migrations run on PanelAlpha Migrator 1.2.1 or later, which the engine installs itself on the source
-     * (through its wp-admin) and on the new site; manual_plugin and the plugin package endpoint no longer exist.
+     * (through its wp-admin) and on the new site; there is no manual_plugin and no plugin package endpoint.
      */
     public const WORDPRESS_MIGRATION_DIRECTORY_PLUGIN = 'wordpress_migration_directory_plugin';
 
@@ -79,6 +79,12 @@ final class ApiFeatures
     /** PUT /projects/{username}/password takes `site_username`, which visitors must then give with the password. */
     public const SITE_PASSWORD_USERNAME = 'site_password_username';
 
+    /**
+     * PUT /projects/{username}/file-logins/disable and enable exist, and a suspend also turns the project's FTP and SFTP
+     * logins off.
+     */
+    public const PROJECT_FILE_LOGINS = 'project_file_logins';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -98,5 +104,6 @@ final class ApiFeatures
         self::PROJECT_DISK_HISTORY,
         self::SITE_IP_ACCESS,
         self::SITE_PASSWORD_USERNAME,
+        self::PROJECT_FILE_LOGINS,
     ];
 }

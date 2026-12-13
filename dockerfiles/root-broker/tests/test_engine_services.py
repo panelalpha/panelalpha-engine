@@ -16,6 +16,7 @@ import urllib.parse
 import support
 from rootbroker import dockerapi, hostdaemon
 from rootbroker.actions import Policy, compose, engineservices, registry, webserver
+from rootbroker.refused import Refused
 from test_account_docker import Hijack, HijackReadingStdin, frame, serve
 
 EXEC_ID = 'e' * 64
@@ -89,6 +90,29 @@ for pattern in '^sshd: alice(@|\\s|$)' '^sshd: bob_2(@|\\s|$)'; do
   [ -n "$pids" ] && kill -KILL $pids 2>/dev/null || true
 done
 echo "$killed"'''
+FTP_KILL = '''killed=0
+for status in /proc/[0-9]*/status; do
+  dir=${status%/status}
+  [ "$(awk '/^Uid:/ { print $2; exit }' "$status" 2>/dev/null)" = '1001' ] || continue
+  case "$(tr '\\0' ' ' < "$dir/cmdline" 2>/dev/null)" in
+    pure-ftpd*) kill -KILL "${dir#/proc/}" 2>/dev/null && killed=$((killed + 1)) ;;
+  esac
+done
+echo "$killed"'''
+FTP_LOCK = """set -e
+mode=$1
+f=$2
+shift 2
+[ -f "$f" ] || exit 0
+tmp=$(mktemp "$f.lock.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+awk -F: -v OFS=: -v mode="$mode" '
+BEGIN { for (i = 2; i < ARGC; i++) { users[ARGV[i]] = 1; ARGV[i] = "" } }
+$1 in users { if (mode == "locked") { if (substr($2, 1, 1) != "!") $2 = "!" $2 } else sub(/^!+/, "", $2) }
+{ print }
+' "$f" "$@" > "$tmp"
+cat "$tmp" > "$f"
+"""
 TEST_EMAIL = ("bash", "-c", "echo 'From: PanelAlpha Engine <noreply@example.invalid>\nTo: o'\\''brien+test@example.com\n"
              "Subject: Test email from PanelAlpha Engine\n\nThis is a test email sent from PanelAlpha Engine.\n' "
              "| exim4 -v -odf -f '<>' 'o'\\''brien+test@example.com'")
@@ -168,9 +192,14 @@ EXECS = [
      ['pure-pw', 'usermod', 'web@example.com', '-N', '512'], [], ()),
     ('ftpDeleteUser', 'file', ['web@example.com'], False, 'ftp',
      ['pure-pw', 'userdel', 'web@example.com', '-m'], [], ()),
-    ('ftpAddUser', 'file', ["it's@example.com", '1001', '1002', '/home/ftpuser/alice/public_html', '512'], False, 'ftp',
+    ('ftpKillSessions', 'file', ['1001'], False, 'ftp', ['sh', '-c', FTP_KILL], [], ()),
+    ('ftpLockLogins', 'file', ['locked', 'web@example.com', "it's@example.com"], False, 'ftp',
+     ['sh', '-c', FTP_LOCK, 'sh', 'locked', '/etc/pureftpd/pureftpd.passwd', 'web@example.com', "it's@example.com"], [], ()),
+    ('ftpLockLogins', 'file', ['', 'web@example.com'], False, 'ftp',
+     ['sh', '-c', FTP_LOCK, 'sh', 'unlocked', '/etc/pureftpd/pureftpd.passwd', 'web@example.com'], [], ()),
+    ('ftpAddUser', 'file', ["it's@example.com", '1001', '1002', '/home/ftpuser/alice/./public_html', '512'], False, 'ftp',
      ['/bin/sh', '-c', 'printf \'%s\\n%s\\n\' "$PA_FTP_PASSWORD" "$PA_FTP_PASSWORD" | pure-pw useradd '
-                       '\'it\'\\\'\'s@example.com\' -m -u \'1001\' -g \'1002\' -d \'/home/ftpuser/alice/public_html\' '
+                       '\'it\'\\\'\'s@example.com\' -m -u \'1001\' -g \'1002\' -d \'/home/ftpuser/alice/./public_html\' '
                        '-N \'512\''], ['PA_FTP_PASSWORD=s3cr3t'], ('PA_FTP_PASSWORD',)),
     ('ftpSetPassword', 'file', ['web@example.com'], False, 'ftp',
      ['/bin/sh', '-c', 'printf \'%s\\n%s\\n\' "$PA_FTP_PASSWORD" "$PA_FTP_PASSWORD" | pure-pw passwd '
@@ -183,7 +212,7 @@ EXECS = [
                  '@@key_buffer_size, @@aria_pagecache_buffer_size"'], [], ()),
     ('sitesDbDump', 'dir', ['alice_wp', ''], False, 'sites-db', SITES_DB_DUMP, [], ()),
     ('sitesDbRestore', 'dir', ['bob_wp'], False, 'sites-db',
-     ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb -uroot -- \'bob_wp\''], [], ()),
+     ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb --local-infile=0 -uroot -- \'bob_wp\''], [], ()),
     ('sitesDbCopy', 'dir', ['alice_wp', 'bob_wp', '', 'bob_app'], False, 'sites-db', SITES_DB_COPY, [], ()),
     ('sitesDbRestoreCopy', 'dir', ['alice_wp', 'bob_wp', 'bob_app'], False, 'sites-db', SITES_DB_RESTORE_COPY, [], ()),
     ('sitesDbDropTable', 'dir', ['bob_wp', 'wp_posts'], False, 'sites-db',
@@ -319,7 +348,7 @@ class ExecTest(EngineTest):
         self.assertEqual(next(body for kind, _, body, _ in self.sent if kind == 'STDIN'), dump)
         self.assertEqual(self.bodies(f'/containers/{CONTAINERS["sites-db"]}/exec')[-1], {
             'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': True, 'Tty': False,
-            'Cmd': ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb -uroot -- \'bob_wp\''], 'Env': [],
+            'Cmd': ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb --local-infile=0 -uroot -- \'bob_wp\''], 'Env': [],
         })
 
     def test_a_copy_takes_no_password_from_the_caller(self):
@@ -558,6 +587,57 @@ class SftpKillScriptTest(unittest.TestCase):
         self.assertNotIn('pkill', script)
         self.assertNotIn(' -u ', script)
         self.assertTrue(script.endswith('echo "$killed"'))
+
+
+class FtpLockScriptTest(unittest.TestCase):
+    """The lock run on a copy of a pure-ftpd passwd file: what pure-ftpd would read after it."""
+
+    PASSWD = (
+        'web@example.com:$6$salt$hashweb:1001:1001::/home/ftpuser/alice/./:::::::::::\n'
+        'web@example.com.au:$6$salt$hashau:1002:1002::/home/ftpuser/bob/./:::::::::::\n'
+        'a=b@example.com:$2y$10$hasheq:1001:1001::/home/ftpuser/alice/./public_html:::::::::::\n'
+    )
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix='ftp-lock-')
+        self.passwd = os.path.join(self.dir, 'pureftpd.passwd')
+        with open(self.passwd, 'w') as f:
+            f.write(self.PASSWD)
+        os.chmod(self.passwd, 0o600)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def run_lock(self, locked, *users):
+        argv = engineservices.ftp_lock(None, locked, list(users), passwd=self.passwd)
+        result = subprocess.run(argv, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(self.passwd) as f:
+            return f.read()
+
+    def test_a_locked_login_keeps_its_line_with_its_hash_behind_a_bang_and_no_other_login_changes(self):
+        after = self.run_lock(True, 'web@example.com', 'a=b@example.com')
+
+        self.assertEqual(after, self.PASSWD
+                         .replace('web@example.com:$6$', 'web@example.com:!$6$')
+                         .replace('a=b@example.com:$2y$', 'a=b@example.com:!$2y$'))
+        self.assertEqual(oct(os.stat(self.passwd).st_mode & 0o777), oct(0o600))
+        self.assertEqual(sorted(os.listdir(self.dir)), ['pureftpd.passwd'])
+
+    def test_locking_twice_locks_once_and_unlocking_gives_the_same_file_back(self):
+        self.run_lock(True, 'web@example.com')
+        self.run_lock(True, 'web@example.com')
+        self.assertIn('web@example.com:!$6$salt$hashweb:', self.run_lock(True, 'web@example.com'))
+
+        self.assertEqual(self.run_lock(False, 'web@example.com', 'a=b@example.com'), self.PASSWD)
+        self.assertEqual(self.run_lock(False, 'web@example.com'), self.PASSWD)
+
+    def test_a_login_the_file_does_not_have_changes_nothing(self):
+        self.assertEqual(self.run_lock(True, 'nobody@example.com'), self.PASSWD)
+
+    def test_no_login_is_refused(self):
+        with self.assertRaises(Refused):
+            engineservices.ftp_lock(None, True, [])
 
 
 class NativeActionsTest(unittest.TestCase):

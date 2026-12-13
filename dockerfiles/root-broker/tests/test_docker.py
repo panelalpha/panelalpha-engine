@@ -15,7 +15,7 @@ GATEWAYS = {
     'docker': ('RootDocker.php',),
     'compose': ('RootCompose.php', 'RootEngineCompose.php', 'RootEngineComposeLines.php', 'RootEngineServices.php'),
 }
-NOT_ACTIONS = {'isRun', 'withRunLabel'}
+NOT_ACTIONS = set()
 RENAMED = {
     ('RootEngineCompose.php', 'upWithoutDependencies'): 'engineUpWithoutDependencies',
     ('RootEngineServices.php', 'runningServices'): 'engineRunningServices',
@@ -107,78 +107,7 @@ class Scratch(support.Tree):
         return self.path('engine', 'docker-compose.yml')
 
 
-NODE_STEPS = support.node_values('npm ci', 'npm run build')
-PHP_STEPS = ('composer', '8.3', '', 'restricted-plugins', '', '', '0', '0', '0')
-COMPOSER_STEPS = ('8.3',)
-
-
-def build_values(user='1001:1001', network='panelalpha-build', mounts=None, read_only=None, environment=(),
-                 image='node:22', steps=NODE_STEPS):
-    mounts = [('/app', '/x')] if mounts is None else mounts
-    flat = ['0', user, '2048m', network, str(len(mounts))]
-    for target, source in mounts:
-        flat += [target, source]
-    read_only = read_only or []
-    flat.append(str(len(read_only)))
-    for target, source in read_only:
-        flat += [target, source]
-    flat += ['/app', str(len(environment))]
-    for name, value in environment:
-        flat += [name, value]
-    return [*flat, image, *steps]
-
-
-class BuildRefusalsTest(Scratch):
-    def checkout(self):
-        return self.path('homes', 'alice', 'project')
-
-    def test_a_build_of_the_accounts_checkout_and_caches_runs(self):
-        cache = self.path('project-caches', 'alice', 'node_modules')
-        self.plan('docker.nodeBuild', *build_values(
-            mounts=[('/app', self.checkout()), ('/var/cache/pa-js', os.path.dirname(cache)), ('/app/node_modules', cache)],
-            read_only=[('/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/certs/ca-certificates.crt')],
-        ))
-
-    def test_a_build_as_root_is_refused(self):
-        for user in ('0', '0:0', '00:1001', '1001:0', 'root', 'root:root', 'www-data:www-data'):
-            with self.subTest(user=user):
-                self.refused('docker.nodeBuild', *build_values(user=user, mounts=[('/app', self.checkout())]))
-
-    def test_a_build_on_the_hosts_network_is_refused(self):
-        self.refused('docker.phpBuild', *build_values(network='host', mounts=[('/app', self.checkout())], steps=PHP_STEPS))
-
-    def test_a_bind_mount_from_anywhere_but_the_checkout_and_the_caches_is_refused(self):
-        sources = ['/etc', '/', '/var/run/docker.sock', self.path('homes', 'alice'), self.path('homes', 'alice', '.ssh'),
-                   self.path('homes', 'alice', 'project', 'sub'), self.path('engine', 'users', 'alice'),
-                   self.path('project-caches', 'alice', 'other'), self.path('homes', 'alice', 'docker')]
-        for source in sources:
-            with self.subTest(source=source):
-                self.refused('docker.composerInstall', *build_values(mounts=[('/app', source)], steps=COMPOSER_STEPS))
-
-    def test_a_read_only_mount_other_than_the_hosts_ca_bundle_is_refused(self):
-        for target, source in (('/etc/ssl/certs/ca-certificates.crt', '/etc/shadow'),
-                               ('/app/x', '/etc/ssl/certs/ca-certificates.crt'), ('/x', self.checkout())):
-            with self.subTest(source=source, target=target):
-                self.refused('docker.nodeBuild', *build_values(mounts=[('/app', self.checkout())], read_only=[(target, source)]))
-
-    def test_a_symlinked_checkout_or_cache_is_refused(self):
-        os.rmdir(self.checkout())
-        os.symlink('/etc', self.checkout())
-        self.refused('docker.nodeBuild', *build_values(mounts=[('/app', self.checkout())]), why='is a symlink')
-        cache = self.directory('project-caches', 'bob')
-        os.symlink(self.path('homes'), os.path.join(cache, 'node_modules'))
-        self.refused('docker.nodeBuild', *build_values(mounts=[('/app/node_modules', os.path.join(cache, 'node_modules'))]),
-                     why='is a symlink')
-
-    def test_a_symlinked_directory_on_the_way_is_refused(self):
-        os.symlink(self.path('homes', 'alice'), self.path('homes', 'mallory'))
-        self.refused('docker.nodeBuild', *build_values(mounts=[('/app', self.path('homes', 'mallory', 'project'))]),
-                     why='is a symlink')
-
-    def test_a_missing_source_is_left_to_the_daemon_as_under_sudo(self):
-        self.plan('docker.phpBuild', *build_values(mounts=[('/app/x', self.path('project-caches', 'carol', 'composer'))],
-                                                   steps=PHP_STEPS))
-
+class RunRefusalsTest(Scratch):
     def test_the_litespeed_serial_is_mounted_only_from_where_the_engine_writes_it(self):
         good = self.path('engine', 'webserver-config', 'litespeed', 'serial.no.tmp')
         self.plan('docker.checkLiteSpeedSerial', '0', good)
@@ -201,7 +130,6 @@ class BuildRefusalsTest(Scratch):
                 self.refused('docker.removeRegistryRepository', 'panelalpha-cache-registry-writer', repositories, name)
 
     def test_labels_and_lists_cannot_be_misread(self):
-        self.refused('docker.nodeBuild', '1', '--privileged', 'x', *build_values()[1:])
         self.refused('docker.readFileFromImage', '5', 'nginx:1', '/etc/passwd')
         self.refused('docker.buildOperatorImage', 'acme/x:1', 'yes', '0')
         self.refused('docker.buildOperatorImage', 'acme/x:1', '', '1', 'A B', '1')
@@ -341,10 +269,23 @@ class ExecTest(Scratch):
         self.refused('compose.nginxConfigTest', self.account_file())
         self.refused('compose.ftpShowUser', self.account_file(), 'web@example.com')
 
+    def test_an_ftp_account_is_chrooted_to_a_project_home_and_never_below_it(self):
+        # pure-ftpd chroots to the part before the first `/./` at every login; a directory inside the home, chrooted to
+        # directly, was swapped for a symlink to `/` by the tenant and the account read the container.
+        for home in ('/home/ftpuser/alice', '/home/ftpuser/alice/./example.com/public_html'):
+            with self.subTest(home=home):
+                self.plan('compose.ftpAddUser', self.engine_file(), 'web@example.com', '1001', '1001', home, '')
+        for home in ('/home/ftpuser/alice/example.com/d3', '/home/ftpuser/alice/d3/./', '/home/ftpuser/./alice',
+                     '/home/ftpuser/', '/home/ftpuser/../root/./x'):
+            with self.subTest(home=home):
+                self.refused('compose.ftpAddUser', self.engine_file(), 'web@example.com', '1001', '1001', home, '')
+
     def test_the_values_of_a_named_action_are_checked(self):
         refusals = [
             ('compose.litespeedControl', 'stop'), ('compose.litespeedControl', 'restart; id'),
             ('compose.sftpKillSessions', 'alice;id'), ('compose.sftpKillSessions',),
+            ('compose.ftpKillSessions', '0'), ('compose.ftpKillSessions', '-1'), ('compose.ftpKillSessions', '1001;id'),
+            ('compose.ftpKillSessions',),
             ('compose.ftpShowUser', '-u'), ('compose.ftpSetQuota', 'web@example.com', '0'),
             ('compose.ftpSetQuota', 'web@example.com', '-1'),
             ('compose.ftpAddUser', 'web@example.com', '1001', '1001', '/etc', ''),

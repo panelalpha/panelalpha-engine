@@ -34,8 +34,16 @@ final class SshPublicKey implements ProblemRule
 
     private const ECDSA_POINT_BYTES = ['nistp256' => 65, 'nistp384' => 97, 'nistp521' => 133];
 
-    /** Comment: what ssh-keygen writes (user@host) and nothing a shell or a colon-separated file would read. */
-    private const COMMENT = '[A-Za-z0-9._@+=\/-]{1,255}';
+    /**
+     * A comment is free text, `ssh-keygen -C "Jan Kowalski@laptop"` included, but none of what the logins file or the
+     * sshd_config line would read: no control character, quote, backslash, `%` (an sshd token), colon, `$` or backtick,
+     * and no space at either end.
+     */
+    private const COMMENT_EDGE = '[^\p{Cc} "\\\\%:$`]';
+
+    private const COMMENT_INNER = '[^\p{Cc}"\\\\%:$`]';
+
+    private const COMMENT_MAX_BYTES = 255;
 
     private const EXPECTED = 'an OpenSSH public key line: ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa of at least 2048 bits';
 
@@ -63,7 +71,7 @@ final class SshPublicKey implements ProblemRule
 
         $line = self::parseLine($key);
         if ($line === null) {
-            return self::notAKey();
+            return self::notAKey($key);
         }
 
         $fields = self::wireFields($line['blob']);
@@ -82,9 +90,8 @@ final class SshPublicKey implements ProblemRule
     /** @return ?array{type: string, blob: string} */
     private static function parseLine(string $key): ?array
     {
-        $types = implode('|', array_map('preg_quote', self::TYPES));
-        $pattern = '/\A(?<type>'.$types.') (?<blob>[A-Za-z0-9+\/]+={0,3})(?: '.self::COMMENT.')?\z/';
-        if (preg_match($pattern, $key, $match) !== 1) {
+        $match = self::keyLineMatch($key);
+        if ($match === null) {
             return null;
         }
 
@@ -147,10 +154,51 @@ final class SshPublicKey implements ProblemRule
         return $magnitude === '' ? 0 : (strlen($magnitude) - 1) * 8 + strlen(decbin(ord($magnitude[0])));
     }
 
-    /** @return array{code: string, message: string} */
-    private static function notAKey(): array
+    /** @return ?array<array-key, string> */
+    private static function keyLineMatch(string $key): ?array
     {
-        return self::refused('ssh_key_invalid', 'The public key must be one line of an OpenSSH .pub file: type, base64 key, optional comment.');
+        $comment = self::COMMENT_EDGE.'(?:'.self::COMMENT_INNER.'*'.self::COMMENT_EDGE.')?';
+        if (preg_match(self::keyLine('(?<comment>'.$comment.')'), $key, $match) !== 1
+            || strlen($match['comment'] ?? '') > self::COMMENT_MAX_BYTES) {
+            return null;
+        }
+
+        return $match;
+    }
+
+    /** `<type> <base64>`, then a space and $comment when there is one. */
+    private static function keyLine(string $comment): string
+    {
+        return '/\A(?<type>'.self::typePattern().') (?<blob>[A-Za-z0-9+\/]+={0,3})(?: '.$comment.')?\z/u';
+    }
+
+    private static function typePattern(): string
+    {
+        return implode('|', array_map(static fn (string $type): string => preg_quote($type, '/'), self::TYPES));
+    }
+
+    /**
+     * The same refusal for every line that is not a key, worded for what the line got wrong when that is plain: the
+     * comment after a key, or options (`command="…"`, `from="…"`) before it.
+     *
+     * @return array{code: string, message: string}
+     */
+    private static function notAKey(mixed $key = null): array
+    {
+        $message = 'The public key must be one line of an OpenSSH .pub file: type, base64 key, optional comment.';
+        if (! is_string($key) || self::keyLineMatch($key) !== null) {
+            return self::refused('ssh_key_invalid', $message);
+        }
+        if (preg_match(self::keyLine('.+'), $key) === 1) {
+            $message = 'The comment after the key may have spaces between its words, but no tab or other control character, '
+                .'quote, backslash, %, colon, $ or backtick, and at most '.self::COMMENT_MAX_BYTES.' bytes. '
+                .'Change or remove the comment: it is not part of the key.';
+        } elseif (preg_match('/\A[^\n]+ (?:'.self::typePattern().') /u', $key) === 1) {
+            $message = 'Options before the key type, such as command="…" or from="…", are not accepted. '
+                .'Paste the line from the key type on: type, base64 key, optional comment.';
+        }
+
+        return self::refused('ssh_key_invalid', $message);
     }
 
     /** @return array{code: string, message: string} */

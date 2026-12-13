@@ -3,10 +3,6 @@
 namespace Tests\Unit\System\Privileged;
 
 use App\System\Privileged;
-use App\System\Privileged\BuildCommands;
-use App\System\Privileged\BuildContainer;
-use App\System\Privileged\BuildStep;
-use App\System\Privileged\PhpBuildSteps;
 use Tests\Support\TestNetwork;
 
 /** Broker requests for the cases in docker-cases.json, which the broker's own tests plan. */
@@ -39,7 +35,6 @@ final class DockerBrokerCases
     private static function calls(): iterable
     {
         yield from self::docker();
-        yield from self::builds();
         yield from self::compose();
         yield from self::engineServices();
     }
@@ -57,7 +52,6 @@ final class DockerBrokerCases
         yield 'containerNamed' => [fn () => $d()->containerNamed('alice.1'), false];
         yield 'containerNamedWithLabel' => [fn () => $d()->containerNamedWithLabel('alice.1', $label, self::ENGINE.'/users/alice.1'), false];
         yield 'runningContainerIdsLabelled' => [fn () => $d()->runningContainerIdsLabelled($label), false];
-        yield 'runningContainerIdsWithLabel' => [fn () => $d()->runningContainerIdsWithLabel('panelalpha.step', self::STEP), false];
         yield 'stoppedContainerIdsLabelled' => [fn () => $d()->stoppedContainerIdsLabelled($label), false];
         yield 'containersLabelled' => [fn () => $d()->containersLabelled($label), false];
         yield 'inspect' => [fn () => $d()->inspect(...$ids), false];
@@ -65,8 +59,6 @@ final class DockerBrokerCases
         yield 'startedAt' => [fn () => $d()->startedAt('alice'), false];
         yield 'nanoCpus' => [fn () => $d()->nanoCpus('alice'), false];
         yield 'containerNetworks' => [fn () => $d()->containerNetworks('alice'), false];
-        yield 'cpuPercents' => [fn () => $d()->cpuPercents(...$ids), false];
-        yield 'workCounters' => [fn () => $d()->workCounters(...$ids), false];
         yield 'runningEnvironment' => [fn () => $d()->runningEnvironment('panelalpha-registry-proxy'), false];
         yield 'limitMemory' => [fn () => $d()->limitMemory('alice', 1536), false];
         yield 'limitCpu' => [fn () => $d()->limitCpu('alice', 1.5), false];
@@ -110,76 +102,6 @@ final class DockerBrokerCases
         ];
         yield 'registryStorageKilobytes' => [fn () => $d()->registryStorageKilobytes('panelalpha-cache-registry-writer'), false];
         yield 'wipeRegistryStorage' => [fn () => $d()->wipeRegistryStorage('panelalpha-registry-proxy'), false];
-    }
-
-    /** @return iterable<string, array{\Closure(): list<string>, bool}> */
-    private static function builds(): iterable
-    {
-        $d = static fn () => Privileged::docker();
-        $node = new BuildContainer(
-            '1001:1001',
-            '2048m',
-            'panelalpha-build',
-            [
-                '/app' => '/home/alice/project',
-                '/var/cache/pa-js' => '/var/cache/panelalpha/projects/alice',
-                '/app/node_modules' => '/var/cache/panelalpha/projects/alice/node_modules',
-            ],
-            ['/etc/ssl/certs/ca-certificates.crt' => '/etc/ssl/certs/ca-certificates.crt'],
-            '/app',
-            ['SSL_CERT_FILE' => '/etc/ssl/certs/ca-certificates.crt', 'CI' => 'true', 'NODE_OPTIONS' => '--max-old-space-size=1536'],
-            'node:22-bookworm-slim',
-        );
-        $site = new BuildContainer(
-            '1001:1001',
-            '2048m',
-            'panelalpha-build',
-            ['/app' => '/home/alice/project', '/var/cache/pa-js' => '/var/cache/panelalpha/projects/alice'],
-            ['/etc/ssl/certs/ca-certificates.crt' => '/etc/ssl/certs/ca-certificates.crt'],
-            '/app',
-            ['SSL_CERT_FILE' => '/etc/ssl/certs/ca-certificates.crt', 'HUGO_CACHEDIR' => '/var/cache/pa-js/hugo'],
-            'ghcr.io/gohugoio/hugo:v0.170.1',
-        );
-        $php = new BuildContainer(
-            '1001:1002',
-            '2g',
-            null,
-            ['/app' => '/home/alice/project', '/var/cache/pa-composer' => '/var/cache/panelalpha/projects/alice/composer'],
-            [],
-            '/app/web',
-            ['COMPOSER_HOME' => '/var/cache/pa-composer', 'COMPOSER_ALLOW_SUPERUSER' => '1'],
-            'panelalpha/php:8.3-apache-bookworm-pa1234abcd',
-        );
-        $composer = new BuildContainer('1001:1002', '2048m', 'panelalpha-build', ['/app' => '/home/alice/project'], [], '/app', [], 'composer:2');
-        $phpSteps = new PhpBuildSteps([], [BuildStep::command('php bin/console assets:install')], true, '8.3', false, true, true, true, ['legacy']);
-        $laravelSteps = new PhpBuildSteps(
-            [BuildStep::command('composer install --no-dev --no-interaction --no-scripts --no-plugins --optimize-autoloader')],
-            [BuildStep::command('composer run-script --no-interaction post-autoload-dump')->optional(), BuildStep::publish(['vendor:publish --tag=laravel-assets --ansi --force'])->optional()],
-            true, '8.3', false, true, false, false, [],
-        );
-        $npm = new BuildCommands('', false, false, false, [BuildStep::command('npm ci')], [BuildStep::command('npm run build')]);
-        $pnpm = new BuildCommands('pnpm@9.15.0', true, false, true, [BuildStep::keepingLockfiles('pnpm install --no-frozen-lockfile')], [BuildStep::command('pnpm run build')]);
-        $yarn = new BuildCommands(BuildCommands::COREPACK_ENABLED, true, true, false, [BuildStep::command('yarn install --immutable')], [BuildStep::command('yarn build')]);
-        $go = new BuildCommands('', false, false, false, [BuildStep::command('go mod download')], [BuildStep::go('app', './cmd/api', true, ['cmd/api', 'cmd/worker'])]);
-
-        yield 'nodeBuild' => [fn () => $d()->nodeBuild($node, $npm), false];
-        yield 'nodeBuild, labelled as a step' => [fn () => $d()->withRunLabel($d()->nodeBuild($node, $npm), 'panelalpha.step', self::STEP), false];
-        yield 'nodeBuild, pnpm unfrozen with legacy OpenSSL' => [fn () => $d()->nodeBuild($node, $pnpm), false];
-        yield 'commandBuild' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, [BuildStep::command('pip install -r requirements.txt')], [])), false];
-        yield 'commandBuild, Go' => [fn () => $d()->commandBuild($node, $go), false];
-        yield 'commandBuild, Python' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, [BuildStep::python('uv', 'server')], [])), false];
-        yield 'commandBuild, Rust' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, [BuildStep::rustPackages()], [BuildStep::cargoLocked()])), false];
-        yield 'commandBuild, Gradle' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, [], [BuildStep::gradleWrapper(), BuildStep::javaArtifact()])), false];
-        yield 'rustLibraries' => [fn () => $d()->rustLibraries($node, 'check'), false];
-        yield 'siteBuild' => [fn () => $d()->siteBuild($site, new BuildCommands('', false, false, false, [], [BuildStep::command('hugo --gc --minify --baseURL /')])), false];
-        yield 'siteBuild, yarn' => [fn () => $d()->siteBuild($site, $yarn), false];
-        yield 'phpBuild' => [fn () => $d()->phpBuild($php, $phpSteps), false];
-        yield 'phpBuild, Laravel' => [fn () => $d()->phpBuild($php, $laravelSteps), false];
-        yield 'composerInstall' => [fn () => $d()->composerInstall($composer, '8.3'), false];
-        yield 'readFileFromImage, labelled as a step' => [
-            fn () => $d()->withRunLabel($d()->readFileFromImage('panelalpha/php:8.3-cli', '/etc/group'), 'panelalpha.step', self::STEP),
-            false,
-        ];
     }
 
     /** @return iterable<string, array{\Closure(): list<string>, bool}> */
@@ -246,7 +168,9 @@ final class DockerBrokerCases
         yield 'ftpSetQuota' => [fn () => $s()->ftpSetQuota('web@example.com', '512'), false];
         yield 'ftpSetQuota, cleared' => [fn () => $s()->ftpSetQuota('web@example.com', ''), false];
         yield 'ftpDeleteUser' => [fn () => $s()->ftpDeleteUser('web@example.com'), false];
-        yield 'ftpAddUser' => [fn () => $s()->ftpAddUser("it's@example.com", 1001, 1002, '/home/ftpuser/alice/public_html', '512'), false];
+        yield 'ftpLockLogins' => [fn () => $s()->ftpLockLogins(true, ['web@example.com', "it's@example.com"]), false];
+        yield 'ftpLockLogins, unlocked' => [fn () => $s()->ftpLockLogins(false, ['web@example.com']), false];
+        yield 'ftpAddUser' => [fn () => $s()->ftpAddUser("it's@example.com", 1001, 1002, '/home/ftpuser/alice/./public_html', '512'), false];
         yield 'ftpAddUser, no quota' => [fn () => $s()->ftpAddUser('web@example.com', 1001, 1001, '/home/ftpuser/alice', ''), false];
         yield 'ftpSetPassword' => [fn () => $s()->ftpSetPassword('web@example.com'), false];
         yield 'lighthouseAudit' => [

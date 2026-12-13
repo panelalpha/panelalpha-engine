@@ -162,7 +162,7 @@ class SftpAccountController extends Controller
      * @param  string  $username
      * @return SftpAccountResource
      */
-    public function update($username, string $sftpUsername, SftpAccountUpdateRequest $request)
+    public function update($username, string $sftpUsername, SftpAccountUpdateRequest $request, System $system)
     {
         $user = $this->projectOr404($username);
 
@@ -189,7 +189,11 @@ class SftpAccountController extends Controller
 
         $sftpAccount->update($newParams);
 
-        app(System::class)->sftp()->rebuildSftpAccounts();
+        $system->sftp()->rebuildSftpAccounts();
+
+        // A session opened with the replaced credential would keep its access until the client disconnects;
+        // ended after the rebuild, so a client that reconnects at once meets the new credential.
+        $system->sftp()->endSessions([$sftpAccount->username]);
 
         return new SftpAccountResource($sftpAccount);
     }

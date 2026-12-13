@@ -26,7 +26,7 @@
 
 return [
     // Projects -- one hosting account with its container, domains, databases and
-    // files. This is the resource the API used to call a "user".
+    // files. The API's legacy name for it is "user".
     'GET /projects' => 'project_list',
     'POST /projects' => 'project_create',
     // The legacy synchronous spelling of create: same body as POST /projects,
@@ -53,6 +53,8 @@ return [
     'PUT /projects/{username}/source' => 'project_source_set',
     'PUT /projects/{username}/suspend' => 'project_suspend',
     'PUT /projects/{username}/unsuspend' => 'project_unsuspend',
+    'PUT /projects/{username}/file-logins/disable' => 'project_file_logins_disable',
+    'PUT /projects/{username}/file-logins/enable' => 'project_file_logins_enable',
     'PUT /projects/{username}/password' => 'project_password_set',
     'GET /projects/{username}/overlay' => 'project_overlay_get',
     'PUT /projects/{username}/overlay' => 'project_overlay_set',
@@ -61,6 +63,9 @@ return [
     'GET /projects/{username}/ip-access' => 'ip_access_list',
     'POST /projects/{username}/ip-access/rules' => 'ip_access_rule_add',
     'DELETE /projects/{username}/ip-access/rules/{id}' => 'ip_access_rule_delete',
+    'GET /projects/{username}/maintenance' => 'project_maintenance_get',
+    'PUT /projects/{username}/maintenance' => 'project_maintenance_set',
+    'DELETE /projects/{username}/maintenance' => 'project_maintenance_unset',
     'GET /projects/{username}/usage' => 'project_usage',
     'GET /projects/{username}/metrics/history' => 'project_metrics_history',
     'GET /projects/{username}/bandwidth' => 'project_bandwidth',
@@ -156,6 +161,7 @@ return [
     'DELETE /projects/{username}/mysql/databases/{dbname}' => 'mysql_database_delete',
     'PUT /projects/{username}/mysql/databases/{dbname}/rename' => 'mysql_database_rename',
     'POST /projects/{username}/mysql/databases/{dbname}/import' => 'mysql_database_import',
+    'POST /projects/{username}/mysql/databases/{dbname}/export' => 'mysql_database_export',
     'GET /projects/{username}/mysql/users' => 'mysql_user_list',
     'POST /projects/{username}/mysql/users' => 'mysql_user_create',
     'GET /projects/{username}/mysql/users/{dbuser}' => 'mysql_user_get',

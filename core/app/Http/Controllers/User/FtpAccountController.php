@@ -96,18 +96,17 @@ class FtpAccountController extends Controller
          */
         $params = $request->validated();
 
-        if (! $user->domains()->getQuery()->where('domain', $params['domain'])->exists()) {
+        // A domain name has no case, a pure-ftpd login has: the login takes the domain as the project holds it, so
+        // `x@SHOP.TEST` is not created as a second spelling that only logs in typed that way.
+        $domain = $user->domains()->getQuery()->where('domain', strtolower($params['domain']))->value('domain');
+        if (! is_string($domain)) {
             throw ValidationException::withMessages([
                 'domain' => 'Invalid value.',
             ]);
         }
 
-        $ftpUser = "{$params['user']}@{$params['domain']}";
-        if ($user->ftpAccounts()->getQuery()->where('user', $ftpUser)->exists()) {
-            throw ValidationException::withMessages([
-                'user' => 'User already exists.',
-            ]);
-        }
+        $ftpUser = "{$params['user']}@{$domain}";
+        $this->refuseTakenLogin($user, $ftpUser);
 
         $password = $params['password'];
         $directory = '/';
@@ -121,6 +120,7 @@ class FtpAccountController extends Controller
         /** @var FtpAccount */
         $ftpAccount = CreateLock::hold($user, 'ftp_accounts', function () use ($user, $ftpUser, $password, $directory, $quota, $realQuota): FtpAccount {
             $this->refuseOverLimit($user, $user->ftpAccounts()->count());
+            $this->refuseTakenLogin($user, $ftpUser);
 
             $user->project()->ftp()->create($ftpUser, $password, $directory, $realQuota);
 
@@ -137,6 +137,23 @@ class FtpAccountController extends Controller
         });
 
         return new FtpAccountResource($ftpAccount);
+    }
+
+    /**
+     * `Deploy@shop.test` beside `deploy@shop.test` is one login to the person typing it: pure-ftpd tells them apart and
+     * the default SQLite store compares them case-sensitively, so both were created and each password opened a
+     * different account. A login another account of the project spells in another case is refused. Checked again
+     * under the create lock, so two creates of one login sent together get this answer too.
+     */
+    private function refuseTakenLogin(User $user, string $ftpUser): void
+    {
+        $query = $user->ftpAccounts()->getQuery();
+        $column = $query->getQuery()->getGrammar()->wrap('user');
+        if ($query->whereRaw("LOWER({$column}) = ?", [mb_strtolower($ftpUser)])->exists()) {
+            throw ValidationException::withMessages([
+                'user' => 'User already exists.',
+            ]);
+        }
     }
 
     private function refuseOverLimit(User $user, int $count): void
@@ -202,7 +219,10 @@ class FtpAccountController extends Controller
         $realQuota = $user->getRealFtpAccountQuota($quota);
         $password = $params['password'] ?? null;
 
-        $user->project()->ftp()->update($ftpAccount->user, $password, $realQuota);
+        if (! $user->project()->ftp()->update($ftpAccount->user, $password, $realQuota)) {
+            $this->notFound($ftpUser);
+        }
+        $user->project()->ftp()->keepQuotaCounter($ftpAccount->directory, $realQuota);
         $ftpAccount->setDetails([
             'unlimited_quota' => ($quota === null),
             'quota' => $realQuota,
@@ -241,6 +261,9 @@ class FtpAccountController extends Controller
 
         $user->project()->ftp()->delete($ftpAccount->user);
         $ftpAccount->delete();
+        if (! $user->ftpAccounts()->where('directory', $ftpAccount->directory)->exists()) {
+            $user->project()->ftp()->forgetQuotaCounter($ftpAccount->directory);
+        }
 
         return new FtpAccountResource($ftpAccount);
     }
@@ -249,12 +272,18 @@ class FtpAccountController extends Controller
     {
         $ftpAccount = $user->findFtpAccount($ftpUser);
         if ($ftpAccount === null) {
-            abort(new JsonResponse([
-                'message' => "FTP account '{$ftpUser}' not found. An account is addressed as <user>@<domain>, "
-                    .'or by <user> alone while only one of the project\'s accounts has it.',
-            ], 404));
+            $this->notFound($ftpUser);
         }
 
         return $ftpAccount;
+    }
+
+    /** Also when a delete removed the login while an update was on its way to it. */
+    private function notFound(string $ftpUser): never
+    {
+        abort(new JsonResponse([
+            'message' => "FTP account '{$ftpUser}' not found. An account is addressed as <user>@<domain>, "
+                .'or by <user> alone while only one of the project\'s accounts has it.',
+        ], 404));
     }
 }

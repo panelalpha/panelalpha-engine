@@ -77,6 +77,31 @@ echo good >"$TMP/crt/server.cert"
 run
 check "an empty key file counts as none" "[]" "$tls"
 
+# An account chrooted to its own directory followed a symlink the tenant put in its place out of the home.
+# The entry point moves such a home under the project home's chroot before it builds the database, and only that form.
+cat >"$TMP/pure-pw" <<'FAKE'
+#!/bin/bash
+echo "pure-pw $*" >>"$CALLS"
+FAKE
+chmod +x "$TMP/pure-pw"
+cat >"$TMP/pureftpd.passwd" <<'PASSWD'
+sub@shop.test:$2y$10$hash:1042:1042::/home/ftpuser/alice/shop.test/d3/./::::::::::::
+top@shop.test:$2y$10$hash:1042:1042::/home/ftpuser/alice/./::::::::::::
+new@shop.test:$2y$10$hash:1042:1042::/home/ftpuser/alice/./shop.test/public_html/./::::::::::::
+PASSWD
+chmod 600 "$TMP/pureftpd.passwd"
+others=$(cut -d: -f1-5,7- "$TMP/pureftpd.passwd")
+: >"$CALLS"
+PURE_FTPD_PASSWD="$TMP/pureftpd.passwd" PURE_PW_BIN="$TMP/pure-pw" bash "$ENTRYPOINT" true 2>/dev/null
+check "an account's own directory is entered inside its project home's chroot; other homes stay as they are" \
+    "/home/ftpuser/alice/./shop.test/d3/./ /home/ftpuser/alice/./ /home/ftpuser/alice/./shop.test/public_html/./" \
+    "$(cut -d: -f6 "$TMP/pureftpd.passwd" | tr '\n' ' ' | sed 's/ $//')"
+check "  every other field is kept" "$others" "$(cut -d: -f1-5,7- "$TMP/pureftpd.passwd")"
+check "  the file keeps its mode, no copy is left, and the database is built after" "600 1 pure-pw mkdb" \
+    "$(stat -c %a "$TMP/pureftpd.passwd") $(find "$TMP" -maxdepth 1 -name 'pureftpd.passwd*' | wc -l) $(cat "$CALLS")"
+PURE_FTPD_PASSWD="$TMP/pureftpd.passwd" PURE_PW_BIN="$TMP/pure-pw" bash "$ENTRYPOINT" true 2>/dev/null
+check "  a second start changes nothing" "/home/ftpuser/alice/./shop.test/d3/./" "$(sed -n 1p "$TMP/pureftpd.passwd" | cut -d: -f6)"
+
 check "the server is still PID 1: the entry point ends in exec" "exec \"\$@\"" "$(tail -n1 "$ENTRYPOINT")"
 compose_command=$(sed -n '/^  ftp:/,/^  [a-z]/p' "$ROOT/docker-compose.yml" | grep 'command:')
 check "the compose command appends the TLS options to pure-ftpd's" "1" "$(grep -c 'exec /usr/sbin/pure-ftpd .* -E -j -R \$\$PURE_FTPD_TLS"' <<<"$compose_command")"

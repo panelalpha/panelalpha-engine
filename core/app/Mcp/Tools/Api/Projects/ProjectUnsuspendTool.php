@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Unsuspend a project
 
-    Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.
+    Its sites and its FTP and SFTP logins come back, unless its file logins are turned off (`file-logins/disable`). Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]

@@ -13,7 +13,9 @@ use Tests\TestCase;
 /**
  * The two kill-sessions endpoints answer how many sessions were open and hand
  * the service the logins the route is about; deleting an account ends its
- * sessions before the logins rebuild, so the session cannot outlive the row.
+ * sessions before the logins rebuild, so the session cannot outlive the row,
+ * and updating one ends them after the rebuild, so a session cannot outlive
+ * the credential it was opened with.
  */
 class SftpSessionKillHttpTest extends TestCase
 {
@@ -117,6 +119,42 @@ class SftpSessionKillHttpTest extends TestCase
 
         $this->assertSame([['kill', ['alice_backup']], ['rebuild']], $this->events->getArrayCopy());
         $this->assertSame(0, SftpAccount::query()->where('username', 'alice_backup')->count());
+    }
+
+    /** A session opened with the old key or password must not keep writing after a rotation. */
+    public function test_updating_an_account_ends_its_sessions_after_the_rebuild(): void
+    {
+        $user = $this->user('alice');
+        $this->sftpAccount($user, 'alice_backup');
+        $this->sftpAccount($user, 'alice_web');
+
+        $this->putJson('/api/projects/alice/sftp-accounts/alice_backup', ['auth_method' => 'password', 'password' => 'new-secret-1'])
+            ->assertOk();
+        $this->putJson('/api/projects/alice/sftp-accounts/backup', ['auth_method' => 'public_key', 'public_key' => self::publicKey()])
+            ->assertOk();
+
+        $this->assertSame(
+            [['rebuild'], ['kill', ['alice_backup']], ['rebuild'], ['kill', ['alice_backup']]],
+            $this->events->getArrayCopy(),
+        );
+    }
+
+    public function test_an_update_still_answers_when_the_kill_fails(): void
+    {
+        $user = $this->user('alice');
+        $this->sftpAccount($user, 'alice_backup');
+        $this->app->instance(System::class, $this->recordingSystem(throwOnKill: true));
+
+        $this->putJson('/api/projects/alice/sftp-accounts/alice_backup', ['auth_method' => 'password', 'password' => 'new-secret-1'])
+            ->assertOk()
+            ->assertJsonPath('data.auth_method', 'password');
+
+        $this->assertSame([['rebuild'], ['kill', ['alice_backup']]], $this->events->getArrayCopy());
+    }
+
+    private static function publicKey(): string
+    {
+        return 'ssh-ed25519 '.base64_encode(pack('N', 11).'ssh-ed25519'.pack('N', 32).str_repeat("\x07", 32)).' backup@example.test';
     }
 
     private function user(string $username): User

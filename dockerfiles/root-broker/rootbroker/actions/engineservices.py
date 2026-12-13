@@ -31,6 +31,7 @@ FTP_PASSWORD_PIPE = 'printf \'%s\\n%s\\n\' "$' + FTP_PASSWORD + '" "$' + FTP_PAS
 LITESPEED_PASSWORD = 'PA_LITESPEED_ADMIN_PASSWORD'
 SITES_DB_PASSWORD = 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; '
 IMPORT_LOCK_DIR = '/run/lock'
+IMPORT_WARNINGS = 20
 ACCOUNT_WORD = '@A@'
 # a definer never spans a quote or a backslash, so rewriting one inside a string cannot move where the string ends
 DEFINER_PART = r'''\([^`'"\\]\|``\)*'''
@@ -42,6 +43,8 @@ A=@ACCOUNT@
 D=@DATABASE@
 TEMPORARY= G0= GSET= GRANTED=
 query() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -N -B -e "$1" </dev/null; }
+# a dump's own SELECTs print to the client's output too: only the first warnings and their count leave sites-db
+warnings() { awk '/^Warning \(Code [0-9]+\): / { if (++n <= @WARNINGS@) print } END { print "warnings " n + 0 }'; }
 secret() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot; }
 own() {
     local method
@@ -103,7 +106,7 @@ fi
 GRANTED=1
 query "GRANT ALL PRIVILEGES ON \`$D\`.* TO '$A'@'%'" || exit
 [ -n "$TEMPORARY" ] || { grant || exit; GSET=$G; }
-@STREAM@ | MYSQL_PWD="$T" mariadb --sandbox --user="$A" -- "$D"'''
+@STREAM@ | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --sandbox --show-warnings --user="$A" -- "$D" | warnings'''
 
 MODSECURITY_CHECK_SCRIPT = '''T=$1
 nginx -t -q -c "$T/nginx.conf" || exit
@@ -273,8 +276,14 @@ email = operand_matching(r'\S+@[^\s@]+', 'email address')
 url = operand_matching(r'https?://\S+', 'URL')
 
 
+# A project home, alone or followed by `/./` and the directory the account starts in. pure-ftpd chroots to what comes
+# before the first `/./` at every login, so that part has to be a home no tenant can swap for a symlink: a directory
+# inside the home, chrooted to directly, was swapped for a link to `/` and the account read the whole container.
+FTP_HOME = re.compile(r'/home/ftpuser/(?!\.{1,2}(?:/|$))[^/]+(?:/\./.*)?')
+
+
 def ftp_directory(value):
-    if not values.path(value).startswith('/home/ftpuser/'):
+    if not FTP_HOME.fullmatch(values.path(value)):
         values.refuse('FTP directory', value)
     return value
 
@@ -336,6 +345,53 @@ def sftp_kill(context, logins):
     return ['sh', '-c', sftp_kill_script(logins)] if logins else values.refuse('SFTP logins', '')
 
 
+def ftp_kill_script(uid):
+    """pure-ftpd runs each logged-in session as the account's uid (the master and its privsep helpers stay root), and
+    without pure-ftpwho no process names its login: every FTP session of that uid ends."""
+    return '\n'.join([
+        'killed=0',
+        'for status in /proc/[0-9]*/status; do',
+        '  dir=${status%/status}',
+        f"  [ \"$(awk '/^Uid:/ {{ print $2; exit }}' \"$status\" 2>/dev/null)\" = {escapeshellarg(uid)} ] || continue",
+        '  case "$(tr \'\\0\' \' \' < "$dir/cmdline" 2>/dev/null)" in',
+        '    pure-ftpd*) kill -KILL "${dir#/proc/}" 2>/dev/null && killed=$((killed + 1)) ;;',
+        '  esac',
+        'done',
+        'echo "$killed"',
+    ])
+
+
+def ftp_kill(context, uid):
+    return ['sh', '-c', ftp_kill_script(uid)]
+
+
+FTP_PASSWD = '/etc/pureftpd/pureftpd.passwd'
+
+# A locked login keeps its line and its hash behind `!`: no password matches it, so pure-ftpd refuses the login, and
+# taking the `!` away gives the same password back. The file is rewritten through a copy and `cat`, so it keeps its
+# inode and mode. The logins arrive as awk operands, read without escapes, and are emptied before awk would open them.
+FTP_LOCK_SCRIPT = '''set -e
+mode=$1
+f=$2
+shift 2
+[ -f "$f" ] || exit 0
+tmp=$(mktemp "$f.lock.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+awk -F: -v OFS=: -v mode="$mode" '
+BEGIN { for (i = 2; i < ARGC; i++) { users[ARGV[i]] = 1; ARGV[i] = "" } }
+$1 in users { if (mode == "locked") { if (substr($2, 1, 1) != "!") $2 = "!" $2 } else sub(/^!+/, "", $2) }
+{ print }
+' "$f" "$@" > "$tmp"
+cat "$tmp" > "$f"
+'''
+
+
+def ftp_lock(context, locked, users, passwd=FTP_PASSWD):
+    if not users:
+        values.refuse('FTP logins', '')
+    return ['sh', '-c', FTP_LOCK_SCRIPT, 'sh', 'locked' if locked else 'unlocked', passwd, *users]
+
+
 def test_email(context, address):
     message = ('From: PanelAlpha Engine <noreply@example.invalid>\n'
                f'To: {address}\n'
@@ -388,17 +444,23 @@ def sites_db_dump(name, only):
 
 
 def sites_db_restore(name):
-    return 'mariadb -uroot -- ' + escapeshellarg(name)
+    return 'mariadb --local-infile=0 -uroot -- ' + escapeshellarg(name)
 
 
 def import_as(account, name, stream):
     """`stream` loaded into `name` as `account`, which gets a password made here and `ALL PRIVILEGES` on `name` for
     this import only; the trap puts back its sign-in and its grant on `name` as they are by then. With no `account` a
-    temporary one is made and dropped, so what it defined is left with a definer that no longer exists."""
+    temporary one is made and dropped, so what it defined is left with a definer that no longer exists.
+
+    The stream can be a client's dump, and the client runs as root inside sites-db: with LOCAL INFILE on, its
+    `LOAD DATA LOCAL INFILE '/proc/self/environ'` stored the client's environment, MYSQL_ROOT_PASSWORD included, in
+    a table the project reads back. So the client reads no local file and starts with nothing of the script's
+    environment but PATH and its own temporary password."""
     lock = f'{IMPORT_LOCK_DIR}/panelalpha-sites-db-import-' + (account or f'database-{name}')
     return (IMPORT_SCRIPT
             .replace('@ACCOUNT@', escapeshellarg(account))
             .replace('@LOCK@', escapeshellarg(lock))
+            .replace('@WARNINGS@', str(IMPORT_WARNINGS))
             .replace('@STREAM@', stream)
             .replace('@DATABASE@', escapeshellarg(name)))
 
@@ -501,6 +563,8 @@ ACTIONS = {
         lambda context, user, quota: ['pure-pw', 'usermod', user, '-N', quota],
     ),
     'ftpDeleteUser': in_service(FTP, values.operand, lambda context, user: ['pure-pw', 'userdel', user, '-m']),
+    'ftpKillSessions': in_service(FTP, values.positive, ftp_kill),
+    'ftpLockLogins': in_service(FTP, reads(flag('locked'), rest(values.operand)), ftp_lock),
     'ftpAddUser': in_service(
         FTP, reads(values.text, values.positive, values.positive, ftp_directory, values.optional(values.positive)),
         ftp_add_user, passes=(FTP_PASSWORD,),

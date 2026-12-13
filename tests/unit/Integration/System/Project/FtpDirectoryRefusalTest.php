@@ -52,7 +52,7 @@ class FtpDirectoryRefusalTest extends TestCase
 
     private function routeCreatingInto(string $directory): void
     {
-        $ftp = new Ftp($this->system()->project(User::make(['username' => 'alice'])));
+        $ftp = new Ftp($this->system()->project(User::make(['username' => 'alice', 'details' => ['UID' => 1001, 'GID' => 1001]])));
         Route::post('/api/test-ftp-directory', static function () use ($ftp, $directory): void {
             $ftp->create('ftp1@alice.example.test', 'secret-password', '/' . $directory);
         });

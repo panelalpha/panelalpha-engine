@@ -16,11 +16,11 @@ class PureFtpdCommandsTest extends TestCase
     {
         $system = $this->recordingSystem();
 
-        (new PureFtpd($system))->useradd("ftp'user", 'secret', 1001, 1002, '/home/ftpuser/alice/public_html', 512);
+        (new PureFtpd($system))->useradd("ftp'user", 'secret', 1001, 1002, '/home/ftpuser/alice/./public_html', 512);
 
         $this->assertSame([
             [LocalRoot::CLIENT, '--env', 'PA_FTP_PASSWORD', 'compose.ftpAddUser', '--', self::COMPOSE, "ftp'user", '1001', '1002',
-                '/home/ftpuser/alice/public_html', '512'],
+                '/home/ftpuser/alice/./public_html', '512'],
             [LocalRoot::CLIENT, 'compose.ftpMakeDatabase', '--', self::COMPOSE],
         ], array_column($system->commands, 0));
         $this->assertSame(['--env', 'PA_FTP_PASSWORD'], array_slice($system->requests[0], 1, 2), 'the password reaches the broker in the environment only');

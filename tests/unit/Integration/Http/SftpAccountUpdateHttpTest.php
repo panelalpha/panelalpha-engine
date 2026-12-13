@@ -11,7 +11,7 @@ use ArrayObject;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
-/** GET and PUT on a project's SFTP accounts: the list, the credentials an update stores, the rebuild it triggers, and the limit on new ones. */
+/** GET and PUT on a project's SFTP accounts: the list, the credentials an update stores, the rebuild and session kill it triggers, and the limit on new ones. */
 class SftpAccountUpdateHttpTest extends TestCase
 {
     use InMemoryDatabase;
@@ -44,6 +44,13 @@ class SftpAccountUpdateHttpTest extends TestCase
                     {
                         $this->events->append('rebuild');
                     }
+
+                    public function killSessions(array $logins): int
+                    {
+                        $this->events->append('kill '.implode(',', $logins));
+
+                        return 0;
+                    }
                 };
             }
         });
@@ -75,7 +82,7 @@ class SftpAccountUpdateHttpTest extends TestCase
         $stored = SftpAccount::query()->sole()->getAttributes()['password'];
         $this->assertStringStartsWith('$6$rounds=5000$', $stored);
         $this->assertSame($stored, crypt('new-secret-1', $stored));
-        $this->assertSame(['rebuild'], $this->events->getArrayCopy());
+        $this->assertSame(['rebuild', 'kill alice_deploy'], $this->events->getArrayCopy());
     }
 
     public function test_a_key_replaces_the_password_method_and_keeps_the_stored_password(): void
@@ -87,7 +94,7 @@ class SftpAccountUpdateHttpTest extends TestCase
         $this->assertSame('public_key', $account->auth_method);
         $this->assertSame(self::publicKey(), $account->public_key);
         $this->assertSame('old-hash', $account->getAttributes()['password']);
-        $this->assertSame(['rebuild'], $this->events->getArrayCopy());
+        $this->assertSame(['rebuild', 'kill alice_deploy'], $this->events->getArrayCopy());
     }
 
     public function test_an_unknown_account_or_method_changes_nothing(): void
@@ -101,6 +108,22 @@ class SftpAccountUpdateHttpTest extends TestCase
 
         $this->assertSame([], $this->events->getArrayCopy());
         $this->assertSame('password', SftpAccount::query()->sole()->auth_method);
+    }
+
+    /** An SFTP password follows the FTP one's rule: no tab, line break or other control character. */
+    public function test_a_password_with_a_control_character_is_refused(): void
+    {
+        foreach (["abcdefg\nh", "abcdefg\th", "abcdefg\rh"] as $password) {
+            $this->postJson('/api/projects/alice/sftp-accounts', ['sftp_username' => 'second', 'auth_method' => 'password', 'password' => $password])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.password.0', 'Password cannot contain a tab, a line break or another control character.');
+            $this->putJson('/api/projects/alice/sftp-accounts/deploy', ['auth_method' => 'password', 'password' => $password])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.password.0', 'Password cannot contain a tab, a line break or another control character.');
+        }
+
+        $this->assertSame([], $this->events->getArrayCopy());
+        $this->assertSame('old-hash', SftpAccount::query()->sole()->getAttributes()['password']);
     }
 
     public function test_a_project_at_its_account_limit_is_refused_another(): void

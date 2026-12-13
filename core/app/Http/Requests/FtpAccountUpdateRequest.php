@@ -33,18 +33,22 @@ class FtpAccountUpdateRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'password' => 'nullable|string|min:8|max:255',
+            // An empty password changes nothing; sent alone, it answered success and the old password stayed valid.
+            'password' => 'required_without_all:quota,unlimited_quota|nullable|string|min:8|max:255|not_regex:'.FtpAccountStoreRequest::CONTROL_CHARACTERS,
             'unlimited_quota' => 'boolean',
-            'quota' => 'int|nullable|min:0',
+            'quota' => self::quotaRules(),
         ];
     }
 
     public function messages(): array
     {
         return [
+            'password.required_without_all' => 'Enter a new password, or a quota to change.',
             'password.min' => 'Password must be at least 8 characters long.',
             'password.max' => 'Password cannot be longer than 255 characters.',
+            'password.not_regex' => FtpAccountStoreRequest::CONTROL_CHARACTERS_MESSAGE,
             'quota.min' => 'Quota must be a positive number.',
+            'quota.required_if_declined' => self::QUOTA_REQUIRED_MESSAGE,
         ];
     }
 }

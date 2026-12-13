@@ -6,7 +6,39 @@ set -e
 
 [[ "$DEBUG" == "true" ]] && set -x
 
-[[ -f /etc/pureftpd/pureftpd.passwd ]] && /usr/bin/pure-pw mkdb
+PASSWD=${PURE_FTPD_PASSWD:-/etc/pureftpd/pureftpd.passwd}
+PURE_PW=${PURE_PW_BIN:-/usr/bin/pure-pw}
+
+# A home chrooted at its own directory (/home/ftpuser/<project>/<dir>/./) is resolved at every login, so a tenant could
+# swap <dir> for a symlink to / and read the container. Such homes become /home/ftpuser/<project>/./<dir>/./: the
+# chroot is the root-owned project home and <dir> is entered inside it. Other homes are left alone.
+chroot_at_project_home() ( # <passwd file>
+    umask 077
+    tmp="$1.pa-chroot.$$"
+    awk -F: 'BEGIN { OFS = ":" }
+        {
+            home = $6
+            n = length(home)
+            if (index(home, "/home/ftpuser/") == 1 && index(home, "/./") == n - 2) {
+                rest = substr(home, 15)
+                cut = index(rest, "/")
+                project = substr(rest, 1, cut - 1)
+                dir = substr(rest, cut + 1)
+                if (cut > 1 && project != "." && project != ".." && dir != "./") {
+                    $6 = "/home/ftpuser/" project "/./" dir
+                }
+            }
+            print
+        }' "$1" >"$tmp" || { rm -f "$tmp"; exit 1; }
+    # Written over in place: the file keeps its owner and mode.
+    cmp -s "$tmp" "$1" || cat "$tmp" >"$1"
+    rm -f "$tmp"
+)
+
+if [[ -f "$PASSWD" ]]; then
+    chroot_at_project_home "$PASSWD" || echo "FTP: the accounts in $PASSWD could not be moved to their project home's chroot" >&2
+    "$PURE_PW" mkdb
+fi
 
 # Explicit FTPS (AUTH TLS) with the engine's own certificate, crt/server.cert and crt/server.key: the self-signed one
 # the installer made, or the Let's Encrypt one that replaced it. -Y 1 offers TLS and still accepts plain FTP.

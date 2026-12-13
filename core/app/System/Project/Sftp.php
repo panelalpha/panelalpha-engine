@@ -4,6 +4,7 @@ namespace App\System\Project;
 
 use App\Models\User as ModelsUser;
 use App\System\Project as ProjectAggregate;
+use App\System\Services\Sftp as HostSftp;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 
@@ -21,12 +22,9 @@ class Sftp
         $osUser = $this->project->syncLinuxUser();
         $home = $this->project->homeDirPath();
         $config = '';
+        $allowed = FileLogins::allowed($this->project->model());
         foreach ($this->project->model()->getSftpAccounts() as $acc) {
-            $auth = $acc->getAuthMethods();
-            $username = $acc->username;
-            $password = in_array('password', $auth) ? $acc->password : '';
-            $pubKey = in_array('public_key', $auth) ? $acc->public_key : '';
-            $config .= "{$username}:{$password}:{$osUser['UID']}:{$osUser['GID']}:{$home}:{$pubKey}\n";
+            $config .= HostSftp::loginLine($acc, $osUser, $home, $allowed);
         }
 
         return $config;

@@ -4,6 +4,7 @@ namespace Tests\Integration\System;
 
 use App\Models\SftpAccount;
 use App\System\Privileged;
+use Tests\Support\FileLoginsSystem;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingSystem;
 use Tests\TestCase;
@@ -30,5 +31,21 @@ class SftpRebuildAccountsTest extends TestCase
 
         $this->assertContains(Privileged::users()->uid('alice'), $system->commands);
         $this->assertContains(Privileged::users()->gid('alice'), $system->commands);
+    }
+
+    public function test_a_suspended_project_keeps_its_logins_locked(): void
+    {
+        $alice = $this->makeUser('alice');
+        $alice->status = 'suspended';
+        $alice->save();
+        SftpAccount::create(['user_id' => $alice->id, 'username' => 'alice_sftp', 'auth_method' => 'password', 'password' => '$6$salt$alicehash']);
+        $bob = $this->makeUser('bob');
+        SftpAccount::create(['user_id' => $bob->id, 'username' => 'bob_sftp', 'auth_method' => 'password', 'password' => '$6$salt$bobhash']);
+        $system = new FileLoginsSystem;
+
+        $system->sftp()->rebuildSftpAccounts();
+
+        $this->assertStringContainsString("alice_sftp:!\$6\$salt\$alicehash:1001:1001:{$system->projectHomeDirPath('alice')}:\n", (string) $system->loginsConf);
+        $this->assertStringContainsString("bob_sftp:\$6\$salt\$bobhash:1001:1001:{$system->projectHomeDirPath('bob')}:\n", (string) $system->loginsConf);
     }
 }

@@ -30,6 +30,7 @@ RUN set -ex && \
     tar xzf pure-ftpd.tar.gz --strip 1 && \
     patch -p1 src/ftpd.c minimal.patch && \
     patch -p1 src/ftpd.c skip_no_anonymous_login_reply.patch && \
+    patch -p1 src/ftpd.c chroot_project_home.patch && \
     ./configure \
         --prefix=/usr \
         --sysconfdir=/etc/pureftpd \

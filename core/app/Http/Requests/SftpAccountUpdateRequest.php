@@ -21,7 +21,7 @@ class SftpAccountUpdateRequest extends FormRequest
     {
         return [
             'auth_method' => 'string|required',
-            'password' => 'string|nullable|min:8|max:255',
+            'password' => 'string|nullable|min:8|max:255|not_regex:'.FtpAccountStoreRequest::CONTROL_CHARACTERS,
             'public_key' => ['string', 'nullable', 'max:4096', new SshPublicKey],
         ];
     }
@@ -31,6 +31,7 @@ class SftpAccountUpdateRequest extends FormRequest
         return [
             'password.min' => 'Password must be at least 8 characters long.',
             'password.max' => 'Password cannot be longer than 255 characters.',
+            'password.not_regex' => FtpAccountStoreRequest::CONTROL_CHARACTERS_MESSAGE,
             'public_key.max' => 'Public key is too large (maximum 4096 characters).',
         ];
     }

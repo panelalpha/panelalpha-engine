@@ -17,14 +17,9 @@ class SftpAccountStoreRequest extends FormRequest
     use ResolvesVaultFields;
 
     /**
-     * Accept `sftp_username` as an alias for `username`.
-     *
-     * The account name has always been `username` in the body, but this route's
-     * path parameter is also `{username}` (the project). Anything that flattens
-     * path and body into one parameter list -- the generated MCP tool, most
-     * notably -- cannot carry both, and the body copy is the one that gets
-     * dropped. `sftp_username` gives that caller a name of its own; `username`
-     * keeps working unchanged for every existing client.
+     * Accept `sftp_username` as an alias for `username`. The path parameter is also `{username}` (the project),
+     * and a caller that flattens path and body into one list, such as the generated MCP tool, drops the body
+     * copy.
      */
     protected function prepareForValidation(): void
     {
@@ -39,7 +34,7 @@ class SftpAccountStoreRequest extends FormRequest
         return [
             'username' => 'string|required|max:'.SftpAccount::MAX_USERNAME_LENGTH.'|regex:/^[a-zA-Z0-9_]+$/D',
             'auth_method' => 'string|required',
-            'password' => 'string|nullable|min:8|max:255',
+            'password' => 'string|nullable|min:8|max:255|not_regex:'.FtpAccountStoreRequest::CONTROL_CHARACTERS,
             'public_key' => ['string', 'nullable', 'max:4096', new SshPublicKey],
         ];
     }
@@ -76,6 +71,7 @@ class SftpAccountStoreRequest extends FormRequest
             'username.max' => 'Username cannot be longer than '.SftpAccount::MAX_USERNAME_LENGTH.' characters.',
             'password.min' => 'Password must be at least 8 characters long.',
             'password.max' => 'Password cannot be longer than 255 characters.',
+            'password.not_regex' => FtpAccountStoreRequest::CONTROL_CHARACTERS_MESSAGE,
             'public_key.max' => 'Public key is too large (maximum 4096 characters).',
         ];
     }

@@ -64,7 +64,7 @@ An SFTP login can only move files. It cannot open a shell, and it sees only that
 
 How many accounts a project may have comes from its plan limits.
 
-Deleting an SFTP account also ends the sessions it has open. To cut someone off without deleting the account, for example after a password leaked, ask the assistant to end the sessions:
+Deleting an SFTP account also ends the sessions it has open, and so does changing its password or key: a session opened with the old one does not stay connected. To cut someone off without deleting the account, for example after a password leaked, ask the assistant to end the sessions:
 
 ```text
 End every open SFTP session of the account tshop_sftp1 on this project.
@@ -78,6 +78,8 @@ An upload keeps the permissions the file has on your computer. A file only you c
 
 The name must be a plain file name, with no folder part. PHP keeps only the part after the last `/` or `\` of a multipart file name, so the engine refuses a name such as `sub\upload.txt` with `file_name_changed` and writes nothing, rather than replace another file of the shortened name.
 
+A name that is not valid UTF-8 (a raw `0xFF` byte, say) is refused with `file_name_not_utf8` and nothing is written: the listing could only show it with U+FFFD in place of those bytes, which is not the name on disk, so the file could not be opened, renamed or deleted through the API afterwards.
+
 ## Troubleshooting
 
 **"I uploaded my files and the site did not change."**
@@ -90,7 +92,7 @@ The account has hit its disk quota. A path outside the account's home directory 
 The name has a folder part, for example `sub\upload.txt`. PHP keeps only the part after the last `/` or `\`, so the engine refuses it with the code `file_name_changed` and writes nothing: the file of the shortened name is left as it was. Upload it under a plain name.
 
 **"... is not a folder the project's account can write to" on upload, write, new folder or unzip.**
-The folder exists but does not belong to the account, so nothing was written, created or unpacked; the answer is a 422 on `path`. On traditional PHP hosting the top level of the account (`/`) is one of these folders. Upload into the folder the site is served from instead: `/project`, or the domain's `/<domain>/public_html` on traditional PHP hosting. The code is `not_writable`.
+The folder exists but does not belong to the account, so nothing was written, created or unpacked; the answer is a 422 on `path`. A new folder or a remove that is refused names what you asked for and the folder that refused it, also in `folder`: `/example.com cannot be removed: / is not a folder the project's account can write to.` On traditional PHP hosting the top level of the account (`/`) is one of these folders. Upload into the folder the site is served from instead: `/project`, or the domain's `/<domain>/public_html` on traditional PHP hosting. The code is `not_writable`.
 
 **"Could not connect to ...", "... answered HTTP 404." or "... timed out." when fetching a URL.**
 The engine could not download the address, so nothing was written; the answer is a 422 on `url` with the code `download_failed` and a `reason` (`resolve`, `connect`, `timeout`, `http` with `http_status`, `tls`, `interrupted`, `other`). Check that the address opens from the internet, without a login, and fetch it again. When the download worked but the file could not be saved where you asked, the answer is a 422 on `path` with `write_failed`: pick a folder the project can write to.
@@ -201,7 +203,7 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIApWAkKVzgReKYul8SQpaYM0MJfdnc92MJi/XNWjUoKh
 Delete it afterwards.
 ```
 
-Mode: full. Tools: `sftp_account_create`, `sftp_account_list`, `sftp_account_update` with `auth_method` set to `public_key` and the key as `public_key`, `sftp_account_delete`. Check: an SFTP account name is the project's name, an underscore and a suffix (`tshop_sftp1`), a suffix alone gets the prefix added, and a login over 32 characters is refused. After the update the account accepts the key and not the password. The key is one line of a `.pub` file: Ed25519, ECDSA, a security-key form of either, or RSA of at least 2048 bits. A shorter RSA key is refused as `ssh_key_too_weak`, a DSA key as `ssh_key_type_not_accepted`, and a line whose key data is not a key of its type as `ssh_key_corrupt`. Prefer SFTP in the answer over plain FTP.
+Mode: full. Tools: `sftp_account_create`, `sftp_account_list`, `sftp_account_update` with `auth_method` set to `public_key` and the key as `public_key`, `sftp_account_delete`. Check: an SFTP account name is the project's name, an underscore and a suffix (`tshop_sftp1`), a suffix alone gets the prefix added, and a login over 32 characters is refused. After the update the account accepts the key and not the password. The key is one line of a `.pub` file: Ed25519, ECDSA, a security-key form of either, or RSA of at least 2048 bits, with an optional comment that may have spaces (`Jan Kowalski@laptop`). A shorter RSA key is refused as `ssh_key_too_weak`, a DSA key as `ssh_key_type_not_accepted`, and a line whose key data is not a key of its type as `ssh_key_corrupt`. Prefer SFTP in the answer over plain FTP.
 
 **End SFTP sessions**
 
@@ -217,7 +219,7 @@ Mode: modify. Tools: `sftp_session_kill`, `sftp_session_kill_all`. Check: each a
 Run `ls -la /project | head` inside the tshop container and show me the output.
 ```
 
-Mode: modify. Tools: `ssh_run` with `cwd` and `timeout`. Check: pipes work, a non-zero exit is reported in the answer rather than as an error, the same request on traditional PHP hosting is refused, and a command is stopped when the caller that started it goes away, instead of running on in the container.
+Mode: modify. Tools: `ssh_run` with `cwd` and `timeout`. Check: pipes work, a non-zero exit is reported in the answer rather than as an error, output bytes that are not UTF-8 come back as U+FFFD instead of failing the call, the same request on traditional PHP hosting is refused, and a command is stopped when the caller that started it goes away, instead of running on in the container.
 
 ## From the server
 

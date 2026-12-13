@@ -61,6 +61,21 @@ class FtpAccountHttpTest extends TestCase
         $this->assertSame([], $this->broker->requests());
     }
 
+    /** Still being created, with no Linux user and no home yet: the refusal blamed a `directory` the caller never sent. */
+    public function test_an_account_on_a_project_still_being_created_is_refused_as_such(): void
+    {
+        $fresh = $this->makeUser('fresh', ['template' => 'default'], 'fresh.test');
+        $fresh->status = 'pending';
+        $fresh->save();
+        $this->makeMainDomain($fresh, 'fresh.test');
+
+        $this->postJson('/api/projects/fresh/ftp-accounts', ['user' => 'f1', 'domain' => 'fresh.test', 'password' => 'secret-pass-1'])
+            ->assertStatus(409)
+            ->assertJsonPath('message', "Project 'fresh' has no Linux user yet: it is still being created. Try again once its create task has finished.");
+        $this->assertSame(0, FtpAccount::query()->count());
+        $this->assertSame([], $this->broker->requests());
+    }
+
     public function test_a_domain_the_project_does_not_hold_is_refused(): void
     {
         $this->postJson('/api/projects/alice/ftp-accounts', ['user' => 'deploy', 'domain' => 'other.test', 'password' => 'secret-pass-1'])
@@ -77,6 +92,73 @@ class FtpAccountHttpTest extends TestCase
         $this->postJson('/api/projects/alice/ftp-accounts', ['user' => 'deploy', 'domain' => 'shop.test', 'password' => 'secret-pass-1'])
             ->assertUnprocessable()
             ->assertJsonPath('errors.user.0', 'User already exists.');
+    }
+
+    public function test_the_domain_is_taken_as_the_project_holds_it_whatever_its_case(): void
+    {
+        $this->account('deploy@shop.test');
+
+        $this->postJson('/api/projects/alice/ftp-accounts', ['user' => 'deploy', 'domain' => 'SHOP.Test', 'password' => 'secret-pass-1'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.user.0', 'User already exists.');
+        $this->assertSame([], $this->broker->requests());
+    }
+
+    /** pure-ftpd tells the two apart, so both were created and each password opened a different account. */
+    public function test_a_login_taken_in_another_letter_case_is_refused(): void
+    {
+        $this->account('deploy@shop.test');
+
+        $this->postJson('/api/projects/alice/ftp-accounts', ['user' => 'DEPLOY', 'domain' => 'shop.test', 'password' => 'secret-pass-1'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.user.0', 'User already exists.');
+
+        $this->assertSame(1, FtpAccount::query()->count());
+        $this->assertSame([], $this->broker->requests());
+    }
+
+    /** An empty password sent alone answered success and the old password still logged in. */
+    public function test_an_update_with_only_an_empty_password_is_refused(): void
+    {
+        $this->account('deploy@shop.test', ['unlimited_quota' => false, 'quota' => 50]);
+
+        foreach ([['password' => ''], ['password' => null], []] as $body) {
+            $this->putJson('/api/projects/alice/ftp-accounts/deploy@shop.test', $body)
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.password.0', 'Enter a new password, or a quota to change.');
+        }
+
+        $this->assertSame([], $this->broker->requests());
+    }
+
+    /**
+     * pure-pw reads the password as a line: a line break failed the create with a 500. A tab or CR was
+     * stored, and pure-ftpd refused every login with it.
+     */
+    public function test_a_password_with_a_control_character_is_refused_before_the_server_is_asked(): void
+    {
+        $this->account('deploy@shop.test');
+
+        foreach (["abcdefg\nh", "abcdefg\th", "abcdefg\rh", "abcdefgh\x7F"] as $password) {
+            $this->postJson('/api/projects/alice/ftp-accounts', ['user' => 'other', 'domain' => 'shop.test', 'password' => $password])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.password.0', 'Password cannot contain a tab, a line break or another control character.');
+            $this->putJson('/api/projects/alice/ftp-accounts/deploy@shop.test', ['password' => $password])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.password.0', 'Password cannot contain a tab, a line break or another control character.');
+        }
+
+        $this->assertSame(1, FtpAccount::query()->count());
+        $this->assertSame([], $this->broker->requests());
+    }
+
+    public function test_an_update_of_the_quota_alone_keeps_the_password(): void
+    {
+        $this->account('deploy@shop.test', ['unlimited_quota' => false, 'quota' => 50]);
+
+        $this->putJson('/api/projects/alice/ftp-accounts/deploy@shop.test', ['password' => '', 'unlimited_quota' => true])
+            ->assertOk()
+            ->assertJsonPath('data.details.unlimited_quota', true);
     }
 
     public function test_an_account_over_the_limit_is_refused(): void
@@ -109,6 +191,41 @@ class FtpAccountHttpTest extends TestCase
         $this->assertStringContainsString('deploy@shop.test', implode(' ', array_merge(...$this->broker->requests())));
     }
 
+    public function test_a_boolean_quota_is_refused_not_read_as_one_megabyte(): void
+    {
+        $this->postJson('/api/projects/alice/ftp-accounts', ['user' => 'deploy', 'domain' => 'shop.test', 'password' => 'secret-pass-1', 'quota' => true])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('quota');
+        $this->account('deploy@shop.test', ['unlimited_quota' => false, 'quota' => 50]);
+        $this->putJson('/api/projects/alice/ftp-accounts/deploy@shop.test', ['quota' => true])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('quota');
+
+        $this->assertSame([], $this->broker->requests());
+    }
+
+    /**
+     * "Unlimited Quota" unticked with the quota left empty created an unlimited account, and
+     * `unlimited_quota: false` alone turned a 2 MB account unlimited.
+     */
+    public function test_a_limited_account_without_a_quota_is_refused(): void
+    {
+        foreach ([[], ['quota' => null], ['quota' => '']] as $quota) {
+            $this->postJson('/api/projects/alice/ftp-accounts', ['user' => 'deploy', 'domain' => 'shop.test', 'password' => 'secret-pass-1', 'unlimited_quota' => false, ...$quota])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.quota.0', 'Enter a quota in MB, or send unlimited_quota true for an account without one.');
+        }
+        $this->assertSame(0, FtpAccount::query()->count());
+
+        $this->account('limited@shop.test', ['unlimited_quota' => false, 'quota' => 2]);
+        $this->putJson('/api/projects/alice/ftp-accounts/limited@shop.test', ['unlimited_quota' => false])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.quota.0', 'Enter a quota in MB, or send unlimited_quota true for an account without one.');
+
+        $this->assertSame(2, FtpAccount::query()->first()?->getDetails()['quota']);
+        $this->assertSame([], $this->broker->requests());
+    }
+
     public function test_an_update_with_a_quota_replaces_it(): void
     {
         $this->account('deploy@shop.test', ['unlimited_quota' => true, 'quota' => -1]);
@@ -128,6 +245,34 @@ class FtpAccountHttpTest extends TestCase
 
         $this->assertSame(0, FtpAccount::query()->count());
         $this->assertNotSame([], $this->broker->requests());
+    }
+
+    /** pure-ftpd cannot make its counter in the root-owned home, so the engine makes it. */
+    public function test_a_quota_set_on_an_account_with_the_whole_home_looks_after_its_counter(): void
+    {
+        $this->account('deploy@shop.test');
+
+        $this->putJson('/api/projects/alice/ftp-accounts/deploy@shop.test', ['quota' => 1, 'unlimited_quota' => false])->assertOk();
+
+        $this->assertContains(
+            '/alice/.ftpquota',
+            array_map(static fn (array $values): string => substr((string) end($values), -strlen('/alice/.ftpquota')), $this->broker->valuesOf('files.isFile')),
+        );
+    }
+
+    /** The counter pure-ftpd left kept the directory from being removed over FTP. */
+    public function test_the_last_account_of_a_directory_takes_its_quota_counter_with_it(): void
+    {
+        $this->account('first@shop.test', directory: '/public_html');
+        $this->account('second@shop.test', directory: '/public_html');
+
+        $this->deleteJson('/api/projects/alice/ftp-accounts/first@shop.test')->assertOk();
+        $this->assertSame([], $this->broker->valuesOf('account.removeIfExists'), 'another account still counts in it');
+
+        $this->deleteJson('/api/projects/alice/ftp-accounts/second@shop.test')->assertOk();
+        $removed = $this->broker->valuesOf('account.removeIfExists');
+        $this->assertCount(1, $removed);
+        $this->assertStringEndsWith('/alice/public_html/.ftpquota', (string) end($removed[0]));
     }
 
     public function test_an_unknown_account_is_not_found_and_the_answer_says_how_one_is_named(): void
@@ -173,8 +318,8 @@ class FtpAccountHttpTest extends TestCase
     }
 
     /** @param array<string, mixed> $details */
-    private function account(string $login, array $details = ['unlimited_quota' => true, 'quota' => -1]): FtpAccount
+    private function account(string $login, array $details = ['unlimited_quota' => true, 'quota' => -1], string $directory = '/'): FtpAccount
     {
-        return FtpAccount::create(['user_id' => $this->alice->id, 'user' => $login, 'directory' => '/', 'details' => $details]);
+        return FtpAccount::create(['user_id' => $this->alice->id, 'user' => $login, 'directory' => $directory, 'details' => $details]);
     }
 }
