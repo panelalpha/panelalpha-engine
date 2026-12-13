@@ -2,6 +2,9 @@
 
 namespace App\System\Project\Dind;
 
+use App\Lib\Deploy\Health\CheckResult;
+use App\Lib\Deploy\Health\CheckRunner;
+use App\Lib\Deploy\Health\HealthCheck;
 use App\Lib\Deploy\Workload\WorkerState;
 use App\Lib\Deploy\Workload\Workload;
 use App\Models\User;
@@ -13,6 +16,9 @@ use App\Models\User;
 class WorkerHealth
 {
     public const DETAIL = 'health_workers';
+
+    /** A worker that still has a main domain: the domain answers visitors with an error page. */
+    public const CHECK_HAS_DOMAIN = 'worker-has-domain';
 
     private const LOG_LINES = 10;
 
@@ -30,12 +36,48 @@ class WorkerHealth
             return ['healthy' => false, 'ports' => [], 'error' => 'could not ask Docker about the worker\'s containers'];
         }
 
+        $domain = $workers['check'] === null ? self::domainCheck($user) : null;
+        if ($domain !== null) {
+            return [
+                'healthy' => false,
+                'serving' => CheckRunner::SERVING_UNKNOWN,
+                'ports' => [],
+                'checks' => [$domain],
+                'workers' => $workers['view'],
+            ];
+        }
+
         return [
             'healthy' => $workers['check'] === null,
             'serving' => WorkerState::serving($workers['check']),
             'ports' => [],
             'checks' => $workers['check'] === null ? [] : [$workers['check']],
             'workers' => $workers['view'],
+        ];
+    }
+
+    /**
+     * A worker answers no HTTP and gives up its domain once it runs; one that still has it sends visitors to an error
+     * page, which a running process alone would report as healthy.
+     *
+     * @return ?array<string, mixed>
+     */
+    private static function domainCheck(User $user): ?array
+    {
+        $domain = $user->exists ? $user->getMainDomain()?->domain : null;
+        if (! is_string($domain) || $domain === '') {
+            return null;
+        }
+
+        return [
+            'id' => self::CHECK_HAS_DOMAIN,
+            'group' => 'runtime',
+            'status' => CheckResult::STATUS_FAIL,
+            'severity' => HealthCheck::SEVERITY_ERROR,
+            'title' => 'The project runs as a worker, and its domain still points at it.',
+            'detail' => "{$domain} still sends visitors to the project, and a worker answers no HTTP, so they get an error page.",
+            'fix' => 'Set the project\'s workload back to web to serve the site, or deploy it again as a worker, which removes the domain.',
+            'evidence' => ['domain' => $domain],
         ];
     }
 

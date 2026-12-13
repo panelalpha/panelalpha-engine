@@ -6,16 +6,20 @@ use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\Health\CheckRunner;
+use App\Lib\Deploy\Health\CliUsage;
 use App\Lib\Deploy\Health\HealthCheck;
+use App\Lib\Deploy\Health\LibraryExit;
 use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Plan\PlanCorrection;
 use App\Lib\Deploy\Plan\PlanSettlement;
 use App\Lib\Deploy\Platform\Metadata\AppPackage;
 use App\Lib\Deploy\Platform\PlatformStage;
+use App\Lib\Deploy\Port\SilentPort;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Limits\ResourceLimit;
 use App\System\Project\Deployment\RecipeFallback;
 use App\System\Project\Dind\AppHealth;
+use App\System\Project\Dind\SilentPortCheck;
 
 /**
  * Assembles one deploy telemetry report: no username, repository token, server name or address, absolute path or env
@@ -500,15 +504,13 @@ class DeployReport
     }
 
     /**
-     * `health-unknown` only says nothing answered, not why, so on its own it gave every app of one strategy that did not
-     * come up one fingerprint: a library with no server, a missing `vercel` binary and an unset secret were one problem,
-     * marked fixed when two of its repositories later deployed, and "regressed" with the next app that crashed. The
-     * failing check and, for a container that keeps exiting, how it exits tell those apart; the check's sentence and
-     * the app's output stay out, they would give every repository its own fingerprint.
+     * `health-unknown` only says nothing answered, not why, so alone it would give every app of one strategy that did
+     * not come up one fingerprint. The failing check and, for a container that keeps exiting, how it exits tell those
+     * apart; the check's sentence and the app's output stay out, as they would give every repository its own
+     * fingerprint. A silent port is told apart by its cause in words ({@see SilentPort::cause()}).
      *
-     * `health-stopped` is the same kind of word: nothing runs, and Docker holding no container of the stack, a container
-     * that exited and a probe that could not run all end at it. On a stackless account the rule and the stack are the
-     * whole monitoring group, so the check has to say which of them it is.
+     * `health-stopped` is the same kind of word: no container, an exited container and a probe that could not run all
+     * end at it. On a stackless account the rule and the stack are the whole monitoring group, so the check says which.
      *
      * The other verdicts name their cause already and keep their fingerprints.
      *
@@ -527,11 +529,13 @@ class DeployReport
             if ($check['severity'] !== HealthCheck::SEVERITY_ERROR || $check['id'] === '') {
                 continue;
             }
-            $exit = in_array($check['id'], [AppHealth::CHECK_RESTART_LOOPING, AppHealth::CHECK_APP_STOPPED], true)
-                ? self::exitClass($check['message'])
-                : null;
+            $class = match (true) {
+                in_array($check['id'], [AppHealth::CHECK_RESTART_LOOPING, AppHealth::CHECK_APP_STOPPED], true) => self::exitClass($check['message']),
+                $check['id'] === SilentPortCheck::ID => SilentPort::cause($check['message']),
+                default => null,
+            };
 
-            return implode(' ', array_filter([$signal, $check['id'], $exit]));
+            return implode(' ', array_filter([$signal, $check['id'], $class]));
         }
 
         return $signal;
@@ -539,17 +543,20 @@ class DeployReport
 
     /**
      * How the first container a crash check names last exited, in words: {@see Fingerprint::normalize()} folds every
-     * number, so `127` and `1` would read the same. Both wordings the checks use: `app (Restarting (127) 28 seconds
-     * ago)` from `compose ps`, `app (restarting, last exit 127, restarted 3 times)` from `docker inspect`.
+     * number, so `127` and `1` would read the same. A clean exit after the program's own help page is told apart from
+     * a library with no server ({@see CliUsage}): the fix for it is a start command, not a different project. A clean
+     * exit of a library that printed nothing is signed on its own too ({@see LibraryExit}).
      */
     private static function exitClass(string $message): ?string
     {
-        if (preg_match('/\b(?:restarting|exited) \((\d+)\)|\blast exit (\d+)\b/i', $message, $match) !== 1) {
+        $code = AppHealth::loopExitCode($message);
+        if ($code === null) {
             return null;
         }
-        $code = (int) ($match[1] !== '' ? $match[1] : $match[2]);
 
         return match (true) {
+            $code === 0 && str_contains($message, CliUsage::MARK) => 'prints-usage',
+            $code === 0 && str_contains($message, LibraryExit::MARK) => 'library-exits',
             $code === 0 => 'exits-cleanly',
             $code === 126, $code === 127 => 'command-not-runnable',
             $code === 137 => 'killed',

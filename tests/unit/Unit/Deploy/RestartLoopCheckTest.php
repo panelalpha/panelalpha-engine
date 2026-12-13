@@ -10,21 +10,9 @@ use App\Lib\Deploy\Health\HealthCheck;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A crash-loop and a queue worker looked identical, and one of them is fine.
- *
- * Every check a runtime brings is asked *of a response*, so when no port
- * answers there is nothing to ask about and the list comes back empty. The
- * account is then reported `healthy: false`, `serving: unknown`,
- * `health_failed_checks: []` -- and the deploy's own message invites the
- * reader to shrug: "a worker or queue-only app can ignore this".
- *
- * Not every such account is a worker. PocketBase runs its binary with no
- * subcommand, prints its help and exits 0 in a loop. Miniflux exits on `dial
- * tcp [::1]:5432: connect: connection refused`, when given no PostgreSQL. Both
- * were reported with an empty check list.
- *
- * Docker knew the difference the whole time and was never asked: a worker
- * sits in `running`, these sit in `restarting`.
+ * A crash-loop is not a queue worker. With no port answering, the runtime checks have nothing to ask, so the container
+ * state decides: a worker sits in `running`, while PocketBase (help and exit 0) and Miniflux (no PostgreSQL) sit in
+ * `restarting`.
  */
 class RestartLoopCheckTest extends TestCase
 {
@@ -59,25 +47,29 @@ class RestartLoopCheckTest extends TestCase
     }
 
     /**
-     * The verdict has to name the crash loop, not settle for `unknown`.
+     * The verdict has to name the crash loop, not settle for `unknown`: the endpoint documents `restarting` for it.
      *
      * @group system-apphealth-parity
      */
     public function test_a_crash_loop_declares_its_own_serving_word(): void
     {
-        if (!(new \ReflectionClass(AppHealth::class))->hasConstant('SERVING_RESTARTING')) {
-            $this->markTestSkipped('System AppHealth does not define SERVING_RESTARTING yet');
-        }
-
         $check = AppHealth::restartLoopFrom(self::CRASH_LOOP);
+        $this->assertNotNull($check);
 
         $this->assertSame(
-            AppHealth::SERVING_RESTARTING,
-            $check['serving'] ?? null,
-            'the crash-loop check must name the verdict it produces'
+            CheckRunner::SERVING_RESTARTING,
+            AppHealth::servingWithRestartLoop(CheckRunner::SERVING_UNKNOWN, $check),
+            'nothing answered and the container keeps exiting'
         );
-        $this->assertSame('restarting', AppHealth::SERVING_RESTARTING);
-        $this->assertNotSame(CheckRunner::SERVING_UNKNOWN, AppHealth::SERVING_RESTARTING);
+        $this->assertSame(
+            CheckRunner::SERVING_OK,
+            AppHealth::servingWithRestartLoop(CheckRunner::SERVING_OK, $check),
+            'another service answered as the application'
+        );
+        $this->assertSame(
+            CheckRunner::SERVING_STOPPED,
+            AppHealth::servingWithRestartLoop(CheckRunner::SERVING_UNKNOWN, ['id' => AppHealth::CHECK_APP_STOPPED])
+        );
     }
 
     /**
@@ -144,12 +136,8 @@ class RestartLoopCheckTest extends TestCase
     }
 
     /**
-     * The other half of the cycle. Docker's backoff parks a crash-looping
-     * container in `exited` between attempts, so the same loop reads as
-     * `restarting` or `exited` depending only on when it is asked. Wekan
-     * showed it: the check fired during the deploy and was persisted, and a
-     * standalone health check a minute later found nothing on the same
-     * still-crashing container.
+     * Docker's backoff parks a crash-looping container in `exited` between attempts, so the same loop reads as `restarting`
+     * or `exited` depending on when it is asked.
      */
     public function test_a_container_exited_between_restarts_still_reports(): void
     {
@@ -180,13 +168,8 @@ class RestartLoopCheckTest extends TestCase
     }
 
     /**
-     * "The application is restarting" has to be about the application.
-     *
-     * Every compose row used to qualify, so a one-shot `migrate` that exited 1
-     * on an already-applied migration made the report say the application kept
-     * exiting — about a container that was running fine and had simply not
-     * bound its port yet. A datastore has its own check and a failed job is a
-     * failed job.
+     * "The application is restarting" is about the application only: a one-shot `migrate` that exited 1 is a failed job,
+     * and a datastore has its own check.
      */
     public function test_a_failed_one_shot_job_is_not_the_application_crash_looping(): void
     {

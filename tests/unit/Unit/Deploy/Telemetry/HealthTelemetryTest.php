@@ -2,20 +2,17 @@
 
 namespace Tests\Unit\Deploy\Telemetry;
 
+use App\Lib\Deploy\Health\CliUsage;
+use App\Lib\Deploy\Health\LibraryExit;
+use App\Lib\Deploy\Port\SilentPort;
 use App\System\Project\Dind\AppHealth;
 use App\Lib\Deploy\Telemetry\DeployReport;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A periodic health finding, as it leaves the engine.
- *
- * The thing worth asserting is that it is not an install. An application that
- * deployed successfully six hours ago and is now serving the engine's own
- * placeholder has not failed to install — it installed, and then stopped
- * serving — so reporting it under `project.install.` would land it in every
- * query that counts installs and would make the failure rate a number about
- * something else.
+ * A periodic health finding, as it leaves the engine. It is not an install: an application that deployed and later
+ * stopped serving is not reported under `project.install.`, where it would skew install failure rates.
  */
 class HealthTelemetryTest extends TestCase
 {
@@ -63,9 +60,9 @@ class HealthTelemetryTest extends TestCase
     /**
      * The deploy that *first* notices a degraded application must fingerprint
      * on the check, not on the sentence the check produced. The message
-     * carries the explainer's project-specific detail -- which index.php was
-     * found where -- so signing on it gave the same failing check as many
-     * fingerprints as there were project layouts.
+     * carries the explainer's project-specific detail (which index.php was
+     * found where), which would split one failing check into a fingerprint
+     * per project layout.
      */
     public function test_a_partial_from_a_failing_check_is_signed_by_the_check(): void
     {
@@ -285,12 +282,8 @@ class HealthTelemetryTest extends TestCase
     }
 
     /**
-     * `health-unknown` says only that nothing answered. Signed by that alone,
-     * every Node app that did not come up was one Monitoring problem: a
-     * library with no server, a start script calling a missing binary and an
-     * app that never listens on its port shared a fingerprint, so the problem
-     * was marked fixed when two of its repositories later deployed and came
-     * back as a regression with the next unrelated crash.
+     * `health-unknown` says only that nothing answered, so the fingerprint also carries the failing check and how the app
+     * exits; a library with no server, a missing binary and an app that never listens are different problems.
      */
     public function test_nothing_answering_is_signed_by_the_failing_check_and_how_the_app_exits(): void
     {
@@ -303,7 +296,7 @@ class HealthTelemetryTest extends TestCase
         $this->assertSame('health-unknown app-restart-looping exits-cleanly', $clean['failure']['signature']);
         $this->assertSame('health-unknown app-restart-looping command-not-runnable', $missing['failure']['signature']);
         $this->assertSame('health-unknown app-restart-looping exits-with-error', $crash['failure']['signature']);
-        $this->assertSame('health-unknown app-port-silent', $silent['failure']['signature']);
+        $this->assertSame('health-unknown app-port-silent other-port', $silent['failure']['signature']);
 
         $fingerprints = array_map(static fn (array $report): string => $report['fingerprint'], [$clean, $missing, $crash, $silent]);
         $this->assertCount(4, array_unique($fingerprints));
@@ -327,6 +320,24 @@ class HealthTelemetryTest extends TestCase
         $this->assertSame($silent['fingerprint'], $silentElsewhere['fingerprint']);
     }
 
+    /**
+     * A silent port said only that nothing answered: an isolation probe that serves nothing and PHP-FPM answering
+     * FastCGI on 9000 were one Monitoring problem, with one fix text for both.
+     */
+    public function test_a_silent_port_is_signed_by_its_cause(): void
+    {
+        $nowhere = $this->nothingAnswered('app-port-silent', 'The application is running but does not answer on the port it publishes. app is running but listens on no TCP port yet: it is still starting, or waiting for something it needs. Its output is in the deploy log and in the container output.');
+        $fpm = $this->nothingAnswered('app-port-silent', 'The application is running but does not answer on the port it publishes. '.SilentPort::diagnose('app', 9000, 9000, [['addr' => '00000000', 'port' => 9000]], php: true).' Its output is in the deploy log and in the container output.');
+        $tls = $this->nothingAnswered('app-port-silent', 'The application is running but does not answer on the port it publishes. ofbiz listens on 8443, but did not answer HTTP there: it may expect HTTPS, or another protocol.');
+        $unknown = $this->nothingAnswered('app-port-silent', 'Some wording no diagnosis writes.');
+
+        $this->assertSame('health-unknown app-port-silent listens-nowhere', $nowhere['failure']['signature']);
+        $this->assertSame('health-unknown app-port-silent php-fpm', $fpm['failure']['signature']);
+        $this->assertSame('health-unknown app-port-silent not-http', $tls['failure']['signature']);
+        $this->assertSame('health-unknown app-port-silent', $unknown['failure']['signature']);
+        $this->assertCount(4, array_unique(array_map(static fn (array $r): string => $r['fingerprint'], [$nowhere, $fpm, $tls, $unknown])));
+    }
+
     public function test_how_a_crash_loop_exits_is_named_in_words(): void
     {
         $exits = [
@@ -346,6 +357,29 @@ class HealthTelemetryTest extends TestCase
                 $message
             );
         }
+    }
+
+    /**
+     * A clean exit after the program's own help page is a start command without its server command; signed apart from
+     * a library with no server, so the two can carry different fixes (kubeflow/hub, nhost/nhost).
+     */
+    public function test_a_clean_exit_after_a_help_page_is_signed_apart(): void
+    {
+        $loop = 'The application is restarting, not running. Docker reports app (Restarting (0) 29 seconds ago).';
+        $usage = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, $loop.' '.CliUsage::MARK.': it is a command-line tool.');
+        $clean = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, $loop);
+
+        $this->assertSame('health-unknown app-restart-looping prints-usage', $usage['failure']['signature']);
+        $this->assertNotSame($clean['fingerprint'], $usage['fingerprint']);
+    }
+
+    /** A library that printed nothing is a different project to deploy, not a start command (expressjs/express). */
+    public function test_a_silent_clean_exit_of_a_library_is_signed_apart(): void
+    {
+        $loop = 'The application is restarting, not running. Docker reports app (Restarting (0) 33 seconds ago).';
+        $library = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, $loop.' '.LibraryExit::sentence());
+
+        $this->assertSame('health-unknown app-restart-looping library-exits', $library['failure']['signature']);
     }
 
     /**

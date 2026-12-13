@@ -127,6 +127,34 @@ class SilentPortCheckTest extends TestCase
         $this->assertStringNotContainsString('may expect HTTPS', $check['detail']);
     }
 
+    /** A compose service publishing six ports and bound to none: one sentence, not six. */
+    public function test_a_container_silent_on_every_port_it_publishes_is_named_once(): void
+    {
+        $ports = [80, 443, 8080, 8443];
+        $publishers = implode(',', array_map(static fn (int $p): string => '{"TargetPort":'.$p.',"PublishedPort":'.$p.'}', $ports));
+        $check = $this->check(
+            array_map(static fn (int $p): array => ['port' => $p, 'status' => AppHealth::STATUS_FAIL], $ports),
+            '{"Name":"project-app-1","Service":"app","State":"running","Publishers":['.$publishers.']}',
+            "  sl  local_address rem_address   st\n   0: 0B00007F:A1B2 00000000:0000 0A 00000000:00000000 00:00000000 00000000  0 0 1 1\n"
+        );
+
+        $this->assertSame(1, substr_count($check['detail'], 'listens on no TCP port yet'), $check['detail']);
+        $this->assertSame(['app'], SilentPortCheck::starting($check));
+    }
+
+    public function test_php_fpm_is_named_from_what_the_container_runs(): void
+    {
+        $results = [['port' => 9000, 'status' => AppHealth::STATUS_FAIL]];
+        $row = '"Name":"project-app-1","Service":"app","State":"running","Publishers":[{"TargetPort":9000,"PublishedPort":9000}]';
+        $on9000 = "  sl  local_address rem_address   st\n   0: 00000000:2328 00000000:0000 0A 00000000:00000000 00:00000000 00000000  0 0 1 1\n";
+
+        $php = $this->check($results, '{'.$row.',"Image":"project-app","Command":"docker-php-entrypoint php-fpm"}', $on9000);
+        $minio = $this->check($results, '{'.$row.',"Image":"minio/minio","Command":"minio server /data"}', $on9000);
+
+        $this->assertStringContainsString('PHP-FPM serves FastCGI', $php['detail']);
+        $this->assertStringNotContainsString('PHP-FPM', $minio['detail']);
+    }
+
     public function test_no_container_publishing_the_port_means_no_verdict(): void
     {
         $this->assertNull($this->check([['port' => 4000, 'status' => AppHealth::STATUS_FAIL]], '', ''));

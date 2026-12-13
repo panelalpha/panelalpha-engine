@@ -101,7 +101,8 @@ class ExampleDomainCreateCommandTest extends TestCase
     public function test_an_unreadable_repository_is_refused(): void
     {
         $this->assertSame(
-            [TestNetwork::LOOPBACK.' is an address this engine does not fetch from.'],
+            [TestNetwork::LOOPBACK.' is an address this engine does not fetch from.'
+                .' No setting allows it: loopback, link-local, multicast, reserved and documentation addresses are never fetched from.'],
             $this->refused(['--git-repo' => 'http://'.TestNetwork::LOOPBACK.':1/acme/app.git'])
         );
         $this->assertSame(0, User::query()->count());
@@ -267,7 +268,7 @@ class ExampleDomainCreateCommandTest extends TestCase
         return $log;
     }
 
-    /** The CLI no longer goes through the HTTP router, so no root admin row is minted either. */
+    /** The CLI does not go through the HTTP router, so no root admin row is minted either. */
     public function test_the_command_does_not_touch_the_router(): void
     {
         Event::listen(RouteMatched::class, fn () => $this->fail('system:example:create dispatched an API route'));

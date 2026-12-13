@@ -130,13 +130,15 @@ final class SilentPortCheck
         $findings = [];
         $starting = [];
         $loopback = [];
+        $read = [];
         foreach (SilentPort::publishers($ps, $silent) as $publisher) {
-            $sockets = $this->socketsOf($publisher['name']);
+            $sockets = $read[$publisher['name']] ??= $this->socketsOf($publisher['name']);
             $findings[] = SilentPort::diagnose(
                 $publisher['service'],
                 $publisher['published'],
                 $publisher['target'],
-                $sockets
+                $sockets,
+                $publisher['php']
             );
             if (SilentPort::listensOnNothing($sockets, $publisher['target'])) {
                 $starting[] = $publisher['service'];
@@ -146,7 +148,7 @@ final class SilentPortCheck
             }
         }
 
-        return [$findings, $starting, $loopback];
+        return [array_values(array_unique($findings)), $starting, $loopback];
     }
 
     /**

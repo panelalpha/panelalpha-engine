@@ -211,6 +211,19 @@ class UnreadableCheckoutDirectoryTest extends TestCase
         $this->assertStringContainsString('empty', $explanation['detail']);
     }
 
+    public function test_placeholder_page_explainer_counts_top_level_entries_not_files(): void
+    {
+        foreach (['a', 'b'] as $folder) {
+            $this->write($folder.'/one.txt', 'x');
+            $this->write($folder.'/two.txt', 'x');
+        }
+        $this->write('readme.txt', 'x');
+
+        $explanation = (new PlaceholderPageExplainer())->explain(ProjectContext::at($this->dir), ProbedResponse::none('http://example.test/'));
+
+        $this->assertStringStartsWith('~/project holds 3 entries at its top level, ', $explanation['detail']);
+    }
+
     private function write(string $relative, string $contents): void
     {
         $path = $this->dir . '/' . $relative;

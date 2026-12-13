@@ -27,6 +27,8 @@ final class ComposePsFixture
         return (string) json_encode(array_map(static fn (array $row): array => [
             'Id' => $row['Name'],
             'Names' => ['/'.$row['Name']],
+            'Image' => $row['Image'] ?? '',
+            'Command' => $row['Command'] ?? '',
             'State' => $row['State'] ?? '',
             'Status' => $row['Status'] ?? '',
             'Labels' => ['com.docker.compose.service' => $row['Service'] ?? ''],

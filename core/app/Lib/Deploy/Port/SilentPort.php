@@ -4,19 +4,51 @@ namespace App\Lib\Deploy\Port;
 
 /**
  * Why a running container does not answer on its published port ("Connection reset by peer": nothing
- * listens behind it), from what its process listens on in /proc/net/tcp. No Laravel dependencies.
+ * listens behind it), from what its process listens on in /proc/net/tcp.
  */
 final class SilentPort
 {
     /** 127.0.0.11, Docker's embedded DNS, as /proc/net/tcp prints it. */
     private const DOCKER_DNS = '0B00007F';
 
+    /** Where PHP-FPM serves FastCGI, which no HTTP request is answered on: the official php:*-fpm images expose it. */
+    public const PHP_FPM_PORT = 9000;
+
+    /**
+     * Why a port is silent, in words, for the telemetry signature ({@see cause()}): an app bound to nothing, one on the
+     * wrong port and PHP-FPM with no web server in front of it are different problems with different fixes.
+     */
+    public const CAUSE_LISTENS_NOWHERE = 'listens-nowhere';
+
+    public const CAUSE_LOOPBACK_ELSEWHERE = 'loopback-elsewhere';
+
+    public const CAUSE_LOOPBACK_ONLY = 'loopback-only';
+
+    public const CAUSE_NOT_HTTP = 'not-http';
+
+    public const CAUSE_PHP_FPM = 'php-fpm';
+
+    public const CAUSE_OTHER_PORT = 'other-port';
+
+    /**
+     * What each {@see diagnose()} sentence says, after the service name, in the order they are tried: the PHP-FPM
+     * sentences before the generic not-HTTP and other-port ones they extend.
+     */
+    private const CAUSE_PATTERNS = [
+        self::CAUSE_PHP_FPM => '/ listens on \d+, (?:but did not answer HTTP there|not on [^:]+): \d+ is where PHP-FPM/',
+        self::CAUSE_NOT_HTTP => '/ listens on \d+, but did not answer HTTP there\b/',
+        self::CAUSE_LOOPBACK_ELSEWHERE => '/ listens only on [\d, ]+ on \S+, inside its container, not on \d+/',
+        self::CAUSE_LISTENS_NOWHERE => '/ is running but listens on no TCP port yet\b/',
+        self::CAUSE_LOOPBACK_ONLY => '/ listens on \d+ on \S+ only, inside its container\b/',
+        self::CAUSE_OTHER_PORT => '/ listens on [\d, ]+, not on \d+/',
+    ];
+
     /**
      * The running containers that publish one of $hostPorts, from
      * `docker compose ps --format json` (one array, or one object per line).
      *
      * @param  list<int>  $hostPorts
-     * @return list<array{name: string, service: string, published: int, target: int}>
+     * @return list<array{name: string, service: string, published: int, target: int, php: bool}>
      */
     public static function publishers(string $psJson, array $hostPorts): array
     {
@@ -37,11 +69,18 @@ final class SilentPort
                     'service' => (string) ($row['Service'] ?? $name),
                     'published' => $published,
                     'target' => $target,
+                    'php' => self::runsPhp($row),
                 ];
             }
         }
 
         return array_values($found);
+    }
+
+    /** @param  array<string, mixed>  $row */
+    private static function runsPhp(array $row): bool
+    {
+        return preg_match('/php|fpm/i', ($row['Image'] ?? '').' '.($row['Command'] ?? '')) === 1;
     }
 
     /**
@@ -74,8 +113,9 @@ final class SilentPort
      * One sentence for one container, from what it is listening on.
      *
      * @param  list<array{addr: string, port: int}>  $sockets
+     * @param  bool  $php  its image or command is PHP's: only then is a listener on 9000 PHP-FPM, as MinIO, SonarQube and others serve HTTP there
      */
-    public static function diagnose(string $service, int $published, int $target, array $sockets): string
+    public static function diagnose(string $service, int $published, int $target, array $sockets, bool $php = false): string
     {
         $internal = self::loopbackElsewhere($sockets, $target);
         $sockets = self::relevant($sockets, $target);
@@ -92,8 +132,10 @@ final class SilentPort
         if ($onTarget !== []) {
             foreach ($onTarget as $socket) {
                 if (! ListeningSockets::isLoopback((string) $socket['addr'])) {
-                    return "{$service} listens on {$target}, but did not answer HTTP there: it may expect "
-                        .'HTTPS, or another protocol.';
+                    return $php && $target === self::PHP_FPM_PORT
+                        ? "{$service} listens on {$target}, but did not answer HTTP there: ".self::phpFpm()
+                        : "{$service} listens on {$target}, but did not answer HTTP there: it may expect "
+                            .'HTTPS, or another protocol.';
                 }
             }
 
@@ -104,8 +146,38 @@ final class SilentPort
         $ports = array_values(array_unique(array_map(static fn (array $s): int => (int) $s['port'], $sockets)));
         sort($ports);
         $where = $target === $published ? "{$target}" : "{$target} (published as {$published})";
+        if ($php && $ports === [self::PHP_FPM_PORT]) {
+            return "{$service} listens on ".self::PHP_FPM_PORT.", not on {$where}: ".self::phpFpm();
+        }
 
         return "{$service} listens on ".implode(', ', $ports).", not on {$where}.";
+    }
+
+    /** What PHP-FPM alone serves, and what to put in front of it. */
+    private static function phpFpm(): string
+    {
+        return self::PHP_FPM_PORT.' is where PHP-FPM serves FastCGI, which only a web server in front of it can talk to. '
+            .'Serve the app through nginx, Caddy or Apache, for example by building from a php:<version>-apache image, '
+            ."and publish that web server's port.";
+    }
+
+    /**
+     * The cause of the first {@see diagnose()} sentence in $message, a check's text that may hold several (one per
+     * container), or null when it holds none. Telemetry signs the silent-port check with it: without it a library that
+     * serves nothing and PHP-FPM answering FastCGI on 9000 were one Monitoring problem, with one fix text for both.
+     */
+    public static function cause(string $message): ?string
+    {
+        $first = null;
+        $at = PHP_INT_MAX;
+        foreach (self::CAUSE_PATTERNS as $cause => $pattern) {
+            if (preg_match($pattern, $message, $match, PREG_OFFSET_CAPTURE) === 1 && $match[0][1] < $at) {
+                $first = $cause;
+                $at = $match[0][1];
+            }
+        }
+
+        return $first;
     }
 
     /**

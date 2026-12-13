@@ -128,6 +128,34 @@ class OutboundUrlTest extends TestCase
         }
     }
 
+    /** @return array<string, array{string, bool}> url, whether EGRESS_ALLOW_PRIVATE=true is the advice */
+    public static function refusalAdvice(): array
+    {
+        return [
+            'loopback' => ['http://'.TestNetwork::LOOPBACK.':2011/api/system/info', false],
+            'cloud metadata' => ['http://'.TestNetwork::METADATA.'/latest/meta-data/', false],
+            'loopback ipv6' => ['https://[::1]/x', false],
+            'documentation' => ['http://'.TestNetwork::DOCUMENTATION_1.'/x', false],
+            'private 10/8' => ['http://'.TestNetwork::private(5).'/x', true],
+            'private 192.168' => ['http://'.TestNetwork::private2(1).'/x', true],
+            'unique-local ipv6' => ['http://[fd00::1]/x', true],
+        ];
+    }
+
+    /** The refusal advises EGRESS_ALLOW_PRIVATE only where that setting would allow the address. */
+    #[DataProvider('refusalAdvice')]
+    public function test_the_refusal_advises_the_private_setting_only_where_it_would_help(string $url, bool $advised): void
+    {
+        OutboundUrl::setPolicyForTests(false, []);
+
+        try {
+            OutboundUrl::assertAllowed($url);
+            $this->fail("{$url} was allowed");
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame($advised, str_contains($e->getMessage(), 'EGRESS_ALLOW_PRIVATE=true'), $e->getMessage());
+        }
+    }
+
     public function test_a_bad_scheme_or_missing_host_is_refused(): void
     {
         foreach (['file:///etc/passwd', 'gopher://example.com/', 'https:///x'] as $url) {

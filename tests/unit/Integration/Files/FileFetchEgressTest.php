@@ -95,7 +95,7 @@ class FileFetchEgressTest extends TestCase
         $response->assertJsonPath('problems.0.field', 'url');
         $response->assertJsonPath('problems.0.code', 'host_refused');
         $response->assertJsonPath('problems.0.message', TestNetwork::LOOPBACK.' is an address this engine does not fetch from. '
-            . 'Set EGRESS_ALLOW_PRIVATE=true to allow a private address.');
+            . 'No setting allows it: loopback, link-local, multicast, reserved and documentation addresses are never fetched from.');
     }
 
     /** A download that fails answers a short reason on `url`, not curl's own error text. */

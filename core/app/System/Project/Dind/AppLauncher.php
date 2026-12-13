@@ -19,21 +19,27 @@ use App\Lib\Deploy\Detect\DeployRefusal;
 use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\Dind\DindBuildStorage;
 use App\Lib\Deploy\Health\CheckResult;
+use App\Lib\Deploy\Health\CliUsage;
+use App\Lib\Deploy\Health\LibraryExit;
 use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\HostRunProject;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Deploy\Port\ComposePortOverlap;
 use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Project\Image\ImageSource;
+use App\Models\User;
 use App\System\Privileged\RootAccountCompose;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Generation\CheckoutAside;
 use App\System\Project\Dind\Generation\RoutingSnapshot;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
 /**
@@ -83,15 +89,9 @@ final class AppLauncher
     ) {}
 
     /**
-     * A compose file may require a value the engine will not invent — an identity
-     * provider's client ID or endpoint, a domain, a commit — and Compose then refuses
-     * to read the stack at all ({@see DeployFailureExplainer::missesRequiredComposeVariable()}).
-     *
-     * `up` says so only after every base image is pulled and a build slot has been waited
-     * for, minutes into a deploy that cannot start. Asking Compose to read the run file alone
-     * (`config --quiet`, which pulls nothing) moves that refusal to the front, where the same
-     * rule explains the same sentence. Every other reason the file may fail to parse is left
-     * to `up`, which reports it exactly as it always did.
+     * Refuses a compose file that requires a value the engine will not invent (a client ID, a domain, a commit)
+     * before any pull or build: `config --quiet` reads the run file alone, so the deploy fails in seconds instead
+     * of minutes. Other parse failures are left to `up`.
      */
     private function refuseUnreadableComposeFile(): void
     {
@@ -150,6 +150,7 @@ final class AppLauncher
             (new BindSourceDirectories($this->project))->create();
             (new BindSourceExamples($this->project))->create();
             $this->refuseMissingBindFiles();
+            $this->refuseHostPortPublishedTwice();
         }
         (new SecretSourceFileWriter($this->project))->create();
         (new BindSourceOwners($this->project))->apply();
@@ -199,9 +200,8 @@ final class AppLauncher
     }
 
     /**
-     * A file the compose file binds and the checkout does not have, refused before the build: Compose would
-     * create an empty directory in its place, and Docker would then refuse to mount a directory over a file —
-     * after the whole build ran, with an error that names the mount but not the file to add.
+     * Refuses, before the build, a file the compose file binds and the checkout lacks: Compose would create an empty
+     * directory in its place and Docker would then refuse the mount with an error that does not name the file.
      *
      * @see MissingBindFiles
      *
@@ -224,6 +224,33 @@ final class AppLauncher
         );
     }
 
+    /**
+     * Refuses two services publishing one host port before anything starts: Docker would start the first, refuse
+     * the second and leave half the stack running.
+     *
+     * @see ComposePortOverlap
+     *
+     * @throws DeployRefusal
+     */
+    private function refuseHostPortPublishedTwice(): void
+    {
+        try {
+            $compose = ComposeYaml::parse((string) $this->project->system()->filesystem()->fileGetContents($this->project->userAppComposeFileToRun()));
+        } catch (\Throwable) {
+            return;
+        }
+        $overlap = is_array($compose) ? ComposePortOverlap::first($compose) : null;
+        if ($overlap === null) {
+            return;
+        }
+        [$first, $second] = $overlap['services'];
+        throw new DeployRefusal(
+            'compose-port-published-twice',
+            ComposePortOverlap::sentence($overlap['port'], $first, $second),
+            ['port' => $overlap['port'], 'protocol' => $overlap['protocol'], 'services' => $overlap['services']]
+        );
+    }
+
     /** @return list<array{source: string, target: string}> */
     private function missingBindFiles(): array
     {
@@ -235,7 +262,9 @@ final class AppLauncher
         }
 
         return is_array($compose)
-            ? MissingBindFiles::of($compose, $this->project->userAppDirPath(), static fn (string $path): bool => $fs->fileExists($path))
+            // pathExists, not fileExists: a bind source the checkout has as a directory (`./data/nginx` onto
+            // `/etc/nginx/conf.d`) is not missing, and refusing it would stop a project that deploys.
+            ? MissingBindFiles::of($compose, $this->project->userAppDirPath(), static fn (string $path): bool => $fs->pathExists($path))
             : [];
     }
 
@@ -635,7 +664,7 @@ final class AppLauncher
         }
         $this->rememberAnsweringVersion($report);
         if ($this->healthSawAFailingContainer()) {
-            $this->recordContainerOutput();
+            $this->explainCleanExit($this->recordContainerOutput());
         }
         $this->project->appCertificate()->remember();
 
@@ -757,8 +786,7 @@ final class AppLauncher
     }
 
     /**
-     * The release service and every service it starts that has a build of
-     * its own: what `run --build` used to build.
+     * The release service and every service it starts that has a build of its own.
      *
      * @param  array<mixed>  $compose
      * @return list<string>
@@ -845,10 +873,9 @@ final class AppLauncher
     }
 
     /**
-     * On a redeploy, the registry images the run file names and the account lacks, pulled while the running
-     * version serves: a missing tag fails here, with that version untouched. A project that runs a published image
-     * pulls every tag again, so a redeploy of `latest` starts the newest; with nothing running, a failed pull is left
-     * to `compose up`, which may still start the copy the account holds. Null when nothing was missing or it all arrived.
+     * On a redeploy, pulls the registry images the run file names and the account lacks while the running version
+     * serves, so a missing tag fails with that version untouched. A published image is pulled again so `latest`
+     * starts the newest. Null when nothing was missing or it all arrived.
      *
      * @return ?array{stdout: string, stderr: string, exit_code: int, previous_kept: true, not_started: true}
      */
@@ -1356,9 +1383,11 @@ final class AppLauncher
         $described = [];
         foreach (DependencyFailure::failed($composeOutput) as $failed) {
             $logs = $this->failedDependencyLogs($failed['kind'], $failed['name']);
-            $probe = $failed['state'] === DependencyFailure::UNHEALTHY ? DependencyFailure::probe($this->failedDependencyHealth($failed['name'])) : '';
+            $inspect = $failed['kind'] === 'container' ? $this->failedDependencyInspect($failed['name']) : null;
+            $health = is_array($inspect['State']['Health'] ?? null) ? $inspect['State']['Health'] : null;
+            $probe = $failed['state'] === DependencyFailure::UNHEALTHY ? DependencyFailure::probe($health) : '';
             $cause = DependencyFailure::cause($logs, $failed['state'] !== DependencyFailure::UNHEALTHY);
-            $line = DependencyFailure::describe($failed['name'], $failed['state'], $cause, $probe);
+            $line = DependencyFailure::describe($failed['name'], $failed['state'], $cause, $probe, DependencyFailure::memoryKill($inspect));
             $shell->logger()?->info($line);
             $described[] = $line;
         }
@@ -1394,19 +1423,20 @@ final class AppLauncher
     }
 
     /**
-     * The container's `State.Health`; null when it has none or could not be read.
+     * The container's `docker inspect`, for its health check and whether the kernel killed it for memory; null when it
+     * could not be read.
      *
      * @return array<string, mixed>|null
      */
-    private function failedDependencyHealth(string $container): ?array
+    private function failedDependencyInspect(string $container): ?array
     {
         try {
-            $health = $this->project->accountDaemon()->container($container, self::FAILURE_LOG_TIMEOUT_SECONDS)['State']['Health'] ?? null;
+            $inspect = $this->project->accountDaemon()->container($container, self::FAILURE_LOG_TIMEOUT_SECONDS);
         } catch (\Throwable) {
             return null;
         }
 
-        return is_array($health) ? $health : null;
+        return is_array($inspect) ? $inspect : null;
     }
 
     private function healthSawAFailingContainer(): bool
@@ -1451,13 +1481,9 @@ final class AppLauncher
     }
 
     /**
-     * Remember the scheme the routed port answered over, and route over it now.
-     *
-     * An app that terminates TLS on its own port is proxied to over plain http, where nginx cannot
-     * finish the handshake: the app answers inside the account and every visitor gets a 502. A
-     * recipe declares `port_scheme: https`, but an arbitrary repository has nobody to declare it,
-     * and the health probe has just measured it. The measurement is kept on the project so later
-     * deploys route right from the start, and dropped when a later probe finds plain http again.
+     * Remember the scheme the routed port answered over, and route over it. An app that terminates TLS on its own
+     * port gets a 502 when proxied over plain http; the health probe measures it for repositories that declare no
+     * `port_scheme`, and a later probe that finds plain http drops it again.
      *
      * @param  array<string, mixed>  $report
      */
@@ -1580,16 +1606,21 @@ final class AppLauncher
         return false;
     }
 
-    private function recordContainerOutput(): void
+    /** @return ?string what was logged, empty when the containers printed nothing, null when it could not be read */
+    private function recordContainerOutput(): ?string
     {
         $logger = $this->project->shell()->logger();
         if ($logger === null) {
-            return;
+            return null;
         }
 
-        $output = trim($this->containerLogTail() ?? '');
+        $tail = $this->containerLogTail();
+        if ($tail === null) {
+            return null;
+        }
+        $output = trim($tail);
         if ($output === '') {
-            return;
+            return '';
         }
 
         $logger->info('Container output at the point of failure:');
@@ -1598,6 +1629,43 @@ final class AppLauncher
                 $logger->info($line);
             }
         }
+
+        return $output;
+    }
+
+    /**
+     * A clean-exit restart loop whose output is the program's own help page is a start command without its server
+     * command ({@see CliUsage}); one that printed nothing, of a repository that is a library, is a package with nothing
+     * to run ({@see LibraryExit}). The remembered check says so, and with it the deploy's warning and its telemetry.
+     * Never throws: the output is already in the log.
+     */
+    private function explainCleanExit(?string $output): void
+    {
+        $logger = $this->project->shell()->logger();
+        if ($output === null || $logger === null) {
+            return;
+        }
+        try {
+            $user = $this->project->userModel();
+            $checks = (array) ($user->getDetails()[AppHealth::DETAIL_CHECKS] ?? []);
+            $explained = AppHealth::withCliUsage($checks, $output)
+                ?? AppHealth::withLibraryExit($checks, $output, $this->deployedALibrary($user, $logger));
+            if ($explained === null) {
+                return;
+            }
+            $user->setDetails([AppHealth::DETAIL_CHECKS => $explained['checks']]);
+            $user->save();
+            $logger->warn($explained['sentence']);
+        } catch (\Throwable $e) {
+            Log::debug('Could not explain the clean-exit restart loop: '.$e->getMessage());
+        }
+    }
+
+    private function deployedALibrary(User $user, DeployLogger $logger): bool
+    {
+        $checkout = ProjectContext::at($this->project->userAppDirPath(), $user->getGitRepo());
+
+        return LibraryExit::isLibrary($checkout, DeployOutcome::of($logger)?->read()['actual'] ?? null);
     }
 
     private function containerLogTail(): ?string

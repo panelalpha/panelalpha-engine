@@ -10,7 +10,9 @@ use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\Health\CheckRegistry;
 use App\Lib\Deploy\Health\CheckResult;
 use App\Lib\Deploy\Health\CheckRunner;
+use App\Lib\Deploy\Health\CliUsage;
 use App\Lib\Deploy\Health\HealthCheck;
+use App\Lib\Deploy\Health\LibraryExit;
 use App\Lib\Deploy\Health\ProbedResponse;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
@@ -46,6 +48,9 @@ class AppHealth
 
     /** The check {@see restartLoopCheck()} adds when it finds one. */
     public const CHECK_RESTART_LOOPING = 'app-restart-looping';
+
+    /** How that check begins when the application itself loops, not a backing service. */
+    public const RESTART_LOOP_TITLE = 'The application is restarting, not running.';
 
     /** The check {@see restartLoopCheck()} adds for a container that is stopped, not crashing. */
     public const CHECK_APP_STOPPED = 'app-stopped';
@@ -281,9 +286,7 @@ class AppHealth
         $looping = $this->restartLoopCheck($results);
         if ($looping !== null) {
             $checks[] = $looping;
-            if (in_array($looping['id'], [self::CHECK_APP_STOPPED, self::CHECK_APP_NO_CONTAINER], true)) {
-                $verdict['serving'] = CheckRunner::SERVING_STOPPED;
-            }
+            $verdict['serving'] = self::servingWithRestartLoop($verdict['serving'], $looping);
         } elseif (($silent = (new SilentPortCheck($this->dind))->check($results)) !== null) {
             $checks[] = $silent;
         }
@@ -424,6 +427,12 @@ class AppHealth
         if (self::nothingAt($results) && ($none = self::noContainerFrom($raw)) !== null) {
             return $none;
         }
+        if (self::nothingAt($results) && $this->stoppedByRequest()) {
+            $stopped = self::stoppedFrom($raw, $this->oneShotServices(), [], true);
+            if ($stopped !== null) {
+                return $stopped;
+            }
+        }
         $restarts = $this->restartCountsIfSignalled($raw);
 
         return self::restartLoopCounting($raw, $restarts)
@@ -455,6 +464,16 @@ class AppHealth
         }
 
         return $counts;
+    }
+
+    /** A stop asked through the API: a crash-looping app it stopped keeps its last non-zero exit code. */
+    private function stoppedByRequest(): bool
+    {
+        try {
+            return $this->dind->userModel()->isAppStoppedByRequest();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** No port gave any HTTP answer: a stopped container cannot have. @param list<array<string, mixed>> $results */
@@ -489,14 +508,17 @@ class AppHealth
      *
      * @param  list<string>  $oneShots
      * @param  array<string, int>  $restarts  by container name, see {@see isCrashing()}
+     * @param  bool  $stoppedByRequest  the app was stopped through the API: an `exited` row is stopped whatever its code
      * @return array<string, mixed>|null
      */
-    public static function stoppedFrom(string $composePsJson, array $oneShots = [], array $restarts = []): ?array
+    public static function stoppedFrom(string $composePsJson, array $oneShots = [], array $restarts = [], bool $stoppedByRequest = false): ?array
     {
         $stopped = [];
         foreach (preg_split('/\R/', trim($composePsJson)) ?: [] as $line) {
             $row = json_decode(trim($line), true);
-            if (! is_array($row) || self::isCrashing($row, $restarts)) {
+            if (! is_array($row)
+                || ($stoppedByRequest ? ($row['State'] ?? null) === self::STATE_RESTARTING : self::isCrashing($row, $restarts))
+            ) {
                 continue;
             }
             $service = self::stringOrNull($row['Service'] ?? null);
@@ -589,6 +611,25 @@ class AppHealth
      *
      * @return array<string, mixed>|null
      */
+    /**
+     * The `serving` word once the container check has spoken: a stopped app is `stopped`, and one whose container keeps
+     * exiting is `restarting` when nothing answered, the word the endpoint documents for it, rather than `unknown`.
+     *
+     * @param  array<string, mixed>  $looping  the check {@see restartLoopCheck()} reported
+     */
+    public static function servingWithRestartLoop(string $serving, array $looping): string
+    {
+        if (in_array($looping['id'] ?? null, [self::CHECK_APP_STOPPED, self::CHECK_APP_NO_CONTAINER], true)) {
+            return CheckRunner::SERVING_STOPPED;
+        }
+
+        if (($looping['id'] ?? null) === self::CHECK_RESTART_LOOPING && $serving === CheckRunner::SERVING_UNKNOWN) {
+            return CheckRunner::SERVING_RESTARTING;
+        }
+
+        return $serving;
+    }
+
     public static function restartLoopFrom(string $composePsJson): ?array
     {
         return self::restartLoopCounting($composePsJson, []);
@@ -623,12 +664,131 @@ class AppHealth
             'group' => 'runtime',
             'status' => CheckResult::STATUS_FAIL,
             'severity' => HealthCheck::SEVERITY_ERROR,
-            'title' => 'The application is restarting, not running.',
+            'title' => self::RESTART_LOOP_TITLE,
             'detail' => 'Docker reports '.implode(', ', $restarting)
                 .'. Nothing answered on any published port because the process keeps exiting.',
             'fix' => 'Read the container output; the reason it exits is there.',
             'evidence' => ['restarting' => $restarting],
         ];
+    }
+
+    /**
+     * The exit code a crash check gives for the first container it names, in both wordings the checks use:
+     * `app (Restarting (127) 28 seconds ago)` from `compose ps`, `app (restarting, last exit 127, restarted 3 times)`
+     * from `docker inspect`. Null when it names none (`last exit unknown`).
+     */
+    public static function loopExitCode(string $message): ?int
+    {
+        if (preg_match('/\b(?:restarting|exited) \((\d+)\)|\blast exit (\d+)\b/i', $message, $match) !== 1) {
+            return null;
+        }
+
+        return (int) ($match[1] !== '' ? $match[1] : $match[2]);
+    }
+
+    /**
+     * The remembered checks with the application's clean-exit restart loop explained by its own help page
+     * ({@see CliUsage}), and the sentence added; null when no such check is failing or the output is no help page.
+     *
+     * @param  list<mixed>  $checks  {@see DETAIL_CHECKS}
+     * @return array{checks: list<mixed>, sentence: string}|null
+     */
+    public static function withCliUsage(array $checks, string $output): ?array
+    {
+        $commands = CliUsage::commands($output);
+        if ($commands === null) {
+            return null;
+        }
+
+        return self::explained($checks, CliUsage::sentence($commands));
+    }
+
+    /**
+     * The remembered checks with the application's clean-exit restart loop explained as a library's ({@see LibraryExit}),
+     * and the sentence added; null when no such check is failing, the program printed something or the output was not read.
+     *
+     * @param  list<mixed>  $checks  {@see DETAIL_CHECKS}
+     * @return array{checks: list<mixed>, sentence: string}|null
+     */
+    public static function withLibraryExit(array $checks, ?string $output, bool $library): ?array
+    {
+        if (! $library || ! LibraryExit::printedNothing($output)) {
+            return null;
+        }
+
+        return self::explained($checks, LibraryExit::sentence());
+    }
+
+    /**
+     * @param  list<mixed>  $checks
+     * @return array{checks: list<mixed>, sentence: string}|null
+     */
+    private static function explained(array $checks, string $sentence): ?array
+    {
+        $explained = self::withLoopSentence($checks, $sentence);
+
+        return $explained === $checks ? null : ['checks' => $explained, 'sentence' => $sentence];
+    }
+
+    /**
+     * $checks as a look outside a deploy remembers them: it reads no container output, so what the deploy said about a
+     * help page or a library stays while the application still loops that way.
+     *
+     * @param  list<mixed>  $checks
+     * @param  list<mixed>  $remembered
+     * @return list<mixed>
+     */
+    public static function keepingCliUsage(array $checks, array $remembered): array
+    {
+        foreach ($remembered as $check) {
+            $message = self::restartLoopMessage($check);
+            $sentence = $message === null ? false : self::explanationIn($message);
+            if ($sentence !== false) {
+                return self::withLoopSentence($checks, $sentence);
+            }
+        }
+
+        return $checks;
+    }
+
+    /**
+     * A backing service's loop is left alone: the output of the whole stack does not say whose page it is. A loop
+     * explained once keeps its first sentence.
+     *
+     * @param  list<mixed>  $checks
+     * @return list<mixed>
+     */
+    private static function withLoopSentence(array $checks, string $sentence): array
+    {
+        return array_map(static function (mixed $check) use ($sentence): mixed {
+            $message = self::restartLoopMessage($check);
+            if ($message === null || self::explanationIn($message) !== false || self::loopExitCode($message) !== 0) {
+                return $check;
+            }
+
+            return ['message' => $message.' '.$sentence] + (array) $check;
+        }, $checks);
+    }
+
+    /** The sentence a clean-exit loop was explained with ({@see CliUsage}, {@see LibraryExit}), false when it was not. */
+    private static function explanationIn(string $message): string|false
+    {
+        foreach ([CliUsage::MARK, LibraryExit::MARK] as $mark) {
+            $sentence = strstr($message, $mark);
+            if ($sentence !== false) {
+                return $sentence;
+            }
+        }
+
+        return false;
+    }
+
+    /** The message of a remembered check that says the application itself loops, null for any other. */
+    private static function restartLoopMessage(mixed $check): ?string
+    {
+        $message = is_array($check) && ($check['id'] ?? null) === self::CHECK_RESTART_LOOPING ? $check['message'] ?? null : null;
+
+        return is_string($message) && str_starts_with($message, self::RESTART_LOOP_TITLE) ? $message : null;
     }
 
     /**
@@ -1051,6 +1211,9 @@ SH;
     /** The checks that failed, so the deploy can act on their severities. */
     public const DETAIL_CHECKS = 'health_failed_checks';
 
+    /** The services publishing the app's port when it was checked: the ones a host sample must see for it to be up. */
+    public const DETAIL_SERVICES = 'health_services';
+
     /** Every key {@see remember()} writes. */
     private const VERDICT_DETAILS = [
         self::DETAIL_CHECKED,
@@ -1060,6 +1223,7 @@ SH;
         self::DETAIL_SERVING,
         self::DETAIL_CHECKS,
         self::DETAIL_PORTS,
+        self::DETAIL_SERVICES,
         WorkerHealth::DETAIL,
     ];
 
@@ -1077,6 +1241,14 @@ SH;
     public const CODE_SITE_UNREACHABLE = 'site_unreachable';
 
     public const CODE_CHECK_FAILED = 'health_check_failed';
+
+    /** Set by a deploy whose compose file publishes no port and names none, so its domain is routed to a guess. */
+    public const DETAIL_PORT_GUESSED = 'deploy_port_guessed';
+
+    public const CODE_PORT_GUESSED = 'app_port_guessed';
+
+    public const PORT_GUESSED = 'No service publishes a port and none names one, so the domain is routed to 8080, which is a guess. '
+        .'Publish the port the application listens on in the compose file.';
 
     /** Frozen by the deploy; the runtime decides which check group applies. */
     public const DETAIL_RUNTIME = 'deploy_runtime';
@@ -1274,7 +1446,7 @@ SH;
         }
 
         $report['checks'][] = $looping;
-        $this->remember($report);
+        $this->remember($report, duringDeploy: true);
 
         return $report;
     }
@@ -1583,7 +1755,7 @@ SH;
             'group' => 'runtime',
             'status' => CheckResult::STATUS_FAIL,
             'severity' => HealthCheck::SEVERITY_ERROR,
-            'title' => 'The application is restarting, not running.',
+            'title' => self::RESTART_LOOP_TITLE,
             'detail' => 'Docker reports '.implode(', ', $looping)
                 .'. It may answer between restarts, but it does not stay up.',
             'fix' => 'Read the container output; the reason it exits is there.'
@@ -1687,7 +1859,7 @@ SH;
             return null;
         }
 
-        $this->remember($report);
+        $this->remember($report, duringDeploy: $deploy !== null);
 
         return $report;
     }
@@ -1741,19 +1913,21 @@ SH;
      *
      * @param  array{healthy: bool|null, ports: list<array<string, mixed>>, error?: string}  $report
      */
-    private function remember(array $report): void
+    private function remember(array $report, bool $duringDeploy): void
     {
         try {
             $user = $this->dind->userModel();
             $reach = $report['domain'] ?? null;
+            $checks = self::failuresOf($report);
             $user->setDetails([
                 self::DETAIL_CHECKED => $report['healthy'] !== null,
                 self::DETAIL_HEALTHY => $report['healthy'],
                 self::DETAIL_REACHABLE => is_array($reach) ? $reach['verdict'] : null,
                 self::DETAIL_REACHABLE_CODE => is_array($reach) && is_int($reach['http_code'] ?? null) ? $reach['http_code'] : null,
                 self::DETAIL_SERVING => $report['serving'] ?? null,
-                self::DETAIL_CHECKS => self::failuresOf($report),
+                self::DETAIL_CHECKS => $duringDeploy ? $checks : self::keepingCliUsage($checks, (array) ($user->getDetails()[self::DETAIL_CHECKS] ?? [])),
                 WorkerHealth::DETAIL => self::workersOf($report),
+                self::DETAIL_SERVICES => $this->appServices(),
                 self::DETAIL_PORTS => array_map(
                     static fn (array $result): array => [
                         'port' => $result['port'],
@@ -1839,6 +2013,9 @@ SH;
     public static function servingWarnings(array $details): array
     {
         $warnings = self::nothingAnswered($details) ? [new Finding(self::CODE_NOT_ANSWERING, self::NOT_ANSWERING)] : [];
+        if (($details[self::DETAIL_PORT_GUESSED] ?? null) === true) {
+            $warnings[] = new Finding(self::CODE_PORT_GUESSED, self::PORT_GUESSED);
+        }
         $edge = self::edgeFailure($details);
         if ($edge !== null) {
             $warnings[] = $edge;
