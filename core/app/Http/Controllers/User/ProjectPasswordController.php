@@ -22,14 +22,15 @@ class ProjectPasswordController extends Controller
             content: new OA\JsonContent(
                 required: ['password'],
                 properties: [
-                    new OA\Property(property: 'password', type: 'string', minLength: 1, description: 'Site password.', example: 's3cret'),
-                    new OA\Property(property: 'site_username', type: 'string', minLength: 1, maxLength: 64, nullable: true, description: 'The username visitors must give, without a colon. Omit it to accept any username.', example: 'client'),
+                    new OA\Property(property: 'password', type: 'string', minLength: 1, description: 'Site password, without a NUL byte, at most 72 bytes: the check reads no further, so a longer one is refused rather than cut.', example: 's3cret'),
+                    new OA\Property(property: 'site_username', type: 'string', minLength: 1, maxLength: 64, nullable: true, description: 'The username visitors must give, without a colon, control characters or spaces around it; used as sent. Omit it to accept any username.', example: 'client'),
                 ],
             ),
         ),
         responses: [
             new OA\Response(response: 200, description: 'Password set', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another change of the project\'s site protection is still being applied: problems code `site_password_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -55,6 +56,7 @@ class ProjectPasswordController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Password removed', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another change of the project\'s site protection is still being applied: problems code `site_password_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
         ],
     )]
     public function destroy(string $username): UserResource

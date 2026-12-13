@@ -9,6 +9,7 @@ use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use App\System;
 use App\System\Project;
+use App\System\Project\SiteProtectionCopy;
 use App\System\Services\Mysql\DatabaseCopyResult;
 use Illuminate\Contracts\Encryption\DecryptException;
 
@@ -87,6 +88,12 @@ final readonly class KeptBackupSource implements RestoreSource
     public function deploySnapshot(): array
     {
         return $this->project->deploySnapshot();
+    }
+
+    /** As the deleted project's record holds them. */
+    public function siteProtection(): array
+    {
+        return SiteProtectionCopy::fromDetails($this->project->details());
     }
 
     /** A container's ~/.panelalpha follows a restore that went through, from the backup alone. */

@@ -9,6 +9,7 @@ use App\Lib\Backup\ManifestKey\SecretFields;
 use App\Lib\Project\Create\CreateShape;
 use App\Models\User;
 use App\Rules\DomainName;
+use App\System\Project\Backup\Manifest\AccessSection;
 use App\System\Project\Backup\Manifest\BackupManifest;
 use App\System\Services\Mysql;
 use App\System\Services\Pgsql\NameLimits;
@@ -308,6 +309,12 @@ final class StoredManifest
     public function environment(): array
     {
         return self::object($this->document, 'environment');
+    }
+
+    /** @return array<string, mixed> the site password (its hash opened) and IP rules, as {@see AccessSection} wrote them */
+    public function access(): array
+    {
+        return self::object($this->document, 'access');
     }
 
     /** The main domain's document root below the home, as its domain row recorded it; null when none is recorded. */

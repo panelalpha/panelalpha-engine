@@ -110,6 +110,12 @@ final class TemplateSource implements RestoreSource
         return $this->template->manifest->deploySnapshot();
     }
 
+    /** A template is where new projects start, each with its own gate: the template's is not handed on. */
+    public function siteProtection(): array
+    {
+        return [];
+    }
+
     /**
      * The restore records its own failure on $target and what failed it is thrown on, so its task can carry the failure's
      * code; the account config follows only a restore that went through.

@@ -5,6 +5,7 @@ namespace App\Lib\Project\Restore;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use App\System\Project;
+use App\System\Project\SiteProtectionCopy;
 use App\System\Services\Mysql\DatabaseCopyResult;
 
 /** The project a backup restored into a new project was taken of: everything restore-into reads of it. */
@@ -38,6 +39,14 @@ interface RestoreSource
 
     /** @return array<string, mixed> the frozen deploy fields a project restored from it starts from */
     public function deploySnapshot(): array;
+
+    /**
+     * The site password and IP rules the new project takes, as details ({@see SiteProtectionCopy}): a restored copy of a
+     * protected site must not come back public.
+     *
+     * @return array<string, mixed>
+     */
+    public function siteProtection(): array;
 
     /**
      * The backup's items restored into $target, its databases under $target's prefix.

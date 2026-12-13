@@ -18,8 +18,10 @@ class ProjectIpAccessController extends Controller
     #[OA\Get(
         path: '/projects/{username}/ip-access',
         summary: 'List a project\'s IP access rules',
-        description: 'The allow and deny rules the host proxy applies to every domain and alias of the project. Deny rules '
-            .'are checked first, then allow rules; once any allow rule exists every other address is refused. A refused '
+        description: 'The allow and deny rules the host proxy applies to every domain and alias of the project. The rule '
+            .'with the narrowest range that matches a visitor decides, whatever order the rules were added in: `deny 0.0.0.0/0` '
+            .'with `allow 203.0.113.7` lets 203.0.113.7 in. For an allow and a deny of the same range the deny wins. Once '
+            .'any allow rule exists every address no rule matches is refused. A refused '
             .'visitor gets 403. `enforced` is false where the webserver does not apply them (only nginx-proxy does, and '
             .'behind an edge server only for container projects). '.self::TUNNELS,
         security: [['bearerAuth' => []]],
@@ -50,7 +52,8 @@ class ProjectIpAccessController extends Controller
         summary: 'Add an IP access rule to a project',
         description: 'Allows or denies one address or CIDR range on every domain of the project; the vhosts are rewritten '
             .'and the proxy reloaded before the call answers. The first allow rule turns the project into an allow list: '
-            .'only allowed addresses reach it from then on. A project holds at most 200 rules. '.self::TUNNELS,
+            .'only allowed addresses reach it from then on. The narrowest matching range decides, not the order rules '
+            .'were added in; a deny wins over an allow of the same range. A project holds at most 200 rules. '.self::TUNNELS,
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -67,6 +70,7 @@ class ProjectIpAccessController extends Controller
                 new OA\Property(property: 'data', ref: '#/components/schemas/IpAccessRule'),
             ])),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another change of the project\'s site protection (rules or password) is still being applied: problems code `ip_access_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'An invalid action or address, a duplicate rule, or 200 rules already', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -99,6 +103,7 @@ class ProjectIpAccessController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Rule removed', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
             new OA\Response(response: 404, description: 'Project or rule not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another change of the project\'s site protection (rules or password) is still being applied: problems code `ip_access_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
         ],
     )]
     public function destroy(string $username, string $id): JsonResponse

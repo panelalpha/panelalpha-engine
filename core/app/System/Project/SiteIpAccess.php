@@ -2,13 +2,16 @@
 
 namespace App\System\Project;
 
+use App\Exceptions\ProblemException;
 use App\Models\User;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Per-project IP allow and deny rules, enforced by the host nginx-proxy vhost of every domain and alias of the
- * project. Deny rules come first, then allow rules, then `deny all` once any allow rule exists, so an allow list
- * admits only its addresses and a deny rule always wins. The rules live on User.details.
+ * project. nginx takes the first rule that matches, so the narrowest range comes first and decides: "deny 0.0.0.0/0"
+ * and "allow <office>" let the office in, whichever was added first. A deny goes before an allow of the same range.
+ * `deny all` ends the list once any allow rule exists, so an allow list admits only its addresses. The rules live on
+ * User.details.
  */
 final class SiteIpAccess
 {
@@ -21,6 +24,9 @@ final class SiteIpAccess
     public const int MAX_RULES = 200;
 
     public const int NOTE_MAX_LENGTH = 255;
+
+    /** The length of the ::ffff:0:0/96 block that maps IPv4 into IPv6. */
+    private const int MAPPED_PREFIX_BITS = 96;
 
     /**
      * @return list<array{id: string, action: string, address: string, note: ?string, created_at: string}>
@@ -76,6 +82,18 @@ final class SiteIpAccess
             throw ValidationException::withMessages(['address' => 'The address must be an IPv4 or IPv6 address or a CIDR range.']);
         }
 
+        return self::locked($user, static function () use ($user, $action, $normalized, $note): array {
+            return self::append($user, $action, $normalized, $note);
+        });
+    }
+
+    /**
+     * @return array{id: string, action: string, address: string, note: ?string, created_at: string}
+     *
+     * @throws ValidationException
+     */
+    private static function append(User $user, string $action, string $normalized, ?string $note): array
+    {
         $rules = self::rules($user);
         foreach ($rules as $rule) {
             if ($rule['action'] === $action && $rule['address'] === $normalized) {
@@ -103,14 +121,44 @@ final class SiteIpAccess
     /** Removes one rule; false when the project has no rule of that id. */
     public static function remove(User $user, string $id): bool
     {
-        $rules = self::rules($user);
-        $kept = array_values(array_filter($rules, static fn (array $rule): bool => $rule['id'] !== $id));
-        if (count($kept) === count($rules)) {
-            return false;
-        }
-        self::store($user, $kept);
+        return self::locked($user, static function () use ($user, $id): bool {
+            $rules = self::rules($user);
+            $kept = array_values(array_filter($rules, static fn (array $rule): bool => $rule['id'] !== $id));
+            if (count($kept) === count($rules)) {
+                return false;
+            }
+            self::store($user, $kept);
 
-        return true;
+            return true;
+        });
+    }
+
+    /**
+     * The rules are one list on User.details, read, changed and written back whole, beside the site password: each
+     * change runs under the project's {@see SiteProtectionLock} on the stored list, so a parallel add or a password
+     * change cannot drop a rule another call was told is in place.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $change
+     * @return T
+     *
+     * @throws ProblemException 409 `ip_access_busy`
+     */
+    private static function locked(User $user, callable $change): mixed
+    {
+        return SiteProtectionLock::run(
+            $user,
+            'ip_access',
+            'ip_access_busy',
+            "Another change of project '{$user->username}''s site protection is still being applied; try again.",
+            $change,
+        );
+    }
+
+    public static function lockKey(User $user): string
+    {
+        return SiteProtectionLock::key($user);
     }
 
     /**
@@ -133,6 +181,10 @@ final class SiteIpAccess
         if ($packed === false) {
             return null;
         }
+        if (self::isIpv4Mapped($packed) && ($prefix === null || ($prefix >= self::MAPPED_PREFIX_BITS && $prefix <= 128))) {
+            $packed = substr($packed, -4);
+            $prefix = $prefix === null ? null : $prefix - self::MAPPED_PREFIX_BITS;
+        }
         $bits = strlen($packed) * 8;
         if ($prefix === null || $prefix === $bits) {
             return (string) inet_ntop($packed);
@@ -152,6 +204,16 @@ final class SiteIpAccess
     }
 
     /**
+     * `::ffff:a.b.c.d` names an IPv4 visitor, but nginx compares it as an IPv6 range, which an IPv4 visitor never falls
+     * in: an allow rule written that way let nobody in. A mapped address, and a range inside the mapped block, is kept
+     * as the IPv4 one it names.
+     */
+    private static function isIpv4Mapped(string $packed): bool
+    {
+        return strlen($packed) === 16 && str_starts_with($packed, str_repeat("\0", 10)."\xff\xff");
+    }
+
+    /**
      * The nginx access directives of the project, in the order nginx must see them.
      *
      * @return list<string>
@@ -159,21 +221,31 @@ final class SiteIpAccess
     public static function directives(User $user): array
     {
         $rules = self::rules($user);
-        $deny = array_values(array_filter($rules, static fn (array $rule): bool => $rule['action'] === self::DENY));
-        $allow = array_values(array_filter($rules, static fn (array $rule): bool => $rule['action'] === self::ALLOW));
+        usort($rules, static fn (array $a, array $b): int => [self::hostBits($a['address']), $a['action'] === self::ALLOW]
+            <=> [self::hostBits($b['address']), $b['action'] === self::ALLOW]);
 
         $directives = [];
-        foreach ($deny as $rule) {
-            $directives[] = "deny {$rule['address']};";
+        $allows = false;
+        foreach ($rules as $rule) {
+            $directives[] = "{$rule['action']} {$rule['address']};";
+            $allows = $allows || $rule['action'] === self::ALLOW;
         }
-        foreach ($allow as $rule) {
-            $directives[] = "allow {$rule['address']};";
-        }
-        if ($allow !== []) {
+        if ($allows) {
             $directives[] = 'deny all;';
         }
 
         return $directives;
+    }
+
+    /** How many addresses a stored rule spans, as the bits its prefix leaves free: 0 for one address. */
+    private static function hostBits(string $address): int
+    {
+        $bits = str_contains($address, ':') ? 128 : 32;
+        if (! str_contains($address, '/')) {
+            return 0;
+        }
+
+        return $bits - (int) substr($address, strpos($address, '/') + 1);
     }
 
     /**

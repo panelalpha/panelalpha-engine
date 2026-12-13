@@ -71,8 +71,8 @@ class ProjectPasswordSetTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'password' => $schema->string()->min(1)->description('Site password. Example: s3cret.')->required(),
-            'site_username' => $schema->string()->min(1)->max(64)->description('The username visitors must give, without a colon. Omit it to accept any username. Example: client.'),
+            'password' => $schema->string()->min(1)->max(255)->description('Site password, without a NUL byte, at most 72 bytes: the check reads no further, so a longer one is refused rather than cut. Example: s3cret.')->required(),
+            'site_username' => $schema->string()->min(1)->max(64)->description('The username visitors must give, without a colon, control characters or spaces around it; used as sent. Omit it to accept any username. Example: client.'),
         ];
     }
 }

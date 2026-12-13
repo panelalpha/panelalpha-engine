@@ -62,6 +62,31 @@ class SitePasswordUsernameHttpTest extends TestCase
         $this->assertSame('client', SitePasswordProtection::username($this->shop->refresh()));
     }
 
+    /**
+     * bcrypt reads only the first 72 bytes, so any 72-byte prefix of a longer password would open the site.
+     */
+    public function test_a_password_longer_than_bcrypt_reads_is_refused_and_one_at_the_limit_is_set(): void
+    {
+        foreach ([str_repeat('A', 73), str_repeat('A', 200), str_repeat("\u{1F512}", 19)] as $password) {
+            $this->putJson('/api/projects/shop/password', ['password' => $password])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.password.0', SitePasswordProtection::PASSWORD_TOO_LONG);
+        }
+        $this->assertFalse(SitePasswordProtection::isEnabled($this->shop->refresh()));
+
+        $this->putJson('/api/projects/shop/password', ['password' => str_repeat('A', 72)])
+            ->assertOk()
+            ->assertJsonPath('data.details.password_protection', true);
+    }
+
+    public function test_set_itself_refuses_a_password_longer_than_bcrypt_reads(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(SitePasswordProtection::PASSWORD_TOO_LONG);
+
+        SitePasswordProtection::set($this->shop, str_repeat('A', 73));
+    }
+
     public function test_setting_the_password_again_without_a_username_forgets_it(): void
     {
         SitePasswordProtection::set($this->shop, 'first', 'client');
@@ -92,6 +117,28 @@ class SitePasswordUsernameHttpTest extends TestCase
                 ->assertStatus(422)
                 ->assertJsonValidationErrors('site_username');
         }
+
+        $this->assertFalse(SitePasswordProtection::isEnabled($this->shop->refresh()));
+    }
+
+    /** Trimmed first, a blank one became no username and any username passed; one with spaces around it became another. */
+    public function test_a_blank_or_padded_username_is_refused_rather_than_dropped(): void
+    {
+        foreach (['   ', "\0", "\t", ' client', 'client '] as $username) {
+            $this->putJson('/api/projects/shop/password', ['password' => 'pw', 'site_username' => $username])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('site_username');
+        }
+
+        $this->assertFalse(SitePasswordProtection::isEnabled($this->shop->refresh()));
+    }
+
+    /** bcrypt cannot hash a NUL byte: it was a 500. */
+    public function test_a_nul_byte_in_the_password_is_refused_with_a_422(): void
+    {
+        $this->putJson('/api/projects/shop/password', ['password' => "open\0sesame"])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('password');
 
         $this->assertFalse(SitePasswordProtection::isEnabled($this->shop->refresh()));
     }

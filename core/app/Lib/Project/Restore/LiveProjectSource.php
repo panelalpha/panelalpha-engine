@@ -15,6 +15,7 @@ use App\System\Project;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\CopiedFrom;
 use App\System\Project\Dind\CopiedFromProject;
+use App\System\Project\SiteProtectionCopy;
 use App\System\Projects;
 use App\System\Services\Mysql\DatabaseCopyResult;
 
@@ -116,6 +117,14 @@ final readonly class LiveProjectSource implements RestoreSource
     public function deploySnapshot(): array
     {
         return $this->backedUp?->deploySnapshot() ?? User::copiedDeploySnapshot($this->project->getDetails());
+    }
+
+    /** As the backup recorded them; a backup without a manifest takes the project's as they are now. */
+    public function siteProtection(): array
+    {
+        return $this->backedUp === null
+            ? SiteProtectionCopy::fromDetails($this->project->getDetails())
+            : SiteProtectionCopy::fromManifestAccess($this->backedUp->access());
     }
 
     /** A container's ~/.panelalpha follows: the backup's, else this account's own for a backup taken before backups held it. */

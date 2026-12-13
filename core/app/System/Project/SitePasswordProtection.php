@@ -2,6 +2,7 @@
 
 namespace App\System\Project;
 
+use App\Exceptions\ProblemException;
 use App\Integrations\Tunnels\Cloudflare;
 use App\Models\Tunnel;
 use App\Models\User;
@@ -28,6 +29,9 @@ class SitePasswordProtection
     public const string DETAIL_USERNAME = 'site_password_username';
 
     public const int USERNAME_MAX_LENGTH = 64;
+
+    /** Basic auth cannot carry a colon or a control character; the password form trims what a visitor types. */
+    public const string USERNAME_REFUSED = '/[:\x00-\x1F\x7F]|^\s|\s$/';
 
     public const string MODE_CUSTOM = 'custom';
 
@@ -74,7 +78,7 @@ class SitePasswordProtection
     {
         return $username !== ''
             && mb_strlen($username) <= self::USERNAME_MAX_LENGTH
-            && preg_match('/[:\x00-\x1F\x7F]/', $username) !== 1;
+            && preg_match(self::USERNAME_REFUSED, $username) !== 1;
     }
 
     public static function version(User $user): int
@@ -82,6 +86,21 @@ class SitePasswordProtection
         $version = $user->getDetails()[self::DETAIL_VERSION] ?? 1;
 
         return is_numeric($version) ? (int) $version : 1;
+    }
+
+    /**
+     * bcrypt reads the first 72 bytes and ignores the rest, so a longer password was stored whole and every 72-byte
+     * prefix of it opened the site; one past this is refused rather than silently cut.
+     */
+    public const PASSWORD_MAX_BYTES = 72;
+
+    public const PASSWORD_TOO_LONG = 'The password must be at most '.self::PASSWORD_MAX_BYTES.' bytes (72 plain ASCII '
+        .'characters, fewer with accented letters or emoji): the password check reads no further, so the rest would not count.';
+
+    /** Whether the password, as it would be stored, is longer than bcrypt reads. */
+    public static function passwordTooLong(string $password): bool
+    {
+        return strlen(self::normalizePassword($password)) > self::PASSWORD_MAX_BYTES;
     }
 
     /**
@@ -94,42 +113,71 @@ class SitePasswordProtection
         if ($password === '') {
             throw new \InvalidArgumentException('Password must not be empty.');
         }
+        if (str_contains($password, "\0")) {
+            throw new \InvalidArgumentException('Password must not contain a NUL byte.');
+        }
+        if (self::passwordTooLong($password)) {
+            throw new \InvalidArgumentException(self::PASSWORD_TOO_LONG);
+        }
         if ($username !== null && ! self::isValidUsername($username)) {
-            throw new \InvalidArgumentException('Username must be 1-'.self::USERNAME_MAX_LENGTH.' characters without a colon or control characters.');
+            throw new \InvalidArgumentException('Username must be 1-'.self::USERNAME_MAX_LENGTH.' characters without a colon, control characters or spaces around it.');
         }
 
-        $version = self::version($user);
-        if (self::isEnabled($user)) {
-            $version++;
-        }
+        $hash = password_hash($password, PASSWORD_BCRYPT);
+        self::locked($user, static function () use ($user, $hash, $username): void {
+            $version = self::version($user);
+            if (self::isEnabled($user)) {
+                $version++;
+            }
 
-        $user->setDetails([
-            self::DETAIL_ENABLED => true,
-            self::DETAIL_HASH => password_hash($password, PASSWORD_BCRYPT),
-            self::DETAIL_VERSION => $version,
-        ]);
-        $details = $user->getDetails();
-        if ($username === null) {
-            unset($details[self::DETAIL_USERNAME]);
-        } else {
-            $details[self::DETAIL_USERNAME] = $username;
-        }
-        $user->details = $details;
-        $user->save();
+            $user->setDetails([
+                self::DETAIL_ENABLED => true,
+                self::DETAIL_HASH => $hash,
+                self::DETAIL_VERSION => $version,
+            ]);
+            $details = $user->getDetails();
+            if ($username === null) {
+                unset($details[self::DETAIL_USERNAME]);
+            } else {
+                $details[self::DETAIL_USERNAME] = $username;
+            }
+            $user->details = $details;
+            $user->save();
 
-        self::enforce($user);
+            self::enforce($user);
+        });
     }
 
     public static function unset(User $user): void
     {
-        if (! self::isEnabled($user)) {
-            return;
-        }
+        self::locked($user, static function () use ($user): void {
+            if (! self::isEnabled($user)) {
+                return;
+            }
 
-        self::forgetPassword($user);
-        $user->save();
+            self::forgetPassword($user);
+            $user->save();
 
-        self::enforce($user);
+            self::enforce($user);
+        });
+    }
+
+    /**
+     * The password shares the vhosts with the IP rules, so it takes {@see SiteProtectionLock}.
+     *
+     * @param  callable(): void  $change
+     *
+     * @throws ProblemException 409 `site_password_busy`
+     */
+    private static function locked(User $user, callable $change): void
+    {
+        SiteProtectionLock::run(
+            $user,
+            'password',
+            'site_password_busy',
+            "Another change of project '{$user->username}''s site protection is still being applied; try again.",
+            $change,
+        );
     }
 
     /** Assigns the details directly: setDetails() merges, so it cannot remove keys. */
