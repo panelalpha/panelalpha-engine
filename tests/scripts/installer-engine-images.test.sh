@@ -377,8 +377,8 @@ check "the update's up recreates a container whose image changed" "0" \
     "$(grep -c 'up -d.*--no-recreate' "$SCRIPT_DIR/installer.sh")"
 
 check "an install prepares images first as an update does, so each carries its sources label" \
-    "$(printf '%s\n' 'update_progress 30 "Preparing PanelAlpha engine images"' 'echo_info "Preparing PanelAlpha engine images"' 'prepare_engine_images' 'if [ "$ENGINE_OP" = update ]; then' '    pause_core_background' '    stop_core_tenant_network' '    pause_broker_rotation' 'fi')" \
-    "$(grep -B2 -A5 '^prepare_engine_images$' "$SCRIPT_DIR/installer.sh")"
+    "$(printf '%s\n' 'update_progress 30 "Preparing PanelAlpha engine images"' 'echo_info "Preparing PanelAlpha engine images"' 'prepare_engine_images' 'if [ "$ENGINE_OP" = update ]; then' '    pause_core_background' '    stop_core_tenant_network' '    pause_broker_rotation' '    enter_engine_maintenance' 'fi')" \
+    "$(grep -B2 -A6 '^prepare_engine_images$' "$SCRIPT_DIR/installer.sh")"
 check "before the copy" "prepare_engine_images unzip_panelalpha_engine" \
     "$(grep -oE '^ *(prepare_engine_images|unzip_panelalpha_engine)$' "$SCRIPT_DIR/installer.sh" | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
 

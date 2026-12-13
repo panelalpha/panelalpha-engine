@@ -17,7 +17,7 @@ use Tests\TestCase;
 class TenantPathWritesReplaceTest extends TestCase
 {
     private const ENGINE_DIR_WRITERS = [
-        'System/Project/Dind/AccountMemory.php' => 1,
+        'System/Project/Dind/AccountMemory.php' => 2,
         'System/Project/Dind/Services/S6ServiceManager.php' => 1,
         'System/Project/Dind/Services/SupervisordServiceManager.php' => 1,
         'System/Project/Dind/TenantNetworkMove.php' => 1,

@@ -192,7 +192,7 @@ trait AppHealthOutputsPinnedFixtures
         ],
         'restarting' => [
             'healthy' => false,
-            'serving' => 'unknown',
+            'serving' => 'restarting',
             'ports' => [
                 [
                     'port' => 8000,

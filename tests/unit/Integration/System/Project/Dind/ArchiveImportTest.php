@@ -638,6 +638,10 @@ class ArchiveImportTest extends TestCase
                         return $output;
                     }
                 }
+                if (is_array($cmd) && $cmd[0] === 'tar' && in_array('-tzf', $cmd, true)) {
+                    // The names the tarball lists: one with no file in it is refused as empty.
+                    return "index.php\n";
+                }
                 if (is_array($cmd) && LocalRoot::action($cmd) === 'files.staleDirectoriesStartingWith') {
                     // A sweep find lists stale entries; by default there are none.
                     return '';

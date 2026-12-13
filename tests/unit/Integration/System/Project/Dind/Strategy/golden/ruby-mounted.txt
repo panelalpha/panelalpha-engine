@@ -87,7 +87,7 @@ services:
       - '-p'
       - '4567'
     env_file:
-      - .env
+      - { path: .env, required: false }
     environment:
       HOST: 0.0.0.0
       HOSTNAME: 0.0.0.0

@@ -114,7 +114,7 @@ class ProjectCreatorStepsTest extends TestCase
     {
         $this->app->instance(System::class, new RecordingSystem);
 
-        $problem = $this->problemOf(fn () => $this->invoke('assertNameStillFree', $this->candidate('shop', true), 'shop.example.com'));
+        $problem = $this->problemOf(fn () => $this->invoke('assertNameStillFree', $this->candidate('shop', true), 'shop.example.com', 'username'));
 
         $this->assertSame(['username', 'name_unavailable'], [$problem['field'], $problem['code']]);
         $this->assertStringContainsString("'shop' is still held on this server", $problem['message']);
@@ -127,17 +127,17 @@ class ProjectCreatorStepsTest extends TestCase
         $main->setDetails(['aliases' => ['shop.example.com']]);
         $main->save();
 
-        $problem = $this->problemOf(fn () => $this->invoke('assertNameStillFree', $this->candidate('shop', false), 'shop.example.com'));
+        $problem = $this->problemOf(fn () => $this->invoke('assertNameStillFree', $this->candidate('shop', false), 'shop.example.com', 'username'));
 
         $this->assertSame(['field' => 'domain', 'code' => 'domain_taken', 'message' => 'Domain name not available.'], $problem);
     }
 
     public function test_the_servers_own_name_needs_the_operators_permission(): void
     {
-        $problem = $this->problemOf(fn () => $this->invoke('assertNameStillFree', $this->candidate('shop', false), self::HOST));
+        $problem = $this->problemOf(fn () => $this->invoke('assertNameStillFree', $this->candidate('shop', false), self::HOST, 'username'));
 
         $this->assertSame(['domain', HostDomain::CLAIM_REFUSED], [$problem['field'], $problem['code']]);
-        $this->invoke('assertNameStillFree', $this->candidate('shop', false), 'shop.example.com');
+        $this->invoke('assertNameStillFree', $this->candidate('shop', false), 'shop.example.com', 'username');
     }
 
     public function test_the_main_domain_carries_a_redirect_and_its_www_alias(): void

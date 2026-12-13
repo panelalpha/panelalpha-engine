@@ -5,6 +5,7 @@ namespace Tests\Unit\Rules;
 use App\Rules\SshPublicKey;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /** Keys generated with ssh-keygen; the security-key ones are built field by field, since generating them needs a token. */
 class SshPublicKeyTest extends TestCase
@@ -70,6 +71,67 @@ class SshPublicKeyTest extends TestCase
     public function test_a_key_the_sftp_server_would_not_take_is_refused_with_its_code(string $key, string $code): void
     {
         $this->assertSame($code, $this->refusal($key)['code'] ?? null);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function commentsSshKeygenWrites(): array
+    {
+        return [
+            'a name with a space' => ['Jan Kowalski@laptop'],
+            'letters outside ASCII' => ['Józef Łoś@laptop'],
+            'an apostrophe and a hash' => ["O'Brien #2"],
+            'the longest comment' => [str_repeat('a', 255)],
+        ];
+    }
+
+    /** `ssh-keygen -C "Jan Kowalski@laptop"` writes a valid key, and it is accepted as one. */
+    #[DataProvider('commentsSshKeygenWrites')]
+    public function test_a_comment_with_spaces_or_other_letters_is_accepted(string $comment): void
+    {
+        $this->assertNull($this->refusal(self::keyWithComment($comment)));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function commentsTheLoginsCannotCarry(): array
+    {
+        return [
+            'a quote' => ['"$(id)"'],
+            'a backslash' => ['a\\b'],
+            'an sshd token' => ['100%u'],
+            'a colon' => ['a:0:0'],
+            'a dollar' => ['$HOME'],
+            'a backtick' => ['`id`'],
+            'a tab' => ["a\tb"],
+            'a carriage return' => ["a\rb"],
+            'a space at the end' => ['user@laptop '],
+            'a space at the start' => [' user@laptop'],
+            'too long' => [str_repeat('a', 256)],
+        ];
+    }
+
+    /** The refusal names the comment, so a caller knows to change it and not the key. */
+    #[DataProvider('commentsTheLoginsCannotCarry')]
+    public function test_a_comment_the_logins_cannot_carry_is_refused_naming_the_comment(string $comment): void
+    {
+        $refusal = $this->refusal(self::keyWithComment($comment));
+
+        $this->assertSame('ssh_key_invalid', $refusal['code'] ?? null);
+        $this->assertStringStartsWith('The comment after the key ', $refusal['message'] ?? '');
+    }
+
+    public function test_options_before_the_key_are_refused_naming_the_options(): void
+    {
+        foreach (['command="id" ', 'from="'.TestNetwork::PRIVATE_10.'" ', 'no-pty '] as $options) {
+            $refusal = $this->refusal($options.self::ED25519);
+
+            $this->assertSame('ssh_key_invalid', $refusal['code'] ?? null, $options);
+            $this->assertStringStartsWith('Options before the key type', $refusal['message'] ?? '', $options);
+        }
+    }
+
+    private static function keyWithComment(string $comment): string
+    {
+        return strstr(self::ED25519, ' user@laptop', true).' '.$comment;
     }
 
     public function test_the_weak_key_refusal_names_its_size(): void

@@ -30,7 +30,7 @@ services:
       - '-c'
       - 'exec .venv/bin/gunicorn --bind 0.0.0.0:8000 --timeout 120 app:app'
     env_file:
-      - .env
+      - { path: .env, required: false }
     environment:
       HOST: 0.0.0.0
       HOSTNAME: 0.0.0.0
@@ -131,7 +131,7 @@ services:
       - '-c'
       - 'exec .venv/bin/gunicorn --bind 0.0.0.0:8000 --timeout 120 app:app'
     env_file:
-      - .env
+      - { path: .env, required: false }
     environment:
       HOST: 0.0.0.0
       HOSTNAME: 0.0.0.0

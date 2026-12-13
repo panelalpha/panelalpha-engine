@@ -18,7 +18,7 @@ services:
       - './dist:/app/dist:ro'
       - './node_modules:/app/node_modules:ro'
     env_file:
-      - .env
+      - { path: .env, required: false }
     environment:
       HOST: 0.0.0.0
       HOSTNAME: 0.0.0.0
@@ -288,7 +288,7 @@ services:
       - './dist:/app/dist:ro'
       - './node_modules:/app/node_modules:ro'
     env_file:
-      - .env
+      - { path: .env, required: false }
     environment:
       HOST: 0.0.0.0
       HOSTNAME: 0.0.0.0

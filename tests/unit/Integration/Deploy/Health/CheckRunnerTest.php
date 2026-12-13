@@ -106,7 +106,7 @@ class CheckRunnerTest extends TestCase
         $this->assertSame(CheckResult::STATUS_FAIL, $check['status']);
         $this->assertSame(HealthCheck::SEVERITY_ERROR, $check['severity']);
         // Read from the project, not from the response.
-        $this->assertStringContainsString('1 file', (string) $check['detail']);
+        $this->assertStringContainsString('~/project holds 1 entry at its top level', (string) $check['detail']);
     }
 
     /**
