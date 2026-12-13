@@ -147,4 +147,35 @@ class CronScheduleTest extends TestCase
             CronSchedule::fieldNames()
         );
     }
+
+    /**
+     * `(int)` of a few hundred digits is 0, so a 10 000-digit minute passed as minute 0 and crond refused the line.
+     *
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function overlongNumbers(): array
+    {
+        $many = str_repeat('1', 10000);
+
+        return [
+            'minute of 10 000 digits' => ['minute', $many],
+            'minute of 25 digits' => ['minute', str_repeat('9', 25)],
+            'range end' => ['hour', '1-'.$many],
+            'range start' => ['day_of_month', $many.'-2'],
+            'step' => ['minute', '*/'.$many],
+            'in a list' => ['month', '1,'.$many],
+        ];
+    }
+
+    #[DataProvider('overlongNumbers')]
+    public function test_a_number_too_long_to_be_in_bounds_is_refused(string $field, string $value): void
+    {
+        $this->assertNotSame([], CronSchedule::fieldErrors($field, $value));
+    }
+
+    public function test_leading_zeros_do_not_make_a_number_too_long(): void
+    {
+        $this->assertSame([], CronSchedule::fieldErrors('minute', '000005'));
+        $this->assertSame([], CronSchedule::fieldErrors('minute', '*/00005'));
+    }
 }

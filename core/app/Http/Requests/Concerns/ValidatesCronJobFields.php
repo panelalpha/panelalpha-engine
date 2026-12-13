@@ -38,6 +38,9 @@ trait ValidatesCronJobFields
     }
 
     /**
+     * Every field bails at its first failure: the checks after `string` read the value as a string, so an array must
+     * stop there with a 422.
+     *
      * @return array<string, mixed>
      */
     public function rules()
@@ -48,6 +51,7 @@ trait ValidatesCronJobFields
 
         $rules = [
             'command' => [
+                'bail',
                 'string',
                 'required',
                 $oneLine,
@@ -76,7 +80,7 @@ trait ValidatesCronJobFields
 
     private function fitsTheRunner(string $attribute, mixed $value, Closure $fail): void
     {
-        if (strlen((string) $value) > AccountCron::MAX_COMMAND_BYTES) {
+        if (is_string($value) && strlen($value) > AccountCron::MAX_COMMAND_BYTES) {
             $fail('The :attribute field must be at most '.AccountCron::MAX_COMMAND_BYTES.' bytes for a job that runs in a service.');
         }
     }
@@ -84,7 +88,7 @@ trait ValidatesCronJobFields
     /** A classic account's job carries the runner and the command in base64 in front of it, and cron reads 1000 characters. */
     private function fitsTheAccountRunner(string $attribute, mixed $value, Closure $fail): void
     {
-        if (! CronRunner::fits((string) $value)) {
+        if (is_string($value) && ! CronRunner::fits($value)) {
             $fail('The :attribute field must be at most '.CronRunner::MAX_COMMAND_BYTES.' bytes for a job on PHP hosting.');
         }
     }
@@ -95,7 +99,7 @@ trait ValidatesCronJobFields
      */
     private function hasNoEscapedPercent(string $attribute, mixed $value, Closure $fail): void
     {
-        if (str_contains((string) $value, '\\%')) {
+        if (is_string($value) && str_contains($value, '\\%')) {
             $fail('The :attribute field must not contain \\%: write % as it is, and it is escaped for cron.');
         }
     }
@@ -106,7 +110,10 @@ trait ValidatesCronJobFields
      */
     private function cronField(string $attribute, mixed $value, Closure $fail): void
     {
-        foreach (CronSchedule::fieldErrors($attribute, (string) $value) as $error) {
+        if (! is_string($value)) {
+            return;
+        }
+        foreach (CronSchedule::fieldErrors($attribute, $value) as $error) {
             $fail($error);
         }
     }

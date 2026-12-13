@@ -18,6 +18,13 @@ class Cron
     /** cron answers a job's output to the account's bare name, which the MTA refuses: the mail is off and the log has it. */
     private const MAIL_OFF = 'MAILTO=""';
 
+    /**
+     * A suspended project's jobs stay in its crontab behind this, which cron reads as a comment: suspending only
+     * switched the sites to the suspended page, and cron kept running every job. The list still shows them, and
+     * unsuspend writes them back as they were.
+     */
+    private const SUSPENDED = '#suspended# ';
+
     public function __construct(
         private readonly UserProject $project,
     ) {}
@@ -115,13 +122,10 @@ class Cron
 
         $job = new Job;
         $job->setCommand($this->commandLine($params));
-        $job->setMinute($params['minute']);
-        $job->setHour($params['hour']);
-        $job->setDayOfMonth($params['day_of_month']);
-        $job->setMonth($params['month']);
-        $job->setDayOfWeek($params['day_of_week']);
+        self::schedule($job, $params);
         $job->setActive();
 
+        self::assertNotDuplicate($crontab, $job, null);
         $crontab->addJob($job);
 
         $this->persistCrontab($crontab);
@@ -152,6 +156,7 @@ class Cron
         $crontab->removeJob($job);
 
         $this->persistCrontab($crontab);
+        $this->forgetLock($job->getCommand(), $crontab);
 
         return $this->jobToArray($job);
     }
@@ -187,18 +192,105 @@ class Cron
 
         /** @var Job $job */
         $job = $crontab->getJobByHash($hash);
+        $previous = $job->getCommand();
 
         $job->setCommand($this->commandLine($params));
+        self::schedule($job, $params);
+        $job->setActive();
+
+        // The crontab keys its jobs by hash, so a job identical to another would replace it: refused, as on create.
+        self::assertNotDuplicate($crontab, $job, $hash);
+        $crontab->removeJobByHash($hash);
+        $crontab->addJob($job);
+
+        $this->persistCrontab($crontab);
+        if ($previous !== $job->getCommand()) {
+            $this->forgetLock($previous, $crontab);
+        }
+
+        return $this->jobToArray($job);
+    }
+
+    /**
+     * The runner keeps a lock file per command in the log's directory, and every job deleted or given another command
+     * left its lock there for good. It goes once no job left takes the same lock; the job is gone either way, so a lock
+     * that cannot be removed is only logged.
+     */
+    private function forgetLock(string $stored, Crontab $remaining): void
+    {
+        $lock = self::lockFile($stored);
+        if ($lock === null) {
+            return;
+        }
+        foreach ($remaining->getJobs() as $job) {
+            if (self::lockFile($job->getCommand()) === $lock) {
+                return;
+            }
+        }
+        try {
+            [$uid, $gid] = $this->project->userModel()->linuxIds();
+            $this->project->system()->exec(
+                Privileged::account()->removeFileBelow($uid, $gid, $this->project->homeDirPath(), CronRunner::LOG_DIR, $lock)
+            );
+        } catch (\Throwable $e) {
+            Log::warning("{$this->project->username()}: could not remove the cron lock ~/".CronRunner::LOG_DIR."/{$lock}: ".$e->getMessage());
+        }
+    }
+
+    /** The lock the runner takes for the job $stored is the line of, or null for a line no runner runs. */
+    private static function lockFile(string $stored): ?string
+    {
+        $inService = AccountCron::parse($stored);
+        if ($inService !== null) {
+            return AccountCron::lockFile($inService['service'], $inService['command']);
+        }
+        $command = CronRunner::parse($stored);
+
+        return $command === null ? null : CronRunner::lockFile($command);
+    }
+
+    /**
+     * The crontab keys its jobs by hash, which is the schedule and the command: a second job with both the same
+     * replaced the first one and answered success, so one line disappeared. `$own` is the job being updated, which
+     * may keep its own schedule and command.
+     *
+     * @throws ProblemException
+     */
+    private static function assertNotDuplicate(Crontab $crontab, Job $job, ?string $own): void
+    {
+        // Job::getHash() is documented as returning a Job; it returns the hash string.
+        /** @var string $hash */
+        $hash = $job->getHash();
+        if ($hash !== $own && array_key_exists($hash, $crontab->getJobs())) {
+            throw ProblemException::one(
+                'command',
+                'duplicate_cron_job',
+                'A cron job with this schedule and command already exists.',
+                ['hash' => $hash],
+            );
+        }
+    }
+
+    /**
+     * @param  array{minute: string, hour: string, day_of_month: string, month: string, day_of_week: string}  $params
+     */
+    private static function schedule(Job $job, array $params): void
+    {
         $job->setMinute($params['minute']);
         $job->setHour($params['hour']);
         $job->setDayOfMonth($params['day_of_month']);
-        $job->setMonth($params['month']);
-        $job->setDayOfWeek($params['day_of_week']);
-        $job->setActive();
+        $job->setMonth(self::writableNames($params['month']));
+        $job->setDayOfWeek(self::writableNames($params['day_of_week']));
+    }
 
-        $this->persistCrontab($crontab);
-
-        return $this->jobToArray($job);
+    /**
+     * cron reads month and weekday names in any case and the API takes `jan` and `mon`, but the job writer wants at
+     * least one digit, `*`, `,`, `/`, `-` or capital in the field and throws on a bare lower-case name. That field is
+     * written in capitals; any other keeps the case it was sent in, and so its hash.
+     */
+    private static function writableNames(string $field): string
+    {
+        return preg_match('/[\*,\/\-0-9A-Z]/', $field) === 1 ? $field : strtoupper($field);
     }
 
     /**
@@ -277,6 +369,9 @@ class Cron
         $contents = $this->project->system()->filesystem()->fileGetContents($this->crontabPath());
         foreach (explode("\n", $contents) as $line) {
             $line = trim($line);
+            if (str_starts_with($line, self::SUSPENDED)) {
+                $line = trim(substr($line, strlen(self::SUSPENDED)));
+            }
             if ($line === '' || str_starts_with($line, '#') || self::isSetting($line)) {
                 continue;
             }
@@ -307,21 +402,28 @@ class Cron
         $job->setMinute($parts[0]);
         $job->setHour($parts[1]);
         $job->setDayOfMonth($parts[2]);
-        $job->setMonth($parts[3]);
-        $job->setDayOfWeek($parts[4]);
+        $job->setMonth(self::writableNames($parts[3]));
+        $job->setDayOfWeek(self::writableNames($parts[4]));
         $job->setCommand($parts[5]);
         $job->setActive();
 
         return $job;
     }
 
-    /** Write the crontab as this engine writes it now, so a project rendered again logs the jobs it already had. */
+    /**
+     * Writes the crontab again in the current format. It reads and writes back the whole crontab, so it holds
+     * {@see CrontabLock} like a create does.
+     *
+     * @throws ProblemException 409 `crontab_busy` when another change does not finish in time
+     */
     public function rewrite(): void
     {
-        if (! $this->hasCrontab()) {
-            return;
-        }
-        $this->persistCrontab($this->loadCrontab());
+        CrontabLock::hold($this->project->username(), function (): void {
+            if (! $this->hasCrontab()) {
+                return;
+            }
+            $this->persistCrontab($this->loadCrontab());
+        });
     }
 
     private function persistCrontab(Crontab $crontab): void
@@ -336,7 +438,7 @@ class Cron
     private function rendered(Crontab $crontab): string
     {
         if (! $this->logsToFile()) {
-            return $crontab->render().PHP_EOL;
+            return $this->jobLines($crontab).PHP_EOL;
         }
 
         (new CronRunner($this->project))->install();
@@ -346,7 +448,18 @@ class Cron
             }
         }
 
-        return self::MAIL_OFF.PHP_EOL.$crontab->render().PHP_EOL;
+        return self::MAIL_OFF.PHP_EOL.$this->jobLines($crontab).PHP_EOL;
+    }
+
+    /** The jobs as cron reads them, each behind {@see SUSPENDED} while the project is suspended. */
+    private function jobLines(Crontab $crontab): string
+    {
+        $lines = $crontab->render();
+        if ($lines === '' || ! $this->project->model()->isSuspended()) {
+            return $lines;
+        }
+
+        return implode(PHP_EOL, array_map(static fn (string $line): string => self::SUSPENDED.$line, explode(PHP_EOL, $lines)));
     }
 
     /**

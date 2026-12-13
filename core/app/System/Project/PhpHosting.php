@@ -2,6 +2,7 @@
 
 namespace App\System\Project;
 
+use App\Exceptions\DockerErrorException;
 use App\Lib\Deploy\Dind\TenantNetwork;
 use App\Models\Domain as DomainModel;
 use App\Models\User as ModelsUser;
@@ -9,6 +10,9 @@ use App\System;
 use App\System\Privileged;
 use App\System\Privileged\Arguments;
 use App\System\Project as ProjectAggregate;
+use App\System\Project\Dind\AccountCpu;
+use App\System\Project\Dind\AccountMemory;
+use App\System\Project\Dind\CpuLimitDeferred;
 use App\System\Project\PhpHosting\EnvironmentSetup;
 use App\System\Project\PhpHosting\FpmApacheStack;
 use App\System\Project\PhpHosting\PhpRuntime;
@@ -87,6 +91,29 @@ class PhpHosting implements Runtime
     public function stackVariant(): PhpStack
     {
         return $this->stack();
+    }
+
+    /**
+     * Put the project's memory limit on its account container, live. Without a compose file there is no container yet,
+     * and the one created later takes the stored limit from the template.
+     */
+    public function applyMemoryLimit(): void
+    {
+        if ($this->exists()) {
+            (new AccountMemory($this))->apply();
+        }
+    }
+
+    /**
+     * Put the project's CPU limit on its account container, live.
+     *
+     * @throws CpuLimitDeferred when the running account takes it only once it is recreated
+     */
+    public function applyCpuLimit(): void
+    {
+        if ($this->exists()) {
+            (new AccountCpu($this))->apply();
+        }
     }
 
     public function materialize(): void
@@ -261,9 +288,24 @@ class PhpHosting implements Runtime
         return S6ServiceManager::manages($this) ? new S6ServiceManager($this) : new RunnerServiceManager($this);
     }
 
+    /**
+     * The crontab is written before this, and cron reads it when the account container starts: a container that is
+     * stopped, or not up yet while the project installs, gets the change then, as a DinD account does
+     * ({@see Dind\AccountCron::deliver()}). Failing there would report a saved change as failed, and a retry would
+     * add the job twice.
+     */
     public function reloadCron(): void
     {
-        $this->services()->reload('cron');
+        try {
+            $this->services()->reload('cron');
+        } catch (DockerErrorException $e) {
+            if (! $e->isContainerUnavailable()) {
+                throw $e;
+            }
+            Log::info('The account container of '.$this->username().' is not running; its cron reads the crontab when it starts.', [
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     public function runEntrypointInitScripts(): void

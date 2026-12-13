@@ -8,6 +8,9 @@ namespace App\Lib\Helpers;
  */
 final class CronSchedule
 {
+    /** No field or step goes past 59, so more significant digits than this are out of bounds whatever they say. */
+    private const int MAX_DIGITS = 4;
+
     /**
      * Each field's bounds and the names it accepts, in cron's own order; Sunday is 0 or 7.
      *
@@ -90,13 +93,23 @@ final class CronSchedule
     /**
      * One token: a star, a star with a step, `1-5`, `mon-fri`, `1-5/2`, `30`, `jan`. The step is checked
      * and stripped before the bare-star check, so a zero step on a star is refused.
+     *
+     * crond takes a step only after `*` or a range: `5/2`, `0/1` or `mon/2` make it refuse the line, and a
+     * refused line makes it read none of the file, so every other job of the account stops too. A named
+     * month range with a step (`jan-mar/2`) is refused by the same crond, so it is refused here as well.
      */
     private static function tokenError(string $token, string $field): ?string
     {
         if (str_contains($token, '/')) {
             [$base, $step] = array_pad(explode('/', $token, 2), 2, '');
-            if (! ctype_digit($step) || (int) $step <= 0) {
+            if (! ctype_digit($step) || (self::number($step) ?? 0) <= 0) {
                 return "Invalid step value in '{$token}'";
+            }
+            if ($base !== '*' && ! str_contains($base, '-')) {
+                return "A step needs '*' or a range before it in '{$token}'";
+            }
+            if ($field === 'month' && preg_match('/[a-z]/', $base) === 1) {
+                return "A step needs a numeric month range in '{$token}'";
             }
             $token = $base;
         }
@@ -112,7 +125,10 @@ final class CronSchedule
         $rules = self::FIELDS[$field];
 
         if (ctype_digit($token)) {
-            $value = (int) $token;
+            $value = self::number($token);
+            if ($value === null) {
+                return "Value out of bounds ({$rules['min']}-{$rules['max']})";
+            }
 
             return $value < $rules['min'] || $value > $rules['max']
                 ? "Value {$value} out of bounds ({$rules['min']}-{$rules['max']})"
@@ -164,6 +180,21 @@ final class CronSchedule
             return $names[$value];
         }
 
-        return ctype_digit($value) ? (int) $value : null;
+        if (! ctype_digit($value)) {
+            return null;
+        }
+
+        return self::number($value) ?? PHP_INT_MAX;
+    }
+
+    /**
+     * Digits as a number, or null when they are too many to be one: `(int)` of a few hundred digits is 0 (the float
+     * they overflow to is INF), so `minute` 1111… passed the bounds check and wrote a line crond refuses.
+     */
+    private static function number(string $digits): ?int
+    {
+        $significant = ltrim($digits, '0');
+
+        return strlen($significant) > self::MAX_DIGITS ? null : (int) $digits;
     }
 }

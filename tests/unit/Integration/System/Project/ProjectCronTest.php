@@ -88,6 +88,23 @@ class ProjectCronTest extends TestCase
         $this->assertFalse($cron->exists($updated['hash']));
     }
 
+    /** The API takes `jan` and `mon` as cron does; the job writer took upper case only and threw a 500. */
+    public function test_lower_case_month_and_weekday_names_are_written_and_listed(): void
+    {
+        $system = $this->systemWithDirectFilesystem($this->tmpRoot);
+        $cron = (new Project($system, $this->userModel('alice')))->cron();
+        $schedule = ['minute' => '0', 'hour' => '2', 'day_of_month' => '*'];
+
+        $created = $cron->create(['command' => '/usr/bin/true', 'month' => 'jan', 'day_of_week' => 'mon'] + $schedule);
+        $this->assertSame(['JAN', 'MON'], [$created['month'], $created['day_of_week']]);
+        $updated = $cron->update($created['hash'], ['command' => '/usr/bin/true', 'month' => 'feb,mar', 'day_of_week' => 'sun'] + $schedule);
+
+        $this->assertSame('feb,mar', $updated['month'], 'a field the writer takes keeps its case');
+        $this->assertSame('SUN', $updated['day_of_week']);
+        $this->assertSame([$updated], $cron->list());
+        $this->assertStringContainsString('0 2 * feb,mar SUN ', (string) file_get_contents($cron->crontabPath()));
+    }
+
     private function userModel(string $username): ModelsUser
     {
         $model = new ModelsUser();

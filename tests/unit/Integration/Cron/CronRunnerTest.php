@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Cron;
 
+use App\Exceptions\ProblemException;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem;
@@ -104,6 +105,19 @@ class CronRunnerTest extends TestCase
         $this->assertStringContainsString('file_put_contents(/nonexistent-cron-dir/x)', (string) file_get_contents($this->root . '/php_error.log'));
     }
 
+    /** The size was checked only before a run, so one run that printed without end grew the log without end. */
+    public function test_one_run_that_prints_without_end_cannot_grow_the_log_past_its_cap(): void
+    {
+        $command = "head -c 3000000 /dev/zero | tr '\\0' x; exit 4";
+
+        $this->runRunner($command);
+
+        $log = $this->log();
+        $this->assertLessThan(1048576 + 65536 + 4096, strlen($log));
+        $this->assertMatchesRegularExpression('/\[output cut: \d+ more bytes or so not logged, as the cron log is kept under \d+ bytes\]/', $log);
+        $this->assertStringEndsWith('exit 4: ' . $command . "\n", $log);
+    }
+
     public function test_the_commands_own_redirection_is_kept(): void
     {
         $this->runRunner('echo kept > ' . $this->root . '/out');
@@ -129,6 +143,20 @@ class CronRunnerTest extends TestCase
 
         $this->assertFileDoesNotExist($this->root . '/out');
         $this->assertStringContainsString('skipped: the previous run has not finished: ' . $command, $this->log());
+    }
+
+    /** A process the job leaves in the background is not the run: the next run of the command goes ahead. */
+    public function test_a_job_that_leaves_a_background_process_does_not_keep_the_next_run_out(): void
+    {
+        $command = '(sleep 4 &) ; echo forked-run';
+
+        $this->runRunner($command);
+        $this->runRunner($command);
+
+        $this->assertSame(2, substr_count($this->log(), 'start: ' . $command));
+        // The start: and exit notes repeat the command, which ends in the same word: count only the output lines.
+        $this->assertSame(2, preg_match_all('/^forked-run$/m', $this->log()));
+        $this->assertStringNotContainsString('skipped: the previous run has not finished', $this->log());
     }
 
     /** The lock is the command's, so only a run of the same command is kept out, whatever schedule it is on. */
@@ -164,6 +192,43 @@ class CronRunnerTest extends TestCase
             Privileged::files()->changeOwner('1500:1501', dirname($this->logPath())),
             Privileged::files()->changeMode('755', dirname($this->logPath())),
         ], $system->calls);
+    }
+
+    /** A link the account left at ~/.panelalpha/cron made the broker refuse, and the job create answered a bare 502. */
+    public function test_a_log_directory_the_broker_refuses_is_a_409_naming_the_reason(): void
+    {
+        $system = $this->system();
+        $dir = dirname($this->logPath());
+        $system->refuse = Privileged::files()->changeOwner('1500:1501', $dir);
+        $system->refusal = "pa-root: refused: '{$dir}' is a symlink\n";
+
+        try {
+            $this->runner($system)->install();
+            $this->fail('A refused log directory was taken.');
+        } catch (ProblemException $e) {
+            $this->assertSame(409, $e->status);
+            $this->assertSame(CronRunner::LOG_DIR_REFUSED, $e->problems[0]['code']);
+            $this->assertSame(
+                "The cron log directory ~/.panelalpha/cron cannot be used: '{$dir}' is a symlink. Remove it from the home, or make it a plain directory, and try again.",
+                $e->problems[0]['message'],
+            );
+        }
+    }
+
+    public function test_any_other_failure_of_the_log_directory_is_not_turned_into_a_409(): void
+    {
+        $system = $this->system();
+        $system->refuse = Privileged::files()->makeDirectories(dirname($this->logPath()));
+        $system->refusal = 'mkdir: cannot create directory: No space left on device';
+
+        $this->expectExceptionMessage('No space left on device');
+        $this->expectException(\Exception::class);
+
+        try {
+            $this->runner($system)->install();
+        } catch (ProblemException $e) {
+            $this->fail('A host failure was answered as the account\'s doing.');
+        }
     }
 
     public function test_the_runner_names_the_log_by_absolute_path_and_is_valid_shell(): void
@@ -252,11 +317,19 @@ class CronRunnerTest extends TestCase
             /** @var list<array<int, string>> */
             public array $calls = [];
 
+            /** @var ?list<string> a command answered with {@see $refusal} as a failure */
+            public ?array $refuse = null;
+
+            public string $refusal = '';
+
             public function __construct() {}
 
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
                 $this->calls[] = (array) $cmd;
+                if ($this->refuse !== null && (array) $cmd === $this->refuse) {
+                    throw new \Exception($this->refusal);
+                }
 
                 return '';
             }

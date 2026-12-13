@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Dind;
 
+use App\System\Project\CronRunner;
 use App\System\Project\Dind as DindProject;
 
 /**
@@ -30,7 +31,9 @@ final class AccountCron
 
     /**
      * $1 the service, $2 the command in base64 (out of reach of cron's `%`): one run of a job at a time, a stopped
-     * service skipped and logged, the log rolled to cron.log.1 past MAX_LOG_BYTES.
+     * service skipped and logged, the log rolled to cron.log.1 past MAX_LOG_BYTES and a run's output kept under it as
+     * {@see CronRunner::OUTPUT_OPEN} says. Every note names the command, as the classic runner's do: the jobs of one
+     * service land in one log and may run together, and a skip or an exit status did not say whose it was.
      */
     public const RUNNER_SCRIPT = <<<'SH'
         set -u
@@ -42,12 +45,15 @@ final class AccountCron
         note() { printf '%s [%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$service" "$1" >> "$log"; }
         [ "$(stat -c %s "$log" 2>/dev/null || echo 0)" -lt __MAX_LOG_BYTES__ ] || mv -f "$log" "$log.1"
         exec 9> "$dir/$(printf '%s %s' "$service" "$encoded" | md5sum | cut -c1-32).lock"
-        flock -n 9 || { note 'skipped: the previous run has not finished'; exit 0; }
+        flock -n 9 || { note "skipped: the previous run has not finished: $command"; exit 0; }
         id=$(docker ps -q --filter "label=com.docker.compose.service=$service" 2>/dev/null | head -n 1)
-        [ -n "$id" ] || { note 'skipped: the service is not running'; exit 0; }
+        [ -n "$id" ] || { note "skipped: the service is not running: $command"; exit 0; }
+        __OUTPUT_OPEN__
         note "start: $command"
-        docker exec "$id" sh -c "$command" >> "$log" 2>&1
-        note "exit $?"
+        docker exec "$id" sh -c "$command" >&8 2>&1 8>&- 9>&-
+        rc=$?
+        __OUTPUT_CLOSE__
+        note "exit $rc: $command"
         SH;
 
     public function __construct(
@@ -58,6 +64,12 @@ final class AccountCron
     public static function command(string $service, string $command): string
     {
         return '/bin/sh '.self::RUNNER.' '.$service.' '.base64_encode($command);
+    }
+
+    /** The lock file next to {@see LOG} the runner takes for $command in $service, as its script names it. */
+    public static function lockFile(string $service, string $command): string
+    {
+        return md5($service.' '.base64_encode($command)).'.lock';
     }
 
     /**
@@ -120,7 +132,7 @@ BASH;
 
     public static function runnerScript(): string
     {
-        return strtr(self::RUNNER_SCRIPT, [
+        return strtr(CronRunner::withBoundedOutput(self::RUNNER_SCRIPT), [
             '__LOG__' => self::LOG,
             '__MAX_LOG_BYTES__' => (string) self::MAX_LOG_BYTES,
         ]);

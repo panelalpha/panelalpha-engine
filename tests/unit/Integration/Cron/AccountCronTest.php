@@ -74,13 +74,28 @@ class AccountCronTest extends TestCase
     {
         $this->fakeDocker("abc123\n");
 
-        $this->runRunner('app', 'echo "ran in $FAKE_CONTAINER" > ' . $this->root . '/out');
+        $command = 'echo "ran in $FAKE_CONTAINER" > ' . $this->root . '/out';
+        $this->runRunner('app', $command);
 
         $this->assertSame("ran in abc123\n", file_get_contents($this->root . '/out'));
         $this->assertSame("ps -q --filter label=com.docker.compose.service=app\n", file_get_contents($this->root . '/ps-args'));
         $log = $this->log();
-        $this->assertStringContainsString('[app] start: echo', $log);
-        $this->assertStringContainsString('[app] exit 0', $log);
+        $this->assertStringContainsString('[app] start: ' . $command, $log);
+        $this->assertStringContainsString('[app] exit 0: ' . $command . "\n", $log);
+    }
+
+    /** The size was checked only before a run, so one run that printed without end grew the log without end. */
+    public function test_one_run_that_prints_without_end_cannot_grow_the_log_past_its_cap(): void
+    {
+        $this->fakeDocker("abc123\n");
+        $command = "head -c 3000000 /dev/zero | tr '\\0' x; exit 4";
+
+        $this->runRunner('app', $command);
+
+        $log = $this->log();
+        $this->assertLessThan(1048576 + 65536 + 4096, strlen($log));
+        $this->assertMatchesRegularExpression('/\[output cut: \d+ more bytes or so not logged, as the cron log is kept under \d+ bytes\]/', $log);
+        $this->assertStringEndsWith('[app] exit 4: ' . $command . "\n", $log);
     }
 
     public function test_a_service_that_is_not_running_is_skipped_and_logged(): void
@@ -90,7 +105,7 @@ class AccountCronTest extends TestCase
         $this->runRunner('worker', 'touch ' . $this->root . '/out');
 
         $this->assertFileDoesNotExist($this->root . '/out');
-        $this->assertStringContainsString('[worker] skipped: the service is not running', $this->log());
+        $this->assertStringContainsString('[worker] skipped: the service is not running: touch ' . $this->root . '/out', $this->log());
     }
 
     public function test_a_run_still_going_keeps_the_next_one_out(): void
@@ -112,7 +127,7 @@ class AccountCronTest extends TestCase
         }
 
         $this->assertFileDoesNotExist($this->root . '/out');
-        $this->assertStringContainsString('skipped: the previous run has not finished', $this->log());
+        $this->assertStringContainsString('[app] skipped: the previous run has not finished: ' . $command, $this->log());
     }
 
     public function test_the_install_script_puts_the_crontab_in_the_spool_as_the_account_user(): void

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Cron;
 
+use App\Exceptions\ProblemException;
 use App\Http\Requests\CronJobStoreRequest;
 use App\Http\Requests\CronJobUpdateRequest;
 use App\Lib\Helpers\CronSchedule;
@@ -26,6 +27,9 @@ use Tests\TestCase;
 class CronRoundTripTest extends TestCase
 {
     private string $root;
+
+    /** @var list<array<int, string>> what the projects {@see cron()} made were asked to run */
+    private array $calls = [];
 
     protected function setUp(): void
     {
@@ -88,6 +92,49 @@ class CronRoundTripTest extends TestCase
 
         $cron->delete($updated['hash']);
         $this->assertSame([], $cron->list());
+    }
+
+    /**
+     * The crontab keys its jobs by hash, so an update to another job's schedule and command removed one of the two
+     * and answered success. It is refused, and both jobs stay as they were.
+     */
+    public function test_an_update_that_makes_a_job_identical_to_another_is_refused_and_both_stay(): void
+    {
+        $cron = $this->cron();
+        $kept = $cron->create($this->schedule('echo c'));
+        $other = $cron->create($this->schedule('echo d'));
+        $before = file_get_contents($this->crontab());
+
+        $this->assertDuplicateRefused(fn () => $cron->update($other['hash'], $this->schedule('echo c')), $kept['hash']);
+
+        $this->assertSame([$kept, $other], $cron->list());
+        $this->assertSame($before, file_get_contents($this->crontab()));
+    }
+
+    /** A create identical to a job that is there answered success and left one line. */
+    public function test_a_create_identical_to_a_job_that_is_there_is_refused(): void
+    {
+        $cron = $this->cron();
+        $first = $cron->create($this->schedule('echo c >> /tmp/c 2>&1'));
+        $before = file_get_contents($this->crontab());
+
+        $this->assertDuplicateRefused(fn () => $cron->create($this->schedule('echo c >> /tmp/c 2>&1')), $first['hash']);
+
+        $this->assertSame([$first], $cron->list());
+        $this->assertSame($before, file_get_contents($this->crontab()));
+    }
+
+    /** Saving a job unchanged is not a duplicate of itself. */
+    public function test_an_update_that_keeps_the_jobs_own_schedule_and_command_still_saves(): void
+    {
+        $cron = $this->cron();
+        $job = $cron->create($this->schedule('echo c'));
+        $cron->create($this->schedule('echo d'));
+
+        $updated = $cron->update($job['hash'], $this->schedule('echo c'));
+
+        $this->assertSame($job, $updated);
+        $this->assertCount(2, $cron->list());
     }
 
     public function test_a_job_in_a_service_lists_with_its_service_command_and_hash(): void
@@ -245,6 +292,64 @@ class CronRoundTripTest extends TestCase
         );
     }
 
+    /**
+     * A suspended project's crontab holds its jobs as comments cron skips, still listed as they were; unsuspended,
+     * they are written back as cron reads them.
+     */
+    public function test_a_suspended_projects_jobs_stay_listed_but_cron_reads_them_as_comments(): void
+    {
+        $created = [$this->cron()->create($this->schedule('echo a')), $this->cron()->create($this->schedule('echo b'))];
+        $running = file_get_contents($this->crontab());
+
+        $this->cron('suspended')->rewrite();
+
+        $suspended = file_get_contents($this->crontab());
+        $jobLines = array_values(array_filter(explode("\n", $suspended), static fn (string $line): bool => str_contains($line, CronRunner::RUNNER)));
+        $this->assertCount(2, $jobLines);
+        foreach ($jobLines as $line) {
+            $this->assertStringStartsWith('#', $line, 'cron would run a suspended project\'s job');
+        }
+        $this->assertSame($created, $this->cron('suspended')->list());
+        $this->assertSame($created, $this->cron()->list());
+
+        $this->cron()->rewrite();
+
+        $this->assertSame($running, file_get_contents($this->crontab()));
+    }
+
+    /** The runner's lock file per command in ~/.panelalpha/cron is removed with the last job that runs that command. */
+    public function test_a_lock_goes_with_the_last_job_that_takes_it(): void
+    {
+        $cron = $this->cron();
+        $a = $cron->create($this->schedule('echo a'));
+        $b = $cron->create($this->schedule('echo b'));
+        $hourly = $cron->create(['minute' => '0'] + $this->schedule('echo b'));
+        $this->calls = [];
+
+        $moved = $cron->update($a['hash'], ['minute' => '1'] + $this->schedule('echo a'));
+        $this->assertSame([], $this->lockRemovals(), 'a new schedule keeps the command, and so its lock');
+
+        $cron->update($moved['hash'], $this->schedule('echo c'));
+        $cron->delete($b['hash']);
+        $this->assertSame([CronRunner::lockFile('echo a')], $this->lockRemovals(), 'another job still runs echo b');
+
+        $cron->delete($hourly['hash']);
+        $this->assertSame([CronRunner::lockFile('echo a'), CronRunner::lockFile('echo b')], $this->lockRemovals());
+        $this->assertSame(
+            ['1500', '1501', $this->root . '/home/alice', CronRunner::LOG_DIR, CronRunner::lockFile('echo b')],
+            array_slice($this->calls[array_key_last($this->calls)], -5),
+        );
+    }
+
+    /** @return list<string> the lock files the broker was asked to remove */
+    private function lockRemovals(): array
+    {
+        return array_values(array_map(
+            static fn (array $call): string => (string) end($call),
+            array_filter($this->calls, static fn (array $call): bool => in_array('account.removeFileBelow', $call, true)),
+        ));
+    }
+
     public function test_hand_written_lines_still_parse(): void
     {
         file_put_contents($this->crontab(), "# a comment\n\n*/5\t* * * *   echo tab\n@daily echo daily\n");
@@ -253,6 +358,19 @@ class CronRoundTripTest extends TestCase
 
         $this->assertSame(['*/5', 'echo tab'], [$jobs[0]['minute'], $jobs[0]['command']]);
         $this->assertSame(['0', '0', 'echo daily'], [$jobs[1]['minute'], $jobs[1]['hour'], $jobs[1]['command']]);
+    }
+
+    private function assertDuplicateRefused(callable $write, string $existing): void
+    {
+        try {
+            $write();
+            $this->fail('expected the duplicate job to be refused');
+        } catch (ProblemException $e) {
+            $this->assertSame(422, $e->status);
+            $this->assertSame('duplicate_cron_job', $e->problems[0]['code']);
+            $this->assertSame('command', $e->problems[0]['field']);
+            $this->assertSame($existing, $e->problems[0]['hash']);
+        }
     }
 
     /** @return array{command: string, minute: string, hour: string, day_of_month: string, month: string, day_of_week: string} */
@@ -290,17 +408,18 @@ class CronRoundTripTest extends TestCase
         return $this->root . '/engine/users/alice/crontabs/www-data';
     }
 
-    private function cron(): Cron
+    private function cron(string $status = 'active'): Cron
     {
         $user = new User();
         $user->username = 'alice';
-        $user->setDetails(['template' => 'default']);
+        $user->status = $status;
+        $user->setDetails(['template' => 'default', 'UID' => 1500, 'GID' => 1501]);
+        $record = function (array $cmd): void {
+            $this->calls[] = $cmd;
+        };
 
-        $system = new class ($this->root) extends System {
-            /** @var list<array<int, string>> */
-            public array $calls = [];
-
-            public function __construct(private string $root)
+        $system = new class ($this->root, $record) extends System {
+            public function __construct(private string $root, private \Closure $record)
             {
             }
 
@@ -316,14 +435,14 @@ class CronRoundTripTest extends TestCase
 
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
-                $this->calls[] = (array) $cmd;
+                ($this->record)((array) $cmd);
 
                 return '';
             }
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
-                $this->calls[] = (array) $cmd;
+                ($this->record)((array) $cmd);
 
                 return new Process(['true']);
             }
