@@ -10,6 +10,8 @@ yellow_color='\e[33m'
 
 die() {
     exit_code=$?
+    # exit_with_deploy_status passes the code of an install that finished.
+    [ $# -eq 0 ] || exit_code=$1
     # A second signal must not cut a rollback short.
     trap '' HUP INT TERM
     if [[ ${exit_code} -ne 0 ]]; then
@@ -17,6 +19,7 @@ die() {
     fi
     ! declare -F rollback_engine_update >/dev/null || rollback_engine_update "$exit_code" || true
     ! declare -F resume_core_background >/dev/null || resume_core_background
+    ! declare -F leave_engine_maintenance >/dev/null || leave_engine_maintenance
     ! declare -F start_core_tenant_network >/dev/null || start_core_tenant_network
     ! declare -F resume_broker_rotation >/dev/null || resume_broker_rotation
     ! declare -F rollback_migration >/dev/null || rollback_migration "$exit_code" || true
@@ -75,12 +78,9 @@ COMPOSER_IMAGE='ghcr.io/panelalpha/engine-composer:v2.3.1-20261119'
 # file newer than the container).
 ENGINE_MOUNTED_FILES_REPLACED=()
 
-# Tagged with the engine version, not a build date, so the tag moves whenever
-# core/composer.json's PHP constraint does -- an unpublished tag does not pull
-# and Dockerfile-composer is built instead. This stays as the second guard, for
-# a published tag whose PHP is older than core asks for: `composer install`
-# would abort on every platform requirement and leave no vendor/ at all. The
-# pull is still preferred, but only kept when its PHP satisfies the constraint.
+# Tagged with the engine version; an unpublished tag is built from
+# Dockerfile-composer. A pulled image is kept only when its PHP satisfies
+# core/composer.json, or `composer install` would leave no vendor/ at all.
 resolve_composer_image() {
     local want image_php
     want=$(sed -n 's/.*"php"[[:space:]]*:[[:space:]]*"[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$1/composer.json" | head -1)
@@ -145,6 +145,8 @@ OPERATOR_TTY='/dev/tty'
 CONFIGURE_MODE=0
 # install | update — set from --software-op or detected from an existing tree.
 ENGINE_OP=''
+# What the copy brought as shared-hosting/version, written only when the run finishes (commit_engine_version).
+ENGINE_TARGET_VERSION=''
 # The PHP webserver a fresh install starts with (--php-webserver): account (Apache in each account container, the
 # default), apache, nginx, litespeed or openlitespeed. An update keeps the engine's own.
 PHP_WEBSERVER=''
@@ -791,6 +793,16 @@ nginx-proxy) PHP_WEBSERVER=account ;;
     ;;
 esac
 
+# An IPv4 or IPv6 address rather than a name. Defined above resolve_edition_source,
+# which runs at the top level (bash knows a function only once its definition has run).
+is_ip_address() { # <host>
+    case "$1" in
+    *:*) return 0 ;;
+    *[!0-9.]* | '') return 1 ;;
+    *) return 0 ;;
+    esac
+}
+
 # --- resolve the edition image source (the engine-hosted panel) -------------
 # An alternative to --repo. Run before the --full-privileges/--env-var checks
 # below, which it satisfies: the panel is always a full-privileges self-project
@@ -837,9 +849,10 @@ resolve_edition_source() {
         esac
         PANEL_HOST="${PANEL_URL#*://}"
         PANEL_HOST="${PANEL_HOST%%/*}"
-        # The panel URL settles the project's own main domain only -- never the
-        # engine's own DOMAIN/cert_domain, which stays whatever --domain set.
-        PANEL_DOMAIN="$PANEL_HOST"
+        # The panel URL settles the project's own main domain only, never the
+        # engine's DOMAIN/cert_domain. An address is no domain: the project then
+        # gets the engine's default domain and the catch-all serves the address.
+        is_ip_address "$PANEL_HOST" || PANEL_DOMAIN="$PANEL_HOST"
     fi
     # Admin Area: on a port of the panel host for a paid edition (community ships
     # no Admin Area SPA), 8443 unless --admin-port says otherwise; a hostname only
@@ -931,7 +944,7 @@ if [ "$DEPLOY_FULL_PRIVILEGES" = 1 ]; then
 fi
 
 # Sysbox needs host daemons and cannot nest, so accounts run privileged; nested
-# daemons need the lower MTU when ICMP is filtered. See docs/internal/engine-container.md.
+# daemons need the lower MTU when ICMP is filtered.
 if [ "$IN_CONTAINER" = 1 ]; then
     : "${INSTALL_SYSBOX:=0}"
     : "${HARDEN:=0}"
@@ -1234,6 +1247,24 @@ define_variables() {
     ENGINE_SNAPSHOT_DIR='/opt/panelalpha/tmp/engine-previous'
     # Set by move_front_to_nginx_proxy when this run moved a front behind nginx-proxy.
     FRONT_MOVED=0
+}
+
+# Two runs on one host share /opt/panelalpha/tmp/engine: the later one deletes the sources the earlier one is reading,
+# which then fails blaming the release. The get.panelalpha.com wrapper takes a lock of its own, but this script is run
+# directly too (updates, bundles). Not the wrapper's file: it holds that one while it runs this script. The holder's
+# children inherit the descriptor, so a background job started here closes it (close_inherited_fds).
+INSTALLER_LOCK_FILE="${INSTALLER_LOCK_FILE:-/opt/panelalpha/installer.lock}"
+hold_installer_lock() {
+    local holder
+    exec {INSTALLER_LOCK_FD}>>"$INSTALLER_LOCK_FILE" || return 0
+    if ! flock -n "$INSTALLER_LOCK_FD"; then
+        holder=$(tr -cd '0-9' <"$INSTALLER_LOCK_FILE" 2>/dev/null)
+        echo -e ">>> ${red_color}Another PanelAlpha installation is running on this host${holder:+ (pid ${holder})}. Wait for it to finish, then run this again.${default_color}" >&2
+        # Nothing was changed: the exit trap would report this run as a failed install or update.
+        trap - EXIT
+        exit 101
+    fi
+    printf '%s\n' "$$" >"$INSTALLER_LOCK_FILE" 2>/dev/null || true
 }
 
 detect_distro() {
@@ -1728,8 +1759,7 @@ download_engine_from_repository() {
     echo_info "Success! Package has been downloaded"
 }
 
-# What a release package used to ship prebuilt and a git clone does not.
-# Production only: bootstrap-from-source.sh installs the dev packages.
+# The vendor tree a git clone lacks, without dev packages (bootstrap-from-source.sh installs those).
 install_composer_dependencies() {
     resolve_composer_image "$PANELALPHA_DIR/shared-hosting/core" "$PANELALPHA_DIR/shared-hosting"
     docker run --rm -v "$PANELALPHA_DIR/shared-hosting/core:/app" -w /app \
@@ -1876,11 +1906,10 @@ place_mounted_engine_files() { # <src> <engine dir>
 }
 
 # Copying a release over the old tree keeps every file the release dropped, and
-# dropped code keeps running (api:call did). Removes those files, and folders
-# they leave empty, but only a file that is still a copy some release shipped:
-# one an operator wrote or changed at that path stays, and so does host state,
-# anything whose folder is reached through a link, and a file a running
-# container mounts.
+# dropped code keeps running. Removes those files, and folders they leave empty,
+# but only a file that is still a copy some release shipped: operator files,
+# host state, anything reached through a link and files a running container
+# mounts stay.
 # Docker makes an empty folder where a file it bind-mounts is missing, and cp cannot put a file over a folder.
 folders_at_shipped_files() { # <src> <engine dir>
     local rel
@@ -2024,10 +2053,39 @@ unzip_panelalpha_engine() {
     replace_links_shipped_as_files "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting"
     replace_running_updaters "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting"
     place_mounted_engine_files "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting"
+    hold_engine_version "$PANELALPHA_DIR/shared-hosting" "$INSTALL_DIR/src"
     # --preserve=mode also repairs files an earlier run left with the wrong mode;
     # a plain cp keeps the existing file's mode.
     cp -Rf --preserve=mode "$INSTALL_DIR/src/." "$PANELALPHA_DIR/shared-hosting/"
+    put_held_engine_version "$PANELALPHA_DIR/shared-hosting"
     hand_engine_files_to_root "$PANELALPHA_DIR"
+}
+
+# shared-hosting/version names the release that finished installing. The copy keeps the running release's file (an
+# install has none yet); commit_engine_version writes the new one once the run has finished, so a run stopped before
+# that is repeated by the next one.
+hold_engine_version() { # <engine dir> <src>
+    ENGINE_TARGET_VERSION=$(cat "$2/version" 2>/dev/null || true)
+    ENGINE_HELD_VERSION=''
+    ENGINE_HELD_VERSION_PRESENT=0
+    if [ -f "$1/version" ]; then
+        ENGINE_HELD_VERSION=$(cat "$1/version")
+        ENGINE_HELD_VERSION_PRESENT=1
+    fi
+}
+
+put_held_engine_version() { # <engine dir>
+    [ -n "${ENGINE_TARGET_VERSION:-}" ] || return 0
+    if [ "${ENGINE_HELD_VERSION_PRESENT:-0}" = 1 ]; then
+        printf '%s\n' "$ENGINE_HELD_VERSION" >"$1/version"
+    else
+        rm -f -- "$1/version"
+    fi
+}
+
+commit_engine_version() {
+    [ -n "${ENGINE_TARGET_VERSION:-}" ] || return 0
+    printf '%s\n' "$ENGINE_TARGET_VERSION" >"$PANELALPHA_DIR/shared-hosting/version"
 }
 
 # The root broker refuses engine files anyone but root can write, and runs its own code from dockerfiles/; links are
@@ -2052,21 +2110,20 @@ hand_account_compose_files() { # <users dir>
         find "$1" -mindepth 2 -maxdepth 2 -type f -name docker-compose.yml -exec chmod go-w {} +
 }
 
-# A directory the root broker reads compose files through must belong to root or to the engine (www-data, 33); it
-# refuses every account compose action on one anybody else owns. A tree uploaded from a workstation before 2.3.0 left
-# the users directory at the workstation's uid, and `cp -Rf --preserve=mode` keeps the owner of a directory
-# that already exists, so an update is the one place such a host is repaired. Handing it to root is safe: the engine
-# makes each account's directory below it through the broker, as root.
+# A directory the root broker reads compose files through must belong to root or to the engine (www-data, 33). A tree
+# uploaded from a workstation can leave it at the workstation's uid, and `cp -Rf --preserve=mode` keeps an existing
+# directory's owner. Handing it to root is safe: the broker makes each account's directory below it as root.
 hand_engine_written_directory() { # <dir>
     local owner
     owner=$(stat -c %u -- "$1") || return 1
     [ "$owner" = 0 ] || [ "$owner" = 33 ] || chown root:root "$1"
 }
 
-# bash reads the running updater as it goes, so it is renamed in, never rewritten.
+# bash reads the running updater as it goes, so it is renamed in, never rewritten. So is this installer: an update
+# run as shared-hosting/scripts/installer.sh would otherwise go on reading the new release's text at the old offset.
 replace_running_updaters() { # <src> <engine dir>
     local f
-    for f in updater.sh scripts/updater.sh; do
+    for f in updater.sh scripts/updater.sh scripts/installer.sh; do
         [ -f "$1/$f" ] && [ -f "$2/$f" ] || continue
         cp --preserve=mode "$1/$f" "$2/$f.new" && mv -f "$2/$f.new" "$2/$f"
     done
@@ -2278,11 +2335,10 @@ front_webserver() { # <engine dir>
     sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$1/docker-compose.yml-webserver" 2>/dev/null | head -n1
 }
 
-# Since 2.5 nginx-proxy is the front of every engine: Docker projects and the panel are routed only by it. A 2.x engine
-# fronted by apache, nginx, litespeed or openlitespeed keeps that webserver for its PHP sites, now as the shared PHP
-# webserver behind nginx-proxy; its compose copy is kept as docker-compose.yml-webserver.pre-php-server. The account
-# containers keep their PHP stack, so only the front is swapped. Runs once: afterwards the front is nginx-proxy. An
-# Engine 1.0 never gets here: refuse_engine_v1_to_v2_upgrade stops its in-place update first.
+# nginx-proxy is the front of every engine (2.5 and later). An engine fronted by apache, nginx, litespeed or
+# openlitespeed keeps that webserver for its PHP sites, as the shared PHP webserver behind nginx-proxy; its compose
+# copy is kept as docker-compose.yml-webserver.pre-php-server. Runs once. Engine 1.0 never gets here
+# (refuse_engine_v1_to_v2_upgrade).
 move_front_to_nginx_proxy() { # <engine dir>
     local dir=$1 front
     # An engine in edge mode (webserver.sh --proxy-server, or a host moved from Engine 1.0) keeps the customer's
@@ -2466,8 +2522,7 @@ EOF
 # still running CSF, firewall.sh moves its rules to ufw and uninstalls it, and
 # CSF's uninstaller flushes the whole iptables ruleset, Docker's chains with it,
 # so the daemon has to be restarted afterwards. Doing that with the stack up
-# takes every container down with it — which is how the install used to fail,
-# on the first artisan call after the restart. It needs .env, the compose
+# takes every container down with it. It needs .env, the compose
 # bridge and docker0 in place, so the earliest safe point is right before 'up'.
 harden_host() {
     if [ "$HARDEN" != 1 ]; then
@@ -2525,6 +2580,25 @@ resume_core_background() {
     [ "${CORE_BACKGROUND_PAUSED:-0}" = 1 ] || return 0
     core_background -u || true
     CORE_BACKGROUND_PAUSED=0
+}
+
+# While an update replaces the code, core's API and MCP answer 503 engine_updating (core/public/engine-updating.php): a
+# request served from half of each release died with a PHP fatal, answered 500. The flag is in core's storage volume,
+# which the copy leaves alone; it is removed once the new release has started and migrated, or by the exit trap.
+ENGINE_UPDATING_FLAG=storage/framework/engine-updating
+ENGINE_MAINTENANCE=0
+enter_engine_maintenance() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        sh -c "mkdir -p storage/framework && touch ${ENGINE_UPDATING_FLAG}" >/dev/null 2>&1 &&
+        ENGINE_MAINTENANCE=1 && echo_info "The engine's API answers 503 until the new release runs"
+    return 0
+}
+
+leave_engine_maintenance() {
+    [ "${ENGINE_MAINTENANCE:-0}" = 1 ] || return 0
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core rm -f "${ENGINE_UPDATING_FLAG}" >/dev/null 2>&1 ||
+        echo_warning "Could not remove core's ${ENGINE_UPDATING_FLAG}; the API answers 503 until it is 30 minutes old"
+    ENGINE_MAINTENANCE=0
 }
 
 # A fresh install, and an update on a server with no store, gets a local store to back up into.
@@ -2710,13 +2784,9 @@ start_engine_stack() {
     restart_kept_broker "$broker"
 }
 
-# A bind mount of a single file is resolved to the file's inode when the container starts, and `up -d` recreates only
-# a container whose configuration or image changed. A file an update replaced therefore leaves its service on the old
-# copy: metrics keeps the server_metrics.py it read at its start, and an update that changes nothing else never
-# restarts it. A file this release ships that is newer than the container that mounts it is such a file, whichever
-# update replaced it -- a host an earlier update left behind is healed by this one. Services that mount a folder see
-# the new files already, so only single-file mounts are restarted, and a container `up` recreated mounts the new file
-# anyway (a restart then only costs its start time).
+# A single-file bind mount is resolved to the file's inode when the container starts, and `up -d` recreates only a
+# container whose configuration or image changed, so a service keeps the old copy of a replaced file. Restart every
+# container that mounts a shipped file newer than the container; folder mounts already see new files.
 restart_services_mounting_changed_files() { # <engine dir>
     local engine id path rel started service
     local -A restarted=()
@@ -2959,12 +3029,14 @@ install_panelalpha_engine() {
 
     # create .env file based on example, only if not exists
     copy_missing /opt/panelalpha/shared-hosting/.env.example /opt/panelalpha/shared-hosting/.env
+    # Root's alone before any password goes in (sed -i keeps the mode); the SFTP logins beside it hold every account's
+    # password hash.
+    bash /opt/panelalpha/shared-hosting/scripts/secure-engine-secrets.sh /opt/panelalpha/shared-hosting ||
+        echo_warning "Could not make the engine's .env and SFTP logins readable by root alone"
 
     # Optional services sit behind compose profiles, so an .env without
-    # COMPOSE_PROFILES would bring up the control plane alone. Backfill 'full'
-    # on any .env written before profiles existed -- that is the pre-profile
-    # stack, unchanged. An operator who has deliberately trimmed the list keeps
-    # their value.
+    # COMPOSE_PROFILES would bring up the control plane alone: backfill 'full'.
+    # An operator's own list is kept.
     if ! grep -q '^COMPOSE_PROFILES=' /opt/panelalpha/shared-hosting/.env; then
         if [ -n "$(tail -c1 /opt/panelalpha/shared-hosting/.env)" ]; then
             echo "" >>/opt/panelalpha/shared-hosting/.env
@@ -2972,12 +3044,8 @@ install_panelalpha_engine() {
         echo "COMPOSE_PROFILES=full" >>/opt/panelalpha/shared-hosting/.env
     fi
 
-    # core's own data lives in core.sqlite by default. An operator who put
-    # legacy-mysql-core in COMPOSE_PROFILES above (hand-edited .env before
-    # running this installer) gets core-db instead -- same profile
-    # int-updater.sh uses to keep an existing host on MySQL, so this is the
-    # one place both paths land the connection vars docker-compose.yml's
-    # core/metrics services read. See docs/internal/core-db.md.
+    # core's data lives in core.sqlite by default; the legacy-mysql-core
+    # profile (also used by int-updater.sh) keeps it on core-db.
     CORE_PROFILES=$(grep '^COMPOSE_PROFILES=' /opt/panelalpha/shared-hosting/.env | cut -d '=' -f2-)
     case ",${CORE_PROFILES}," in
     *,legacy-mysql-core,*)
@@ -2993,11 +3061,8 @@ CORE_DB_USERNAME=core
 EOF
         fi
 
-        # core-db's own password (MYSQL_PASSWORD in its compose environment,
-        # unrelated to USERS_MYSQL_ROOT_PASSWORD below). An existing legacy
-        # host already has one from before this profile existed; a fresh
-        # install choosing this profile needs one generated, the same way
-        # this always worked before core.sqlite existed.
+        # core-db's own password (unrelated to USERS_MYSQL_ROOT_PASSWORD
+        # below): kept when the host has one, generated otherwise.
         CORE_MYSQL_PASSWORD=$(grep ^CORE_MYSQL_PASSWORD= /opt/panelalpha/shared-hosting/.env | cut -d '=' -f2-)
         if [ -z "${CORE_MYSQL_PASSWORD}" ]; then
             CORE_MYSQL_PASSWORD=$(random-string 12)
@@ -3074,6 +3139,9 @@ EOF
     fi
 
     prepare_config_files
+    # Again, for the SFTP logins and the FTP password file a fresh install has only now.
+    bash /opt/panelalpha/shared-hosting/scripts/secure-engine-secrets.sh /opt/panelalpha/shared-hosting ||
+        echo_warning "Could not make the engine's SFTP logins and FTP password file readable by root alone"
 
     bash /opt/panelalpha/shared-hosting/scripts/update-cloudflare-ips.sh || true
 
@@ -3091,13 +3159,10 @@ EOF
     # firewall the host before anything listens on it
     harden_host
 
-    # Compose service keys were renamed (nginx -> core-http, webserver ->
-    # sites-http, cron -> core-cron, and so on). Containers created under the old
-    # keys are orphans of this project: `docker compose down --remove-orphans`
-    # clears them, which is what scripts/int-updater.sh does -- but installer.sh
-    # never runs `down`, so on a re-run over an existing install the old
-    # host-networked `webserver` would still hold :80/:443 against the new
-    # sites-http. Drop the old containers by service label before starting.
+    # Containers under the old compose service keys (nginx, webserver, cron, ...)
+    # are orphans; installer.sh never runs `down --remove-orphans`, and the old
+    # host-networked `webserver` would hold :80/:443 against sites-http. Drop
+    # them by service label before starting.
     mark_engine_stack_touched
     remove_renamed_containers
     bash /opt/panelalpha/shared-hosting/scripts/retire-dockerhub-mirror.sh /opt/panelalpha/shared-hosting/.env
@@ -3132,8 +3197,13 @@ EOF
     # live. Already-moved and stopped ones are left alone, and one that cannot
     # move keeps working where it is, so it never fails the update.
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:network:move --all || true
+    # With the accounts off core's network, the sites database's root signs in from there only, not from
+    # pash-tenants, where every account reaches it.
+    bash /opt/panelalpha/shared-hosting/scripts/restrict-sites-db-root.sh /opt/panelalpha/shared-hosting/docker-compose.yml ||
+        echo_warning "The sites database's root may still sign in from the accounts' network; the update retries it"
     # PHP errors reach a project's own file only once its ini and pool carry the
-    # directives; accounts from before that are rewritten here.
+    # directives; accounts from before that are rewritten here, and the PHP
+    # handlers whose files changed are restarted so they read them now.
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:php-config:refresh --all || true
     # Puts each account's stored CPU limit on its compose file and container, live.
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:cpu-limit:apply --all || true
@@ -3208,17 +3278,9 @@ request_certificates() {
         return
     fi
 
-    # No name was asked for, so the address is the name. A certificate for the
-    # bare IP is issued under no registered domain at all, which is the point:
-    # the .panelalpha.direct default spends an allowance of 50 new
-    # certificates per week that every engine in the fleet draws on, and it
-    # spends it on an installation that has not yet been told what it is
-    # called. An administrator who wants a name requests one, and that is when
-    # the domain certificate is worth issuing.
-    #
-    # The cost is the lifetime: Let's Encrypt issues IP certificates only
-    # under the short-lived profile, about six days, so the six-hourly renewal
-    # is not optional the way it is for a 90-day certificate.
+    # No name was asked for, so the address is the name: an IP certificate does
+    # not draw on the shared .panelalpha.direct weekly allowance. It lives about
+    # six days (short-lived profile), so the six-hourly renewal is required.
     if [ -z "$cert_name" ]; then
         if [ "$private" = 0 ]; then
             if bash /opt/panelalpha/shared-hosting/scripts/letsencrypt-request-ip-cert.sh "$IPV4" --install; then
@@ -3620,31 +3682,16 @@ EOF
     printf '%s' "$reason"
 }
 
-# The repository the one-liner asked for, deployed into a project of its own.
-# Everything the project needs beyond the repository -- the account name, the
-# domain, the template -- is generated by the API, so nothing is invented here.
-#
-# A failed deploy is reported, not fatal: on an install the engine itself is up
-# and usable, and saying so beats rolling it back over a bad repository URL.
 # Whether the running core's project:create knows --update-existing (Engine 2.3.0 and later).
 core_create_updates_existing() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
         php artisan project:create --help 2>/dev/null | grep -q -- '--update-existing'
 }
 
-# ---------------------------------------------------------------------------
 # Edition image source: deploy a prebuilt panel image as this engine's own
-# full-privileges self-project (the engine-hosted PanelAlpha panel).
-#
-# The engine runs the image as an ordinary compose project: a one-service
-# docker-compose.yml that references the published image, exposes 80 (the engine
-# publishes and routes the project's domain to it) and keeps all state on a
-# /app/data volume. --full-privileges mints the Engine API+MCP token and marks
-# it a protected system project; the engine then delivers PANELALPHA_ENGINE_URL/
-# _TOKEN/_CA into the container itself (reserved compose env), so the worker only
-# passes the panel's own env (APP_URL, PANELALPHA_SELF_PROJECT, the trusted
-# proxies, and any first-admin / Hub pairing vars the caller gave).
-# ---------------------------------------------------------------------------
+# full-privileges self-project, a one-service compose project exposing 80 with
+# its state on an /app/data volume. The engine delivers PANELALPHA_ENGINE_URL/
+# _TOKEN/_CA itself, so only the panel's own env is passed.
 
 core_artisan() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
@@ -3695,14 +3742,11 @@ panel_adopt_domain() {
 }
 
 # The address the panel answers on when no --panel-url names one: the source
-# address of the default route when it is public. Behind NAT (a private one) the
-# address the internet sees, when it leads back to this host: bound here, or
-# serving this host's own certificate on 443 (a 1:1 NAT or a port forward);
-# with --no-local-ip, which says it forwards here, without asking. Otherwise this
-# host's own address, as default_ipv4 records it (set_default_ip): a public
-# address that does not lead here names a router, and a panel whose APP_URL is an
-# origin no browser uses finishes no setup and logs no one in (Sanctum starts no
-# session for another origin). Empty when no address can be read.
+# address of the default route when it is public. Behind NAT, the public address
+# when it leads back to this host (bound here, or serving this host's certificate
+# on 443) or --no-local-ip says it forwards here. Otherwise this host's own
+# address: a public address that does not lead here names a router, and Sanctum
+# starts no session for an origin browsers do not use. Empty when none is read.
 panel_host_address() {
     local ip public
     ip=$(panel_route_address)
@@ -3771,13 +3815,10 @@ panel_address_note() { # <address chosen>
     echo_info "To move it to a name or address others reach, run: $(panel_move_command 'https://<name or address>')"
 }
 
-# PANEL_URL when no --panel-url names one. A redeploy keeps the URL the running
-# panel has (its APP_URL), whichever way it was set: the address is the
-# operator's, and one worked out again here can differ from the one the install
-# chose (behind NAT, a public address that leads here only from outside reads
-# as not leading here, and the panel moved to the private one). A first
-# install, or a panel whose APP_URL cannot be read: this host's own address.
-# Sets PANEL_URL, so not to be called inside $().
+# PANEL_URL when no --panel-url names one. A redeploy keeps the running panel's
+# APP_URL, since working the address out again can give a different answer
+# behind NAT; otherwise this host's own address. Sets PANEL_URL, so not to be
+# called inside $().
 panel_default_url() {
     local kept host_address
     kept=$(panel_running_url)
@@ -3789,14 +3830,6 @@ panel_default_url() {
     host_address=$(panel_host_address)
     [ -n "$host_address" ] && PANEL_URL="https://${host_address}"
     panel_address_note "$host_address"
-}
-
-is_ip_address() { # <host>
-    case "$1" in
-    *:*) return 0 ;;
-    *[!0-9.]* | '') return 1 ;;
-    *) return 0 ;;
-    esac
 }
 
 # This host's addresses: its own (hostname -I) and the one the internet sees.
@@ -3906,12 +3939,13 @@ env_core_set() { # <key> <value>
     rm -f "$tmp"
 }
 
-# Core reads .env-core through a bind mount of the file; one replaced on disk
-# since core started (an editor, an older installer's sed -i) is not what it
-# sees. Restart core when it does not see <key>=<value>.
-core_sees_env_or_restart() { # <key> <value>
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
-        grep -qx "$1=$2" /var/www/html/.env 2>/dev/null && return 0
+# Core reads .env-core through a single-file bind mount, so a file replaced on
+# disk since core started (an editor, sed -i) is not what it sees. Restart core
+# when the whole file it reads differs from the one on disk.
+core_sees_env_or_restart() {
+    local file="${ENV_CORE_FILE:-/opt/panelalpha/shared-hosting/.env-core}" seen
+    seen=$(docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        cat /var/www/html/.env 2>/dev/null) && [ "$seen" = "$(cat "$file" 2>/dev/null)" ] && return 0
     echo_info "Restarting core so it reads the updated .env-core"
     # A restart mounts the file again; containers are started only in start_engine_stack.
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml restart core >/dev/null 2>&1 || true
@@ -3923,8 +3957,8 @@ core_sees_env_or_restart() { # <key> <value>
     return 0
 }
 
-# Earlier installers had the panel domain itself answer HTTPS on the Admin Area
-# port; that would now shadow this host's own listener there, so take it off.
+# A panel domain answering HTTPS on the Admin Area port (as earlier installers set
+# it up) shadows this host's own listener there, so take it off.
 panel_drop_admin_https_port() {
     local domain shown ports main kept
     domain="${PANEL_DOMAIN:-$(panel_primary_domain)}"
@@ -3963,7 +3997,7 @@ ensure_panel_host_routing() {
     env_core_set APP_LITE_CA_DOMAIN ''
     env_core_set APP_LITE_AA_DOMAIN ''
     env_core_set APP_LITE_AA_PORT "${PANEL_ADMIN_PORT:-}"
-    core_sees_env_or_restart APP_LITE_PROXY_CA_HOST "$PANEL_PROJECT"
+    core_sees_env_or_restart
     # Long-running workers would render the webserver from the old settings.
     core_artisan optimize:clear --except=cache >/dev/null 2>&1 || true
     core_artisan queue:restart >/dev/null 2>&1 || true
@@ -4077,10 +4111,9 @@ panel_running_image_ref() {
 }
 
 # Another edition over a panel that runs a paid one is refused unless
-# --allow-edition-change says so: each edition entry is an image swap in place, so
-# the Community installer run on a Pro box turned it into Community without a word,
-# its Admin Area gone (its data left in the database). Community to a paid edition
-# is the upgrade path and needs no flag; an image of no edition is not judged.
+# --allow-edition-change says so: an edition entry swaps the image in place, so
+# the Community installer would silently downgrade a paid panel. Community to a
+# paid edition is the upgrade path; an image of no edition is not judged.
 refuse_edition_change() {
     [ -n "$DEPLOY_IMAGE" ] && [ "${ALLOW_EDITION_CHANGE:-0}" != 1 ] || return 0
     panel_project_exists || return 0
@@ -4127,10 +4160,9 @@ panel_running_image_id() {
         2>/dev/null | tr -d '\r' | tail -n 1 || true
 }
 
-# A panel an earlier engine deployed runs under the 0.75-core cap the engine gives a service with no CPU setting; a
-# system project's services no longer get it (ServiceHardener), so its next deploy starts without it. An engine update
-# that does not deploy the panel lifts it from the running container: up to every CPU its project's Docker has (Docker
-# cannot clear a CPU limit in place). Only the engine's own default is lifted, never a limit someone set.
+# A system project's services get no default 0.75-core CPU cap (ServiceHardener), but a panel deployed by an earlier
+# engine still runs under it. Lift it from the running container, up to every CPU its project's Docker has (Docker
+# cannot clear a CPU limit in place); only the engine's own default is lifted, never a limit someone set.
 uncap_panel_cpu() {
     panel_project_exists || return 0
     local lifted
@@ -4232,6 +4264,43 @@ refresh_panel_image() {
     echo_warning "Could not pull ${DEPLOY_TARGET_LABEL} again; the deploy starts the copy this host already has: $(printf '%s' "$err" | tail -n 1)"
 }
 
+# The image ID the edition's tag names in the panel's own Docker, after refresh_panel_image pulled it; empty when it
+# could not be read.
+panel_pulled_image_id() {
+    docker exec "$PANEL_PROJECT" docker image inspect --format '{{.Id}}' "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" \
+        2>/dev/null | tr -d '\r' | tail -n 1 || true
+}
+
+# An update with nothing to deploy: the pull brought the image the panel already runs, created from this same
+# reference, it runs and is healthy, and the run sets no env. The deploy started a second panel beside the first
+# and moved traffic to it, only to report "already up to date" a minute and a half later.
+panel_deploy_unchanged() {
+    [ -n "${PANEL_IMAGE_BEFORE:-}" ] || return 1
+    [ "${#PANEL_ENV_ARGS[@]}" -eq 0 ] || return 1
+    [ "$(panel_pulled_image_id)" = "$PANEL_IMAGE_BEFORE" ] || return 1
+    [ "$(panel_running_image_ref)" = "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" ] || return 1
+    local name status restarts health
+    read -r name status restarts health <<<"$(panel_container_state)"
+    [ "$status" = running ] && { [ -z "$health" ] || [ "$health" = healthy ]; }
+}
+
+# Best-effort, once the new panel serves: every update left the image it replaced in the panel's Docker, about
+# 643 MB each time. Only that image's tags of the edition's own repository go, then the image by its ID; without
+# --force, so an image something still uses stays.
+prune_replaced_panel_image() {
+    [ -n "${PANEL_IMAGE_BEFORE:-}" ] && [ -n "${PANEL_IMAGE_AFTER:-}" ] && [ "$PANEL_IMAGE_BEFORE" != "$PANEL_IMAGE_AFTER" ] || return 0
+    local tag
+    while IFS= read -r tag; do
+        case "$tag" in
+        "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}") ;;
+        "${DEPLOY_IMAGE}:"*) docker exec "$PANEL_PROJECT" docker image rm "$tag" >/dev/null 2>&1 || true ;;
+        esac
+    done < <(docker exec "$PANEL_PROJECT" docker image inspect --format '{{range .RepoTags}}{{println .}}{{end}}' "$PANEL_IMAGE_BEFORE" 2>/dev/null | tr -d '\r' || true)
+    if docker exec "$PANEL_PROJECT" docker image rm "$PANEL_IMAGE_BEFORE" >/dev/null 2>&1; then
+        echo_info "Removed the panel image it replaced ($(short_image_id "$PANEL_IMAGE_BEFORE"))"
+    fi
+}
+
 # The update's outcome in one line: the image it now runs, and whether that changed.
 panel_update_summary() {
     if [ -z "$PANEL_IMAGE_AFTER" ]; then
@@ -4262,6 +4331,7 @@ deploy_panel_image() {
 
     local creating=0 pair
     if panel_project_exists; then
+        wake_panel_project
         PANEL_IMAGE_BEFORE=$(panel_running_image_id)
         refresh_panel_image
     else
@@ -4293,43 +4363,53 @@ deploy_panel_image() {
     # Built here, once the domain (and so APP_URL) is settled for both paths.
     build_panel_env_args
 
-    local deploy_args=(project:deploy-archive "--project=${PANEL_PROJECT}" "--file=${archive}"
-        --recipe=compose --mode=replace)
-    for pair in "${PANEL_ENV_ARGS[@]+"${PANEL_ENV_ARGS[@]}"}"; do
-        deploy_args+=("$pair")
-    done
-
-    # Shown as it runs and kept, for the warnings the deploy finished with.
-    local deploy_log ec=0
-    deploy_log=$(mktemp)
-    core_artisan "${deploy_args[@]}" 2>&1 | tee "$deploy_log"
-    ec=${PIPESTATUS[0]}
-    DEPLOY_WARNING=$(deploy_warning_of "$(cat "$deploy_log")")
-    rm -f "$deploy_log"
-    if [ "$ec" -ne 0 ]; then
-        DEPLOY_FAILED=1
-        DEPLOY_ERROR="deploy of ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT} failed"
-        echo_warning "Could not deploy ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT}"
+    if [ "$creating" != 1 ] && panel_deploy_unchanged; then
         rm -f "$archive"
-        return 0
-    fi
-    rm -f "$archive"
-
-    DEPLOY_PROJECT_NAME="$PANEL_PROJECT"
-    DEPLOY_PROJECT_URL="$PANEL_URL"
-    local problem
-    problem=$(panel_health_problem)
-    if [ -n "$problem" ]; then
-        DEPLOY_FAILED=1
-        DEPLOY_UNHEALTHY=1
-        DEPLOY_ERROR="${DEPLOY_TARGET_LABEL} was deployed into ${PANEL_PROJECT}, but ${problem}"
-        echo_warning "$DEPLOY_ERROR"
-    fi
-    if [ "$creating" != 1 ]; then
-        # An update: the admin and the Hub pairing were settled on the first boot.
+        DEPLOY_PROJECT_NAME="$PANEL_PROJECT"
+        DEPLOY_PROJECT_URL="$PANEL_URL"
         DEPLOY_UPDATED=1
         PANEL_HUB_CODE=''
-        PANEL_IMAGE_AFTER=$(panel_running_image_id)
+        PANEL_IMAGE_AFTER="$PANEL_IMAGE_BEFORE"
+    else
+        local deploy_args=(project:deploy-archive "--project=${PANEL_PROJECT}" "--file=${archive}"
+            --recipe=compose --mode=replace)
+        for pair in "${PANEL_ENV_ARGS[@]+"${PANEL_ENV_ARGS[@]}"}"; do
+            deploy_args+=("$pair")
+        done
+
+        # Shown as it runs and kept, for the warnings the deploy finished with.
+        local deploy_log ec=0
+        deploy_log=$(mktemp)
+        core_artisan "${deploy_args[@]}" 2>&1 | tee "$deploy_log"
+        ec=${PIPESTATUS[0]}
+        DEPLOY_WARNING=$(deploy_warning_of "$(cat "$deploy_log")")
+        rm -f "$deploy_log"
+        if [ "$ec" -ne 0 ]; then
+            DEPLOY_FAILED=1
+            DEPLOY_ERROR="deploy of ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT} failed"
+            echo_warning "Could not deploy ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT}"
+            rm -f "$archive"
+            return 0
+        fi
+        rm -f "$archive"
+
+        DEPLOY_PROJECT_NAME="$PANEL_PROJECT"
+        DEPLOY_PROJECT_URL="$PANEL_URL"
+        local problem
+        problem=$(panel_health_problem)
+        if [ -n "$problem" ]; then
+            DEPLOY_FAILED=1
+            DEPLOY_UNHEALTHY=1
+            DEPLOY_ERROR="${DEPLOY_TARGET_LABEL} was deployed into ${PANEL_PROJECT}, but ${problem}"
+            echo_warning "$DEPLOY_ERROR"
+        fi
+        if [ "$creating" != 1 ]; then
+            # An update: the admin and the Hub pairing were settled on the first boot.
+            DEPLOY_UPDATED=1
+            PANEL_HUB_CODE=''
+            PANEL_IMAGE_AFTER=$(panel_running_image_id)
+            [ -n "$problem" ] || prune_replaced_panel_image
+        fi
     fi
 
     ensure_panel_url_domain
@@ -4344,6 +4424,25 @@ deploy_warning_of() { # <deploy output>
     printf '%s\n' "$1" | sed -n 's/.*Deploy finished with warnings: *//p' | tail -n 1
 }
 
+# An earlier run stopped mid-redeploy can leave sysbox and the panel's account container stopped. The deploy starts
+# neither, so each plain re-run failed on the next one in turn. Started before the deploy: start, not restart, so
+# whatever still runs keeps its containers.
+wake_panel_project() {
+    if systemctl cat sysbox.service >/dev/null 2>&1 &&
+        { ! systemctl is-active --quiet sysbox-mgr || ! systemctl is-active --quiet sysbox-fs; }; then
+        echo_info "Sysbox is not running; starting it before ${PANEL_PROJECT} is deployed"
+        systemctl start sysbox 2>/dev/null ||
+            echo_warning "Could not start sysbox; the deploy will fail until it runs (systemctl status sysbox-mgr sysbox-fs)"
+    fi
+    if [ "$(docker inspect -f '{{.State.Running}}' "$PANEL_PROJECT" 2>/dev/null)" = false ]; then
+        echo_info "The container of ${PANEL_PROJECT} is stopped; starting it before the deploy"
+        docker start "$PANEL_PROJECT" >/dev/null 2>&1 ||
+            echo_warning "Could not start the container of ${PANEL_PROJECT}; the deploy will fail until it runs (docker start ${PANEL_PROJECT})"
+    fi
+}
+
+# The repository the one-liner asked for, deployed into a project of its own; the API generates the account name,
+# domain and template. A failed deploy is reported, not fatal: the engine itself is up and usable.
 deploy_repository() {
     local args=(project:create "--repo=${DEPLOY_REPO}" --json)
     if [ -n "$DEPLOY_BRANCH" ]; then
@@ -4560,7 +4659,7 @@ forget_screen_once_shown() { # <screen file>
     ) &
 }
 
-# Earlier runs kept the Claude Code token and the site password in their logs.
+# Removes the Claude Code token and the site password from earlier runs' logs.
 forget_secrets_of_earlier_runs() {
     local run f
     rm -f "$SCREEN_DIR"/outro.* 2>/dev/null || true
@@ -4577,6 +4676,21 @@ forget_secrets_of_earlier_runs() {
         done
     done
     return 0
+}
+
+# The licence line for a paid edition installed with no --key: such a panel runs
+# as Community, its Admin Area closed, until it has a licence, and nothing else
+# in the install says so. An update says nothing: the panel may have been given
+# its licence in the Admin Area since, which the installer cannot see.
+panel_licence_note() {
+    [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ] || return 0
+    [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ] || return 0
+    [ -z "${PANEL_LICENSE_KEY:-}" ] && ! panel_has_env PANELALPHA_LICENSE_KEY || return 0
+    if [ "${PANEL_NO_ADMIN:-0}" != 1 ]; then
+        printf 'This edition needs a licence: until it has one it runs as Community. Enter the licence key in the Admin Area (%s, Licence), or install with --key KEY.' "$(panel_admin_url)"
+    else
+        printf 'This edition needs a licence: until it has one it runs as Community. Install with --key KEY.'
+    fi
 }
 
 # Where the repository or the edition image ended up — stdout for logs, and the
@@ -4650,6 +4764,9 @@ report_deployed_project() {
     if [ -z "${PANEL_HUB_CODE:-}" ] && panel_awaits_setup; then
         echo_info "Open $(panel_setup_url) to create your admin account in the panel's setup wizard."
     fi
+    local licence_note
+    licence_note=$(panel_licence_note)
+    [ -z "$licence_note" ] || echo_warning "$licence_note"
     echo_info ""
     if [ "${DEPLOY_UPDATED:-0}" = 1 ] && [ -n "$DEPLOY_IMAGE" ]; then
         outro_say 247 "$(panel_update_summary); its admin and settings are unchanged."
@@ -4682,6 +4799,7 @@ report_deployed_project() {
         outro_c 39 "$(panel_setup_url)"
         outro_nl
     fi
+    [ -z "$licence_note" ] || outro_say 221 "$licence_note"
     outro_nl
 }
 
@@ -5010,16 +5128,18 @@ stop_if_update_is_pointless() {
     stop_update 0 up_to_date "Engine is already at $(engine_identity_label "$installed" "$installed_sha"): ${PANELALPHA_ENGINE_VERSION} is the same commit. Nothing was changed. Pass --reinstall to install it again."
 }
 
-# Why an engine whose stack is here did not finish installing: its database
-# has migrations to run (none at all when the run stopped right after the
-# engine came up) or the pae commands were never installed. Empty when it did,
-# or when core does not answer, so nothing is decided on a guess.
+# Why an engine whose stack is here did not finish installing: migrations to
+# run, pae never installed, or the run stopped before the engine was ever
+# started. Empty when it finished, or when a started core does not answer, so
+# nothing is decided on a guess.
 engine_install_unfinished() {
     local status why=()
     if status=$(core_artisan migrate:status --no-ansi 2>&1); then
         printf '%s\n' "$status" | grep -q 'Pending' && why+=("database migrations pending")
     elif printf '%s\n' "$status" | grep -qi 'migration table not found\|no such table\|table .* doesn.t exist'; then
         why+=("database not migrated")
+    elif engine_never_started; then
+        why+=("engine never started")
     else
         return 0
     fi
@@ -5029,10 +5149,48 @@ engine_install_unfinished() {
     printf '%s' "${why[*]}" | sed 's/,/, /g'
 }
 
+# True only when it is certain the engine's stack was never brought up: docker answers, there is no core container,
+# and docker-compose.yml-webserver or pae is missing (pae is installed only once the stack has come up).
+# Looked up by compose labels: before the engine step `docker compose ps` cannot load the project.
+engine_never_started() {
+    local shared="${PANELALPHA_DIR:-/opt/panelalpha}/shared-hosting" ids
+    [ -f "$shared/docker-compose.yml" ] || return 1
+    ids=$(docker ps -aq --filter "label=com.docker.compose.project=shared-hosting" \
+        --filter "label=com.docker.compose.service=core" 2>/dev/null) || return 1
+    [ -z "$ids" ] || return 1
+    [ ! -e "$shared/docker-compose.yml-webserver" ] || [ ! -x "${PAE_ARTISAN_PATH:-/usr/local/bin/pae-artisan}" ]
+}
+
 _persist_repo_deploy_choice() {
     [ -n "${RUN_DIR:-}" ] && [ -d "$RUN_DIR" ] || return 0
     printf '%s\n' "$DEPLOY_ONLY" >"$RUN_DIR/repo_deploy_only"
     printf '%s\n' "$ENGINE_OP" >"$RUN_DIR/repo_engine_op"
+}
+
+# The end of a run that installed or updated the engine. The engine is in place, so the exit trap does what it does
+# for a finished install and rolls nothing back; a deploy the run was asked for and could not make still ends it with
+# exit code 1, as --deploy-only does, for a caller that reads only the exit code. The outro says what to run next.
+# So does a --hub-code connect that failed, as --deploy-only and --hub-code alone do.
+exit_with_deploy_status() {
+    local code=$((${DEPLOY_FAILED:-0} | ${HUB_FAILED:-0}))
+    die 0
+    trap - EXIT
+    say_what_is_not_working
+    exit "$code"
+}
+
+# The last line of a run that ends with exit code 1 because what it was asked to deploy or connect is not working:
+# the lines finish_installation printed above it end with the API, docs and token lines, so a log read from the end
+# names the problem and the exit code. Says nothing for a run that worked.
+say_what_is_not_working() {
+    if [ "${DEPLOY_FAILED:-0}" = 1 ] && [ "${DEPLOY_UNHEALTHY:-0}" = 1 ]; then
+        echo -e ">>> ${red_color}${DEPLOY_REPO_LABEL} is deployed, but not running${DEPLOY_ERROR:+: ${DEPLOY_ERROR#*, but }} (exit code 1)${default_color}"
+    elif [ "${DEPLOY_FAILED:-0}" = 1 ]; then
+        echo -e ">>> ${red_color}${DEPLOY_REPO_LABEL} was not deployed${DEPLOY_ERROR:+: ${DEPLOY_ERROR}} (exit code 1)${default_color}"
+    elif [ "${HUB_FAILED:-0}" = 1 ]; then
+        echo -e ">>> ${red_color}Not connected to PanelAlpha Connect${HUB_ERROR:+: ${HUB_ERROR}} (exit code 1)${default_color}"
+    fi
+    return 0
 }
 
 finish_installation() {
@@ -5248,6 +5406,7 @@ if [ "$CONFIGURE_MODE" = 1 ]; then
 fi
 
 define_variables
+hold_installer_lock
 resolve_app_uid
 forget_secrets_of_earlier_runs
 
@@ -5318,6 +5477,7 @@ if [ "$HUB_ONLY" = 1 ]; then
     finish_installation
     # No install or update happened, so there is no install status to report.
     trap - EXIT
+    say_what_is_not_working
     exit "$HUB_FAILED"
 fi
 
@@ -5343,6 +5503,7 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
     # Neither an install nor an update happened, so there is no install status
     # to report; the trap would send one for a run that changed no engine.
     trap - EXIT
+    say_what_is_not_working
     exit $((DEPLOY_FAILED | HUB_FAILED))
 fi
 
@@ -5393,6 +5554,7 @@ if [ "$ENGINE_OP" = update ]; then
     pause_core_background
     stop_core_tenant_network
     pause_broker_rotation
+    enter_engine_maintenance
 fi
 
 update_progress 35 "Unzip PanelAlpha engine package"
@@ -5424,6 +5586,7 @@ else
     echo_info "Installing PanelAlpha engine"
 fi
 install_panelalpha_engine
+leave_engine_maintenance
 discard_engine_snapshot
 refresh_saved_installer
 
@@ -5463,6 +5626,8 @@ fi
 # Later steps restart services (sites-http, the certificate's `up -d`); report
 # success only for a stack that is still up.
 check_engine_stack
+commit_engine_version
 
 update_progress 100 "Finishing installation"
 finish_installation
+exit_with_deploy_status

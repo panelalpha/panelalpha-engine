@@ -14,7 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in panel_running_image_id short_image_id refresh_panel_image panel_update_summary panel_container_state panel_health_problem; do
+for fn in panel_running_image_id short_image_id refresh_panel_image panel_update_summary panel_container_state panel_health_problem panel_pulled_image_id panel_deploy_unchanged prune_replaced_panel_image; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -135,6 +135,54 @@ printf 'project-panel-1 exited 0 \n' >"$STATES"
 check "an exited container is named" 1 "$(panel_health_problem | grep -c "^the panel's container is exited: ")"
 printf '\n' >"$STATES"
 check "no container at all is named" "the panel's container is not there" "$(panel_health_problem)"
+
+echo "panel_deploy_unchanged:"
+# A repeated update deployed a second panel and moved traffic to it, then said it was already up to date.
+panel_pulled_image_id() { printf '%s' "$PULLED"; }
+panel_running_image_ref() { printf '%s' "$REF"; }
+panel_container_state() { printf '%s' "$STATE"; }
+unchanged() { panel_deploy_unchanged && echo yes || echo no; }
+PANEL_IMAGE_BEFORE='sha256:1111111111111111aaaa' PULLED='sha256:1111111111111111aaaa'
+REF="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" STATE='project-panel-1 running 0 healthy'
+PANEL_ENV_ARGS=()
+check "the image it runs, from the same reference, up, and no env: nothing to deploy" yes "$(unchanged)"
+PULLED='sha256:2222222222222222bbbb'
+check "a pull that brought another image deploys" no "$(unchanged)"
+PULLED="$PANEL_IMAGE_BEFORE"
+PANEL_ENV_ARGS=('--env-var=PANELALPHA_LICENSE_KEY=k')
+check "env to set deploys, though the image is the same" no "$(unchanged)"
+PANEL_ENV_ARGS=()
+REF="${DEPLOY_IMAGE}:develop"
+check "a container made from another reference deploys" no "$(unchanged)"
+REF="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" STATE='project-panel-1 restarting 3 '
+check "a panel that is not up deploys" no "$(unchanged)"
+STATE='project-panel-1 running 0 ' PANEL_IMAGE_BEFORE=''
+check "nothing running before deploys" no "$(unchanged)"
+
+echo "prune_replaced_panel_image:"
+# Every update left the image it replaced in the panel's Docker, about 643 MB each time.
+PRUNE_LOG="$W/prune.log"
+INFO="$W/info"
+: >"$PRUNE_LOG"
+: >"$INFO"
+echo_info() { printf '%s\n' "$*" >>"$INFO"; }
+docker() {
+    printf '%s\n' "$*" >>"$PRUNE_LOG"
+    if [ "$1 $3 $4 $5" = "exec docker image inspect" ]; then
+        printf '%s\n' "${DEPLOY_IMAGE}:develop-20261212" "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" 'other/image:1'
+    fi
+    return 0
+}
+PANEL_IMAGE_BEFORE='sha256:1111111111111111aaaa' PANEL_IMAGE_AFTER='sha256:2222222222222222bbbb'
+prune_replaced_panel_image
+check "its other tags of the edition go, then the image; the tag the panel runs and other repositories stay" \
+    "exec panel docker image rm ${DEPLOY_IMAGE}:develop-20261212|exec panel docker image rm sha256:1111111111111111aaaa" \
+    "$(grep 'image rm' "$PRUNE_LOG" | paste -sd'|')"
+check "and it says so" 'Removed the panel image it replaced (sha256:111111111111)' "$(cat "$INFO")"
+: >"$PRUNE_LOG"
+PANEL_IMAGE_AFTER="$PANEL_IMAGE_BEFORE"
+prune_replaced_panel_image
+check "an update that kept its image removes nothing" '' "$(cat "$PRUNE_LOG")"
 
 echo "deploy_panel_image wiring:"
 body=$(sed -n '/^deploy_panel_image() {/,/^}$/p' "$SCRIPT_DIR/installer.sh")

@@ -58,6 +58,32 @@ class SystemInfoCostTest extends TestCase
         $this->assertSame([], $system->commands);
     }
 
+    /**
+     * The route left out `host` for such a token, yet handed it the update run's pid, log directory and revision, the
+     * default store's path on disk and the LiteSpeed web panel's port, user and serial number.
+     */
+    public function test_a_token_scoped_to_projects_sees_none_of_the_hosts_runs_paths_or_panel(): void
+    {
+        $data = [
+            'version' => '2.5.1',
+            'default_backup_container' => ['id' => 1, 'name' => 'local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups/local'],
+            'webserver' => ['slug' => 'nginx-proxy', 'metadata' => ['web_panel_port' => '7080', 'web_panel_username' => 'admin', 'serial_number' => 'SERIAL']],
+            'latest_update' => ['pid' => 769193, 'logs_path' => '/opt/panelalpha/log/engine-updates/latest', 'reason' => 'Updating within 2.5.0'],
+            'latest_webserver_change' => ['pid' => 4242, 'logs_path' => '/opt/panelalpha/log/webserver/latest'],
+        ];
+        $filter = new \ReflectionMethod(SystemController::class, 'withoutHostDetails');
+        $scoped = TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: false, projects: ['alice']));
+
+        $seen = $filter->invoke(null, $scoped, $data);
+
+        $this->assertSame('2.5.1', $seen['version']);
+        $this->assertSame(['id' => 1, 'name' => 'local', 'driver' => 'local'], $seen['default_backup_container']);
+        $this->assertSame(['slug' => 'nginx-proxy', 'metadata' => []], $seen['webserver']);
+        $this->assertNull($seen['latest_update']);
+        $this->assertNull($seen['latest_webserver_change']);
+        $this->assertSame($data, $filter->invoke(null, TokenAbilities::fromList([TokenAbilities::EVERYTHING]), $data));
+    }
+
     public function test_the_account_container_list_is_kept_a_minute_per_scope(): void
     {
         $system = new RecordingSystem();

@@ -19,7 +19,7 @@ sed -n '/^ENGINE_HOST_STATE=(/,/^)$/p' "$SCRIPT_DIR/installer.sh" >"$W/funcs.sh"
 sed -n '/^ENGINE_REBUILT_DIRS=/p' "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 for fn in die installer_error_message installer_signal_name record_run record_run_outcome engine_host_state running_bind_sources place_mounted_engine_files remove_dropped_engine_files replace_links_shipped_as_files \
     folders_at_shipped_files refuse_folders_at_shipped_files remove_empty_folders_at_shipped_files \
-    unzip_panelalpha_engine replace_running_updaters snapshot_engine_tree restore_engine_tree mark_engine_stack_touched \
+    unzip_panelalpha_engine hold_engine_version put_held_engine_version commit_engine_version replace_running_updaters snapshot_engine_tree restore_engine_tree mark_engine_stack_touched \
     restore_previous_release rollback_engine_update restore_interrupted_update discard_engine_snapshot \
     normalize_version version_from_system_php release_order stop_update check_update_target; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
@@ -171,6 +171,32 @@ mkdir -p "$ENGINE_SNAPSHOT_DIR"
 : >"$ENGINE_SNAPSHOT_DIR/added"
 restore_interrupted_update >/dev/null
 check "a snapshot killed before it was complete is not restored" "same" "$(same_as_before)"
+
+echo "the version file"
+# The version file is written only when the run finishes, so an interrupted update still names the running release.
+fresh_trees
+put "$LIVE/version" 'aaaaaaaa11112222333344445555666677778888'
+put "$INSTALL_DIR/src/version" 'bbbbbbbb99990000aaaabbbbccccddddeeeeffff'
+unzip_panelalpha_engine >/dev/null
+check "the copy leaves the running release's version in place" "aaaaaaaa11112222333344445555666677778888" "$(cat "$LIVE/version")"
+check "while the new release's files are in place" "old v2" "$(cat "$LIVE/core/app/Old.php")"
+clean_installer
+commit_engine_version
+check "the finished run writes the new release's version" "bbbbbbbb99990000aaaabbbbccccddddeeeeffff" "$(cat "$LIVE/version")"
+fresh_trees
+ENGINE_OP=install
+put "$INSTALL_DIR/src/version" 'bbbbbbbb99990000aaaabbbbccccddddeeeeffff'
+unzip_panelalpha_engine >/dev/null
+check "an install names no version until it has finished" "no" "$(there "$LIVE/version")"
+commit_engine_version
+check "and names it then" "bbbbbbbb99990000aaaabbbbccccddddeeeeffff" "$(cat "$LIVE/version")"
+top_level_line() { grep -nxE "$1" "$SCRIPT_DIR/installer.sh" | tail -n 1 | cut -d: -f1; }
+stack=$(top_level_line 'check_engine_stack')
+commit=$(top_level_line 'commit_engine_version')
+check "the version is written after every other step, right after the stack check" "yes" \
+    "$([ -n "$stack" ] && [ -n "$commit" ] && [ "$commit" -eq $((stack + 1)) ] && [ "$commit" -gt "$(top_level_line 'post_install_config')" ] && [ "$commit" -gt "$(top_level_line 'clean_installer')" ] && echo yes || echo no)"
+check "and before the run reports the engine it installed" "yes" \
+    "$([ -n "$commit" ] && [ "$commit" -lt "$(top_level_line 'finish_installation')" ] && echo yes || echo no)"
 
 echo "the version guard"
 detect_installed_engine_version() { printf '%s' "$RUNNING"; }

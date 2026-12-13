@@ -17,7 +17,7 @@ trap 'rm -rf "$W"' EXIT
 sed -n '/^ENGINE_HOST_STATE=(/,/^)$/p' "$SCRIPT_DIR/installer.sh" >"$W/funcs.sh"
 for fn in download_engine_from_repository engine_host_state folders_at_shipped_files list_dropped_engine_files list_shipped_modsecurity_rules \
     running_bind_sources place_mounted_engine_files remove_dropped_engine_files refuse_folders_at_shipped_files remove_empty_folders_at_shipped_files replace_links_shipped_as_files \
-    replace_running_updaters unzip_panelalpha_engine; do
+    replace_running_updaters unzip_panelalpha_engine hold_engine_version put_held_engine_version; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -165,7 +165,7 @@ check "a tracked file in a host-state folder stays" "yes" "$(there "$ROOT/config
 check "nothing is removed through a link out of the engine dir" "$W/outside|yes" \
     "$(readlink "$ROOT/docs/escape")|$(there "$W/outside/x.md")"
 check "host state, untracked files and everything outside: byte for byte" "$before" "$(sums)"
-check "version names the new release" "$TIP" "$(cat "$ROOT/version")"
+check "version still names the running release: the run writes the new one when it has finished" "0000000" "$(cat "$ROOT/version")"
 check "each removal is listed" "9" "$(grep -c '^Removed ' <<<"$out")"
 check "and counted" "1" "$(grep -cxF 'info:Removed 9 file(s) that earlier releases shipped and this one does not' <<<"$out")"
 check "so is what stays" "1" "$(grep -cxF 'info:Kept 5 file(s) at paths earlier releases used, for the reasons above' <<<"$out")"

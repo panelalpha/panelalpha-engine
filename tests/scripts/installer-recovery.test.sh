@@ -16,7 +16,7 @@ INSTALLER="$SCRIPT_DIR/installer.sh"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in engine_install_unfinished define_variables deploy_warning_of report_deployed_project; do
+for fn in engine_install_unfinished engine_never_started define_variables deploy_warning_of report_deployed_project; do
     sed -n "/^${fn}() {/,/^}\$/p" "$INSTALLER" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -52,9 +52,64 @@ check "pending migrations are named" "database migrations pending" "$(engine_ins
 MIGRATE_OUT='   ERROR  Migration table not found.' MIGRATE_RC=1
 rm -f "$PAE_ARTISAN_PATH"
 check "a database never migrated and no pae (the run killed after the engine came up)" "database not migrated, pae not installed" "$(engine_install_unfinished)"
+# A stack that was started once: its core container is there (stopped) and so is the webserver's compose file.
+PANELALPHA_DIR="$W/pa"
+mkdir -p "$PANELALPHA_DIR/shared-hosting"
+touch "$PANELALPHA_DIR/shared-hosting/docker-compose.yml" "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver"
+CORE_IDS='f00dcafe' DOCKER_RC=0
+# docker as the host has it: compose loads docker-compose.yml with its includes, so it fails outright while
+# docker-compose.yml-webserver is missing (as it is until the install's engine step); docker ps answers from the
+# containers' compose labels.
+docker() {
+    [ "$DOCKER_RC" = 0 ] || return "$DOCKER_RC"
+    if [ "$1" = compose ]; then
+        if [ ! -e "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver" ]; then
+            echo "open $PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver: no such file or directory" >&2
+            return 1
+        fi
+        [ "$*" = "compose -f $PANELALPHA_DIR/shared-hosting/docker-compose.yml ps -a -q core" ] || return 99
+    else
+        [ "$*" = "ps -aq --filter label=com.docker.compose.project=shared-hosting --filter label=com.docker.compose.service=core" ] ||
+            return 99
+    fi
+    [ -z "$CORE_IDS" ] || printf '%s\n' "$CORE_IDS"
+}
 MIGRATE_OUT='service "core" is not running' MIGRATE_RC=1
 check "a core that does not answer decides nothing" "" "$(engine_install_unfinished)"
 touch "$PAE_ARTISAN_PATH" && chmod +x "$PAE_ARTISAN_PATH"
+check "  pae there too: still nothing" "" "$(engine_install_unfinished)"
+
+# The run that stopped on the sysbox download: the tree and its version are unpacked, nothing was ever started.
+rm -f "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver"
+CORE_IDS=''
+# Here compose cannot load the project at all (its include is missing): "never started" must not hang on it.
+check "a stack never started (no core container, no webserver compose) is unfinished" "engine never started" \
+    "$(engine_install_unfinished)"
+rm -f "$PAE_ARTISAN_PATH"
+check "  and names the missing pae too" "engine never started, pae not installed" "$(engine_install_unfinished)"
+touch "$PAE_ARTISAN_PATH" && chmod +x "$PAE_ARTISAN_PATH"
+CORE_IDS='f00dcafe'
+check "  a core container that exists (stopped) decides nothing" "" "$(engine_install_unfinished)"
+CORE_IDS='' DOCKER_RC=1
+check "  docker that does not answer decides nothing" "" "$(engine_install_unfinished)"
+DOCKER_RC=0
+touch "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver"
+check "  a webserver compose in place, pae installed (an engine taken down) decides nothing" "" "$(engine_install_unfinished)"
+# The run killed inside the engine step, after it wrote the configuration (the webserver compose among it) and before
+# it started the stack: compose loads now and says core is not running, no core container was ever created, and pae,
+# installed only once the stack is up, is missing.
+rm -f "$PAE_ARTISAN_PATH"
+check "a stack configured but never started (webserver compose, no core container, no pae) is unfinished" \
+    "engine never started, pae not installed" "$(engine_install_unfinished)"
+CORE_IDS='f00dcafe'
+check "  with a core container (stopped) it decides nothing" "" "$(engine_install_unfinished)"
+CORE_IDS='' DOCKER_RC=1
+check "  docker that does not answer decides nothing" "" "$(engine_install_unfinished)"
+DOCKER_RC=0
+touch "$PAE_ARTISAN_PATH" && chmod +x "$PAE_ARTISAN_PATH"
+rm -f "$PANELALPHA_DIR/shared-hosting/docker-compose.yml"
+check "  no stack at all is not this installer's to resume here" "" "$(engine_install_unfinished)"
+unset -f docker
 
 echo "the paths that use it"
 decide=$(sed -n '/^decide_repo_deploy_mode() {/,/^}$/p' "$INSTALLER")

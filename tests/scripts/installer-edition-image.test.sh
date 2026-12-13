@@ -26,7 +26,7 @@ for fn in resolve_edition_source panel_has_env panel_has_first_admin \
     build_panel_env_args build_panel_compose_archive deploy_retry_command url_host \
     panel_awaits_setup panel_admin_url panel_setup_url \
     ensure_panel_admin_domain https_ports_list https_ports_main env_core_set \
-    panel_drop_admin_https_port ensure_panel_host_routing; do
+    panel_drop_admin_https_port ensure_panel_host_routing is_ip_address core_sees_env_or_restart; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -114,6 +114,17 @@ check "an explicit --admin-host keeps the admin port" "8443" "$(field adminport 
 out=$(resolve '' ghcr.io/acme/panel '' https://panel.example '' '' '')
 check "--image without --edition uses the given image" "ghcr.io/acme/panel" "$(field image "$out")"
 check "--image without --edition gets no admin host" "" "$(field admin "$out")"
+
+# An address in --panel-url (or --hostname) is the panel's URL, not a
+# domain of its project: the create refused it ("The domain format is invalid")
+# and left an engine with no panel. The engine allocates the project's domain.
+out=$(resolve single-server-community '' '' "https://$ADDRESS" '' '' '')
+check "an address panel-url is kept as the URL" "https://$ADDRESS" "$(field panelurl "$out")"
+check "an address panel-url gives the project no main domain" "" "$(field paneldomain "$out")"
+out=$(resolve single-server-community '' '' '' '' "$ADDRESS" '')
+check "an address --hostname gives the project no main domain" "" "$(field paneldomain "$out")"
+out=$(resolve single-server-community '' '' 'https://[2001:db8::1]' '' '' '')
+check "an IPv6 panel-url gives the project no main domain" "" "$(field paneldomain "$out")"
 
 # No --panel-url / --domain is accepted: the URL, main domain and Admin Area
 # host are deferred to deploy time, where the engine allocates the domain.
@@ -309,6 +320,29 @@ check "a leftover :8443 on the panel domain is taken off" \
     "calls:https-ports 443 --main=443 optimize:clear queue:restart rebuild " "$(sed -n 's/^\(calls:.*\)$/\1/p' <<<"$out")"
 out=$(host_routing 8443 '443' 1)
 check "a failed rebuild leaves the Admin Area at /admin/" "open=0 url=https://${ADDRESS}/admin/" "$(tail -n1 <<<"$out")"
+
+# Core reads .env-core through a bind mount: after the file was replaced on disk
+# it still reads the old one, which may hold every key but the one just written.
+core_view() { # <what core reads> -> the docker calls made
+    (
+        docker() {
+            case "$*" in
+            *" exec -T core cat /var/www/html/.env") printf '%s\n' "$CORE_SEES" ;;
+            *" restart core") echo restart >>"$W/docker-calls" ;;
+            esac
+        }
+        core_artisan() { :; }
+        echo_info() { :; }
+        : >"$W/docker-calls"
+        printf 'APP_LITE_PROXY_CA_HOST=panel\nAPP_LITE_AA_PORT=8443\n' >"$W/env-core-now"
+        CORE_SEES="$1" ENV_CORE_FILE="$W/env-core-now" core_sees_env_or_restart
+        tr '\n' ' ' <"$W/docker-calls"
+    )
+}
+check "core reading an old .env-core that lacks the Admin Area port is restarted" "restart " \
+    "$(core_view $'APP_LITE_PROXY_CA_HOST=panel\nAPP_LITE_AA_PORT=')"
+check "core reading the file on disk is left running" "" \
+    "$(core_view $'APP_LITE_PROXY_CA_HOST=panel\nAPP_LITE_AA_PORT=8443')"
 
 f="$W/inode-env"
 printf 'A=1\nB=2\n' >"$f"

@@ -22,6 +22,21 @@ if (file_exists($maintenance = __DIR__.'/../storage/framework/maintenance.php'))
 
 /*
 |--------------------------------------------------------------------------
+| Answer 503 While An Engine Update Replaces The Code
+|--------------------------------------------------------------------------
+|
+| Checked before the auto loader, so a request never loads half of each
+| release. Absent while an update copies it in, so it is skipped then.
+|
+*/
+
+if (is_file($updating = __DIR__.'/engine-updating.php')) {
+    require $updating;
+    engine_updating_answer(__DIR__.'/../storage/framework/engine-updating', (string) ($_SERVER['REQUEST_URI'] ?? '/'));
+}
+
+/*
+|--------------------------------------------------------------------------
 | Register The Auto Loader
 |--------------------------------------------------------------------------
 |
