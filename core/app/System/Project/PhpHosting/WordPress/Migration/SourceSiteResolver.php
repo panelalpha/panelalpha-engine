@@ -112,19 +112,27 @@ final class SourceSiteResolver
      */
     public static function loginCandidates(SourceAccess $access): array
     {
-        $url = rtrim($access->url, '/');
+        // A path goes before a query or a fragment: `https://example.com/x?a=1` was asked for at
+        // `https://example.com/x?a=1/wp-login.php` and never validated. The URL itself is asked as given.
+        $url = rtrim(self::withoutQuery($access->url), '/');
         if ($access->loginUrl === null) {
-            return self::validUrls([$url.'/wp-login.php', $url, dirname($url).'/wp-login.php']);
+            return self::validUrls([$url.'/wp-login.php', rtrim($access->url, '/'), dirname($url).'/wp-login.php']);
         }
 
-        $login = rtrim($access->loginUrl, '/');
+        $login = rtrim(self::withoutQuery($access->loginUrl), '/');
 
         return self::validUrls([
-            $login,
+            rtrim($access->loginUrl, '/'),
             dirname($login).'/wp-login.php',
             $login.'/wp-login.php',
             $url.'/wp-login.php',
         ]);
+    }
+
+    /** $url up to its query or fragment. */
+    private static function withoutQuery(string $url): string
+    {
+        return (string) preg_replace('/[?#].*$/s', '', $url);
     }
 
     /**

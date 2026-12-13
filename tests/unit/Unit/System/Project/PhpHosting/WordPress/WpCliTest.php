@@ -55,6 +55,49 @@ class WpCliTest extends TestCase
         }
     }
 
+    /** WP-CLI's own PHP deprecations and their phar:// paths stay out of a failure message (e.g. a plugin activate sent during its install). */
+    public function test_a_failure_message_leaves_out_php_diagnostics(): void
+    {
+        $deprecation = 'Deprecated: Mustache_Engine::loadSource(): Implicitly marking parameter $cache as nullable is deprecated, '
+            .'the explicit nullable type must be used instead in phar:///opt/wp-cli.phar/vendor/mustache/mustache/src/Mustache/Engine.php on line 801';
+        $captured = [];
+        $cli = $this->cliWithFakeRunner(
+            $captured,
+            mainDocRoot: '/example.test/public_html',
+            home: '/home/alice',
+            result: [
+                'exit_code' => 1,
+                'stdout' => $deprecation."\n",
+                'stderr' => "PHP {$deprecation}\nWarning: The 'wordpress-seo' plugin could not be found.\nError: No plugins activated.\n",
+            ],
+        );
+
+        try {
+            $cli->runOrFail(['plugin', 'activate', 'wordpress-seo']);
+            $this->fail('A failed run did not throw.');
+        } catch (WordPressException $e) {
+            $this->assertSame("Warning: The 'wordpress-seo' plugin could not be found.\nError: No plugins activated.", $e->getMessage());
+        }
+    }
+
+    public function test_a_failure_with_only_php_diagnostics_is_a_generic_message(): void
+    {
+        $captured = [];
+        $cli = $this->cliWithFakeRunner(
+            $captured,
+            mainDocRoot: '/example.test/public_html',
+            home: '/home/alice',
+            result: ['exit_code' => 255, 'stdout' => "Deprecated: x() is deprecated in phar:///opt/wp-cli.phar/a.php on line 3\n", 'stderr' => ''],
+        );
+
+        try {
+            $cli->runOrFail(['plugin', 'activate', 'foo']);
+            $this->fail('A failed run did not throw.');
+        } catch (WordPressException $e) {
+            $this->assertSame('WP-CLI command failed.', $e->getMessage());
+        }
+    }
+
     public function test_skip_plugins_adds_both_skip_flags_before_the_path(): void
     {
         $captured = [];

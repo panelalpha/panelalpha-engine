@@ -9,6 +9,8 @@ use App\Models\User;
 use App\System;
 use App\System\Project;
 use App\System\Projects;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -33,6 +35,40 @@ final class WpCli
      * and its recursion depth on a longer one, and then lists no entry at all.
      */
     public const PHP_FLAGS = ['-d', 'pcre.jit=0', '-d', 'pcre.recursion_limit=1000000'];
+
+    /**
+     * Run by WP-CLI before WordPress loads, as an `--exec`: the deprecation notices PHP raises about WP-CLI's own code
+     * (the phar at $phar, older than the PHP that runs it) are dropped. With WP_DEBUG_LOG on, WP-CLI points PHP's
+     * error log at the site's debug.log, so every run filled the site's log with them and hid the site's own lines.
+     * A deprecation in WordPress, a plugin or a theme is still logged; plain PHP syntax, so any PHP that runs WP-CLI reads it.
+     */
+    public static function ownDeprecationsDropped(string $phar): string
+    {
+        $inPhar = var_export('phar://'.$phar.'/', true);
+
+        return 'set_error_handler(function ($level, $message, $file = \'\') { return strpos((string) $file, '.$inPhar.') === 0; }, E_DEPRECATED | E_USER_DEPRECATED);';
+    }
+
+    /** How long the upgrader lock lives if its holder dies; longer than the slowest core update it covers. */
+    public const UPGRADER_LOCK_SECONDS = 900;
+
+    /** How long an install or update waits for the one before it; tests shorten it with config `wordpress.upgrader_lock_wait_seconds`. */
+    public const UPGRADER_LOCK_WAIT_SECONDS = 300;
+
+    /**
+     * The commands that run WordPress's upgrader, by their command words: `language` names the kind first.
+     *
+     * @var array<string, list<string>>
+     */
+    private const UPGRADER_COMMANDS = [
+        'plugin' => ['install', 'update'],
+        'theme' => ['install', 'update'],
+        'core' => ['update'],
+        'language' => ['install', 'update'],
+    ];
+
+    /** @var array<string, true> the upgrader locks this process holds, so a command run inside another does not wait for itself */
+    private static array $heldUpgraderLocks = [];
 
     public function __construct(
         private User $user,
@@ -61,11 +97,90 @@ final class WpCli
         if ($this->service !== null && ! $this->runsInContainer()) {
             throw new Exception('service applies only to WordPress in the project\'s own containers.');
         }
+        $upgrader = self::runsUpgrader($args);
         $args = $this->mergePath($this->withSkips($args));
-        $result = $this->project()->runWpCli($args, $this->service);
+        $result = $upgrader
+            ? $this->oneUpgraderAtATime(fn (): array => $this->project()->runWpCli($args, $this->service))
+            : $this->project()->runWpCli($args, $this->service);
         $this->scheduleReloadAfterCacheFlush($args, $result);
 
+        return self::withValidUtf8($result);
+    }
+
+    /**
+     * WP-CLI prints what the site holds: a `db query` or `eval` of bytes that are not UTF-8, or an import error quoting
+     * them, made every answer carrying the output a 500, since JSON cannot hold them. Each such byte reads as U+FFFD.
+     *
+     * @param  array{exit_code: int, stdout: string, stderr: string}  $result
+     * @return array{exit_code: int, stdout: string, stderr: string}
+     */
+    private static function withValidUtf8(array $result): array
+    {
+        foreach ($result as $key => $value) {
+            if (($key === 'stdout' || $key === 'stderr') && ! mb_check_encoding($value, 'UTF-8')) {
+                $result[$key] = (string) json_decode((string) json_encode($value, JSON_INVALID_UTF8_SUBSTITUTE));
+            }
+        }
+
         return $result;
+    }
+
+    /**
+     * Whether the command installs or updates through WordPress's upgrader. Every such run starts by emptying the
+     * site's wp-content/upgrade/ (WP_Upgrader::unpack_package), where the others unpack their packages, so two of them
+     * at once can delete each other's package halfway: of five plugin installs sent together, one was never installed.
+     *
+     * @param  list<string>  $args
+     */
+    public static function runsUpgrader(array $args): bool
+    {
+        $words = array_values(array_filter($args, static fn (string $arg): bool => ! str_starts_with($arg, '-')));
+        $command = $words[0] ?? '';
+        $action = $command === 'language' ? ($words[2] ?? '') : ($words[1] ?? '');
+
+        return in_array($action, self::UPGRADER_COMMANDS[$command] ?? [], true);
+    }
+
+    /**
+     * One install or update at a time per project ({@see runsUpgrader()}); one still waiting after
+     * {@see UPGRADER_LOCK_WAIT_SECONDS} is answered 409, never run on top of the other.
+     *
+     * @param  callable(): array{exit_code: int, stdout: string, stderr: string}  $work
+     * @return array{exit_code: int, stdout: string, stderr: string}
+     */
+    private function oneUpgraderAtATime(callable $work): array
+    {
+        // The code-only unit tests run with no application, so with no cache to hold the lock in.
+        if (! app()->bound('cache')) {
+            return $work();
+        }
+        $key = self::upgraderLockKey($this->user->username);
+        // Inside another install of this process the lock is already held.
+        if (isset(self::$heldUpgraderLocks[$key])) {
+            return $work();
+        }
+        $wait = (int) config('wordpress.upgrader_lock_wait_seconds', self::UPGRADER_LOCK_WAIT_SECONDS);
+
+        try {
+            return Cache::lock($key, self::UPGRADER_LOCK_SECONDS)->block($wait, static function () use ($key, $work): array {
+                self::$heldUpgraderLocks[$key] = true;
+                try {
+                    return $work();
+                } finally {
+                    unset(self::$heldUpgraderLocks[$key]);
+                }
+            });
+        } catch (LockTimeoutException) {
+            throw new Exception(
+                "Another WordPress install or update is still running on project '{$this->user->username}'; try again when it has finished.",
+                409,
+            );
+        }
+    }
+
+    public static function upgraderLockKey(string $project): string
+    {
+        return 'wp-upgrader:'.strtolower($project);
     }
 
     /**
@@ -141,13 +256,17 @@ final class WpCli
     }
 
     /**
+     * WP-CLI's own output of a failed run. PHP warnings, notices and deprecations a plugin, a theme or WP-CLI's bundled
+     * libraries print on the way (`Deprecated: … in phar:///…/wp-cli.phar/… on line 84`) are left out: they are not why
+     * the command failed, and they show the caller the server's internal paths.
+     *
      * @param  array{exit_code?: int, stdout?: string, stderr?: string}  $result
      */
     public function failureMessage(array $result): string
     {
         $parts = [];
         foreach (['stderr', 'stdout'] as $key) {
-            $chunk = trim(self::withoutControlCharacters((string) ($result[$key] ?? '')));
+            $chunk = trim(JsonOutput::stripNoise(self::withoutControlCharacters((string) ($result[$key] ?? ''))));
             if ($chunk !== '') {
                 $parts[] = $chunk;
             }
@@ -253,6 +372,33 @@ final class WpCli
     public function installHasFile(string $relativePath): bool
     {
         return $this->project()->fileManager()->isFile(self::installPath($relativePath));
+    }
+
+    /** Whether the install directory is there as the account sees it, or null when that cannot be read. */
+    public function installDirectoryExists(): ?bool
+    {
+        try {
+            return $this->project()->fileManager()->exists($this->resolvePath());
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Removes the install directory while it holds nothing. Only what WP-CLI made for a command that then failed goes
+     * this way, so a directory that cannot be read or removed is logged and the command's own failure stays the answer.
+     */
+    public function removeEmptyInstallDirectory(): void
+    {
+        try {
+            $files = $this->project()->fileManager();
+            $path = $this->resolvePath();
+            if ($files->list($path, true, 1)['total'] === 0) {
+                $files->remove($path, true);
+            }
+        } catch (\Throwable $e) {
+            Log::warning("{$this->user->username}: could not remove the empty WordPress directory a failed command left: ".$e->getMessage());
+        }
     }
 
     /**

@@ -101,15 +101,30 @@ final class Themes
      */
     public function activate(string $slug): array
     {
-        return $this->mutation($slug, ['theme', 'activate', WpCli::positional($slug)]);
+        $result = $this->cli->run(['theme', 'activate', WpCli::positional($slug)]);
+        $message = trim($result['stdout']);
+        if ($result['exit_code'] === 0) {
+            // WP-CLI only warns, on stderr, when the theme is already the active one.
+            return $this->mutationBody($slug, $message !== '' ? $message : "Theme '{$slug}' is already active.");
+        }
+        // Concurrent activations of one theme can fail mid-switch while the theme ends up active.
+        if ($this->cli->run(['theme', 'is-active', $slug])['exit_code'] === 0) {
+            return $this->mutationBody($slug, "Theme '{$slug}' is already active.");
+        }
+
+        throw new Exception($this->cli->failureMessage($result));
     }
 
     /**
+     * WordPress's upgrader deletes .maintenance when it ends, so a maintenance mode that was on is put back.
+     *
      * @return array{theme: string, message: string}
      */
     public function update(string $slug): array
     {
-        return $this->mutation($slug, ['theme', 'update', WpCli::positional($slug)]);
+        $args = ['theme', 'update', WpCli::positional($slug)];
+
+        return (new Maintenance($this->cli))->keptAcross(fn (array $keep): array => $this->mutation($slug, [...$args, ...$keep]));
     }
 
     /**

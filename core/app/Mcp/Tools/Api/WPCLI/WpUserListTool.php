@@ -78,7 +78,7 @@ class WpUserListTool extends ApiTool
             'service' => $schema->string()->description('Compose service whose container runs WordPress, on a project running in its own containers. Omitted: the first container with both PHP and WordPress.'),
             'skip_plugins' => $schema->boolean()->description('Run without loading plugins and themes (--skip-plugins --skip-themes), so a plugin or theme with a fatal error does not block the operation. Omitted: false.'),
             'role' => $schema->string()->description('Only users with this role. Omitted: all users. Example: administrator.'),
-            'fields' => $schema->string()->description('Comma-separated user fields to return. Omitted: ID, user_login, display_name, user_email, user_registered and roles. Example: id,user_login,display_name,user_email,user_registered,roles.'),
+            'fields' => $schema->string()->description('Comma-separated user fields to return, from ID (or id), user_login, display_name, user_email, user_registered, roles, user_url and user_nicename; any other field is a 422. Omitted: ID, user_login, display_name, user_email, user_registered and roles. Example: id,user_login,display_name,user_email,user_registered,roles.'),
         ];
     }
 }

@@ -8,6 +8,7 @@ use App\Jobs\CreateBackup;
 use App\Jobs\CreateStaging;
 use App\Jobs\DeleteBackup;
 use App\Jobs\DeployProject;
+use App\Jobs\ExportMysqlDatabase;
 use App\Jobs\FillProject;
 use App\Jobs\ImportMysqlDatabase;
 use App\Jobs\PushState;
@@ -15,10 +16,12 @@ use App\Jobs\RebuildProject;
 use App\Jobs\RenameMysqlDatabase;
 use App\Jobs\RenamePgsqlDatabase;
 use App\Jobs\RestoreBackup;
+use App\Jobs\RestoreBackupInto;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Project\ApiAccess;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\Task;
+use App\Models\User;
 
 /**
  * A delete refused because something is working on the project's account; answered 409, with the task to follow
@@ -66,25 +69,42 @@ class ProjectBusyException extends \RuntimeException
         );
     }
 
-    /** The deploy lock is held by something with no task: a deploy started elsewhere, a delete, a backup or a restore. */
+    /** The deploy lock is held by something with no task: a deploy started elsewhere, a delete, a backup, a restore or a database export. */
     public static function lockHeld(string $project): self
     {
         $holder = DeployLock::heldBy($project);
 
         return match ($holder) {
-            DeployLock::HOLDER_BACKUP, DeployLock::HOLDER_RESTORE => new self(
+            DeployLock::HOLDER_BACKUP, DeployLock::HOLDER_RESTORE, DeployLock::HOLDER_DB_EXPORT => new self(
                 "Project '{$project}' is busy: a {$holder} is running.",
                 self::WAIT,
             ),
-            DeployLock::HOLDER_DELETE => new self("Project '{$project}' is being deleted.", self::WAIT),
+            DeployLock::HOLDER_DELETE => self::deleting($project),
             default => new self("Project '{$project}' is busy: a deploy is running.", self::WAIT),
         };
+    }
+
+    public static function deleting(string $project): self
+    {
+        return new self("Project '{$project}' is being deleted.", self::WAIT);
     }
 
     /** Another request changed the project's main domain after this one read it. */
     public static function mainDomainChanged(string $project): self
     {
         return new self("Project '{$project}' is busy: its main domain was changed by another request.", 'Read the project again before changing it.');
+    }
+
+    /** Another request is renaming the project's main domain right now. */
+    public static function mainDomainRenaming(string $project): self
+    {
+        return new self("Project '{$project}' is busy: its main domain is being changed by another request.", self::WAIT);
+    }
+
+    /** Another request is still changing the project's WordPress install after this one waited its turn. */
+    public static function wordpressChanging(string $project): self
+    {
+        return new self("Project '{$project}' is busy: another WordPress change is still running.", 'Try again once it has finished.');
     }
 
     public static function pushRunning(string $project): self
@@ -97,6 +117,28 @@ class ProjectBusyException extends \RuntimeException
         return new self("Project '{$project}' is busy: a staging copy is running.", self::WAIT);
     }
 
+    /**
+     * A project a restore-into is still making has no account yet: a command run as its owner then runs with an empty
+     * uid and gid, which the root broker refuses with its own guard text. Null once the restore has ended.
+     */
+    public static function ofRestoreInto(User $user): ?self
+    {
+        if ($user->status !== 'pending' || ($user->asyncStatus()['restore'] ?? null) !== 'pending') {
+            return null;
+        }
+        $project = (string) $user->username;
+        $task = Task::query()
+            ->where('username', $project)
+            ->where('job_type', RestoreBackupInto::class)
+            ->whereIn('status', [Task::STATUS_QUEUED, Task::STATUS_RUNNING])
+            ->orderByDesc('id')
+            ->first();
+
+        return $task === null
+            ? new self("Project '{$project}' is busy: it is being restored from a backup.", self::WAIT)
+            : self::taskRunning($project, $task);
+    }
+
     /** The task as a refusal names it: its kind, its id and whether it is queued or running. */
     public static function describe(Task $task): string
     {
@@ -106,7 +148,7 @@ class ProjectBusyException extends \RuntimeException
     /**
      * TaskCanceller refuses a running job that records no pid, so a cancel must not be offered for it.
      */
-    private static function canBeCancelled(Task $task): bool
+    public static function canBeCancelled(Task $task): bool
     {
         return ! ($task->status === Task::STATUS_RUNNING && ! $task->isDeploy() && $task->pid === null);
     }
@@ -135,12 +177,14 @@ class ProjectBusyException extends \RuntimeException
             RenameMysqlDatabase::class => 'database rename',
             RenamePgsqlDatabase::class => 'database rename',
             ImportMysqlDatabase::class => 'database import',
+            ExportMysqlDatabase::class => 'database export',
             CreateBackup::class => 'backup',
             ApplyEnvVars::class => match ($task->details['action'] ?? null) {
                 ApiAccess::TASK_ACTION => 'API access apply',
                 default => 'environment change',
             },
             RestoreBackup::class => 'restore',
+            RestoreBackupInto::class => 'restore into a new project',
             DeleteBackup::class => 'backup delete',
             default => class_basename((string) $task->job_type),
         };

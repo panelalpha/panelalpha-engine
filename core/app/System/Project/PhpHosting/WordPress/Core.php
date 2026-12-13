@@ -68,10 +68,26 @@ final class Core
     /** WP-CLI's own names for something other than a release: the newest one, and its nightly build. */
     private const SPECIAL_VERSIONS = ['latest', 'nightly', 'trunk'];
 
-    /** @param  ?Closure(string): void  $installed  told the directory WordPress was installed into */
+    /** How many times `wp core download` is run before a network failure is the answer. */
+    public const DOWNLOAD_ATTEMPTS = 3;
+
+    /** Seconds waited before the second and the third attempt. */
+    private const DOWNLOAD_RETRY_DELAYS = [5, 15];
+
+    /**
+     * What another attempt can get past: cURL failing to resolve, connect, finish the TLS handshake or get a whole reply
+     * in time (6, 7, 28, 35, 52, 56), or wordpress.org answering 5xx.
+     */
+    private const TRANSIENT_DOWNLOAD_PATTERN = '/cURL error (?:6|7|28|35|52|56)\b|HTTP code 5\d\d\b/';
+
+    /**
+     * @param  ?Closure(string): void  $installed  told the directory WordPress was installed into
+     * @param  ?Closure(int): void  $pause  waits the given seconds between download attempts
+     */
     public function __construct(
         private WpCli $cli,
         private ?Closure $installed = null,
+        private ?Closure $pause = null,
     ) {}
 
     /**
@@ -178,8 +194,9 @@ final class Core
     }
 
     /**
-     * `wp core download`, never with --force, into the install directory inside the home that the 409 check looked at:
-     * a directory that already holds core is a 409, a container project a 422.
+     * `wp core download`, never with --force, into the install directory the 409 check looked at: a directory that
+     * already holds core is a 409, a container project a 422. WP-CLI creates a missing directory before asking
+     * wordpress.org for the release, so a directory the download made is removed again while it is empty.
      *
      * @return array{version: string|null, locale: string, path: string}
      */
@@ -188,7 +205,16 @@ final class Core
         $this->refuseContainerProject();
         $path = $this->cli->resolvePath();
         $this->refuseExistingCore($path);
-        $result = $this->cli->runOrFail(self::downloadArgs($locale, $version));
+        $existed = $this->cli->installDirectoryExists();
+        try {
+            $result = $this->downloadWithRetries(self::downloadArgs($locale, $version));
+        } catch (Exception $e) {
+            if ($existed === false) {
+                $this->cli->removeEmptyInstallDirectory();
+            }
+
+            throw $e;
+        }
         $this->announceInstall($path);
         $reported = self::reportedDownload($result['stdout']);
 
@@ -236,12 +262,10 @@ final class Core
     }
 
     /**
-     * WordPress turns pretty permalinks on while it installs only when a request from the new site to itself answers
-     * (wp_install_maybe_enable_pretty_permalinks); on a host with a self-signed certificate, or that cannot reach
-     * itself, the install keeps plain links and /sample-page/ answers 404. On PHP hosting every engine webserver
-     * rewrites (nginx sends a missing path to index.php, the engine's WP-CLI writes .htaccess for Apache and
-     * LiteSpeed), so an install left plain gets the structure WordPress picks when its own check passes. Not in a
-     * project's own containers, whose webserver is the app's. A failure here leaves the install as WordPress made it.
+     * WordPress enables pretty permalinks on install only when the new site can request itself, which fails behind a
+     * self-signed certificate or without hairpin routing. Every PHP hosting webserver rewrites, so an install left
+     * plain gets the structure WordPress would pick. Not in a project's own containers, whose webserver is the app's.
+     * A failure here leaves the install as WordPress made it.
      */
     private function prettyPermalinksIfLeftPlain(): void
     {
@@ -281,16 +305,18 @@ final class Core
     }
 
     /**
-     * The version the install has afterwards, which must be the release the requested version names: WP-CLI answers
-     * "up to date" and installs nothing for a version it will not take, so a success means the version changed.
-     * `latest` updates to the newest release, `nightly` to WP-CLI's nightly build; a value WordPress cannot publish,
-     * and a release older than the installed one, are refused with 422 and nothing is installed.
+     * The version the install has afterwards, which must be the release the requested version names, with its database
+     * migrated (`core update-db`): WP-CLI answers "up to date" and installs nothing for a version it will not take.
+     * `latest` updates to the newest release, `nightly` to WP-CLI's nightly build; an unpublishable value or a
+     * downgrade is refused with 422. A failed update adds what {@see CoreUpdateFailure} finds to WP-CLI's message.
      *
      * @return array{version: string, message: string}
      */
     public function update(string $version): array
     {
-        $result = $this->runUpdate($version);
+        $this->refuseNotARelease($version);
+        $this->refuseOlderThanInstalled($version);
+        $result = (new Maintenance($this->cli))->keptAcross(fn (array $keep): array => $this->runUpdate($version, $keep));
 
         return [
             'version' => $this->reportedVersion($version),
@@ -299,21 +325,36 @@ final class Core
     }
 
     /**
+     * @param  list<string>  $keep  arguments from Maintenance::keptAcross()
      * @return array{exit_code: int, stdout: string, stderr: string}
      */
-    private function runUpdate(string $version): array
+    private function runUpdate(string $version, array $keep = []): array
     {
-        $this->refuseNotARelease($version);
-        $this->refuseOlderThanInstalled($version);
         try {
-            return $this->cli->runOrFail(self::updateArgs($version));
+            $result = $this->cli->runOrFail([...self::updateArgs($version), ...$keep]);
         } catch (Exception $e) {
-            if (! str_contains($e->getMessage(), self::RELEASE_NOT_FOUND_MESSAGE)) {
-                throw $e;
+            if (str_contains($e->getMessage(), self::RELEASE_NOT_FOUND_MESSAGE)) {
+                throw self::notPublished($version);
             }
 
-            throw self::notPublished($version);
+            throw new Exception($e->getMessage().(new CoreUpdateFailure($this->cli))->explain($e->getMessage()), $e->httpStatus);
         }
+        $this->updateDatabase();
+
+        return $result;
+    }
+
+    /**
+     * `core update` replaces the files only; until the database is migrated to the new core's db_version, wp-admin
+     * shows nothing but "Database Update Required". A multisite migrates every site, as Network Admin's upgrade does.
+     */
+    private function updateDatabase(): void
+    {
+        $args = ['core', 'update-db'];
+        if ($this->cli->run(['core', 'is-installed', '--network'])['exit_code'] === 0) {
+            $args[] = '--network';
+        }
+        $this->cli->runOrFail($args);
     }
 
     /** WordPress publishes release numbers and their pre-releases only, so no other value can be installed. */
@@ -410,6 +451,46 @@ final class Core
         if ($this->cli->installHasFile(self::VERSION_FILE)) {
             throw new Exception("WordPress core is already present in {$path}; it is not downloaded over it.", 409);
         }
+    }
+
+    /**
+     * WP-CLI asks downloads.wordpress.org once, with a 10-second connect timeout, so a network failure is tried again
+     * unless the attempt left core behind; any other failure is the answer at once.
+     *
+     * @param  list<string>  $args
+     * @return array{exit_code: int, stdout: string, stderr: string}
+     */
+    private function downloadWithRetries(array $args): array
+    {
+        for ($attempt = 1; ; $attempt++) {
+            $result = $this->cli->run($args);
+            if ($result['exit_code'] === 0) {
+                return $result;
+            }
+            $message = $this->cli->failureMessage($result);
+            if (preg_match(self::TRANSIENT_DOWNLOAD_PATTERN, $message) !== 1) {
+                throw new Exception($message);
+            }
+            if ($attempt >= self::DOWNLOAD_ATTEMPTS || $this->cli->installHasFile(self::VERSION_FILE)) {
+                throw new Exception($message."\nWordPress could not be downloaded from wordpress.org in {$attempt} "
+                    .'attempt(s): the connection failed or timed out. Try again later.');
+            }
+            try {
+                Log::warning("WordPress download attempt {$attempt} failed, trying again: ".strtok($message, "\n"));
+            } catch (\Throwable) {
+            }
+            $this->pauseBeforeRetry(self::DOWNLOAD_RETRY_DELAYS[$attempt - 1]);
+        }
+    }
+
+    private function pauseBeforeRetry(int $seconds): void
+    {
+        if ($this->pause !== null) {
+            ($this->pause)($seconds);
+
+            return;
+        }
+        sleep($seconds);
     }
 
     /** @return list<string> */

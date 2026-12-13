@@ -12,6 +12,7 @@ use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\FpmStack;
 use App\System\Project\PhpHosting\Services\RunnerServiceManager;
 use App\System\Project\PhpHosting\WordPress\MustUsePlugin;
+use App\System\Project\PhpHosting\PhpRuntime;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use App\System\Services\Webserver;
 use Mockery;
@@ -128,6 +129,8 @@ class PhpHostingApplicationTest extends TestCase
         $this->assertSame('account-container.exec', LocalRoot::action($system->processJournal[0]));
         $command = LocalRoot::values($system->processJournal[0]);
         $this->assertSame(['alice', '1001:1001', '', '0'], array_slice($command, 0, 4));
+        $this->assertSame(['timeout', '-k', '10', (string) PhpRuntime::WP_CLI_SECONDS], array_slice($command, 4, 4), 'stopped in the container with what it started');
+        $command = [...array_slice($command, 0, 4), ...array_slice($command, 8)];
         $this->assertSame('/usr/bin/php8.3', $command[4]);
         $this->assertSame('-d', $command[5]);
         $this->assertSame('memory_limit=384M', $command[6]);
@@ -135,8 +138,9 @@ class PhpHostingApplicationTest extends TestCase
         $this->assertSame('/opt/wp-cli.phar', $command[11]);
         $this->assertSame('--exec='.MustUsePlugin::MEND_ON_LOAD, $command[12], 'an old must-use plugin is mended first');
         $this->assertStringEndsWith(MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD, $command[13], 'WordPress knows the webserver rewrites URLs');
-        $this->assertSame('plugin', $command[14]);
-        $this->assertSame('list', $command[15]);
+        $this->assertSame('--exec='.WpCli::ownDeprecationsDropped(PhpRuntime::WP_CLI_PHAR), $command[14], "WP-CLI's own deprecations stay out of debug.log");
+        $this->assertSame('plugin', $command[15]);
+        $this->assertSame('list', $command[16]);
     }
 
     /** A --path that names a subdirectory of a document root still picks that domain's PHP. */

@@ -42,8 +42,25 @@ final class Sso
         }
 
         return [
-            'url' => rtrim($siteurl, '/').'/?panelalpha_sso='.$token,
+            'url' => self::withToken($siteurl, $token),
         ];
+    }
+
+    /**
+     * The token is a parameter of its own: appended as text, a siteurl with a query would take it into that query's
+     * last value.
+     */
+    private static function withToken(string $siteurl, string $token): string
+    {
+        $fragment = strpos($siteurl, '#');
+        $url = $fragment === false ? $siteurl : substr($siteurl, 0, $fragment);
+        if (! str_contains($url, '?')) {
+            $url = rtrim($url, '/').'/?';
+        } elseif (! str_ends_with($url, '?') && ! str_ends_with($url, '&')) {
+            $url .= '&';
+        }
+
+        return $url.'panelalpha_sso='.$token.($fragment === false ? '' : substr($siteurl, $fragment));
     }
 
     private function muPlugin(): EnsuresMustUsePlugin

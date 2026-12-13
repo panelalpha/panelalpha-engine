@@ -41,6 +41,7 @@ final class CertificateStatus
      *   not_after?: int|null,
      *   domains?: list<string>,
      *   chain_trusted?: ?bool,
+     *   self_issued?: bool,
      * } $cert as {@see Domain::getSslCertificateInfo()} returns it
      * @param  string  $domain  the name actually being served
      * @param  int|null  $now  unix time, for tests
@@ -110,12 +111,16 @@ final class CertificateStatus
     }
 
     /**
-     * A certificate that issued itself, judged by the two common names alone.
+     * A certificate that issued itself: the same common name in issuer and subject, or, where the certificate has none,
+     * the same whole name ({@see CertificateFacts}).
      *
      * @param  array<string, mixed>  $cert
      */
     private static function isSelfSigned(array $cert): bool
     {
+        if (($cert['self_issued'] ?? false) === true) {
+            return true;
+        }
         $subject = trim((string) ($cert['common_name'] ?? ''));
         $issuer = trim((string) ($cert['issuer_common_name'] ?? ''));
 
@@ -138,13 +143,14 @@ final class CertificateStatus
     }
 
     /**
-     * Whether the certificate is for the name being served; a wildcard covers one front label, as in browsers.
+     * Whether the certificate is for the name being served; a wildcard covers one front label, as in browsers. Names
+     * compare as DNS names: case and a trailing dot (`shop.example.com.`) make no difference.
      *
      * @param  mixed  $names
      */
     public static function covers($names, string $domain): bool
     {
-        $domain = strtolower(trim($domain));
+        $domain = rtrim(strtolower(trim($domain)), '.');
         if ($domain === '' || ! is_array($names)) {
             return false;
         }
@@ -153,7 +159,7 @@ final class CertificateStatus
             if (! is_string($name)) {
                 continue;
             }
-            $name = strtolower(trim($name));
+            $name = rtrim(strtolower(trim($name)), '.');
             if ($name === $domain) {
                 return true;
             }

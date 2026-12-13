@@ -20,6 +20,9 @@ use PHPUnit\Framework\TestCase;
  */
 class MaintenanceTest extends TestCase
 {
+    /** WP-CLI 2.x on PHP 8.4 prints its own deprecations to stdout before the error. */
+    private const WP_CLI_DEPRECATION = "Deprecated: Mustache_Engine::loadSource(): Implicitly marking parameter \$context as nullable is deprecated, the explicit nullable type must be used instead in phar:///usr/local/bin/wp/vendor/mustache/mustache/src/Mustache/Engine.php on line 790\n";
+
     protected function tearDown(): void
     {
         Mockery::close();
@@ -173,6 +176,7 @@ class MaintenanceTest extends TestCase
         $this->assertSame(
             [
                 ['maintenance-mode', 'activate', '--path=/home/alice/example.test/public_html'],
+                ['eval', Maintenance::pinCode(), '--path=/home/alice/example.test/public_html'],
                 ['maintenance-mode', 'is-active', '--path=/home/alice/example.test/public_html'],
             ],
             $sequence
@@ -220,6 +224,7 @@ class MaintenanceTest extends TestCase
                     'stdout' => 'Error: Could not activate maintenance mode.',
                     'stderr' => '',
                 ],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
             ],
         );
 
@@ -232,6 +237,93 @@ class MaintenanceTest extends TestCase
         }
     }
 
+    public function test_activating_a_site_already_in_maintenance_mode_succeeds(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 1, 'stdout' => self::WP_CLI_DEPRECATION, 'stderr' => "Error: Maintenance mode already activated.\n"],
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        $this->assertSame(['enabled' => true, 'message' => 'Maintenance mode already activated.'], $maintenance->set(true));
+        $this->assertSame('is-active', $sequence[1][1]);
+    }
+
+    public function test_deactivating_a_site_not_in_maintenance_mode_succeeds(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: Maintenance mode already deactivated.\n"],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        $this->assertSame(['enabled' => false, 'message' => 'Maintenance mode already deactivated.'], $maintenance->set(false));
+    }
+
+    public function test_a_failed_set_names_the_error_without_the_php_deprecations_before_it(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 1, 'stdout' => self::WP_CLI_DEPRECATION, 'stderr' => "Error: Could not create the .maintenance file.\n"],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        try {
+            $maintenance->set(true);
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame('Error: Could not create the .maintenance file.', $e->getMessage());
+        }
+    }
+
+    public function test_a_failed_set_whose_read_back_fails_too_keeps_its_own_error(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: This does not seem to be a WordPress installation.\n"],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: This does not seem to be a WordPress installation.\n"],
+            ],
+        );
+
+        try {
+            $maintenance->set(false);
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame('Error: This does not seem to be a WordPress installation.', $e->getMessage());
+        }
+    }
+
+    /** PHP diagnostics name internal paths (phar://), so they are never the message. */
+    public function test_output_that_is_only_php_diagnostics_is_the_generic_message(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 255, 'stdout' => self::WP_CLI_DEPRECATION, 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        try {
+            $maintenance->set(true);
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame('WP-CLI command failed.', $e->getMessage());
+        }
+    }
+
     public function test_set_fails_when_wp_cli_reported_success_but_maintenance_mode_stayed_off(): void
     {
         $sequence = [];
@@ -239,6 +331,7 @@ class MaintenanceTest extends TestCase
             $sequence,
             results: [
                 ['exit_code' => 0, 'stdout' => "Enabling Maintenance mode...\nSuccess: Activated Maintenance mode.\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
                 ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
             ],
         );
@@ -271,6 +364,225 @@ class MaintenanceTest extends TestCase
             $this->assertStringStartsWith('Maintenance mode is still on although WP-CLI reported success', $e->getMessage());
             $this->assertStringContainsString('could not remove .maintenance', $e->getMessage());
         }
+    }
+
+    /**
+     * WordPress stops honouring a .maintenance whose $upgrading is ten minutes old (wp_is_maintenance_mode()), so a
+     * mode turned on as a setting would silently end; the file is dated in the future instead.
+     */
+    public function test_activate_dates_the_maintenance_file_so_wordpress_keeps_honouring_it(): void
+    {
+        $code = Maintenance::pinCode();
+        $this->assertStringContainsString('ABSPATH . ".maintenance"', $code);
+        $this->assertStringContainsString('WP_CLI::error', $code);
+
+        $dir = sys_get_temp_dir().'/maint-pin-'.bin2hex(random_bytes(4)).'/';
+        mkdir($dir);
+        try {
+            (static function (string $code): void {
+                eval($code);
+            })(str_replace('ABSPATH', var_export($dir, true), $code));
+            $upgrading = null;
+            require $dir.'.maintenance';
+            $this->assertSame(Maintenance::PINNED_UPGRADING, $upgrading);
+            $this->assertLessThan(600, time() - $upgrading, 'wp_is_maintenance_mode() keeps serving the page');
+            $this->assertGreaterThan(time() + 50 * 365 * 86400, $upgrading);
+        } finally {
+            @unlink($dir.'.maintenance');
+            @rmdir($dir);
+        }
+    }
+
+    /** The site and an SSO link with a dead token keep the maintenance page, so the owner can still reach wp-admin. */
+    public function test_the_maintenance_file_lets_wp_admin_and_the_sso_link_through_and_nothing_else(): void
+    {
+        $dir = sys_get_temp_dir().'/maint-pass-'.bin2hex(random_bytes(4)).'/';
+        mkdir($dir);
+        try {
+            (static function (string $code): void {
+                eval($code);
+            })(str_replace('ABSPATH', var_export($dir, true), Maintenance::pinCode()));
+            file_put_contents($dir.'wordpress.php', self::WORDPRESS_STAND_IN);
+
+            $served = [];
+            foreach (['front page', 'wp-admin', 'wp-login.php', 'sso link', 'sso link with a dead token'] as $request) {
+                exec(implode(' ', array_map('escapeshellarg', [PHP_BINARY, $dir.'wordpress.php', $dir.'.maintenance', $request])), $output);
+                $served[$request] = trim((string) end($output));
+                $output = [];
+            }
+
+            $this->assertSame([
+                'front page' => 'maintenance page',
+                'wp-admin' => 'page',
+                'wp-login.php' => 'page',
+                'sso link' => 'logged in, sent to wp-admin',
+                'sso link with a dead token' => 'maintenance page',
+            ], $served);
+        } finally {
+            @unlink($dir.'wordpress.php');
+            @unlink($dir.'.maintenance');
+            @rmdir($dir);
+        }
+    }
+
+    /** The in-update re-pin writes the same file, so a mode put back after an update still lets wp-admin through. */
+    public function test_the_in_process_pin_writes_the_file_that_lets_wp_admin_through(): void
+    {
+        $this->assertStringContainsString('enable_maintenance_mode', Maintenance::keepPinnedCode());
+        $this->assertStringContainsString('enable_maintenance_mode', Maintenance::pinCode());
+    }
+
+    /**
+     * What WordPress does with .maintenance: wp_maintenance() requires it in wp_is_maintenance_mode() and asks the
+     * `enable_maintenance_mode` filter, before plugins load; the SSO must-use plugin reads its token on `init`.
+     * $argv[1] the file, $argv[2] the request.
+     */
+    private const WORDPRESS_STAND_IN = <<<'PHP'
+        <?php
+        $GLOBALS['hooks'] = [];
+        function add_filter($hook, $callback, $priority = 10) { $GLOBALS['hooks'][$hook][$priority][] = $callback; }
+        function add_action($hook, $callback, $priority = 10) { add_filter($hook, $callback, $priority); }
+        function apply_filters($hook, $value) { $byPriority = $GLOBALS['hooks'][$hook] ?? []; ksort($byPriority); foreach ($byPriority as $callbacks) { foreach ($callbacks as $callback) { $value = $callback($value); } } return $value; }
+        function do_action($hook) { apply_filters($hook, null); }
+        function wp_is_maintenance_mode() { global $upgrading; require $GLOBALS['file']; if (time() - $upgrading >= 600) { return false; } return apply_filters('enable_maintenance_mode', true); }
+        function wp_maintenance() { if (wp_is_maintenance_mode()) { echo "maintenance page", PHP_EOL; exit; } }
+        $GLOBALS['file'] = $argv[1];
+        $request = $argv[2];
+        $_SERVER['SCRIPT_FILENAME'] = $request === 'wp-login.php' ? '/var/www/html/wp-login.php' : '/var/www/html/index.php';
+        if ($request === 'wp-admin') { define('WP_ADMIN', true); $_SERVER['SCRIPT_FILENAME'] = '/var/www/html/wp-admin/index.php'; }
+        if (str_starts_with($request, 'sso link')) { $_REQUEST['panelalpha_sso'] = '4102444800_token'; }
+        wp_maintenance();
+        add_action('init', static function () use ($request) { if ($request === 'sso link') { echo "logged in, sent to wp-admin", PHP_EOL; exit; } });
+        do_action('init');
+        echo "page", PHP_EOL;
+        PHP;
+
+    /** A plugin, theme or core update deletes .maintenance when it ends; a mode that was on is put back. */
+    public function test_kept_across_puts_back_a_mode_the_update_ended(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => 'Success: Activated Maintenance mode.', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        $this->assertSame('updated', $maintenance->keptAcross(fn (): string => 'updated'));
+
+        $this->assertSame(
+            [
+                ['maintenance-mode', 'is-active'],
+                ['maintenance-mode', 'is-active'],
+                ['maintenance-mode', 'activate'],
+                ['eval', Maintenance::pinCode()],
+                ['maintenance-mode', 'is-active'],
+            ],
+            array_map(fn (array $args): array => array_slice($args, 0, -1), $sequence),
+        );
+    }
+
+    /** The update command itself gets the --exec that re-pins .maintenance inside its process; a mode that was off gets none. */
+    public function test_kept_across_hands_the_update_the_in_process_pin_only_when_the_mode_was_on(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+        $this->assertSame(['--exec='.Maintenance::keepPinnedCode()], $maintenance->keptAcross(fn (array $keep): array => $keep));
+
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [['exit_code' => 1, 'stdout' => '', 'stderr' => '']],
+        );
+        $this->assertSame([], $maintenance->keptAcross(fn (array $keep): array => $keep));
+    }
+
+    /**
+     * WordPress's upgrader deletes .maintenance at its end and the engine's put-back runs only after the command, so
+     * the site served pages for seconds in between. The --exec code puts the dated file back on the hooks the
+     * upgrader fires right after its delete, and leaves a file that is there alone.
+     */
+    public function test_the_in_process_pin_rewrites_a_deleted_maintenance_file_on_the_upgrader_hooks(): void
+    {
+        if (! class_exists('WP_CLI', false)) {
+            eval('class WP_CLI { public static array $hooks = []; public static function add_wp_hook($tag, $callback, $priority = 10, $args = 1) { self::$hooks[] = [$tag, $callback, $priority]; } }');
+        }
+        \WP_CLI::$hooks = [];
+        $dir = sys_get_temp_dir().'/maint-keep-'.bin2hex(random_bytes(4)).'/';
+        mkdir($dir);
+        try {
+            (static function (string $code): void {
+                eval($code);
+            })(str_replace('ABSPATH', var_export($dir, true), Maintenance::keepPinnedCode()));
+
+            $this->assertSame(
+                ['update_feedback', '_core_updated_successfully', 'upgrader_process_complete'],
+                array_column(\WP_CLI::$hooks, 0),
+            );
+            foreach (\WP_CLI::$hooks as [$hook, $callback, $priority]) {
+                $this->assertSame(PHP_INT_MIN, $priority, $hook.' runs before every other callback');
+                @unlink($dir.'.maintenance');
+                $this->assertSame('passed through', $callback('passed through'));
+                $upgrading = null;
+                require $dir.'.maintenance';
+                $this->assertSame(Maintenance::PINNED_UPGRADING, $upgrading, $hook);
+            }
+
+            file_put_contents($dir.'.maintenance', '<?php $upgrading = 1; ?>');
+            (\WP_CLI::$hooks[0][1])();
+            $this->assertSame('<?php $upgrading = 1; ?>', file_get_contents($dir.'.maintenance'), 'a file that is there is left alone');
+        } finally {
+            @unlink($dir.'.maintenance');
+            @rmdir($dir);
+        }
+    }
+
+    public function test_kept_across_leaves_a_mode_that_was_off_alone(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [['exit_code' => 1, 'stdout' => '', 'stderr' => '']],
+        );
+
+        $maintenance->keptAcross(fn (): null => null);
+
+        $this->assertCount(1, $sequence, 'only the read before the update');
+    }
+
+    public function test_kept_across_puts_the_mode_back_after_a_failed_update_and_keeps_its_error(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => 'Success: Activated Maintenance mode.', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        try {
+            $maintenance->keptAcross(function (): never {
+                throw new WordPressException('Error: Download failed.');
+            });
+            $this->fail('The update\'s failure was swallowed.');
+        } catch (WordPressException $e) {
+            $this->assertSame('Error: Download failed.', $e->getMessage());
+        }
+        $this->assertSame(['maintenance-mode', 'activate'], array_slice($sequence[2], 0, 2));
     }
 
     /**

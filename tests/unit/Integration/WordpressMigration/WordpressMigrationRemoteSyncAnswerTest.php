@@ -55,6 +55,44 @@ class WordpressMigrationRemoteSyncAnswerTest extends WordpressMigrationTestCase
         $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_REMOTE_SYNC));
     }
 
+    /**
+     * With EGRESS_ALLOW_PRIVATE the engine let a private address through, the source's plugin refused it as its own
+     * guard does, and the step failed with only "The destination address is not allowed.": no word of which side.
+     */
+    public function test_a_destination_the_source_plugin_refuses_says_which_side_refused_and_what_lifts_it(): void
+    {
+        $migration = $this->ready();
+        $http = (new RoutedSourceHttpClient)->on('POST', self::REMOTE_SYNC, new SourceHttpResponse(json_encode([
+            'code' => 'destination_not_allowed',
+            'message' => 'The destination address is not allowed.',
+            'data' => ['status' => 400],
+        ], JSON_THROW_ON_ERROR), 400));
+
+        try {
+            (new RemoteSyncStep(new SourceConnection(fn () => $http)))->run($migration);
+            $this->fail('The step must fail');
+        } catch (RuntimeException $e) {
+            $this->assertStringStartsWith("The source site's PanelAlpha Migrator refused to send the transfer to ", $e->getMessage());
+            $this->assertStringContainsString('allowed_destinations in wp-content/panelalpha-migrator-setup.php on the source site', $e->getMessage());
+            $this->assertStringContainsString("EGRESS_ALLOW_PRIVATE lifts only this engine's checks", $e->getMessage());
+        }
+
+        $this->assertNull($migration->fresh()->plugin_migration_id);
+        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_REMOTE_SYNC));
+    }
+
+    public function test_another_refusal_of_the_source_plugin_keeps_its_own_message(): void
+    {
+        $migration = $this->ready();
+        $http = (new RoutedSourceHttpClient)->on('POST', self::REMOTE_SYNC, new SourceHttpResponse(json_encode([
+            'code' => 'invalid_token',
+            'message' => 'Invalid token.',
+        ], JSON_THROW_ON_ERROR), 403));
+
+        $this->expectExceptionMessage('Invalid token.');
+        (new RemoteSyncStep(new SourceConnection(fn () => $http)))->run($migration);
+    }
+
     public function test_a_record_without_a_migrator_token_sends_nothing(): void
     {
         $migration = $this->ready(migratorToken: null);

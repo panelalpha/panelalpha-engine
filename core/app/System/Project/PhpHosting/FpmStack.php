@@ -71,6 +71,31 @@ final class FpmStack implements PhpStack
         $this->runHandlerScript($project, $phpVersion, self::reloadScript($phpVersion), 'reload');
     }
 
+    /**
+     * SIGUSR2: the master starts itself again under the same PID, reads php.ini and the pool afresh and keeps its
+     * listening socket, so a request arriving meanwhile waits instead of failing; a restart closes the socket for
+     * about a second. The supervisor sees no exit.
+     */
+    public function reloadPhpConfig(PhpHosting $project, string $phpVersion): void
+    {
+        $this->runHandlerScript($project, $phpVersion, self::reloadConfigScript($phpVersion), 'reload');
+    }
+
+    /** Inside the account: signal the running master to reload, then wait for it. */
+    public static function reloadConfigScript(string $phpVersion): string
+    {
+        $version = self::version($phpVersion);
+        $master = self::masterPattern($version);
+        $notManaged = self::EXIT_NOT_MANAGED;
+
+        return <<<BASH
+            master=\$(pgrep -f '{$master}' | head -n 1)
+            [ -n "\$master" ] || exit {$notManaged}
+            kill -USR2 "\$master" || { echo 'php-fpm{$version} could not be signalled' >&2; exit 1; }
+            sleep 1
+            BASH."\n".self::waitForMaster($version);
+    }
+
     private function runHandlerScript(PhpHosting $project, string $phpVersion, string $script, string $action): void
     {
         $process = $this->system->runProcess($project->execArgv(['bash', '-c', $script]));

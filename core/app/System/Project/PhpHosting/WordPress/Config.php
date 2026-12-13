@@ -2,6 +2,7 @@
 
 namespace App\System\Project\PhpHosting\WordPress;
 
+use App\Exceptions\ProblemException;
 use App\System\Project\Dind\AppDatabase;
 
 /**
@@ -17,6 +18,18 @@ final class Config
      * the pattern size, before this length is reached.
      */
     public const MAX_VALUE_LENGTH = 16384;
+
+    /** The problem code of a raw value that is not one PHP literal. */
+    public const RAW_NOT_LITERAL = 'raw_value_not_literal';
+
+    /**
+     * A raw value WP-CLI writes as it is: true, false or null, a number, or a quoted string with no backslash (WP-CLI
+     * would drop one, see writableValue()) and, in double quotes, no variable to expand.
+     */
+    private const PHP_LITERAL = '/^\s*(?:true|false|null|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|\'[^\'\\\\]*\'|"[^"\\\\$]*")\s*$/Di';
+
+    /** The longest name set() writes, as a new entry's name is capped where it is created. */
+    public const MAX_NAME_LENGTH = 255;
 
     public function __construct(
         private WpCli $cli,
@@ -110,11 +123,18 @@ final class Config
     {
         $this->assertType($type);
         self::assertValueLength($value);
+        if ($raw) {
+            self::assertPhpLiteral($value);
+        }
+        if ($type !== 'constant' && ltrim($name, '$') === 'table_prefix') {
+            $this->assertTablesUsePrefix($value);
+        }
         [$written, $raw] = self::writableValue($value, $raw);
         $args = ['config', 'set', WpCli::positional($name), $written, '--type='.$type];
         if ($raw) {
             $args[] = '--raw';
         }
+        self::assertWritableName($name);
         $result = $this->cli->runOrFail($args);
 
         return [
@@ -184,11 +204,23 @@ final class Config
     }
 
     /**
+     * The entries wp-config.php cannot load WordPress without: the database login, ABSPATH and $table_prefix. Removing
+     * one takes the site down at once, and the database password could never be read back to put it again.
+     */
+    public const REQUIRED = [
+        'constant' => ['DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_HOST', 'ABSPATH'],
+        'variable' => ['table_prefix'],
+    ];
+
+    /**
+     * A {@see REQUIRED} entry is refused with 422 and nothing is changed; its value can still be set.
+     *
      * @return array{constant: string, message: string}
      */
     public function delete(string $name, string $type = 'constant'): array
     {
         $this->assertType($type);
+        self::refuseRequired($name, $type);
         $result = $this->cli->runOrFail(
             ['config', 'delete', WpCli::positional($name), '--type='.$type],
         );
@@ -200,18 +232,36 @@ final class Config
     }
 
     /**
-     * WP-CLI would read a value starting with '-' as an option, so it goes as
-     * the raw PHP that writes the same wp-config.php line.
+     * WP-CLI would read a value starting with '-' as an option, so it goes as the raw PHP that writes the same
+     * wp-config.php line. WP-CLI's preg_replace() also halves backslashes, so such a value goes as a double-quoted
+     * PHP string with no backslash of its own ({@see doubleQuoted()}).
      *
      * @return array{string, bool}
      */
     private static function writableValue(string $value, bool $raw): array
     {
+        if (! $raw && str_contains($value, '\\')) {
+            return [self::doubleQuoted($value), true];
+        }
         if (! str_starts_with($value, '-')) {
             return [$value, $raw];
         }
 
         return [$raw ? '('.$value.')' : var_export($value, true), true];
+    }
+
+    /**
+     * The PHP string literal of $value with each backslash, double quote, dollar sign and control character written as
+     * \xNN: nothing in it means anything to preg_replace(), and it never ends in a backslash, so WP-CLI also finds where
+     * the value ends when it reads the line again.
+     */
+    private static function doubleQuoted(string $value): string
+    {
+        return '"'.preg_replace_callback(
+            '/[\\\\"$\x00-\x1f\x7f]/',
+            fn (array $match): string => sprintf('\\x%02x', ord($match[0])),
+            $value
+        ).'"';
     }
 
     /**
@@ -229,11 +279,79 @@ final class Config
         return trim($this->cli->runOrFail($args)['stdout']);
     }
 
+    /**
+     * WordPress reads every table through $table_prefix: a prefix with characters it refuses stops the site, and one no
+     * table uses sends every visitor to the installer, where anyone can set up a new site and its administrator. A
+     * prefix is set only when the site's database has its options table.
+     */
+    private function assertTablesUsePrefix(string $prefix): void
+    {
+        if (preg_match('/^[A-Za-z0-9_]*$/D', $prefix) !== 1) {
+            throw new Exception("'{$prefix}' cannot be the table prefix: WordPress allows only letters, digits and _.");
+        }
+        $result = $this->cli->run(['db', 'tables', $prefix.'options', '--all-tables']);
+        if ($result['exit_code'] !== 0 || trim($result['stdout']) !== $prefix.'options') {
+            throw new Exception(
+                "No table of this site's database uses the prefix '{$prefix}' ({$prefix}options is missing), so WordPress"
+                .' would start its installer. Rename the tables first.'
+            );
+        }
+    }
+
+    private static function refuseRequired(string $name, string $type): void
+    {
+        foreach (self::REQUIRED as $entryType => $names) {
+            if (($type === $entryType || $type === 'all') && in_array(ltrim($name, '$'), $names, true)) {
+                throw new Exception(
+                    "{$name} cannot be deleted: WordPress needs it in wp-config.php to load the site. Set a new value instead."
+                );
+            }
+        }
+    }
+
     private function assertType(string $type): void
     {
         if (! in_array($type, self::TYPES, true)) {
             throw new Exception("Invalid wp-config type: {$type}.");
         }
+    }
+
+    /**
+     * The name goes into wp-config.php as PHP: `define( 'NAME', ... )` or `$name = ...`. Anything but a PHP identifier,
+     * or a 5 000-character one, was written as given.
+     */
+    private static function assertWritableName(string $name): void
+    {
+        $identifier = str_starts_with($name, '$') ? substr($name, 1) : $name;
+        if (strlen($identifier) <= self::MAX_NAME_LENGTH && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $identifier) === 1) {
+            return;
+        }
+
+        $shown = mb_strimwidth($name, 0, 40, '...');
+        throw new Exception(
+            "'{$shown}' cannot be a wp-config.php name: use letters, digits and _, not starting with a digit, "
+            .'at most '.self::MAX_NAME_LENGTH.' characters.'
+        );
+    }
+
+    /**
+     * Anything but a PHP literal is refused before the file is touched: a bare `ok` would write
+     * `define( 'C', ok );`, a fatal error in PHP 8.
+     *
+     * @throws ProblemException 422 on value
+     */
+    private static function assertPhpLiteral(string $value): void
+    {
+        if (preg_match(self::PHP_LITERAL, $value) === 1) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'value',
+            self::RAW_NOT_LITERAL,
+            'A raw value must be one PHP literal: true, false, null, a number, or a quoted string without a backslash '
+            .'or, in double quotes, a $. Send anything else without raw, and it is written as a string.'
+        );
     }
 
     /** A longer value is one the list cannot read back, so it is refused before anything is written. */

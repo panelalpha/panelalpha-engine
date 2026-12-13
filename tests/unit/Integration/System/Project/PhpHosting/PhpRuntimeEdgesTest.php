@@ -74,7 +74,8 @@ class PhpRuntimeEdgesTest extends TestCase
 
         $this->runtime($user)->runWpCli(['core', 'version']);
 
-        $this->assertSame('memory_limit='.$limit, LocalRoot::values($this->processes[0])[6]);
+        // After the account, its owner, workdir, env count and `timeout -k 10 <seconds>`, then the PHP binary and -d.
+        $this->assertSame('memory_limit='.$limit, LocalRoot::values($this->processes[0])[10]);
     }
 
     public function test_an_account_without_any_php_version_cannot_run_wp_cli(): void

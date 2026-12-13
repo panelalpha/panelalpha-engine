@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Queue;
 use RuntimeException;
 use ZipArchive;
 use Tests\Support\FakeSourceHttpClient;
+use Tests\Support\RoutedSourceHttpClient;
 
 /**
  * Fixture HTML wp-admin: successful login extracts the nonce; a bad pair
@@ -45,6 +46,26 @@ class WordpressMigrationLoginTest extends WordpressMigrationTestCase
         $this->assertSame('abc123nonce', $nonce);
         $this->assertSame('https://example.com/blog', $client->homeUrl());
         $this->assertTrue($client->hasAdminSession());
+    }
+
+    /**
+     * Behind a TLS-terminating proxy the origin answers `/wp-admin` with a 301 to `http://…/wp-admin/`, which the
+     * redirect guard refused as a downgrade; the dashboard is read at its own URL instead.
+     */
+    public function test_login_reads_the_dashboard_at_its_trailing_slash(): void
+    {
+        $http = (new RoutedSourceHttpClient)
+            ->on('POST', 'https://example.com/wp-login.php', new SourceHttpResponse('<html>login ok</html>', 200))
+            ->on('GET', 'https://example.com/wp-admin', new SourceHttpResponse('', 301))
+            ->on('GET', 'https://example.com/wp-admin/', RoutedSourceHttpClient::admin());
+
+        $nonce = (new SourceWordpressClient($http))->logIn(new SourceSite('https://example.com'), 'admin', 'secret-password');
+
+        $this->assertNotSame('', $nonce);
+        $this->assertSame(
+            ['POST https://example.com/wp-login.php', 'GET https://example.com/wp-admin/'],
+            array_map(static fn (array $call): string => $call['method'] . ' ' . $call['url'], $http->calls),
+        );
     }
 
     public function test_bad_credentials_fail_step_without_remote_sync(): void

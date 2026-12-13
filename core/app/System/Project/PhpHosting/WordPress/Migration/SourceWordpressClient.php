@@ -129,6 +129,12 @@ final class SourceWordpressClient
     }
 
     /**
+     * The dashboard with its trailing slash: without it the origin's mod_dir answers a 301 built from its own scheme,
+     * which behind a TLS-terminating proxy is `http://`, and the redirect guard refused the import as a downgrade.
+     */
+    private const ADMIN_PATH = '/wp-admin/';
+
+    /**
      * Log into wp-admin and return the ajax nonce; cookies stay on $this->http. The admin e-mail check is
      * answered only with $confirmAdminEmail, since the session exists behind it and answering changes the site.
      *
@@ -156,7 +162,7 @@ final class SourceWordpressClient
             $this->http->request('POST', $loginUrl, $query);
         }
 
-        $admin = $this->http->request('GET', $home.'/wp-admin');
+        $admin = $this->http->request('GET', $home.self::ADMIN_PATH);
         $nonce = WpAdminHtml::ajaxNonce($admin->body);
         if ($nonce === '') {
             throw SourceCheckFailed::loginFailed();
@@ -718,7 +724,7 @@ final class SourceWordpressClient
             $message = isset($decoded['message']) && is_string($decoded['message'])
                 ? strip_tags($decoded['message'])
                 : 'Unknown error from migrator plugin';
-            throw new RuntimeException($message);
+            throw new SourcePluginRefused($message, is_string($decoded['code'] ?? null) ? $decoded['code'] : null);
         }
 
         return $decoded;

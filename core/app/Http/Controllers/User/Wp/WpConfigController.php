@@ -142,7 +142,7 @@ class WpConfigController extends WordPressController
     )]
     public function store(string $username, WpConfigCreateRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->create(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->create(
             array_intersect_key($validated, array_flip([
                 'dbname', 'dbuser', 'dbpass', 'dbhost', 'dbprefix', 'dbcharset', 'dbcollate', 'locale', 'force', 'skip_check',
             ])),
@@ -215,7 +215,9 @@ class WpConfigController extends WordPressController
         summary: 'Set a WordPress wp-config constant',
         description: 'Sets a constant (or, with `type`, a variable) in wp-config.php via `wp config '
             .'set`. The value is stored as sent, an empty string and surrounding whitespace '
-            .'included. Pass `raw=true` for unquoted PHP values such as true/false. '
+            .'included. Pass `raw=true` for unquoted PHP values such as true/false; a raw value must be '
+            .'one PHP literal (true, false, null, a number, or a quoted string without a backslash or, in double '
+            .'quotes, a `$`), anything else is a 422 on `value` and nothing is written. '
             .self::VALUE_LIMIT.' Optional `path` selects the install.',
         security: [['bearerAuth' => []]],
         tags: ['WP-CLI'],
@@ -227,7 +229,7 @@ class WpConfigController extends WordPressController
             required: ['value'],
             properties: [
                 new OA\Property(property: 'value', type: 'string', example: 'true'),
-                new OA\Property(property: 'raw', type: 'boolean', description: 'Place the value as raw PHP instead of a quoted string.'),
+                new OA\Property(property: 'raw', type: 'boolean', description: 'Place the value as raw PHP instead of a quoted string: one PHP literal only.'),
                 new OA\Property(
                     property: 'type',
                     type: 'string',
@@ -267,7 +269,7 @@ class WpConfigController extends WordPressController
     )]
     public function update(string $username, string $constant, WpConfigSetRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->set(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->set(
             $constant,
             (string) $validated['value'],
             (bool) ($validated['raw'] ?? false),
@@ -329,7 +331,7 @@ class WpConfigController extends WordPressController
     )]
     public function destroy(string $username, string $constant, WpConfigPathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->delete(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->delete(
             $constant,
             $validated['type'] ?? 'constant',
         ));

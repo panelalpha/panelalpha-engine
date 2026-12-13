@@ -179,6 +179,7 @@ class ConfigTest extends TestCase
         $this->assertSame(['host' => TestNetwork::LOOPBACK, 'port' => 6379], $body['value']);
     }
 
+    /** Each byte of it that is not UTF-8 reads as U+FFFD, so a JSON answer can carry it. */
     public function test_get_reads_a_value_json_cannot_carry_as_plain_output(): void
     {
         $sequence = [];
@@ -193,7 +194,7 @@ class ConfigTest extends TestCase
             ['config', 'get', 'SALT', '--type=constant', '--path=/home/alice/example.test/public_html'],
             $sequence[1]
         );
-        $this->assertSame("\xc3\x28", $body['value']);
+        $this->assertSame("\u{FFFD}(", $body['value']);
     }
 
     public function test_set_an_empty_variable(): void
@@ -375,6 +376,28 @@ class ConfigTest extends TestCase
         }
     }
 
+    /** The name is written into wp-config.php as PHP, so one that is no PHP identifier (e.g. 5 000 characters) is refused. */
+    public function test_a_name_that_is_no_php_identifier_is_refused_before_wp_cli_runs(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence);
+
+        foreach ([str_repeat('H', Config::MAX_NAME_LENGTH + 1), 'A B', "X', 1); echo('", '1ST', '', 'MY-CONST', '$'] as $name) {
+            try {
+                $config->set($name, 'v');
+                $this->fail("'{$name}' was written");
+            } catch (WordPressException $e) {
+                $this->assertSame(422, $e->httpStatus);
+                $this->assertStringContainsString('cannot be a wp-config.php name', $e->getMessage());
+            }
+        }
+        $this->assertSame([], $sequence);
+
+        $config->set(str_repeat('H', Config::MAX_NAME_LENGTH), 'v');
+        $config->set('$custom_var', 'v', type: 'variable');
+        $this->assertCount(2, $sequence);
+    }
+
     public function test_a_longer_credential_is_refused_before_wp_cli_runs(): void
     {
         $sequence = [];
@@ -408,6 +431,153 @@ class ConfigTest extends TestCase
         );
         $this->assertSame('--exec=x', $quoted['value']);
         $this->assertSame('-1', $raw['value']);
+    }
+
+    /**
+     * WP-CLI writes the line through preg_replace(), which reads `\\` in the quoted value it writes as
+     * one backslash. A DB_PASSWORD ending in a backslash became `'…\'`, a wp-config.php PHP cannot parse. This writes
+     * each value the way WP-CLI 2.8.1's config transformer does and reads the result back as PHP would.
+     */
+    public function test_a_value_with_a_backslash_is_written_back_as_it_was_given(): void
+    {
+        foreach (['pa55w0rd\\', 'a\\b', "it's \\\\ \"quoted\" \$HOME {\$x}\\", '-dash\\', "tab\there\\"] as $value) {
+            $sequence = [];
+            $config = $this->configWithFakeRunner($sequence);
+
+            $body = $config->set('DB_PASSWORD', $value);
+
+            $args = $sequence[0];
+            $raw = in_array('--raw', $args, true);
+            $this->assertSame(['config', 'set', 'DB_PASSWORD'], array_slice($args, 0, 3), $value);
+            $written = self::writtenByWpCli($args[3], $raw);
+            $this->assertSame($value, self::phpStringLiteral($written), $value);
+            $this->assertSame($value, $body['value']);
+        }
+    }
+
+    /**
+     * What WPConfigTransformer::update() puts in wp-config.php for a value: var_export() unless --raw, then the line
+     * goes through preg_replace() with only `$` escaped.
+     */
+    private static function writtenByWpCli(string $value, bool $raw): string
+    {
+        $line = "define( 'DB_PASSWORD', 'old' );";
+        $new = "define( 'DB_PASSWORD', ".($raw ? $value : var_export($value, true)).' );';
+        $result = preg_replace('/'.preg_quote($line, '/').'/', str_replace('$', '\$', $new), $line);
+        if (preg_match("/^define\\( 'DB_PASSWORD', (.*) \\);$/s", (string) $result, $match) !== 1) {
+            self::fail("Not a define line: {$result}");
+        }
+
+        return $match[1];
+    }
+
+    /** The string a single- or double-quoted PHP literal with no variables in it stands for, as PHP itself parses it. */
+    private static function phpStringLiteral(string $literal): string
+    {
+        $tokens = token_get_all('<?php '.$literal.';');
+        $string = $tokens[1] ?? null;
+        if (! is_array($string) || $string[0] !== T_CONSTANT_ENCAPSED_STRING || $string[1] !== $literal) {
+            self::fail("Not one PHP string literal: {$literal}");
+        }
+        $body = substr($literal, 1, -1);
+
+        return $literal[0] === "'"
+            ? str_replace(['\\\\', "\\'"], ['\\', "'"], $body)
+            : stripcslashes($body);
+    }
+
+    /** Deleting the database login, ABSPATH or $table_prefix took the site down with HTTP 500 and lost the password. */
+    public function test_delete_refuses_an_entry_wordpress_cannot_load_without(): void
+    {
+        $cases = [
+            ['DB_PASSWORD', 'constant'], ['DB_NAME', 'constant'], ['DB_USER', 'constant'], ['DB_HOST', 'constant'],
+            ['ABSPATH', 'constant'], ['table_prefix', 'variable'], ['DB_PASSWORD', 'all'], ['table_prefix', 'all'],
+        ];
+        foreach ($cases as [$name, $type]) {
+            $sequence = [];
+            $config = $this->configWithFakeRunner($sequence);
+            try {
+                $config->delete($name, $type);
+                $this->fail("{$name} ({$type}) was deleted.");
+            } catch (WordPressException $e) {
+                $this->assertSame(422, $e->httpStatus);
+                $this->assertStringContainsString("{$name} cannot be deleted", $e->getMessage());
+            }
+            $this->assertSame([], $sequence, 'WP-CLI is not run');
+        }
+    }
+
+    public function test_delete_still_removes_an_entry_of_the_same_name_but_another_type(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence);
+
+        $config->delete('table_prefix', 'constant');
+        $config->delete('db_password', 'constant');
+
+        $this->assertCount(2, $sequence);
+    }
+
+    /** A $table_prefix no table uses sent every visitor of the live site to the public WordPress installer. */
+    public function test_set_refuses_a_table_prefix_no_table_of_the_site_uses(): void
+    {
+        foreach (['variable', 'all'] as $type) {
+            $sequence = [];
+            $config = $this->configWithFakeRunner($sequence, [
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: Couldn't find any tables matching: zz_options\n"],
+            ]);
+            try {
+                $config->set('table_prefix', 'zz_', type: $type);
+                $this->fail("table_prefix ({$type}) was set.");
+            } catch (WordPressException $e) {
+                $this->assertSame(422, $e->httpStatus);
+                $this->assertStringContainsString('zz_options is missing', $e->getMessage());
+            }
+            $this->assertSame(
+                [['db', 'tables', 'zz_options', '--all-tables', '--path=/home/alice/example.test/public_html']],
+                $sequence,
+                'wp-config.php is not written',
+            );
+        }
+    }
+
+    public function test_set_refuses_a_table_prefix_wordpress_does_not_allow_before_running_wp_cli(): void
+    {
+        foreach (['zz-', 'zz_*', "zz_\n", 'zz; DROP'] as $prefix) {
+            $sequence = [];
+            $config = $this->configWithFakeRunner($sequence);
+            try {
+                $config->set('$table_prefix', $prefix, type: 'variable');
+                $this->fail("table_prefix '{$prefix}' was set.");
+            } catch (WordPressException $e) {
+                $this->assertSame(422, $e->httpStatus);
+            }
+            $this->assertSame([], $sequence);
+        }
+    }
+
+    public function test_set_writes_a_table_prefix_the_sites_tables_use(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence, [
+            ['exit_code' => 0, 'stdout' => "zz_options\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "Success: Updated the variable 'table_prefix' in the 'wp-config.php' file.\n", 'stderr' => ''],
+        ]);
+
+        $config->set('table_prefix', 'zz_', type: 'variable');
+
+        $this->assertSame(['config', 'set', 'table_prefix', 'zz_', '--type=variable', '--path=/home/alice/example.test/public_html'], $sequence[1]);
+    }
+
+    public function test_set_of_a_table_prefix_constant_is_not_checked(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence);
+
+        $config->set('table_prefix', 'zz_');
+
+        $this->assertCount(1, $sequence);
+        $this->assertSame('config', $sequence[0][0]);
     }
 
     public function test_delete_passes_argv_and_returns_body(): void

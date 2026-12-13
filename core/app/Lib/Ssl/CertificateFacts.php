@@ -23,6 +23,7 @@ final class CertificateFacts
      *   not_after: ?int,
      *   domains: list<string>,
      *   chain_trusted: ?bool,
+     *   self_issued: bool,
      * }|null null when the PEM is not a certificate this can read
      */
     public static function fromPem(string $pem, ?string $intermediates = null): ?array
@@ -48,7 +49,21 @@ final class CertificateFacts
             'chain_trusted' => TrustStore::verifies(
                 $pem.($intermediates === null ? '' : PHP_EOL.$intermediates)
             ),
+            'self_issued' => self::selfIssued($parsed),
         ];
+    }
+
+    /**
+     * Whether the issuer is the subject itself, judged on the whole name: a name too long for a common name (over 64
+     * characters) leaves both without one, as the engine signs it.
+     *
+     * @param  array<string, mixed>  $parsed
+     */
+    private static function selfIssued(array $parsed): bool
+    {
+        $subject = $parsed['subject'] ?? null;
+
+        return is_array($subject) && $subject !== [] && $subject === ($parsed['issuer'] ?? null);
     }
 
     /**

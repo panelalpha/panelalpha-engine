@@ -6,6 +6,8 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class WpApplicationPasswordPathRequest extends FormRequest
 {
+    use ChecksWpUserParameter;
+
     public function authorize(): bool
     {
         return true;
@@ -13,7 +15,7 @@ class WpApplicationPasswordPathRequest extends FormRequest
 
     public function rules(): array
     {
-        return [
+        return $this->userParameterRules() + [
             'path' => 'sometimes|nullable|string',
             'service' => ['sometimes', 'nullable', 'string', 'regex:/^[A-Za-z0-9][A-Za-z0-9_.-]*$/'],
             'skip_plugins' => 'sometimes|boolean',

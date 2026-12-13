@@ -244,7 +244,7 @@ class WpPluginController extends WordPressController
     )]
     public function installed(string $username, string $plugin, WpPluginPathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp) => $wp->plugins()->isInstalled($plugin));
+        return $this->respond($username, $request, fn (WordPress $wp) => $wp->plugins()->installedOrMustUse($plugin));
     }
 
     #[OA\Post(
@@ -306,7 +306,7 @@ class WpPluginController extends WordPressController
     )]
     public function install(string $username, WpPluginInstallRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->installExtension(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->installExtension(
             ExtensionPackage::PLUGIN,
             $validated,
             (bool) ($validated['force'] ?? false),
@@ -354,7 +354,7 @@ class WpPluginController extends WordPressController
     )]
     public function activate(string $username, string $plugin, WpPluginPathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp) => $wp->plugins()->activate($plugin));
+        return $this->change($username, $request, fn (WordPress $wp) => $wp->plugins()->activate($plugin));
     }
 
     #[OA\Post(
@@ -398,7 +398,7 @@ class WpPluginController extends WordPressController
     )]
     public function deactivate(string $username, string $plugin, WpPluginPathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp) => $wp->plugins()->deactivate($plugin));
+        return $this->change($username, $request, fn (WordPress $wp) => $wp->plugins()->deactivate($plugin));
     }
 
     #[OA\Post(
@@ -442,7 +442,7 @@ class WpPluginController extends WordPressController
     )]
     public function update(string $username, string $plugin, WpPluginPathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp) => $wp->plugins()->update($plugin));
+        return $this->change($username, $request, fn (WordPress $wp) => $wp->plugins()->update($plugin));
     }
 
     #[OA\Delete(
@@ -492,6 +492,6 @@ class WpPluginController extends WordPressController
     )]
     public function destroy(string $username, string $plugin, WpPluginPathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp) => $wp->plugins()->delete($plugin));
+        return $this->change($username, $request, fn (WordPress $wp) => $wp->plugins()->delete($plugin));
     }
 }

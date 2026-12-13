@@ -306,7 +306,7 @@ class WpThemeController extends WordPressController
     )]
     public function install(string $username, WpThemeInstallRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->installExtension(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->installExtension(
             ExtensionPackage::THEME,
             $validated,
             (bool) ($validated['force'] ?? false),
@@ -354,7 +354,7 @@ class WpThemeController extends WordPressController
     )]
     public function activate(string $username, string $theme, WpThemePathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp) => $wp->themes()->activate($theme));
+        return $this->change($username, $request, fn (WordPress $wp) => $wp->themes()->activate($theme));
     }
 
     #[OA\Post(
@@ -398,7 +398,7 @@ class WpThemeController extends WordPressController
     )]
     public function update(string $username, string $theme, WpThemePathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp) => $wp->themes()->update($theme));
+        return $this->change($username, $request, fn (WordPress $wp) => $wp->themes()->update($theme));
     }
 
     #[OA\Delete(
@@ -444,6 +444,6 @@ class WpThemeController extends WordPressController
     )]
     public function destroy(string $username, string $theme, WpThemePathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp) => $wp->themes()->delete($theme));
+        return $this->change($username, $request, fn (WordPress $wp) => $wp->themes()->delete($theme));
     }
 }

@@ -3,6 +3,8 @@
 namespace App\System\Project\PhpHosting\WordPress;
 
 use App\Rules\WpCliArgument;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Password set takes the caller's value; nothing generates and prints one. An operation naming a user WordPress
@@ -13,8 +15,26 @@ final class Users
     /** The shortest password this sets, the API's rule for the same operations. */
     public const MIN_PASSWORD_LENGTH = 8;
 
+    private const ADMINISTRATOR = 'administrator';
+
+    /** How long the administrators lock lives if its holder dies; longer than the WP-CLI calls it covers. */
+    public const LOCK_SECONDS = 120;
+
+    /** How long a delete or demotion waits for the one before it; tests shorten it with config `wordpress.users_lock_wait_seconds`. */
+    public const LOCK_WAIT_SECONDS = 60;
+
+    /**
+     * The fields a list may name. WP-CLI reads any other name as a user property or, failing that, as user meta, so
+     * `user_pass`, `user_activation_key`, `session_tokens` or a plugin's two-factor secret would come back in clear.
+     */
+    public const LIST_FIELDS = ['ID', 'id', 'user_login', 'display_name', 'user_email', 'user_registered', 'roles', 'user_url', 'user_nicename'];
+
+    /**
+     * @param  string|null  $project  the project whose deletes and demotions run one at a time; null runs them unlocked
+     */
     public function __construct(
         private WpCli $cli,
+        private ?string $project = null,
     ) {}
 
     /**
@@ -29,11 +49,25 @@ final class Users
             $args[] = '--role='.$role;
         }
         if ($fields !== null) {
+            $refused = self::refusedListFields($fields);
+            if ($refused !== []) {
+                throw new Exception('A user list cannot return '.implode(', ', $refused).'; the fields it returns are '.implode(', ', self::LIST_FIELDS).'.');
+            }
             $args[] = '--fields='.$fields;
         }
         $result = $this->cli->runOrFail($args);
 
         return JsonOutput::decodeList($result['stdout']);
+    }
+
+    /**
+     * The names in a comma-separated field list that {@see LIST_FIELDS} does not hold.
+     *
+     * @return list<string>
+     */
+    public static function refusedListFields(string $fields): array
+    {
+        return array_values(array_diff(explode(',', $fields), self::LIST_FIELDS));
     }
 
     /**
@@ -90,17 +124,37 @@ final class Users
      */
     public function update(string $user, array $fields): array
     {
+        // A name WP-CLI would read as an option is refused before the delete/demotion lock is waited for.
+        WpCli::positional($user);
         $password = is_string($fields['password'] ?? null) && $fields['password'] !== '' ? $fields['password'] : null;
         if ($password !== null) {
             self::assertPasswordLength($password);
         }
-        $this->assertExists($user);
+        $role = is_string($fields['role'] ?? null) && $fields['role'] !== '' ? $fields['role'] : null;
+
+        // `--role` replaces every role the user has, so any other role can take administrator away.
+        return $this->administratorsHeld(
+            $role !== null && $role !== self::ADMINISTRATOR,
+            fn (): array => $this->updateNow($user, $fields, $password),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $fields
+     * @return array{user: string, message: string}
+     */
+    private function updateNow(string $user, array $fields, ?string $password): array
+    {
+        $id = $this->assertExists($user);
         $args = ['user', 'update', WpCli::positional($user)];
         if (array_key_exists('email', $fields) && is_string($fields['email']) && $fields['email'] !== '') {
             $args[] = '--user_email='.$fields['email'];
         }
         if (array_key_exists('role', $fields) && is_string($fields['role']) && $fields['role'] !== '') {
             $this->assertRoleExists($fields['role']);
+            if ($fields['role'] !== self::ADMINISTRATOR) {
+                $this->assertNotLastAdministrator($id);
+            }
             $args[] = '--role='.$fields['role'];
         }
         if (array_key_exists('display_name', $fields) && is_string($fields['display_name']) && $fields['display_name'] !== '') {
@@ -125,14 +179,48 @@ final class Users
      */
     public function delete(string $user, ?string $reassign = null): array
     {
-        $this->assertNotLastAdministrator($this->assertExists($user));
-        $args = ['user', 'delete', WpCli::positional($user), '--yes'];
-        if (is_string($reassign) && $reassign !== '') {
-            $args[] = '--reassign='.$reassign;
-        }
-        $result = $this->cli->runOrFail($args);
+        WpCli::positional($user);
 
-        return $this->mutationBody($user, $result['stdout']);
+        return $this->administratorsHeld(true, function () use ($user, $reassign): array {
+            $this->assertNotLastAdministrator($this->assertExists($user));
+            $args = ['user', 'delete', WpCli::positional($user), '--yes'];
+            if (is_string($reassign) && $reassign !== '') {
+                $args[] = '--reassign='.$reassign;
+            }
+            $result = $this->cli->runOrFail($args);
+
+            return $this->mutationBody($user, $result['stdout']);
+        });
+    }
+
+    /**
+     * The last-administrator check reads the administrators and then changes a user. Two deletes or demotions sent
+     * together both read two administrators and both go ahead, leaving none; holding one lock per project across the
+     * read and the change makes the second one read what the first left. A change still waiting after
+     * {@see LOCK_WAIT_SECONDS} is answered 409.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    private function administratorsHeld(bool $removesAdministrator, callable $work): mixed
+    {
+        if (! $removesAdministrator || $this->project === null) {
+            return $work();
+        }
+        $wait = (int) config('wordpress.users_lock_wait_seconds', self::LOCK_WAIT_SECONDS);
+
+        try {
+            return Cache::lock(self::lockKey($this->project), self::LOCK_SECONDS)->block($wait, $work);
+        } catch (LockTimeoutException) {
+            throw new Exception("Another user delete or role change is still running on project '{$this->project}''s WordPress; try again.", 409);
+        }
+    }
+
+    public static function lockKey(string $project): string
+    {
+        return 'wp-administrators:'.strtolower($project);
     }
 
     /**
@@ -175,12 +263,12 @@ final class Users
         }
     }
 
-    /** A site without an administrator locks its owner out of wp-admin. */
+    /** A site without an administrator locks its owner out of wp-admin: deleting or demoting the last one is refused. */
     private function assertNotLastAdministrator(string $id): void
     {
         $administrators = array_values(array_filter(
-            $this->list('administrator', 'ID,roles'),
-            static fn (array $row): bool => in_array('administrator', array_map('trim', explode(',', (string) ($row['roles'] ?? ''))), true),
+            $this->list(self::ADMINISTRATOR, 'ID,roles'),
+            static fn (array $row): bool => in_array(self::ADMINISTRATOR, array_map('trim', explode(',', (string) ($row['roles'] ?? ''))), true),
         ));
         if (count($administrators) === 1 && (string) ($administrators[0]['ID'] ?? '') === $id) {
             throw new Exception("User {$id} is the site's last administrator. Make another user an administrator first.", 409);

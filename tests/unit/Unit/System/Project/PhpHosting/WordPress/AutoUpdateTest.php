@@ -71,6 +71,64 @@ class AutoUpdateTest extends TestCase
         );
     }
 
+    /** WP-CLI prints only an empty line for `auto-updates status --all --format=json` when nothing is installed. */
+    public function test_get_of_a_site_without_plugins_lists_none(): void
+    {
+        $sequence = [];
+        $auto = $this->autoUpdateWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => "\"minor\"\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => "\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '[{"name":"twentytwentyfour","status":"disabled"}]', 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        $body = $auto->get();
+
+        $this->assertSame([], $body['plugin_items']);
+        $this->assertSame('on', $body['plugins']);
+        $this->assertSame('off', $body['themes']);
+    }
+
+    /** WP-CLI 2.8 prints `Success: No plugins installed.` (exit 0) instead of JSON when nothing is installed. */
+    public function test_get_of_a_site_whose_wp_cli_says_no_plugins_installed_lists_none(): void
+    {
+        $sequence = [];
+        $auto = $this->autoUpdateWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => "\"minor\"\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => "Success: No plugins installed.\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => "Success: No themes installed.\n", 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        $body = $auto->get();
+
+        $this->assertSame([], $body['plugin_items']);
+        $this->assertSame('on', $body['plugins']);
+        $this->assertSame([], $body['theme_items']);
+    }
+
+    public function test_set_on_a_site_without_plugins_succeeds(): void
+    {
+        $sequence = [];
+        $auto = $this->autoUpdateWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: No plugins provided to enable auto-updates for.'],
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ],
+        );
+
+        $this->assertSame(['plugins' => 'on'], $auto->set(['plugins' => 'on']));
+    }
+
     public function test_get_unknown_core_value_reads_off_and_is_reported(): void
     {
         foreach (['bogus', "'bogus'"] as $raw) {

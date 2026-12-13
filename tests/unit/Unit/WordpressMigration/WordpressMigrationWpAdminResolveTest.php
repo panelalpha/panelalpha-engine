@@ -77,6 +77,28 @@ class WordpressMigrationWpAdminResolveTest extends TestCase
         );
     }
 
+    /** wp-login.php was appended after the query, so a URL with one never validated. */
+    public function test_a_path_is_appended_before_a_query_or_a_fragment(): void
+    {
+        $this->assertSame(
+            [
+                'https://example.com/x/wp-login.php',
+                'https://example.com/x?a=1',
+                'https://example.com/wp-login.php',
+            ],
+            SourceSiteResolver::loginCandidates($this->access('https://example.com/x?a=1')),
+        );
+        $this->assertSame(
+            [
+                'https://example.com/blog/secret?b=2#top',
+                'https://example.com/blog/wp-login.php',
+                'https://example.com/blog/secret/wp-login.php',
+                'https://example.com/wp-login.php',
+            ],
+            SourceSiteResolver::loginCandidates($this->access('https://example.com#home', 'https://example.com/blog/secret?b=2#top')),
+        );
+    }
+
     public function test_a_home_the_rest_index_does_not_confirm_is_not_wordpress(): void
     {
         $http = (new RoutedSourceHttpClient())

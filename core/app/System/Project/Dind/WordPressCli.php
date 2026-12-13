@@ -3,10 +3,12 @@
 namespace App\System\Project\Dind;
 
 use App\System\Project\Dind as DindProject;
+use App\System\Project\PhpHosting\PhpRuntime;
 use App\System\Project\PhpHosting\WordPress\DatabaseClientMissing;
 use App\System\Project\PhpHosting\WordPress\MustUsePlugin;
 use App\System\Project\PhpHosting\WordPress\WordPressNotFound;
 use App\System\Project\PhpHosting\WordPress\WpCli;
+use App\System\Project\WpCliMemoryHint;
 use Illuminate\Support\Str;
 
 /**
@@ -65,6 +67,17 @@ class WordPressCli
         SH;
 
     public const MEMORY_LIMIT = '512M';
+
+    /**
+     * $1 the seconds, then the command: run under `timeout` where the image has one that takes `-k`, so it is stopped
+     * with what it started at its bound. A WP-CLI run ended only on the engine's side, as `docker exec` lets the command
+     * go on when its caller gives up: an abandoned `eval 'sleep(3600)'` kept running for its hour.
+     */
+    public const BOUNDED = <<<'SH'
+        s=$1; shift
+        if timeout -k 1 1 true 2>/dev/null; then exec timeout -k 10 "$s" "$@"; fi
+        exec "$@"
+        SH;
 
     private const SERVICE_LABEL = 'com.docker.compose.service';
 
@@ -260,12 +273,22 @@ class WordPressCli
     private function wpCli(string $id, string $path, string $owner, array $rest): array
     {
         $allowRoot = explode(':', $owner, 2)[0] === '0' ? ['--allow-root'] : [];
+        $seconds = PhpRuntime::WP_CLI_SECONDS;
+        $startedAt = hrtime(true);
         $result = $this->dind->accountDaemon()->exec($id, [
+            'sh', '-c', self::BOUNDED, 'sh', (string) $seconds,
             'php', '-d', 'memory_limit='.self::MEMORY_LIMIT, ...WpCli::PHP_FLAGS, self::CONTAINER_PHAR, '--path='.$path,
-            '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::webserverContext($this->dind->userModel()), ...$allowRoot, ...$rest,
+            '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::webserverContext($this->dind->userModel()),
+            '--exec='.WpCli::ownDeprecationsDropped(self::CONTAINER_PHAR), ...$allowRoot, ...$rest,
         ], $owner, $path, self::ENVIRONMENT, self::TIMEOUT_SECONDS);
+        $result = ['stdout' => $result['stdout'], 'stderr' => $result['stderr'], 'exit_code' => $result['exit_code']];
+        if (PhpRuntime::timedOut($result['exit_code'], hrtime(true) - $startedAt, $seconds)) {
+            $result['stderr'] = ltrim(rtrim($result['stderr'])."\nWP-CLI did not finish within {$seconds} seconds and was stopped.");
 
-        return ['stdout' => $result['stdout'], 'stderr' => $result['stderr'], 'exit_code' => $result['exit_code']];
+            return $result;
+        }
+
+        return WpCliMemoryHint::appendTo($result, $this->dind->system(), $this->dind->username());
     }
 
     private static function nothingFound(string $path, string $service, bool $withoutClient): \RuntimeException

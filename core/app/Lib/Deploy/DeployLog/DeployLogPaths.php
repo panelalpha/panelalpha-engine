@@ -6,8 +6,8 @@ use App\Lib\Deploy\SafeName;
 
 /**
  * Paths under storage/logs/deploy/{username}: `{deployId}.log` (JSON lines), `latest.json` (status pointer),
- * `plan.json` (the running deploy's plan and outcome), `.deploy.lock` (one deploy at a time) and `.queue.lock`
- * (one request queueing or starting one).
+ * `plan.json` (the running deploy's plan and outcome), `.deploy.lock` (one deploy at a time), `.queue.lock`
+ * (one request queueing or starting one) and `.wordpress.lock` (one request changing the WordPress install).
  */
 final class DeployLogPaths
 {
@@ -20,6 +20,8 @@ final class DeployLogPaths
     private const LOCK_FILE = '.deploy.lock';
 
     private const QUEUE_LOCK_FILE = '.queue.lock';
+
+    private const WORDPRESS_LOCK_FILE = '.wordpress.lock';
 
     /** Every path here is built from the username, so it is validated once, here. */
     public function __construct(public readonly string $username)
@@ -70,6 +72,11 @@ final class DeployLogPaths
     public function queueLock(): string
     {
         return $this->directory().'/'.self::QUEUE_LOCK_FILE;
+    }
+
+    public function wordpressLock(): string
+    {
+        return $this->directory().'/'.self::WORDPRESS_LOCK_FILE;
     }
 
     /**

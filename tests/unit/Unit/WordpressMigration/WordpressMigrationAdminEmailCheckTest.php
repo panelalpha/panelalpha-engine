@@ -29,7 +29,7 @@ class WordpressMigrationAdminEmailCheckTest extends TestCase
         $this->assertSame('https://example.com', $answer['url']);
         $this->assertSame(0, $http->count('POST', self::CONFIRM_URL));
         $this->assertSame(1, $http->count('POST', 'https://example.com/wp-login.php'));
-        $this->assertSame(1, $http->count('GET', 'https://example.com/wp-admin'));
+        $this->assertSame(1, $http->count('GET', 'https://example.com/wp-admin/'));
     }
 
     public function test_the_import_login_still_confirms_the_admin_email(): void

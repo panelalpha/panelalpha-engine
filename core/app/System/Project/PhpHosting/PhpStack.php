@@ -37,4 +37,10 @@ interface PhpStack
      * replacing the workers of a handler that still caches it for five minutes; lsphp on its next restart.
      */
     public function reloadPhpHandler(PhpHosting $project, string $phpVersion): void;
+
+    /**
+     * The handler reads its php.ini (the project's default.ini) and pool again, keeping the requests it serves:
+     * php-fpm reloads in place, lsphp restarts.
+     */
+    public function reloadPhpConfig(PhpHosting $project, string $phpVersion): void;
 }

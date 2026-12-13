@@ -10,6 +10,8 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 class WpApplicationPasswordCreateRequest extends FormRequest
 {
+    use ChecksWpUserParameter;
+
     public function authorize(): bool
     {
         return true;
@@ -17,7 +19,7 @@ class WpApplicationPasswordCreateRequest extends FormRequest
 
     public function rules(): array
     {
-        return [
+        return $this->userParameterRules() + [
             'name' => ['required', 'string', new WpCliArgument],
             'app_id' => 'sometimes|nullable|string',
             'path' => 'sometimes|nullable|string',

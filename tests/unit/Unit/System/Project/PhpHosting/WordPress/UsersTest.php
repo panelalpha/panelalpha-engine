@@ -185,7 +185,7 @@ class UsersTest extends TestCase
         $sequence = [];
         $users = $this->usersWithFakeRunner(
             $sequence,
-            results: [self::FOUND_USER, self::ROLE_EXISTS, ['exit_code' => 0, 'stdout' => 'Success: Updated user.', 'stderr' => '']],
+            results: [self::FOUND_USER, self::ROLE_EXISTS, self::NO_ADMINISTRATOR, ['exit_code' => 0, 'stdout' => 'Success: Updated user.', 'stderr' => '']],
         );
 
         $body = $users->update('jdoe', [
@@ -202,7 +202,7 @@ class UsersTest extends TestCase
                 '--display_name=Jane',
                 '--path=/home/alice/example.test/public_html',
             ],
-            $sequence[2]
+            $sequence[3]
         );
         $this->assertSame(['role', 'exists', 'author', '--path=/home/alice/example.test/public_html'], $sequence[1]);
         $this->assertSame(['user' => 'jdoe', 'message' => 'Success: Updated user.'], $body);
@@ -240,13 +240,13 @@ class UsersTest extends TestCase
     public function test_update_sets_the_password_in_the_same_call(): void
     {
         $sequence = [];
-        $users = $this->usersWithFakeRunner($sequence, results: [self::FOUND_USER]);
+        $users = $this->usersWithFakeRunner($sequence, results: [self::FOUND_USER, self::ROLE_EXISTS, self::NO_ADMINISTRATOR]);
 
         $users->update('7', ['role' => 'editor', 'password' => 'NewSecret123']);
 
         $this->assertSame(
             ['user', 'update', '7', '--role=editor', '--user_pass=NewSecret123', '--path=/home/alice/example.test/public_html'],
-            $sequence[2]
+            $sequence[3]
         );
     }
 
@@ -319,6 +319,50 @@ class UsersTest extends TestCase
             $sequence[1],
         );
         $this->assertCount(2, $sequence);
+    }
+
+    /** `PUT …/wordpress/users/1` with role subscriber left the site with no administrator; delete refused it. */
+    public function test_update_refuses_to_demote_the_last_administrator(): void
+    {
+        $sequence = [];
+        $users = $this->usersWithFakeRunner($sequence, results: [
+            self::FOUND_USER,
+            self::ROLE_EXISTS,
+            ['exit_code' => 0, 'stdout' => '[{"ID":7,"roles":"administrator"}]', 'stderr' => ''],
+        ]);
+
+        try {
+            $users->update('admin', ['role' => 'subscriber', 'email' => 'a@example.com']);
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame(409, $e->httpStatus);
+            $this->assertStringContainsString('last administrator', $e->getMessage());
+        }
+        $this->assertCount(3, $sequence, 'no user update ran');
+    }
+
+    public function test_update_demotes_an_administrator_while_another_one_remains(): void
+    {
+        $sequence = [];
+        $users = $this->usersWithFakeRunner($sequence, results: [
+            self::FOUND_USER,
+            self::ROLE_EXISTS,
+            ['exit_code' => 0, 'stdout' => '[{"ID":7,"roles":"administrator"},{"ID":8,"roles":"administrator"}]', 'stderr' => ''],
+        ]);
+
+        $users->update('admin', ['role' => 'editor']);
+
+        $this->assertSame(['user', 'update', 'admin', '--role=editor', '--path=/home/alice/example.test/public_html'], $sequence[3]);
+    }
+
+    public function test_update_keeping_the_administrator_role_does_not_count_administrators(): void
+    {
+        $sequence = [];
+        $users = $this->usersWithFakeRunner($sequence, results: [self::FOUND_USER, self::ROLE_EXISTS]);
+
+        $users->update('admin', ['role' => 'administrator', 'display_name' => 'Boss']);
+
+        $this->assertSame(['user', 'update', 'admin', '--role=administrator', '--display_name=Boss', '--path=/home/alice/example.test/public_html'], $sequence[2]);
     }
 
     public function test_delete_takes_an_administrator_while_another_one_remains(): void

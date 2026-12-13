@@ -53,7 +53,7 @@ class ExampleDomainNamingTest extends TestCase
     public function test_a_repository_named_by_its_github_path_is_deployed_from_github(): void
     {
         $this->stubCreate(git: true);
-        $this->root->on('users.uid', '', 1);
+        $this->root->on('users.uid', '', 1)->on('users.group', '', 1);
 
         $this->assertSame(0, Artisan::call('system:example:create', ['--git-repo' => 'github.com/acme/tool']), Artisan::output());
 
@@ -63,7 +63,7 @@ class ExampleDomainNamingTest extends TestCase
     public function test_a_name_the_engine_already_has_is_skipped_for_a_numbered_one(): void
     {
         $this->makeUser('wordpress');
-        $this->root->on('users.uid', '', 1)->on('account-container.exec', 'wp-cli refused', 1);
+        $this->root->on('users.uid', '', 1)->on('users.group', '', 1)->on('account-container.exec', 'wp-cli refused', 1);
 
         $code = Artisan::call('system:example:create');
 
@@ -91,7 +91,7 @@ class ExampleDomainNamingTest extends TestCase
     public function test_wordpress_stops_at_a_users_database_it_cannot_reach(): void
     {
         config(['env.USERS_DB_HOST' => TestNetwork::LOOPBACK.';port=1']);
-        $this->root->on('users.uid', '', 1);
+        $this->root->on('users.uid', '', 1)->on('users.group', '', 1);
 
         try {
             Artisan::call('system:example:create');
@@ -102,7 +102,8 @@ class ExampleDomainNamingTest extends TestCase
 
         $this->assertSame(['wordpress'], $this->created->getArrayCopy());
         $this->assertSame(0, MysqlDatabase::query()->count());
-        $execs = array_filter($this->root->requests(), static fn (array $argv): bool => in_array('account-container.exec', $argv, true));
+        $execs = array_filter($this->root->requests(), static fn (array $argv): bool => in_array('account-container.exec', $argv, true)
+            && in_array('/opt/wp-cli.phar', $argv, true));
         $this->assertCount(1, $execs, 'wp-cli downloaded the core and was not asked for its config');
         $this->assertStringContainsString('download', implode(' ', array_merge(...array_values($execs))));
     }

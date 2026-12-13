@@ -2,8 +2,11 @@
 
 namespace Tests\Integration\WordpressMigration;
 
+use App\Exceptions\ProblemException;
 use App\Http\Requests\WordpressMigrationStoreRequest;
 use App\Models\WordpressMigration;
+use App\System\Project\PhpHosting\WordPress\Migration\MigrationStarter;
+use App\System\Project\PhpHosting\WordPress\Migration\MigrationTargetResolver;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\TestNetwork;
 
@@ -50,6 +53,22 @@ class WordpressMigrationTargetHttpTest extends ImportTargetTestCase
         $response->assertStatus(422);
         $this->assertSame('domain_taken', $response->json('problems.0.code'));
         $this->assertSame(0, WordpressMigration::query()->count());
+    }
+
+    /** Parallel starts can all pass the target check before any of them is stored. */
+    public function test_a_start_that_lost_the_race_for_a_domain_is_domain_taken(): void
+    {
+        $validated = $this->body();
+        $target = (new MigrationTargetResolver)->resolve($validated['url']);
+        WordpressMigration::start('https://example.com', target: $target);
+
+        try {
+            (new MigrationStarter)->start($validated, $target);
+            $this->fail('A second import into example.com was stored.');
+        } catch (ProblemException $e) {
+            $this->assertSame('domain_taken', $e->problems[0]['code'] ?? null);
+        }
+        $this->assertSame(1, WordpressMigration::query()->count());
     }
 
     public function test_an_ip_source_without_connect_is_422_domain_required(): void

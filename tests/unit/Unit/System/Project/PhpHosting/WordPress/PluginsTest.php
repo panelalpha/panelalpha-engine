@@ -7,9 +7,11 @@ use App\Models\User;
 use App\System\Project;
 use App\System\Project\FileManager;
 use App\System\Project\PhpHosting\WordPress\Exception as WordPressException;
+use App\System\Project\PhpHosting\WordPress\Maintenance;
 use App\System\Project\PhpHosting\WordPress\Plugins;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -19,6 +21,8 @@ use PHPUnit\Framework\TestCase;
  */
 class PluginsTest extends TestCase
 {
+    private const MUST_USE_LIST = '[{"name":"panelalpha-app","status":"must-use","version":""}]';
+
     protected function tearDown(): void
     {
         Mockery::close();
@@ -119,6 +123,39 @@ class PluginsTest extends TestCase
         }
     }
 
+    /** WordPress's upgrader deletes .maintenance when the update ends; a maintenance mode the customer turned on is put back. */
+    public function test_update_puts_back_a_maintenance_mode_the_upgrader_ended(): void
+    {
+        $captured = [];
+        $maintenance = [];
+        $plugins = $this->pluginsWithFakeRunner(
+            $captured,
+            result: ['exit_code' => 0, 'stdout' => 'Success: Updated 1 of 1 plugins.', 'stderr' => ''],
+            maintenance: $maintenance,
+            maintenanceOn: [true, false, true],
+        );
+
+        $body = $plugins->update('akismet');
+
+        $this->assertSame(['plugin' => 'akismet', 'message' => 'Success: Updated 1 of 1 plugins.'], $body);
+        $this->assertSame(['plugin', 'update', 'akismet', '--exec='.Maintenance::keepPinnedCode(), '--path=/home/alice/example.test/public_html'], $captured);
+        $this->assertSame(
+            [['maintenance-mode', 'is-active'], ['maintenance-mode', 'is-active'], ['maintenance-mode', 'activate'], ['eval', Maintenance::pinCode()], ['maintenance-mode', 'is-active']],
+            array_map(fn (array $args): array => array_slice($args, 0, -1), $maintenance),
+        );
+    }
+
+    public function test_update_with_maintenance_mode_off_only_reads_it(): void
+    {
+        $captured = [];
+        $maintenance = [];
+        $plugins = $this->pluginsWithFakeRunner($captured, maintenance: $maintenance);
+
+        $plugins->update('akismet');
+
+        $this->assertSame([['maintenance-mode', 'is-active', '--path=/home/alice/example.test/public_html']], $maintenance);
+    }
+
     /**
      * `plugin delete` removes the files and nothing else: an active page-cache plugin
      * keeps its dropin and its `WP_CACHE`, and its uninstall never runs. WordPress's
@@ -185,6 +222,7 @@ class PluginsTest extends TestCase
         $plugins = $this->pluginsWithRunnerQueue($calls, [
             ['exit_code' => 255, 'stdout' => '', 'stderr' => "PHP Fatal error:  Uncaught Error: Call to undefined function broken()\n"],
             ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "Plugin 'broken' deactivated.\nSuccess: Deactivated 1 of 1 plugins.\n", 'stderr' => ''],
             ['exit_code' => 0, 'stdout' => "Deleted 'broken' plugin.\nSuccess: Deleted 1 of 1 plugins.\n", 'stderr' => ''],
         ]);
 
@@ -192,7 +230,7 @@ class PluginsTest extends TestCase
 
         $this->assertSame(
             ['plugin', 'delete', 'broken', '--skip-plugins', '--skip-themes', '--path=/home/alice/example.test/public_html'],
-            $calls[2]
+            $calls[3]
         );
         $this->assertSame('broken', $body['plugin']);
         $this->assertSame(
@@ -201,12 +239,37 @@ class PluginsTest extends TestCase
         );
     }
 
+    /**
+     * The plugin that breaks the site is still active when its uninstall fails (its deactivation fails with it), and
+     * WP-CLI does not delete an active plugin, so it is deactivated without loading any plugin before its files go.
+     */
+    public function test_delete_of_an_active_plugin_whose_uninstall_fails_deactivates_it_without_loading_plugins_first(): void
+    {
+        $calls = [];
+        $plugins = $this->pluginsWithRunnerQueue($calls, [
+            ['exit_code' => 255, 'stdout' => '', 'stderr' => "PHP Fatal error:  Uncaught Error: Call to undefined function broken()\n"],
+            ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "Plugin 'broken' deactivated.\nSuccess: Deactivated 1 of 1 plugins.\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "Deleted 'broken' plugin.\nSuccess: Deleted 1 of 1 plugins.\n", 'stderr' => ''],
+        ]);
+
+        $plugins->delete('broken');
+
+        $this->assertSame(
+            ['plugin', 'deactivate', 'broken', '--skip-plugins', '--skip-themes', '--path=/home/alice/example.test/public_html'],
+            $calls[2]
+        );
+        $this->assertSame(['plugin', 'delete'], array_slice($calls[3], 0, 2));
+        $this->assertCount(4, $calls);
+    }
+
     public function test_delete_keeps_the_wp_cli_reason_when_the_files_cannot_be_deleted_either(): void
     {
         $calls = [];
         $plugins = $this->pluginsWithRunnerQueue($calls, [
             ['exit_code' => 1, 'stdout' => "Plugin 'kept' deactivated.\n", 'stderr' => "Error: There has been a critical error on this website.\n"],
             ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => '', 'stderr' => "Warning: Plugin 'kept' isn't active.\n"],
             ['exit_code' => 1, 'stdout' => '', 'stderr' => "Warning: The 'kept' plugin could not be deleted.\nError: No plugins deleted.\n"],
         ]);
 
@@ -220,6 +283,115 @@ class PluginsTest extends TestCase
             );
             $this->assertSame(422, $e->httpStatus);
         }
+    }
+
+    /**
+     * A plugin that fatals when WordPress loads it fails `plugin deactivate`, which loads it, and stays active with the
+     * site down: it is deactivated again without loading any plugin.
+     */
+    public function test_deactivate_of_a_plugin_that_breaks_the_site_runs_again_without_loading_plugins(): void
+    {
+        $calls = [];
+        $plugins = $this->pluginsWithRunnerQueue($calls, [
+            ['exit_code' => 255, 'stdout' => '', 'stderr' => "Error: There has been a critical error on this website.\n"],
+            ['exit_code' => 0, 'stdout' => "Plugin 'broken' deactivated.\nSuccess: Deactivated 1 of 1 plugins.\n", 'stderr' => ''],
+        ]);
+
+        $body = $plugins->deactivate('broken');
+
+        $this->assertSame(
+            [
+                ['plugin', 'deactivate', 'broken', '--path=/home/alice/example.test/public_html'],
+                ['plugin', 'deactivate', 'broken', '--skip-plugins', '--skip-themes', '--path=/home/alice/example.test/public_html'],
+            ],
+            $calls
+        );
+        $this->assertSame(
+            ['plugin' => 'broken', 'message' => "Plugin 'broken' deactivated.\nSuccess: Deactivated 1 of 1 plugins."],
+            $body
+        );
+    }
+
+    public function test_deactivate_keeps_the_first_wp_cli_reason_when_it_fails_without_loading_plugins_too(): void
+    {
+        $calls = [];
+        $plugins = $this->pluginsWithRunnerQueue($calls, [
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => "Warning: The 'gone' plugin could not be found.\nError: No plugins deactivated.\n"],
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => "Warning: The 'gone' plugin could not be found.\nError: No plugins deactivated (second run).\n"],
+        ]);
+
+        try {
+            $plugins->deactivate('gone');
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame("Warning: The 'gone' plugin could not be found.\nError: No plugins deactivated.", $e->getMessage());
+            $this->assertSame(422, $e->httpStatus);
+        }
+        $this->assertCount(3, $calls);
+        $this->assertSame(['plugin', 'list', '--format=json', '--status=must-use'], array_slice($calls[2], 0, 4));
+    }
+
+    /** WP-CLI's `plugin get` and `is-installed` do not see a must-use plugin, so its row from the list is its details. */
+    public function test_a_must_use_plugin_the_list_shows_reads_as_installed_with_its_list_row(): void
+    {
+        $calls = [];
+        $plugins = $this->pluginsWithRunnerQueue($calls, [
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: The 'panelalpha-app' plugin could not be found.\n"],
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => self::MUST_USE_LIST, 'stderr' => ''],
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => self::MUST_USE_LIST, 'stderr' => ''],
+        ]);
+
+        $this->assertSame(['name' => 'panelalpha-app', 'status' => 'must-use', 'version' => ''], $plugins->get('panelalpha-app'));
+        $this->assertSame(['plugin' => 'panelalpha-app', 'installed' => true], $plugins->installedOrMustUse('panelalpha-app'));
+    }
+
+    public function test_the_engines_own_installed_check_still_asks_only_for_a_regular_plugin(): void
+    {
+        $calls = [];
+        $plugins = $this->pluginsWithRunnerQueue($calls, [
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => self::MUST_USE_LIST, 'stderr' => ''],
+        ]);
+
+        $this->assertSame(['plugin' => 'panelalpha-app', 'installed' => false], $plugins->isInstalled('panelalpha-app'));
+        $this->assertCount(1, $calls);
+    }
+
+    /**
+     * WP-CLI cannot change a must-use plugin, so a change or delete is refused with 409 rather than "could not be found".
+     *
+     * @param  list<array{exit_code: int, stdout: string, stderr: string}>  $failures  what WP-CLI answers before the list
+     */
+    #[DataProvider('mustUseChanges')]
+    public function test_a_change_to_a_must_use_plugin_is_refused_as_must_use(string $change, array $failures, string $what): void
+    {
+        $calls = [];
+        $plugins = $this->pluginsWithRunnerQueue($calls, [...$failures, ['exit_code' => 0, 'stdout' => self::MUST_USE_LIST, 'stderr' => '']]);
+
+        try {
+            $plugins->{$change}('panelalpha-app');
+            $this->fail('A change to a must-use plugin went ahead.');
+        } catch (WordPressException $e) {
+            $this->assertSame(409, $e->httpStatus);
+            $this->assertSame(
+                "Plugin 'panelalpha-app' is a must-use plugin: WordPress loads it from wp-content/mu-plugins whatever its status, and it cannot be {$what} here.",
+                $e->getMessage(),
+            );
+        }
+    }
+
+    /** @return array<string, array{string, list<array{exit_code: int, stdout: string, stderr: string}>, string}> */
+    public static function mustUseChanges(): array
+    {
+        $notFound = ['exit_code' => 1, 'stdout' => '', 'stderr' => "Warning: The 'panelalpha-app' plugin could not be found.\n"];
+
+        return [
+            'activate' => ['activate', [$notFound], 'changed'],
+            'deactivate' => ['deactivate', [$notFound, $notFound], 'changed'],
+            'delete' => ['delete', [$notFound, ['exit_code' => 1, 'stdout' => '', 'stderr' => '']], 'deleted'],
+        ];
     }
 
     public function test_list_passes_fields_and_status(): void
@@ -352,6 +524,8 @@ class PluginsTest extends TestCase
         array &$captured,
         array $result = ['exit_code' => 0, 'stdout' => '[]', 'stderr' => ''],
         ?string $path = null,
+        array &$maintenance = [],
+        array $maintenanceOn = [],
     ): Plugins {
         $user = Mockery::mock(User::class)->makePartial();
         $user->username = 'alice';
@@ -359,9 +533,22 @@ class PluginsTest extends TestCase
         $project->shouldReceive('homeDirPath')->andReturn('/home/alice');
         $project->shouldReceive('resolvePath')
             ->andReturnUsing(fn (string $path): string => (new FileManager($project))->resolvePath($path));
+        $runs = 0;
         $project->shouldReceive('runWpCli')
-            ->once()
-            ->andReturnUsing(function (array $args) use (&$captured, $result): array {
+            ->andReturnUsing(function (array $args) use (&$captured, &$maintenance, &$runs, &$maintenanceOn, $result): array {
+                if (in_array($args[0], ['maintenance-mode', 'eval'], true)) {
+                    $maintenance[] = $args;
+                    if ($args[1] !== 'is-active') {
+                        return ['exit_code' => 0, 'stdout' => '', 'stderr' => ''];
+                    }
+                    $on = $maintenanceOn === [] ? false : array_shift($maintenanceOn);
+
+                    return ['exit_code' => $on ? 0 : 1, 'stdout' => '', 'stderr' => ''];
+                }
+                $runs++;
+                if ($runs > 1) {
+                    throw new \LogicException('WP-CLI ran a second command: '.implode(' ', $args));
+                }
                 $captured = $args;
 
                 return $result;

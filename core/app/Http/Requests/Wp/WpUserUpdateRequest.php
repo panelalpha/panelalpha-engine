@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Wp;
 
+use App\Rules\WpCliArgument;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -9,6 +10,8 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 class WpUserUpdateRequest extends FormRequest
 {
+    use ChecksWpUserParameter;
+
     public function authorize(): bool
     {
         return true;
@@ -16,9 +19,10 @@ class WpUserUpdateRequest extends FormRequest
 
     public function rules(): array
     {
-        return [
+        return $this->userParameterRules() + [
             'email' => 'sometimes|nullable|email',
-            'role' => 'sometimes|nullable|string',
+            // A role WP-CLI gets as an argument: "administrator\0" reached it as administrator.
+            'role' => ['sometimes', 'nullable', 'string', new WpCliArgument(WpCliArgument::SLUG)],
             'display_name' => 'sometimes|nullable|string',
             'first_name' => 'sometimes|nullable|string',
             'last_name' => 'sometimes|nullable|string',

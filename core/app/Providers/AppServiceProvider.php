@@ -38,8 +38,8 @@ class AppServiceProvider extends ServiceProvider
         Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);
 
         // `revoked_at` is ours and Sanctum's validity check knows only
-        // `expires_at`, so without this a revoked token was refused at /mcp
-        // and kept working against the whole REST API.
+        // `expires_at`; without this a revoked token would keep working
+        // against the REST API.
         Sanctum::authenticateAccessTokensUsing(
             static fn (PersonalAccessToken $token, bool $isValid): bool => $isValid
                 && ! $token->isRevoked()
@@ -99,7 +99,14 @@ class AppServiceProvider extends ServiceProvider
         // turns '' into null, which the request then rejects as a non-string.
         // MCP tools dispatch in-process and never pass these middleware.
         TrimStrings::skipWhen(static fn (Request $request): bool => self::takesVerbatimWordPressInput($request));
+        // A file or folder name may start or end with a space (`x ` next to `x`), and the files routes address it
+        // by that name: trimmed, `files/remove?path=x%20` removed `x`. Paths stay as sent, as MCP already has them;
+        // an empty one is still null, so `required` refuses it as before.
+        TrimStrings::skipWhen(static fn (Request $request): bool => self::takesVerbatimFilePaths($request));
         ConvertEmptyStringsToNull::skipWhen(static fn (Request $request): bool => self::takesVerbatimWordPressInput($request));
+        // A WordPress user's role, login and e-mail are checked as sent: trimmed first, "administrator\0" passed the role
+        // grammar as administrator and made one. Empty strings still turn into null, so an empty role is unset.
+        TrimStrings::skipWhen(static fn (Request $request): bool => self::writesWordPressUser($request));
 
         // A queue worker holds the settings table in a static for the life of the
         // process, and an allowance is written by the CLI or the API in another
@@ -136,5 +143,18 @@ class AppServiceProvider extends ServiceProvider
         }
 
         return false;
+    }
+
+    /** The files routes (`files/remove`, `files/mv`, `files/chmod`, …), under both prefixes. */
+    private static function takesVerbatimFilePaths(Request $request): bool
+    {
+        return $request->is('api/projects/*/files/*', 'api/users/*/files/*');
+    }
+
+    /** Creating or updating a WordPress user (`wp/users`, `wp/users/{user}` and below), under both prefixes. */
+    private static function writesWordPressUser(Request $request): bool
+    {
+        return ! $request->isMethodSafe()
+            && $request->is('api/projects/*/wp/users', 'api/projects/*/wp/users/*', 'api/users/*/wp/users', 'api/users/*/wp/users/*');
     }
 }

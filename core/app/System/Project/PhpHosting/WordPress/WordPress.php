@@ -5,6 +5,7 @@ namespace App\System\Project\PhpHosting\WordPress;
 use App\Lib\Project\ClassicAppType;
 use App\Models\User;
 use App\System;
+use App\System\Project\FileManager;
 
 /**
  * Install-scoped WordPress operations: path picks the install (null = main domain root), skipPlugins adds --skip-plugins
@@ -67,7 +68,7 @@ final class WordPress
 
     public function users(): Users
     {
-        return new Users($this->cli);
+        return new Users($this->cli, $this->user->username);
     }
 
     public function applicationPasswords(): ApplicationPasswords
@@ -78,6 +79,7 @@ final class WordPress
     public function core(): Core
     {
         return new Core($this->cli, function (string $path): void {
+            DocrootPlaceholder::removeFrom($path, fn (): FileManager => $this->user->project()->fileManager());
             app(ClassicAppType::class)->recordInstall($this->user, $path);
         });
     }

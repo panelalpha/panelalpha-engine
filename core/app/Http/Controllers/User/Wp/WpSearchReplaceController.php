@@ -69,7 +69,7 @@ class WpSearchReplaceController extends WordPressController
     )]
     public function run(string $username, WpSearchReplaceRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->searchReplace()->run(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->searchReplace()->run(
             $validated['search'],
             $validated['replacement'],
             array_values($validated['args'] ?? [])

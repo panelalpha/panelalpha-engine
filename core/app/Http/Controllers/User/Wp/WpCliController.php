@@ -4,10 +4,13 @@ namespace App\Http\Controllers\User\Wp;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\WpCliCommandRunRequest;
+use App\System;
 use App\System\Project\PhpHosting\WordPress\WpCli;
+use App\System\Project\PhpHosting\WordPress\WpCliRunFailure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
+use Symfony\Component\Process\Exception\ExceptionInterface as ProcessException;
 
 class WpCliController extends Controller
 {
@@ -71,7 +74,9 @@ class WpCliController extends Controller
         $service = is_string($service) && $service !== '' ? $service : null;
 
         try {
-            $result = WpCli::for($user, $path, service: $service)->run($args);
+            $result = WpCli::for($user, $path, app(System::class), $service)->run($args);
+        } catch (ProcessException $e) {
+            throw ValidationException::withMessages(['args' => WpCliRunFailure::message($e)]);
         } catch (\Exception $e) {
             throw ValidationException::withMessages([
                 'args' => $e->getMessage(),

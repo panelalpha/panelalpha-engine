@@ -194,7 +194,7 @@ class WpCoreController extends WordPressController
     )]
     public function download(string $username, WpCoreDownloadRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->core()->download(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->core()->download(
             self::optional($validated['locale'] ?? null),
             self::optional($validated['version'] ?? null),
         ));
@@ -248,7 +248,7 @@ class WpCoreController extends WordPressController
     )]
     public function install(string $username, WpCoreInstallRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->core()->install(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->core()->install(
             [
                 'url' => $validated['url'],
                 'title' => $validated['title'],
@@ -305,7 +305,7 @@ class WpCoreController extends WordPressController
     )]
     public function update(string $username, WpCoreUpdateRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->core()->update(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->core()->update(
             $validated['version']
         ));
     }

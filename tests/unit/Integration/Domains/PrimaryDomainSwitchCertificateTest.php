@@ -78,27 +78,6 @@ class PrimaryDomainSwitchCertificateTest extends TestCase
         $this->assertSame(trim($custom['key']), trim((string) file_get_contents($this->certFile(self::ROOT, 'key'))));
     }
 
-    /** The switch back deletes the addon holding the certificate, then makes it the main domain again. */
-    public function test_a_switch_to_another_domain_and_back_keeps_the_installed_certificate(): void
-    {
-        $user = $this->project();
-        $custom = $this->installCustomCertificate();
-        MainDomainRename::apply($user, 'new.example.test');
-        $user->save();
-        $this->reAddAsAddon($user, self::ROOT);
-
-        $addon = DomainModel::query()->where('domain', self::ROOT)->firstOrFail();
-        app(System::class)->project($user)->domain($addon)->deleteOnRequest();
-        $addon->delete();
-        $user->refresh();
-        MainDomainRename::apply($user, self::ROOT);
-        $user->save();
-        $this->reAddAsAddon($user, 'new.example.test');
-
-        $this->assertSame('Custom Test CA', $this->issuerOf(self::ROOT), 'the domain switched back keeps its certificate');
-        $this->assertSame(trim($custom['key']), trim((string) file_get_contents($this->certFile(self::ROOT, 'key'))));
-    }
-
     public function test_an_addon_deleted_for_good_gets_a_certificate_of_its_own_when_added_later(): void
     {
         $user = $this->project();
@@ -114,6 +93,109 @@ class PrimaryDomainSwitchCertificateTest extends TestCase
         $this->reAddAsAddon($user->refresh(), self::ROOT);
 
         $this->assertSame('PanelAlpha', $this->issuerOf(self::ROOT));
+    }
+
+    /** A name not added back inside the window had its certificate and private key left on disk for good. */
+    public function test_the_material_of_a_name_not_added_back_is_removed_once_the_window_has_passed(): void
+    {
+        $user = $this->project();
+        $this->installCustomCertificate();
+        MainDomainRename::apply($user, 'new.example.test');
+        $user->save();
+        $this->assertFileExists($this->certFile(self::ROOT, 'key'), 'kept for a re-add');
+
+        $this->artisan('ssl:kept:prune')->assertExitCode(0);
+        $this->assertFileExists($this->certFile(self::ROOT, 'key'), 'still inside the window');
+
+        $this->travel(KeptCertificate::SECONDS + 1)->seconds();
+        $this->artisan('ssl:kept:prune')->assertExitCode(0);
+
+        foreach (['crt', 'key', 'ca', 'pem'] as $extension) {
+            $this->assertFileDoesNotExist($this->certFile(self::ROOT, $extension));
+        }
+        $this->assertNull(KeptCertificate::expiredDomain($user->refresh()));
+        $this->assertFileExists($this->certFile('new.example.test', 'crt'), 'the main domain keeps its own');
+    }
+
+    /**
+     * A project keeps one name's certificate at a time, so the name a later rename displaces loses its certificate and
+     * private key at once.
+     */
+    public function test_the_material_of_a_name_a_later_rename_displaces_is_removed(): void
+    {
+        $user = $this->project();
+        $this->installCustomCertificate();
+        MainDomainRename::apply($user, 'new.example.test');
+        $user->save();
+
+        KeptCertificate::keep($user->refresh(), 'gone.example.test');
+        $user->save();
+
+        foreach (['crt', 'key', 'ca', 'pem'] as $extension) {
+            $this->assertFileDoesNotExist($this->certFile(self::ROOT, $extension), "the displaced name's {$extension} is removed");
+        }
+        $this->assertFileExists($this->certFile('new.example.test', 'key'), 'the main domain keeps its own');
+    }
+
+    /** A name displaced while it is one of the project's domains again keeps the certificate its create gave it. */
+    public function test_a_displaced_name_that_is_a_domain_again_keeps_its_material(): void
+    {
+        $user = $this->project();
+        $custom = $this->installCustomCertificate();
+        MainDomainRename::apply($user, 'new.example.test');
+        $user->save();
+        $this->reAddAsAddon($user, self::ROOT);
+
+        KeptCertificate::keep($user->refresh(), 'gone.example.test');
+        $user->save();
+
+        $this->assertSame(trim($custom['key']), trim((string) file_get_contents($this->certFile(self::ROOT, 'key'))));
+    }
+
+    public function test_the_material_of_a_name_added_back_after_the_window_is_its_own_and_stays(): void
+    {
+        $user = $this->project();
+        MainDomainRename::apply($user, 'new.example.test');
+        $user->save();
+        $this->installCustomCertificate();
+        $this->reAddAsAddon($user, self::ROOT);
+        $addon = DomainModel::query()->where('domain', self::ROOT)->firstOrFail();
+        app(System::class)->project($user)->domain($addon)->deleteOnRequest();
+        $addon->delete();
+        $this->travel(KeptCertificate::SECONDS + 1)->seconds();
+        $this->reAddAsAddon($user->refresh(), self::ROOT);
+
+        $this->artisan('ssl:kept:prune')->assertExitCode(0);
+
+        $this->assertFileExists($this->certFile(self::ROOT, 'key'));
+        $this->assertSame('PanelAlpha', $this->issuerOf(self::ROOT));
+    }
+
+    /**
+     * A domain deleted and added again within ten minutes does not get back the certificate and private key it had, an
+     * uploaded one included.
+     */
+    public function test_a_deleted_domain_takes_its_certificate_with_it_and_comes_back_with_one_of_its_own(): void
+    {
+        $user = $this->project();
+        MainDomainRename::apply($user, 'new.example.test');
+        $user->save();
+        $this->travel(KeptCertificate::SECONDS + 1)->seconds();
+        $this->reAddAsAddon($user, self::ROOT);
+        $custom = $this->installCustomCertificate();
+
+        $addon = DomainModel::query()->where('domain', self::ROOT)->firstOrFail();
+        app(System::class)->project($user->refresh())->domain($addon)->deleteOnRequest();
+        $addon->delete();
+
+        foreach (['crt', 'key', 'ca', 'pem'] as $extension) {
+            $this->assertFileDoesNotExist($this->certFile(self::ROOT, $extension), "the deleted name's {$extension} is removed");
+        }
+
+        $this->reAddAsAddon($user->refresh(), self::ROOT);
+
+        $this->assertSame('PanelAlpha', $this->issuerOf(self::ROOT), 'the name added again at once gets a certificate of its own');
+        $this->assertNotSame(trim($custom['key']), trim((string) file_get_contents($this->certFile(self::ROOT, 'key'))));
     }
 
     public function test_a_rename_keeps_the_certificate_material_of_the_name_it_leaves(): void

@@ -60,7 +60,7 @@ class WpUserController extends WordPressController
                 in: 'query',
                 required: false,
                 schema: new OA\Schema(type: 'string', example: 'id,user_login,display_name,user_email,user_registered,roles'),
-                description: 'Comma-separated user fields to return. Omitted: ID, user_login, display_name, user_email, user_registered and roles.',
+                description: 'Comma-separated user fields to return, from ID (or id), user_login, display_name, user_email, user_registered, roles, user_url and user_nicename; any other field is a 422. Omitted: ID, user_login, display_name, user_email, user_registered and roles.',
             ),
         ],
         responses: [

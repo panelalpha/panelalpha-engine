@@ -5,6 +5,7 @@ namespace App\System\Project\PhpHosting\WordPress\Migration\Steps;
 use App\Models\WordpressMigration;
 use App\System\Project\PhpHosting\WordPress\Migration\MigrationStep;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceConnection;
+use App\System\Project\PhpHosting\WordPress\Migration\SourcePluginRefused;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceUrl;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceWordpressClient;
 use App\System\Project\PhpHosting\WordPress\Migration\TransferAddress;
@@ -71,6 +72,21 @@ final class RemoteSyncStep implements MigrationStep
      * @return array<array-key, mixed>
      */
     private function start(SourceWordpressClient $client, string $destinationUrl, string $token): array
+    {
+        try {
+            return $this->send($client, $destinationUrl, $token);
+        } catch (SourcePluginRefused $e) {
+            if ($e->pluginCode !== TransferAddress::SOURCE_REFUSED) {
+                throw $e;
+            }
+            throw new RuntimeException(TransferAddress::refusedBySource(), 0, $e);
+        }
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private function send(SourceWordpressClient $client, string $destinationUrl, string $token): array
     {
         try {
             return $client->remoteSync($destinationUrl, $token, destinationIp: TransferAddress::ipv4());

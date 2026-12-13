@@ -13,6 +13,7 @@ use App\System\Project\PhpHosting\WordPress\Sso;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use Illuminate\Container\Container;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\SsoFixtures;
 
@@ -89,6 +90,32 @@ class SsoTest extends TestCase
         $this->assertSame('--path=/home/alice/other.test/public_html', $sequence[1][1][6]);
         $this->assertSame('--path=/home/alice/other.test/public_html', $sequence[2][1][3]);
         $this->assertStringStartsWith('https://other.test/?panelalpha_sso=', $body['url']);
+    }
+
+    /** A siteurl that already has a query keeps its last value intact. */
+    #[DataProvider('siteurls')]
+    public function test_the_token_is_a_parameter_of_its_own_whatever_the_siteurl(string $siteurl, string $before, string $after): void
+    {
+        $sequence = [];
+        $sso = $this->ssoWithFakes($sequence, results: [
+            ['exit_code' => 0, 'stdout' => 'ok', 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => $siteurl . "\n", 'stderr' => ''],
+        ]);
+
+        $url = $sso->create('admin')['url'];
+
+        $this->assertMatchesRegularExpression('#^' . preg_quote($before, '#') . 'panelalpha_sso=\d+_[A-Za-z0-9]{64}' . preg_quote($after, '#') . '$#', $url);
+    }
+
+    /** @return array<string, array{string, string, string}> */
+    public static function siteurls(): array
+    {
+        return [
+            'plain' => ['https://example.test', 'https://example.test/?', ''],
+            'in a folder, with a slash' => ['https://example.test/wp/', 'https://example.test/wp/?', ''],
+            'with a query' => ['https://example.test/?utm=x', 'https://example.test/?utm=x&', ''],
+            'with a query and a fragment' => ['https://example.test/wp?lang=pl#top', 'https://example.test/wp?lang=pl&', '#top'],
+        ];
     }
 
     public function test_the_must_use_plugin_and_wp_cli_use_one_directory_for_a_path_outside_the_home(): void

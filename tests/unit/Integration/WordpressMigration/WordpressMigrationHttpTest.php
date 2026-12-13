@@ -95,6 +95,26 @@ class WordpressMigrationHttpTest extends WordpressMigrationTestCase
         $this->assertStringNotContainsString('secret-must-not-persist', (string) $response->getContent());
     }
 
+    public function test_a_url_carrying_a_password_is_refused_and_not_echoed(): void
+    {
+        $this->withoutMiddleware();
+        Queue::fake();
+
+        foreach (['url', 'login_url'] as $field) {
+            $body = ['url' => 'https://example.com/news/', 'username' => 'admin', 'password' => 'secret'];
+            $body[$field] = 'https://admin:url-secret-793@example.com/news/'.($field === 'login_url' ? 'wp-login.php' : '');
+
+            foreach (['/api/wordpress/migrations', '/api/wordpress/migrations/test'] as $path) {
+                $response = $this->postJson($path, $body);
+
+                $response->assertStatus(422);
+                $response->assertJsonValidationErrors($field);
+                $this->assertStringNotContainsString('url-secret-793', (string) $response->getContent());
+            }
+        }
+        $this->assertSame(0, WordpressMigration::query()->count());
+    }
+
     public function test_start_queues_the_migration_job(): void
     {
         $this->withoutMiddleware();

@@ -86,8 +86,8 @@ class WpAutoUpdateSetCommandTest extends TestCase
         foreach ($this->broker->valuesOf('account-container.exec') as $values) {
             $at = array_search('/opt/wp-cli.phar', $values, true);
             if ($at !== false) {
-                // After the phar and the engine's two --exec: the mend and the rewrites.
-                $calls[] = array_slice($values, $at + 3);
+                // After the phar and the engine's three --exec: the mend, the rewrites and WP-CLI's own deprecations.
+                $calls[] = array_slice($values, $at + 4);
             }
         }
 

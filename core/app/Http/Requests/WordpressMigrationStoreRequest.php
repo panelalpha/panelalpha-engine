@@ -109,6 +109,12 @@ class WordpressMigrationStoreRequest extends FormRequest
             if (! is_string($value) || $value === '') {
                 return;
             }
+            if (self::carriesCredentials($value)) {
+                $fail('The :attribute must not carry a username or password: send them as `username` and `password`, '
+                    .'which are stored encrypted and never returned.');
+
+                return;
+            }
 
             try {
                 $pinned
@@ -118,6 +124,21 @@ class WordpressMigrationStoreRequest extends FormRequest
                 $fail($e->getMessage());
             }
         };
+    }
+
+    /**
+     * A URL's user info would be stored and answered as typed, outside the encrypted password, so it is refused.
+     */
+    private static function carriesCredentials(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (is_array($parts)) {
+            return isset($parts['user']) || isset($parts['pass']);
+        }
+
+        $authority = preg_replace('#^[a-z][a-z0-9+.-]*://#i', '', $url) ?? $url;
+
+        return str_contains(strtok($authority, '/?#') ?: '', '@');
     }
 
     private static function sourceIpRule(): Closure

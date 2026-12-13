@@ -7,6 +7,7 @@ use App\Models\User;
 use App\System\Project;
 use App\System\Project\FileManager;
 use App\System\Project\PhpHosting\WordPress\Exception as WordPressException;
+use App\System\Project\PhpHosting\WordPress\Maintenance;
 use App\System\Project\PhpHosting\WordPress\Themes;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use Mockery;
@@ -181,7 +182,7 @@ class ThemesTest extends TestCase
         );
 
         try {
-            $themes->activate('missing-theme');
+            $themes->delete('missing-theme');
             $this->fail('Expected WordPressException');
         } catch (WordPressException $e) {
             $this->assertSame('Error: Theme not found.', $e->getMessage());
@@ -212,6 +213,23 @@ class ThemesTest extends TestCase
         }
     }
 
+    /** A theme update with maintenance mode on runs with the in-process re-pin, so the site never leaves maintenance. */
+    public function test_update_with_maintenance_mode_on_keeps_the_mode_inside_the_update(): void
+    {
+        $captured = [];
+        $maintenance = [];
+        $themes = $this->themesWithFakeRunner(
+            $captured,
+            result: ['exit_code' => 0, 'stdout' => 'Success: Updated 1 of 1 themes.', 'stderr' => ''],
+            maintenance: $maintenance,
+            maintenanceOn: [true, true],
+        );
+
+        $themes->update('twentytwentyfive');
+
+        $this->assertSame(['theme', 'update', 'twentytwentyfive', '--exec='.Maintenance::keepPinnedCode()], array_slice($captured, 0, 4));
+    }
+
     /**
      * @param  list<string>  $captured
      * @param  array{exit_code: int, stdout: string, stderr: string}  $result
@@ -220,15 +238,30 @@ class ThemesTest extends TestCase
         array &$captured,
         array $result = ['exit_code' => 0, 'stdout' => '[]', 'stderr' => ''],
         ?string $path = null,
+        array &$maintenance = [],
+        array $maintenanceOn = [],
     ): Themes {
         $user = Mockery::mock(User::class)->makePartial();
         $project = Mockery::mock(Project::class);
         $project->shouldReceive('homeDirPath')->andReturn('/home/alice');
         $project->shouldReceive('resolvePath')
             ->andReturnUsing(fn (string $path): string => (new FileManager($project))->resolvePath($path));
+        $runs = 0;
         $project->shouldReceive('runWpCli')
-            ->once()
-            ->andReturnUsing(function (array $args) use (&$captured, $result): array {
+            ->andReturnUsing(function (array $args) use (&$captured, &$maintenance, &$runs, &$maintenanceOn, $result): array {
+                if (in_array($args[0], ['maintenance-mode', 'eval'], true)) {
+                    $maintenance[] = $args;
+                    if ($args[1] !== 'is-active') {
+                        return ['exit_code' => 0, 'stdout' => '', 'stderr' => ''];
+                    }
+                    $on = $maintenanceOn === [] ? false : array_shift($maintenanceOn);
+
+                    return ['exit_code' => $on ? 0 : 1, 'stdout' => '', 'stderr' => ''];
+                }
+                $runs++;
+                if ($runs > 1) {
+                    throw new \LogicException('WP-CLI ran a second command: '.implode(' ', $args));
+                }
                 $captured = $args;
 
                 return $result;

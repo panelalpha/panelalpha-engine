@@ -3,6 +3,7 @@
 namespace Tests\Integration\Http;
 
 use App\Http\Requests\Wp\WpApplicationPasswordCreateRequest;
+use App\Http\Requests\WpCliCommandRunRequest;
 use App\Http\Requests\Wp\WpDatabaseExportRequest;
 use App\Http\Requests\Wp\WpDatabaseImportRequest;
 use App\Http\Requests\Wp\WpLanguageSetRequest;
@@ -23,7 +24,8 @@ use Tests\TestCase;
  * Values the named WordPress routes pass to WP-CLI as positional arguments.
  * One starting with '-' would be read as an option, `--exec` included, so a
  * token allowed one named operation could run any PHP. The body fields are
- * refused by the FormRequests, the path parameters by the routes.
+ * refused by the FormRequests, the path parameters by the routes, except
+ * {user}: WpUserParameterHttpTest covers that one.
  */
 class WpCliArgumentInputTest extends TestCase
 {
@@ -39,7 +41,7 @@ class WpCliArgumentInputTest extends TestCase
             'theme search' => [WpThemeSearchRequest::class, [], 'term', 'blog'],
             'user login' => [WpUserCreateRequest::class, ['email' => 'jdoe@example.test', 'password' => 'secret123'], 'login', 'jdoe'],
             'user email' => [WpUserCreateRequest::class, ['login' => 'jdoe', 'password' => 'secret123'], 'email', 'jdoe@example.test'],
-            'application password name' => [WpApplicationPasswordCreateRequest::class, [], 'name', 'ci deploy'],
+            'application password name' => [WpApplicationPasswordCreateRequest::class, ['user' => 'admin'], 'name', 'ci deploy'],
             'database export file' => [WpDatabaseExportRequest::class, [], 'file', '/home/alice/backup.sql'],
             'database import file' => [WpDatabaseImportRequest::class, [], 'file', 'backup.sql'],
             'language' => [WpLanguageSetRequest::class, [], 'language', 'pt_PT_ao90'],
@@ -57,6 +59,20 @@ class WpCliArgumentInputTest extends TestCase
 
         $this->assertTrue(Validator::make([$field => $valid] + $rest, $rules)->passes(), $valid);
         $this->assertFalse(Validator::make([$field => self::OPTION] + $rest, $rules)->passes(), self::OPTION);
+    }
+
+    /** The refusal does not echo the engine's command line, the broker's argv or the account's memory limit. */
+    public function test_an_argument_too_long_to_run_is_refused_in_a_sentence_before_anything_runs(): void
+    {
+        $rules = (new WpCliCommandRunRequest)->rules();
+
+        $this->assertTrue(Validator::make(['args' => ['core', 'version', str_repeat('z', 100000)]], $rules)->passes());
+
+        $tooLong = Validator::make(['args' => ['core', 'version', str_repeat('z', 1000000)]], $rules);
+        $this->assertSame(['args.2' => ['The argument is too long: at most 102400 bytes.']], $tooLong->errors()->toArray());
+
+        $together = Validator::make(['args' => array_fill(0, 12, str_repeat('z', 100000))], $rules);
+        $this->assertSame(['args' => ['The arguments are too long: at most 1048576 bytes together.']], $together->errors()->toArray());
     }
 
     public function test_an_email_that_is_also_a_wp_cli_option_is_refused(): void
@@ -93,10 +109,6 @@ class WpCliArgumentInputTest extends TestCase
             'plugin' => ['POST', "{$base}/plugins/%s/activate", 'akismet', 'WpPluginController@activate'],
             'plugin, read' => ['GET', "{$base}/plugins/%s", 'akismet', 'WpPluginController@show'],
             'theme' => ['POST', "{$base}/themes/%s/activate", 'Divi', 'WpThemeController@activate'],
-            'user' => ['PUT', "{$base}/users/%s/password", 'jdoe', 'WpUserController@setPassword'],
-            'user by id' => ['DELETE', "{$base}/users/%s", '5', 'WpUserController@destroy'],
-            'user sso' => ['POST', "{$base}/users/%s/sso", 'admin@example.test', 'WpUserController@createSso'],
-            'application password user' => ['POST', "{$base}/users/%s/application-passwords", 'admin', 'WpApplicationPasswordController@store'],
             'application password uuid' => ['DELETE', "{$base}/users/admin/application-passwords/%s", '6d0c5d1e-5b4b-4f8a-9f3e-0e1f2a3b4c5d', 'WpApplicationPasswordController@destroy'],
             'constant' => ['PUT', "{$base}/config/%s", 'WP_DEBUG', 'WpConfigController@update'],
             'option' => ['PUT', "{$base}/options/%s", 'theme_mods_twentytwenty-one', 'WpOptionController@update'],

@@ -55,7 +55,7 @@ class SourceWordpressClientRefusalsTest extends TestCase
         $this->assertSame([
             ['POST', self::HOME.'/wp-login.php'],
             ['POST', self::HOME.'/wp-login.php'],
-            ['GET', self::HOME.'/wp-admin'],
+            ['GET', self::HOME.'/wp-admin/'],
         ], $this->requests());
     }
 

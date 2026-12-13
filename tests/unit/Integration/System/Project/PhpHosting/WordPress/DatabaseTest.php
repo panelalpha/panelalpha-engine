@@ -107,7 +107,9 @@ class DatabaseTest extends TestCase
         $this->assertCount(1, $sequence, 'one WP-CLI run: the same container and user strip and read the file');
         $this->assertSame(['db', 'import', $file], array_slice($sequence[0], 0, 3));
         $this->assertStringStartsWith('--exec=', $sequence[0][3]);
-        $this->assertSame('--path=/home/alice/example.test/public_html', $sequence[0][4]);
+        // A dump's LOAD DATA LOCAL INFILE read a file of the container into a table.
+        $this->assertSame('--local-infile=OFF', $sequence[0][4]);
+        $this->assertSame('--path=/home/alice/example.test/public_html', $sequence[0][5]);
         $this->assertSame(
             [
                 'file' => $file,
@@ -117,7 +119,7 @@ class DatabaseTest extends TestCase
         );
     }
 
-    public function test_the_import_run_removes_definer_clauses_from_the_file(): void
+    public function test_the_import_reads_the_file_without_its_definer_clauses(): void
     {
         $file = $this->tmp.'/dump.sql';
         file_put_contents($file, "/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */\nINSERT INTO t VALUES ('DEFINER=x');\n");
@@ -126,9 +128,65 @@ class DatabaseTest extends TestCase
 
         $this->assertSame(0, $run->getExitCode(), $run->getErrorOutput());
         $this->assertSame(
-            "/*!50013 */\nINSERT INTO t VALUES ('DEFINER=x');\n",
-            file_get_contents($file)
+            "/*!50013 SQL SECURITY DEFINER */\nINSERT INTO t VALUES ('DEFINER=x');\n",
+            $run->getOutput(),
+            'what the import reads'
         );
+    }
+
+    /**
+     * The import cut everything from `DEFINER=` to the next comment end out of a row's data, reported
+     * success, and left the uploaded dump rewritten with the cut.
+     */
+    public function test_definer_text_inside_row_data_is_imported_as_it_is(): void
+    {
+        $file = $this->tmp.'/dump.sql';
+        $dump = "INSERT INTO imp_def VALUES (1,'before DEFINER=`root`@`localhost` after */ tail');\n";
+        file_put_contents($file, $dump);
+
+        $run = $this->runRemoveDefinerCode($file);
+
+        $this->assertSame(0, $run->getExitCode(), $run->getErrorOutput());
+        $this->assertSame($dump, $run->getOutput(), 'what the import reads');
+        $this->assertSame($dump, file_get_contents($file), 'the uploaded file');
+    }
+
+    /** The uploaded dump, often the customer's only copy, is never rewritten. */
+    public function test_the_uploaded_file_is_left_as_it_was_after_the_import(): void
+    {
+        $file = $this->tmp.'/dump.sql';
+        $dump = "/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */\nINSERT INTO t VALUES (1);\n";
+        file_put_contents($file, $dump);
+
+        $run = $this->runRemoveDefinerCode($file);
+
+        $this->assertSame(0, $run->getExitCode(), $run->getErrorOutput());
+        $this->assertSame($dump, file_get_contents($file));
+        $this->assertSame([basename($file)], array_values(array_diff((array) scandir($this->tmp), ['.', '..'])), 'no copy left behind');
+    }
+
+    /** The clauses mysqldump writes for views, triggers, routines and events go, wherever they stand on their line. */
+    public function test_the_definer_clauses_of_every_mysqldump_object_are_removed(): void
+    {
+        $file = $this->tmp.'/dump.sql';
+        file_put_contents($file, implode("\n", [
+            '/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */',
+            '/*!50003 CREATE*/ /*!50017 DEFINER=`old`@`%`*/ /*!50003 TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a = 1 */;;',
+            'CREATE DEFINER=`root`@`localhost` PROCEDURE `p`()',
+            "/*!50106 CREATE*/ /*!50117 DEFINER='u'@'h'*/ /*!50106 EVENT `e` ON SCHEDULE EVERY 1 DAY DO SELECT 1 */ ;;",
+            '',
+        ]));
+
+        $run = $this->runRemoveDefinerCode($file);
+
+        $this->assertSame(0, $run->getExitCode(), $run->getErrorOutput());
+        $this->assertSame(implode("\n", [
+            '/*!50013 SQL SECURITY DEFINER */',
+            '/*!50003 CREATE*/ /*!50017 */ /*!50003 TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a = 1 */;;',
+            'CREATE PROCEDURE `p`()',
+            '/*!50106 CREATE*/ /*!50117 */ /*!50106 EVENT `e` ON SCHEDULE EVERY 1 DAY DO SELECT 1 */ ;;',
+            '',
+        ]), $run->getOutput(), 'what the import reads');
     }
 
     public function test_the_import_run_stops_when_definer_clauses_cannot_be_removed(): void
@@ -173,17 +231,59 @@ class DatabaseTest extends TestCase
         $run = $this->runRemoveDefinerCode($file);
 
         $this->assertSame(0, $run->getExitCode(), $run->getErrorOutput());
-        $this->assertSame("/*!50013 */\n", file_get_contents($file));
+        $this->assertSame("/*!50013 */\n", $run->getOutput(), 'what the import reads');
     }
 
-    /** Runs the import's --exec code the way WP-CLI evaluates it, with WP_CLI::error exiting 1. */
+    /**
+     * MySQL ran a `.sql.gz`, a binary file or a text that is not SQL statement by statement, left the database with what
+     * it took before its first error, and echoed the bytes into a refusal JSON could not carry (a 500). Each is refused
+     * by name before the import starts.
+     */
+    public function test_a_file_that_is_not_a_sql_dump_is_refused_by_name_before_anything_is_imported(): void
+    {
+        $cases = [
+            'gz' => [(string) gzencode("INSERT INTO t VALUES (1);\n"), 'is gzip-compressed'],
+            'bin' => ["\x00\x01\x02\x8f binary \xff\x00", 'holds binary data'],
+            'txt' => ["this is not sql\n", 'does not start with a SQL statement'],
+        ];
+        foreach ($cases as $extension => [$contents, $named]) {
+            $file = $this->tmp."/dump.{$extension}";
+            file_put_contents($file, $contents);
+
+            $run = $this->runRemoveDefinerCode($file);
+
+            $this->assertSame(1, $run->getExitCode(), $extension);
+            $this->assertStringContainsString("{$file} {$named}", $run->getErrorOutput(), $extension);
+            $this->assertStringContainsString('the database is unchanged', $run->getErrorOutput(), $extension);
+            $this->assertSame('', $run->getOutput(), "{$extension}: the import never reads it");
+        }
+    }
+
+    /** A dump that opens with comments, as phpMyAdmin and mysqldump write them, and holds Latin-1 text, is still imported. */
+    public function test_a_commented_latin1_dump_passes_the_check(): void
+    {
+        $file = $this->tmp.'/latin1.sql';
+        $dump = "\xef\xbb\xbf-- phpMyAdmin SQL Dump\n-- version 5.2\n\n/* exported */\n# note\nSET NAMES latin1;\nINSERT INTO t VALUES ('caf\xe9');\n";
+        file_put_contents($file, $dump);
+
+        $run = $this->runRemoveDefinerCode($file);
+
+        $this->assertSame(0, $run->getExitCode(), $run->getErrorOutput());
+        $this->assertSame($dump, $run->getOutput());
+    }
+
+    /**
+     * Runs the import's --exec code the way WP-CLI evaluates it, with WP_CLI::error exiting 1, then prints the file as
+     * `db import` reads it later in the same run: the process output is what the import reads.
+     */
     private function runRemoveDefinerCode(string $file): Process
     {
         $sequence = [];
         $this->databaseWithFakeRunner($sequence, home: $this->tmp)->import($file);
         $code = substr($sequence[0][3], strlen('--exec='));
         $runner = 'class WP_CLI { public static function error(string $m): void { fwrite(STDERR, "Error: $m\n"); exit(1); } }';
-        $process = new Process([PHP_BINARY, '-r', $runner.$code]);
+        $read = ' echo file_get_contents('.var_export($file, true).');';
+        $process = new Process([PHP_BINARY, '-r', $runner.$code.$read]);
         $process->run();
 
         return $process;
@@ -260,12 +360,61 @@ class DatabaseTest extends TestCase
     /** Runs the export's --exec code the way WP-CLI evaluates it, then writes the file from a child process as mysqldump does. */
     private function runOwnerOnlyCodeThenWrite(string $file): Process
     {
-        $runner = 'class WP_CLI { public static function error(string $m): void { fwrite(STDERR, "Error: $m\n"); exit(1); } }';
-        $write = 'exec("echo dump > " . escapeshellarg('.var_export($file, true).'));';
-        $process = new Process([PHP_BINARY, '-r', $runner.$this->ownerOnlyCodeOf($file).$write]);
+        return $this->runExport($file, 'dump', succeeds: true);
+    }
+
+    /**
+     * The export's --exec code, then mysqldump writing $written into the file, then the end of the command as WP-CLI
+     * runs it: `after_invoke:db export` once the command returned, or an exit 1 before it, as a failed mysqldump does.
+     */
+    private function runExport(string $file, string $written, bool $succeeds): Process
+    {
+        $runner = 'class WP_CLI { private static array $hooks = [];'
+            .' public static function error(string $m): void { fwrite(STDERR, "Error: $m\n"); exit(1); }'
+            .' public static function add_hook(string $when, callable $callback): void { self::$hooks[$when][] = $callback; }'
+            .' public static function do_hook(string $when): void { foreach (self::$hooks[$when] ?? [] as $callback) { $callback(); } } }';
+        $write = 'exec("echo '.$written.' > " . escapeshellarg('.var_export($file, true).'));';
+        $end = $succeeds ? 'WP_CLI::do_hook("after_invoke:db export");' : 'exit(1);';
+        $process = new Process([PHP_BINARY, '-r', $runner.$this->ownerOnlyCodeOf($file).$write.$end]);
         $process->run();
 
         return $process;
+    }
+
+    /** mysqldump writes straight into the file: a failed export left a truncated dump under the good one's name. */
+    public function test_a_failed_export_puts_the_previous_dump_back(): void
+    {
+        $file = $this->tmp.'/dump.sql';
+        file_put_contents($file, "good\n");
+
+        $run = $this->runExport($file, 'partial', succeeds: false);
+
+        $this->assertSame(1, $run->getExitCode());
+        $this->assertSame("good\n", file_get_contents($file));
+        $this->assertSame([$file], glob($this->tmp.'/*'));
+    }
+
+    public function test_a_failed_export_leaves_no_partial_dump_where_there_was_none(): void
+    {
+        $file = $this->tmp.'/dump.sql';
+
+        $run = $this->runExport($file, 'partial', succeeds: false);
+
+        $this->assertSame(1, $run->getExitCode());
+        $this->assertFileDoesNotExist($file);
+    }
+
+    public function test_a_finished_export_replaces_the_previous_dump_and_keeps_nothing_beside_it(): void
+    {
+        $file = $this->tmp.'/dump.sql';
+        file_put_contents($file, "good\n");
+
+        $run = $this->runExport($file, 'new', succeeds: true);
+
+        $this->assertSame(0, $run->getExitCode(), $run->getErrorOutput());
+        $this->assertSame("new\n", file_get_contents($file));
+        $this->assertSame([$file], glob($this->tmp.'/*'));
+        $this->assertSame(0600, fileperms($file) & 0777);
     }
 
     public function test_import_with_explicit_path(): void
@@ -281,7 +430,7 @@ class DatabaseTest extends TestCase
 
         $this->assertCount(1, $sequence);
         $this->assertSame(['db', 'import', '/home/alice/dump.sql'], array_slice($sequence[0], 0, 3));
-        $this->assertSame('--path=/home/alice/other.test/public_html', $sequence[0][4]);
+        $this->assertSame('--path=/home/alice/other.test/public_html', $sequence[0][5]);
     }
 
     public function test_export_nonzero_exit_throws_with_command_output(): void
@@ -368,6 +517,30 @@ class DatabaseTest extends TestCase
             $this->assertStringContainsString('MySQL rejected 7 statement(s)', $e->getMessage());
             $this->assertStringContainsString("Table 't5' already exists\n...and 2 more.", $e->getMessage());
             $this->assertStringNotContainsString("'t6'", $e->getMessage());
+        }
+    }
+
+    /**
+     * A `.gz`, binary or UTF-16 dump makes the MySQL client echo bytes that are not UTF-8; the refusal is still
+     * the 422 that names the file, encodable as JSON.
+     */
+    public function test_an_import_failure_with_bytes_that_are_not_utf8_is_a_refusal_json_can_carry(): void
+    {
+        foreach ([
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => "ERROR at line 1: Unknown command '\\x8b'.\nERROR: ASCII '\\0' appeared in the statement \x1f\x8b\x08\x00\xff\xfe\n"],
+            ['exit_code' => 0, 'stdout' => "Success: Imported from '/home/alice/x.sql'.\n", 'stderr' => "ERROR 1064 (42000) at line 1 in file: '/home/alice/x.sql': near '\xff\xfeC\x00R\x00'\n"],
+        ] as $result) {
+            $sequence = [];
+            $op = $this->databaseWithFakeRunner($sequence, results: [$result]);
+
+            try {
+                $op->import('/home/alice/x.sql');
+                $this->fail('Expected WordPressException');
+            } catch (WordPressException $e) {
+                $this->assertSame(422, $e->httpStatus);
+                $this->assertTrue(mb_check_encoding($e->getMessage(), 'UTF-8'), 'the message is valid UTF-8');
+                $this->assertNotFalse(json_encode(['message' => $e->getMessage()]), json_last_error_msg());
+            }
         }
     }
 

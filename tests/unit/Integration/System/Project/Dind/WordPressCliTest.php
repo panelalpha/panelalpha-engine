@@ -8,6 +8,7 @@ use App\System;
 use App\System\Project;
 use App\System\Project\Dind;
 use App\System\Project\Dind\WordPressCli;
+use App\System\Project\PhpHosting\PhpRuntime;
 use App\System\Project\PhpHosting\WordPress\Core;
 use App\System\Project\PhpHosting\WordPress\DatabaseClientMissing;
 use App\System\Project\PhpHosting\WordPress\MustUsePlugin;
@@ -72,10 +73,27 @@ class WordPressCliTest extends TestCase
         $this->assertSame(['stdout' => "[]\n", 'stderr' => '', 'exit_code' => 0], $result);
         $this->assertSame(['probe wp1', 'copy wp1', 'run wp1'], $this->calls, 'the cli and db containers are never probed');
         $this->assertSame(
-            ['wp', 'wp1', '33:33', '/var/www/html', ...self::ENVIRONMENT, 'php', '-d', 'memory_limit=512M', ...WpCli::PHP_FLAGS, WordPressCli::CONTAINER_PHAR,
-                '--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD, 'plugin', 'list', '--format=json'],
+            ['wp', 'wp1', '33:33', '/var/www/html', ...self::ENVIRONMENT, 'sh', '-c', WordPressCli::BOUNDED, 'sh', (string) PhpRuntime::WP_CLI_SECONDS,
+                'php', '-d', 'memory_limit=512M', ...WpCli::PHP_FLAGS, WordPressCli::CONTAINER_PHAR,
+                '--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD,
+                '--exec='.WpCli::ownDeprecationsDropped(WordPressCli::CONTAINER_PHAR), 'plugin', 'list', '--format=json'],
             $this->lastExec()
         );
+    }
+
+    /** `docker exec` lets a command go on when its caller gives up, so WP-CLI runs under `timeout` in its container. */
+    public function test_a_run_is_stopped_in_its_container_at_its_bound_and_says_so(): void
+    {
+        $this->containers('wp1|wordpress|wordpress:latest');
+        $this->probe('wp1', "/var/www/html\n33:33\n0");
+        $this->wpCliReply = [124, 'partial', ''];
+
+        $result = $this->wpCli(['eval', 'sleep(3600);']);
+
+        $this->assertSame(['sh', '-c', WordPressCli::BOUNDED, 'sh', (string) PhpRuntime::WP_CLI_SECONDS, 'php'], array_slice($this->lastExec(), 9, 6));
+        $this->assertSame(124, $result['exit_code']);
+        $this->assertSame('partial', $result['stdout']);
+        $this->assertSame('WP-CLI did not finish within '.PhpRuntime::WP_CLI_SECONDS.' seconds and was stopped.', $result['stderr']);
     }
 
     public function test_the_engines_phar_replaces_one_of_another_size(): void
@@ -192,7 +210,7 @@ class WordPressCliTest extends TestCase
         $this->wpCli(['plugin', '--path=/var/www/html/', 'install', '--activate', 'akismet'], 'web');
 
         $this->assertSame(['probe web1 /var/www/html', 'run web1'], $this->calls);
-        $this->assertSame(['--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD, 'plugin', 'install', '--activate', 'akismet'], array_slice($this->lastExec(), -7));
+        $this->assertSame(['--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD, '--exec='.WpCli::ownDeprecationsDropped(WordPressCli::CONTAINER_PHAR), 'plugin', 'install', '--activate', 'akismet'], array_slice($this->lastExec(), -8));
     }
 
     public function test_the_last_path_wins(): void
@@ -295,8 +313,8 @@ class WordPressCliTest extends TestCase
     }
 
     /**
-     * WP-CLI has no webserver, so WordPress took mod_rewrite for missing and wrote no rules to .htaccess: every pretty
-     * permalink answered 404. Before WordPress loads, the run says the webserver rewrites, and rules it regenerates
+     * WP-CLI has no webserver, so WordPress takes mod_rewrite for missing. Before WordPress loads, the run says the
+     * webserver rewrites, and rules it regenerates
      * (a soft `wp rewrite structure` or `flush`, a plugin's activation) go to .htaccess; never on a multisite network.
      */
     public function test_a_wp_cli_run_writes_the_rewrite_rules_wordpress_regenerates(): void
@@ -614,7 +632,7 @@ class WordPressCliTest extends TestCase
         $id = $values[1];
         $argv = array_slice($values, 5 + 2 * (int) $values[4]);
 
-        if ($argv[0] === 'php') {
+        if ($argv[0] === 'php' || ($argv[0] === 'sh' && str_contains($argv[2] ?? '', 'exec timeout -k'))) {
             $this->calls[] = "run {$id}";
 
             return $this->process(...$this->wpCliReply);

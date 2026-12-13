@@ -21,7 +21,8 @@ class WpUserCreateRequest extends FormRequest
             'login' => ['required', 'string', new WpCliArgument(WpCliArgument::LOGIN)],
             'email' => ['required', 'email', new WpCliArgument],
             'password' => 'required|string|min:8',
-            'role' => 'sometimes|nullable|string',
+            // A role WP-CLI gets as an argument: "administrator\0" reached it as administrator.
+            'role' => ['sometimes', 'nullable', 'string', new WpCliArgument(WpCliArgument::SLUG)],
             'display_name' => 'sometimes|nullable|string',
             'first_name' => 'sometimes|nullable|string',
             'last_name' => 'sometimes|nullable|string',

@@ -54,12 +54,24 @@ final class RoutedSourceHttpClient implements SourceHttpClient
         $this->calls[] = ['method' => $method, 'url' => $url, 'body' => $body, 'headers' => $headers];
         $answer = $this->pluginAnswer($url, $headers)
             ?? $this->routes[$method . ' ' . $url]
+            ?? $this->dashboardRoute($method, $url)
             ?? new SourceHttpResponse('<html>404</html>', 404, $url);
         if ($answer instanceof Throwable) {
             throw $answer;
         }
 
         return $answer instanceof SourceHttpResponse ? $answer : $answer($headers, $body);
+    }
+
+    /**
+     * WordPress serves its dashboard at `/wp-admin/` and redirects `/wp-admin` there, so a fixture that registered the
+     * dashboard without the slash answers the slash form too, unless that form has a route of its own.
+     *
+     * @return SourceHttpResponse|Throwable|callable(array<string, string>, ?string): SourceHttpResponse|null
+     */
+    private function dashboardRoute(string $method, string $url): SourceHttpResponse|Throwable|callable|null
+    {
+        return str_ends_with($url, '/wp-admin/') ? $this->routes[$method . ' ' . substr($url, 0, -1)] ?? null : null;
     }
 
     /**

@@ -160,7 +160,8 @@ final class AutoUpdate
     }
 
     /**
-     * Per-item auto-update status, as WP-CLI reports it (enabled|disabled).
+     * Per-item auto-update status, as WP-CLI reports it (enabled|disabled). With nothing of the type installed WP-CLI
+     * prints no JSON at all, only an empty line or `Success: No plugins installed.`: that is no items.
      *
      * @return array<string, string>
      */
@@ -169,6 +170,10 @@ final class AutoUpdate
         $result = $this->cli->runOrFail(
             [$type, 'auto-updates', 'status', '--all', '--format=json'],
         );
+        $output = JsonOutput::stripNoise($result['stdout']);
+        if ($output === '' || preg_match('/^Success: No (?:plugins|themes) installed\.?$/i', trim($output)) === 1) {
+            return [];
+        }
 
         $items = [];
         foreach (JsonOutput::decode($result['stdout']) as $row) {

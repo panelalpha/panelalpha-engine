@@ -3,6 +3,7 @@
 namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
+use App\System\Project\PhpHosting\WordPress\Maintenance;
 use App\System\Services\Webserver;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\ScriptedBroker;
@@ -58,6 +59,7 @@ class WordPressSiteHttpTest extends TestCase
             ->assertJsonPath('data.user', 'ed');
         $this->assertSent(['user', 'create', 'ed', 'ed@example.com', '--user_pass=long-password', '--role=editor']);
 
+        $this->wp(['user', 'list'], '[]');
         $this->putJson('/api/projects/shop/wp/users/ed', ['email' => 'ed2@example.com', 'role' => 'author'])->assertOk();
         $this->assertSent(['user', 'update', 'ed', '--user_email=ed2@example.com', '--role=author']);
 
@@ -121,6 +123,23 @@ class WordPressSiteHttpTest extends TestCase
         $this->assertSent(['config', 'delete', 'WP_DEBUG', '--type=constant']);
     }
 
+    /** Only a PHP literal goes raw, so wp-config.php keeps valid PHP. */
+    public function test_a_raw_value_that_is_not_a_php_literal_is_a_422_on_value_and_writes_nothing(): void
+    {
+        foreach (['ok', '__DIR__', "'a'.'b'", '"$table_prefix"', "'C:\\\\wp'", '1;phpinfo()'] as $value) {
+            $this->putJson('/api/projects/shop/wp/config/C', ['value' => $value, 'raw' => true])
+                ->assertUnprocessable()
+                ->assertJsonPath('problems.0.field', 'value')
+                ->assertJsonPath('problems.0.code', 'raw_value_not_literal');
+        }
+        $this->assertSame([], array_filter($this->wpCalls(), static fn (array $call): bool => array_slice($call, 0, 2) === ['config', 'set']));
+
+        foreach (['FALSE', 'null', '-1', '2.5', "'wp_'", '"x y"'] as $value) {
+            $this->putJson('/api/projects/shop/wp/config/C', ['value' => $value, 'raw' => true])->assertOk();
+        }
+        $this->assertSame(['config', 'set', 'C', '"x y"', '--type=constant', '--raw', self::ROOT], $this->lastWp());
+    }
+
     public function test_wp_config_is_created_with_the_sites_database_host(): void
     {
         $this->postJson('/api/projects/shop/wp/config', ['dbname' => 'shop_wp', 'dbuser' => 'shop_wp', 'dbpass' => 'x', 'force' => true])->assertOk();
@@ -145,7 +164,8 @@ class WordPressSiteHttpTest extends TestCase
 
         foreach (['activate' => 'activate', 'deactivate' => 'deactivate', 'update' => 'update'] as $route => $command) {
             $this->postJson("/api/projects/shop/wp/plugins/akismet/{$route}")->assertOk()->assertJsonPath('data.plugin', 'akismet');
-            $this->assertSent(['plugin', $command, 'akismet']);
+            // The fake answers maintenance mode as on, so the update carries the in-process re-pin.
+            $this->assertSent(['plugin', $command, 'akismet', ...($command === 'update' ? ['--exec='.Maintenance::keepPinnedCode()] : [])]);
         }
         $this->deleteJson('/api/projects/shop/wp/plugins/akismet')->assertOk();
         $this->assertSent(['plugin', 'uninstall', 'akismet', '--deactivate']);
@@ -171,7 +191,7 @@ class WordPressSiteHttpTest extends TestCase
 
         foreach (['activate', 'update'] as $command) {
             $this->postJson("/api/projects/shop/wp/themes/astra/{$command}")->assertOk()->assertJsonPath('data.theme', 'astra');
-            $this->assertSent(['theme', $command, 'astra']);
+            $this->assertSent(['theme', $command, 'astra', ...($command === 'update' ? ['--exec='.Maintenance::keepPinnedCode()] : [])]);
         }
         $this->deleteJson('/api/projects/shop/wp/themes/astra')->assertOk();
         $this->assertSent(['theme', 'delete', 'astra']);
@@ -207,7 +227,7 @@ class WordPressSiteHttpTest extends TestCase
         $this->postJson('/api/projects/shop/wp/core/update', ['version' => '6.7'])
             ->assertUnprocessable()
             ->assertJsonPath('message', 'WordPress did not install 6.7: the site runs 6.6.2, so nothing was updated.');
-        $this->assertContains(['core', 'update', '--version=6.7', self::ROOT], $this->wpCalls());
+        $this->assertContains(['core', 'update', '--version=6.7', '--exec='.Maintenance::keepPinnedCode(), self::ROOT], $this->wpCalls());
     }
 
     public function test_core_install_needs_its_fields(): void
@@ -253,8 +273,11 @@ class WordPressSiteHttpTest extends TestCase
 
         $this->getJson('/api/projects/shop/wp/options')->assertOk()->assertJsonPath('data.0.option_name', 'blogname');
         $this->getJson('/api/projects/shop/wp/options/blogname')->assertOk()->assertJsonPath('data.value', 'Shop');
+        $this->wp(['option', 'get', 'blogname'], "New Shop\n");
         $this->putJson('/api/projects/shop/wp/options/blogname', ['value' => 'New Shop'])->assertOk()->assertJsonPath('data.value', 'New Shop');
-        $this->assertSent(['option', 'update', 'blogname', '"New Shop"', '--format=json']);
+        $calls = $this->wpCalls();
+        $this->assertSame(['option', 'update', 'blogname', '"New Shop"', '--format=json', self::ROOT], $calls[count($calls) - 2]);
+        $this->assertSent(['option', 'get', 'blogname'], 'the answer is the value read back');
     }
 
     public function test_search_replace_runs_over_the_database(): void
@@ -275,6 +298,20 @@ class WordPressSiteHttpTest extends TestCase
             ->assertExactJson(['stdout' => "https://shop.test\n", 'stderr' => '', 'exit_code' => 0]);
     }
 
+    /** JSON cannot hold bytes that are not UTF-8: each reads as U+FFFD, in the raw command and every endpoint's answer. */
+    public function test_wp_cli_output_that_is_not_utf8_is_answered_with_each_bad_byte_replaced(): void
+    {
+        $this->wp(['db', 'query'], "name\ncaf\xe9 \xff\xfe\n", 0, "Warning: \xc3\n");
+        $this->postJson('/api/projects/shop/wp/command', ['args' => ['db', 'query', 'SELECT name FROM wp_terms']])
+            ->assertOk()
+            ->assertExactJson(['stdout' => "name\ncaf\u{FFFD} \u{FFFD}\u{FFFD}\n", 'stderr' => "Warning: \u{FFFD}\n", 'exit_code' => 0]);
+
+        $this->wp(['user', 'create'], '', 1, "Error: '\xe9d' is not a valid username.");
+        $this->postJson('/api/projects/shop/wp/users', ['login' => 'ed', 'email' => 'ed@example.com', 'password' => 'long-password'])
+            ->assertUnprocessable()
+            ->assertExactJson(['message' => "Error: '\u{FFFD}d' is not a valid username."]);
+    }
+
     /** @param list<string> $args */
     private function wp(array $args, string $stdout, int $exit = 0, string $stderr = ''): void
     {
@@ -282,9 +319,15 @@ class WordPressSiteHttpTest extends TestCase
     }
 
     /** @param list<string> $args */
-    private function assertSent(array $args): void
+    private function assertSent(array $args, string $message = ''): void
     {
-        $this->assertSame([...$args, self::ROOT], $this->lastWp());
+        $calls = $this->wpCalls();
+        if ($args[0] !== 'maintenance-mode') {
+            // A plugin, theme or core update reads maintenance mode before and after it, to put a mode that was on back.
+            $calls = array_values(array_filter($calls, static fn (array $call): bool => array_slice($call, 0, 2) !== ['maintenance-mode', 'is-active']));
+        }
+
+        $this->assertSame([...$args, self::ROOT], end($calls) ?: [], $message);
     }
 
     /** @return list<string> */
@@ -302,8 +345,8 @@ class WordPressSiteHttpTest extends TestCase
         foreach ($this->broker->valuesOf('account-container.exec') as $values) {
             $at = array_search('/opt/wp-cli.phar', $values, true);
             if ($at !== false) {
-                // After the phar and the engine's two --exec: the mend and the rewrites.
-                $calls[] = array_slice($values, $at + 3);
+                // After the phar and the engine's three --exec: the mend, the rewrites and WP-CLI's own deprecations.
+                $calls[] = array_slice($values, $at + 4);
             }
         }
 

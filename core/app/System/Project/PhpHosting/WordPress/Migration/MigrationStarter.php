@@ -6,6 +6,7 @@ use App\Exceptions\ProblemException;
 use App\Http\Requests\WordpressMigrationStoreRequest;
 use App\Jobs\MigrateWordpress;
 use App\Models\WordpressMigration;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -15,6 +16,11 @@ use Illuminate\Validation\ValidationException;
  */
 final class MigrationStarter
 {
+    /** Held from the last check of the target to the insert, so two starts for one domain cannot both pass it. */
+    private const LOCK = 'wordpress-migration-start';
+
+    private const LOCK_SECONDS = 15;
+
     /**
      * @param  array<string, mixed>  $validated  the start body, validated
      *
@@ -24,17 +30,48 @@ final class MigrationStarter
     {
         TransferAddress::assertReachable();
         $access = SourceAccess::fromValidated($validated);
-        $migration = WordpressMigration::start(
-            sourceUrl: $access->url,
-            username: $access->username,
-            password: $access->password,
-            loginUrl: $access->loginUrl,
-            sourceIp: $access->sourceIp,
-            target: $target,
-        );
+        $migration = Cache::lock(self::LOCK, self::LOCK_SECONDS)->block(self::LOCK_SECONDS, function () use ($access, $target): WordpressMigration {
+            self::assertNoUnfinishedImportTo($target);
+
+            return WordpressMigration::start(
+                sourceUrl: $access->url,
+                username: $access->username,
+                password: $access->password,
+                loginUrl: $access->loginUrl,
+                sourceIp: $access->sourceIp,
+                target: $target,
+            );
+        });
         MigrateWordpress::dispatch($migration->id);
 
         return $migration;
+    }
+
+    /**
+     * The target was checked when the request was read; a parallel start for the same domain may have been stored
+     * since. Checked again under the lock, so only one of them is.
+     *
+     * @throws ProblemException 422 domain_taken
+     */
+    private static function assertNoUnfinishedImportTo(MigrationTarget $target): void
+    {
+        if ($target->domain === null) {
+            return;
+        }
+
+        $running = WordpressMigration::query()
+            ->where('target_label', $target->domain)
+            ->whereIn('status', WordpressMigration::UNFINISHED_STATUSES)
+            ->exists();
+        if ($running) {
+            throw ProblemException::one(
+                'domain',
+                'domain_taken',
+                "An import into '{$target->domain}' is already running on this engine. Send another `domain`, "
+                    .'or wait for that import to finish.',
+                ['domain' => $target->domain],
+            );
+        }
     }
 
     /**

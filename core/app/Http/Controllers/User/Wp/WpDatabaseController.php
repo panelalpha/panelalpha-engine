@@ -92,8 +92,9 @@ class WpDatabaseController extends WordPressController
             .'`wp db import {file}` against the install\'s own database. A dump normally drops and recreates the '
             .'tables it contains, so their current rows are lost and that cannot be undone: ask the operator to '
             .'confirm first. Both steps run in one WP-CLI '
-            .'run, as the same user, and a file with DEFINER clauses that cannot be rewritten in place '
-            .'is not imported. Neither step loads '
+            .'run, as the same user, and a file with DEFINER clauses that cannot be set aside '
+            .'is not imported; the import reads a copy without them and the file itself is left as it was. '
+            .'Only a clause on a CREATE line or in a versioned comment is removed, never row data. Neither step loads '
             .'WordPress, so an empty database or a broken plugin does not block the import. '
             .'`file` stays inside the project: on PHP hosting in the project home, absolute or relative to '
             .'it; on a project running in its own containers below /var/www/html, where the checkout is '
@@ -147,7 +148,7 @@ class WpDatabaseController extends WordPressController
     )]
     public function import(string $username, WpDatabaseImportRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->database()->import(
+        return $this->change($username, $request, fn (WordPress $wp, array $validated) => $wp->database()->import(
             $validated['file']
         ));
     }

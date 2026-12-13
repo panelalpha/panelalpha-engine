@@ -9,6 +9,7 @@ use App\System\Project\FileManager;
 use App\System\Project\PhpHosting\WordPress\Core;
 use App\System\Project\PhpHosting\WordPress\DatabaseClientMissing;
 use App\System\Project\PhpHosting\WordPress\Exception as WordPressException;
+use App\System\Project\PhpHosting\WordPress\Maintenance;
 use App\System\Project\PhpHosting\WordPress\WordPressNotFound;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use Mockery;
@@ -529,6 +530,88 @@ class CoreTest extends TestCase
         );
     }
 
+    /** `core update` replaces the files only; wp-admin shows "Database Update Required" until the database is migrated. */
+    public function test_update_migrates_the_database_to_the_new_core(): void
+    {
+        $sequence = [];
+        $databaseUpdates = [];
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => "6.9.12\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => 'Success: WordPress updated successfully.', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => "7.2\n", 'stderr' => ''],
+            ],
+            databaseUpdates: $databaseUpdates,
+        );
+
+        $this->assertSame('7.2', $core->update('7.2')['version']);
+        $this->assertSame([['core', 'is-installed', '--network'], ['core', 'update-db']], $databaseUpdates);
+    }
+
+    public function test_update_of_a_multisite_migrates_every_site(): void
+    {
+        $sequence = [];
+        $databaseUpdates = [];
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => "6.9.12\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => 'Success: WordPress updated successfully.', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => "7.2\n", 'stderr' => ''],
+            ],
+            databaseUpdates: $databaseUpdates,
+            multisite: true,
+        );
+
+        $core->update('7.2');
+        $this->assertSame(['core', 'update-db', '--network'], $databaseUpdates[1]);
+    }
+
+    public function test_update_whose_database_migration_fails_says_so(): void
+    {
+        $sequence = [];
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => "6.9.12\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => 'Success: WordPress updated successfully.', 'stderr' => ''],
+            ],
+            updateDb: ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: Database upgrade failed.'],
+        );
+
+        try {
+            $core->update('7.2');
+            $this->fail('A core update whose database was not migrated answered success.');
+        } catch (WordPressException $e) {
+            $this->assertStringContainsString('Database upgrade failed', $e->getMessage());
+        }
+    }
+
+    /** Core_Upgrader deletes .maintenance when it ends; a maintenance mode the customer turned on is put back. */
+    public function test_update_puts_back_a_maintenance_mode_the_upgrader_ended(): void
+    {
+        $sequence = [];
+        $maintenance = [];
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => "6.6.2\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => 'Success: WordPress updated successfully.', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => "6.7.1\n", 'stderr' => ''],
+            ],
+            maintenance: $maintenance,
+            maintenanceOn: [true, false, true],
+        );
+
+        $this->assertSame('6.7.1', $core->update('6.7.1')['version']);
+
+        $this->assertSame(
+            [['maintenance-mode', 'is-active'], ['maintenance-mode', 'is-active'], ['maintenance-mode', 'activate'], ['eval', Maintenance::pinCode()], ['maintenance-mode', 'is-active']],
+            $maintenance,
+        );
+    }
+
     public function test_update_refuses_an_older_version_without_installing_it(): void
     {
         $sequence = [];
@@ -820,6 +903,90 @@ class CoreTest extends TestCase
         }
     }
 
+    private const DOWNLOAD_FAILED = [
+        'exit_code' => 1,
+        'stdout' => "Herunterladen der Aktualisierung von https://de.wordpress.org/wordpress-7.2-de_DE.zip\u{a0}...\n",
+        'stderr' => "Error: Der Download ist fehlgeschlagen.\n",
+    ];
+
+    public function test_a_release_not_published_in_the_sites_language_is_named(): void
+    {
+        $sequence = [];
+
+        $this->assertSame(
+            "wordpress.org has no https://de.wordpress.org/wordpress-7.2-de_DE.zip (HTTP 404): this version is not published in the site's language, or not yet.",
+            $this->addedToAFailedUpdate($sequence, ['exit_code' => 0, 'stdout' => "\nHTTP 404\n", 'stderr' => '']),
+        );
+        $this->assertSame(['eval', '--skip-plugins', '--skip-themes', '--path=/home/alice/example.test/public_html'], [
+            $sequence[2][0], $sequence[2][2], $sequence[2][3], $sequence[2][4],
+        ]);
+        $this->assertStringContainsString("wp_remote_head('https://de.wordpress.org/wordpress-7.2-de_DE.zip'", $sequence[2][1]);
+        $this->assertCount(3, $sequence, 'the version is not read back after a failure');
+    }
+
+    public function test_a_download_wordpress_org_refuses_names_its_status(): void
+    {
+        $sequence = [];
+
+        $this->assertSame(
+            'wordpress.org refused https://de.wordpress.org/wordpress-7.2-de_DE.zip with HTTP 503.',
+            $this->addedToAFailedUpdate($sequence, ['exit_code' => 0, 'stdout' => "PHP Notice: noise\n\nHTTP 503\n", 'stderr' => '']),
+        );
+    }
+
+    public function test_a_check_that_finds_nothing_wrong_or_cannot_run_adds_nothing(): void
+    {
+        foreach ([
+            ['exit_code' => 0, 'stdout' => "\nHTTP 200\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "\nHTTP 0\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => 'unexpected', 'stderr' => ''],
+            ['exit_code' => 255, 'stdout' => "\nHTTP 404\n", 'stderr' => 'Error: eval failed'],
+            new \RuntimeException('container gone'),
+        ] as $check) {
+            $sequence = [];
+            $this->assertNull($this->addedToAFailedUpdate($sequence, $check));
+        }
+    }
+
+    public function test_a_failure_before_the_download_is_not_checked(): void
+    {
+        $sequence = [];
+        $core = $this->coreWithFakeRunner($sequence, results: [['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: Another update is in progress.\n"]]);
+
+        try {
+            $core->update('latest');
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame('Error: Another update is in progress.', $e->getMessage());
+        }
+        $this->assertCount(1, $sequence);
+    }
+
+    /**
+     * The line a failed update to 7.2 gains when the check answers $check; null for none.
+     *
+     * @param  list<list<string>>  $sequence
+     * @param  array{exit_code: int, stdout: string, stderr: string}|\Throwable  $check
+     */
+    private function addedToAFailedUpdate(array &$sequence, array|\Throwable $check): ?string
+    {
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: [['exit_code' => 0, 'stdout' => "7.1.5\n", 'stderr' => ''], self::DOWNLOAD_FAILED, $check],
+        );
+
+        try {
+            $core->update('7.2');
+        } catch (WordPressException $e) {
+            $this->assertSame(422, $e->httpStatus);
+            $lines = explode("\n", $e->getMessage());
+            $this->assertSame('Error: Der Download ist fehlgeschlagen.', $lines[0]);
+
+            return $lines[2] ?? null;
+        }
+        $this->fail('Expected WordPressException');
+    }
+
     public function test_update_non_zero_exit_throws_with_command_output(): void
     {
         $sequence = [];
@@ -1091,6 +1258,106 @@ class CoreTest extends TestCase
         }
     }
 
+    /** WP-CLI creates a missing directory before it asks wordpress.org for the release. */
+    public function test_a_refused_download_removes_the_empty_directory_it_made_and_keeps_one_that_was_there(): void
+    {
+        $refused = [['exit_code' => 1, 'stdout' => "Creating directory '/home/alice/example.test/third/'.\n", 'stderr' => "Error: Release not found. Double-check locale or version.\n"]];
+        $removed = [];
+        foreach ([false, true] as $existed) {
+            $files = Mockery::mock(FileManager::class);
+            $files->shouldReceive('exists')->andReturn($existed);
+            $files->shouldReceive('list')->andReturn(['entries' => [], 'path' => '/home/alice/example.test/third', 'truncated' => false, 'total' => 0]);
+            $files->shouldReceive('remove')->andReturnUsing(function (string $path, bool $recursive) use (&$removed): void {
+                $removed[] = [$path, $recursive];
+            });
+            $sequence = [];
+            $core = $this->coreWithFakeRunner($sequence, results: $refused, path: '/home/alice/example.test/third', files: $files);
+
+            try {
+                $core->download(null, '99.0');
+                $this->fail('Expected WordPressException');
+            } catch (WordPressException $e) {
+                $this->assertStringStartsWith('Error: Release not found.', $e->getMessage());
+            }
+        }
+
+        $this->assertSame([['/home/alice/example.test/third', true]], $removed);
+    }
+
+    /** One slow TLS handshake to downloads.wordpress.org lost the whole install. */
+    public function test_a_download_that_times_out_is_tried_again(): void
+    {
+        $sequence = [];
+        $pauses = [];
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: [
+                self::timedOut(),
+                ['exit_code' => 0, 'stdout' => "Downloading WordPress 7.2 (en_US)...\nSuccess: WordPress downloaded.\n", 'stderr' => ''],
+            ],
+            pause: function (int $seconds) use (&$pauses): void {
+                $pauses[] = $seconds;
+            },
+        );
+
+        $body = $core->download();
+
+        $this->assertCount(2, $sequence);
+        $this->assertSame($sequence[0], $sequence[1]);
+        $this->assertSame([5], $pauses);
+        $this->assertSame('7.2', $body['version']);
+    }
+
+    public function test_a_download_that_keeps_timing_out_fails_after_a_bounded_number_of_attempts_and_says_why(): void
+    {
+        $sequence = [];
+        $pauses = [];
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: array_fill(0, 5, self::timedOut()),
+            pause: function (int $seconds) use (&$pauses): void {
+                $pauses[] = $seconds;
+            },
+        );
+
+        try {
+            $core->download();
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertStringContainsString('cURL error 28: SSL connection timeout', $e->getMessage());
+            $this->assertStringContainsString('in 3 attempt(s)', $e->getMessage());
+        }
+        $this->assertCount(Core::DOWNLOAD_ATTEMPTS, $sequence);
+        $this->assertSame([5, 15], $pauses);
+    }
+
+    public function test_a_download_refused_for_another_reason_is_not_tried_again(): void
+    {
+        $sequence = [];
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: [['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: Release not found. Double-check locale or version.\n"]],
+            pause: fn () => $this->fail('no pause expected'),
+        );
+
+        try {
+            $core->download('xx_XX', '1.0');
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException) {
+        }
+        $this->assertCount(1, $sequence);
+    }
+
+    /** @return array{exit_code: int, stdout: string, stderr: string} */
+    private static function timedOut(): array
+    {
+        return [
+            'exit_code' => 1,
+            'stdout' => "Downloading WordPress 7.2 (en_US)...\n",
+            'stderr' => "Error: Failed to get url 'https://downloads.wordpress.org/release/wordpress-7.2.tar.gz': cURL error 28: SSL connection timeout.\n",
+        ];
+    }
+
     /**
      * @param  list<list<string>>  $sequence
      * @param  list<array{exit_code: int, stdout: string, stderr: string}>  $results
@@ -1104,6 +1371,13 @@ class CoreTest extends TestCase
         array &$checkedFiles = [],
         ?string $notFound = null,
         ?\Closure $installed = null,
+        ?\Closure $pause = null,
+        array &$maintenance = [],
+        array $maintenanceOn = [],
+        array &$databaseUpdates = [],
+        bool $multisite = false,
+        array $updateDb = ['exit_code' => 0, 'stdout' => 'Success: WordPress database upgraded successfully from db version 60717 to 64486.', 'stderr' => ''],
+        ?FileManager $files = null,
     ): Core {
         $user = Mockery::mock(User::class)->makePartial();
         $user->username = 'alice';
@@ -1111,7 +1385,7 @@ class CoreTest extends TestCase
         $project->shouldReceive('homeDirPath')->andReturn('/home/alice');
         $project->shouldReceive('resolvePath')
             ->andReturnUsing(fn (string $path): string => (new FileManager($project))->resolvePath($path));
-        $files = Mockery::mock(FileManager::class);
+        $files ??= Mockery::mock(FileManager::class);
         $files->shouldReceive('isFile')->andReturnUsing(function (string $file) use (&$checkedFiles, $coreFilesPresent): bool {
             $checkedFiles[] = $file;
 
@@ -1120,7 +1394,27 @@ class CoreTest extends TestCase
         $project->shouldReceive('fileManager')->andReturn($files);
         $call = 0;
         $project->shouldReceive('runWpCli')
-            ->andReturnUsing(function (array $args) use (&$sequence, &$call, $results, $notFound): array {
+            ->andReturnUsing(function (array $args) use (&$sequence, &$call, &$maintenance, &$maintenanceOn, &$databaseUpdates, $results, $notFound, $multisite, $updateDb): array {
+                if ($notFound === null && ($args[1] ?? '') === 'update-db') {
+                    $databaseUpdates[] = array_slice($args, 0, -1);
+
+                    return $updateDb;
+                }
+                if ($notFound === null && array_slice($args, 0, 3) === ['core', 'is-installed', '--network']) {
+                    $databaseUpdates[] = array_slice($args, 0, -1);
+
+                    return ['exit_code' => $multisite ? 0 : 1, 'stdout' => '', 'stderr' => ''];
+                }
+                $maintenanceCall = $args[0] === 'maintenance-mode' || ($args[0] === 'eval' && $args[1] === Maintenance::pinCode());
+                if ($maintenanceCall && $notFound === null) {
+                    $maintenance[] = array_slice($args, 0, -1);
+                    if ($args[1] !== 'is-active') {
+                        return ['exit_code' => 0, 'stdout' => '', 'stderr' => ''];
+                    }
+                    $on = $maintenanceOn === [] ? false : array_shift($maintenanceOn);
+
+                    return ['exit_code' => $on ? 0 : 1, 'stdout' => '', 'stderr' => ''];
+                }
                 $sequence[] = $args;
                 if ($notFound !== null) {
                     throw new WordPressNotFound($notFound);
@@ -1136,7 +1430,7 @@ class CoreTest extends TestCase
         $user->shouldReceive('project')->andReturn($project);
         $user->shouldReceive('getMainDomain')->andReturn($this->domain('/example.test/public_html'));
 
-        return new Core(WpCli::for($user, $path), $installed);
+        return new Core(WpCli::for($user, $path), $installed, $pause);
     }
 
     private function domain(string $documentRoot): Domain
