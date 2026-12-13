@@ -50,7 +50,7 @@ class TokenAbilitiesTest extends TestCase
         ];
     }
 
-    /** The boundary, in both directions. It used to run in neither. */
+    /** The boundary, in both directions. */
     public function test_a_token_is_only_admitted_to_what_it_was_issued_for(): void
     {
         $api = TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: false));
@@ -96,6 +96,25 @@ class TokenAbilitiesTest extends TestCase
         );
 
         $this->assertEqualsCanonicalizing(['project_list', 'domain_create'], $kept);
+    }
+
+    /**
+     * A token limited to some REST operations that also speaks MCP is offered only the tools of those operations:
+     * the generated tool of each one, under its old `/users` spelling too, and the hand-written tool reading the same
+     * data. Every other tool is absent, so neither tools/list nor a call by name reaches it.
+     */
+    public function test_a_route_limit_narrows_the_tools_as_it_narrows_the_api(): void
+    {
+        $names = $this->toolNamesOf(TokenAbilities::build(
+            api: true,
+            mcp: true,
+            routes: ['GET /projects', 'POST /projects', 'GET /metrics/current'],
+        ));
+
+        $this->assertEqualsCanonicalizing(
+            ['project_list', 'project_list_summary', 'project_create', 'project_create_sync', 'metrics_current', 'metrics_latest'],
+            $names
+        );
     }
 
     /** Naming no commands is "all of them", which is not the same as none. */
@@ -206,6 +225,19 @@ class TokenAbilitiesTest extends TestCase
         $this->assertTrue($abilities->mayReachRoute('GET /tasks/{id}'));
         $this->assertFalse($abilities->mayReachRoute('GET /firewall/status'));
         $this->assertFalse($abilities->mayReachRoute('POST /projects'));
+    }
+
+    /** The token routes are what any token may do to itself, so one that leaked can be retired by its holder. */
+    public function test_a_scoped_or_route_limited_token_may_still_describe_rotate_and_revoke_itself(): void
+    {
+        $scoped = TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: true, projects: ['alice']));
+        $limited = TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: true, routes: ['GET /domains']));
+
+        foreach (['GET /tokens/current', 'POST /tokens/current/rotate', 'DELETE /tokens/current'] as $own) {
+            $this->assertTrue($scoped->mayReachRoute($own), "{$own} for a project-scoped token");
+            $this->assertTrue($limited->mayCallRoute($own), "{$own} for a route-limited token");
+        }
+        $this->assertFalse($limited->mayCallRoute('GET /projects'));
     }
 
     /** Suspending is the operator's, so a scoped assistant is not even offered it. */

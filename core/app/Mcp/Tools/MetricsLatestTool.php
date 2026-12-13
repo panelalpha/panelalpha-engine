@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Mcp\Tools\Concerns\OmitsTitle;
+use App\Mcp\Tools\Concerns\TakesNoArguments;
 use Illuminate\Support\Facades\DB;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -19,9 +20,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 class MetricsLatestTool extends Tool
 {
     use OmitsTitle;
+    use TakesNoArguments;
 
     public function handle(Request $request): Response
     {
+        if ($refusal = $this->argumentsRefusal($request)) {
+            return $refusal;
+        }
+
         $row = DB::table('server_metrics')
             ->orderByDesc('timestamp')
             ->first();

@@ -19,14 +19,14 @@ use Illuminate\Http\Request;
  * What a token may do on the REST API. `auth:api` calls `tokenCan` nowhere, so
  * before this a token issued for anything reached every route on the engine.
  *
- * A call is authorised by the door it arrived at, so this asks nothing about
- * MCP. {@see ApiTool} dispatches tool calls through this router in-process
- * and marks them on the `attributes` bag — server-side, never populated from
- * an inbound request, so only this engine can claim it.
+ * {@see ApiTool} dispatches tool calls through this router in-process and
+ * marks them on the `attributes` bag — server-side, never populated from an
+ * inbound request, so only this engine can claim it. A tool call needs no API
+ * surface of its own, since it arrived at `/mcp`.
  *
- * A project-limited token is asked about at both doors: a tool call carries
- * the project it names, so skipping it here would let a scoped assistant
- * reach another project's MCP tools.
+ * A token's operation and project limits are asked about at both doors: a
+ * tool call is a REST operation on a project, so a token limited to some of
+ * them is held to the same ones over MCP.
  */
 class EnsureTokenMayUseApi
 {
@@ -50,18 +50,12 @@ class EnsureTokenMayUseApi
     }
 
     /**
-     * The token's own limits at the door it arrived at.
-     *
-     * A tool call was already measured at `/mcp`, and re-deciding it against a
-     * REST allow-list it was never given would refuse every tool on the engine.
+     * The token's own limits at the door it arrived at, and its operation limit at both: an assistant's token has
+     * none, so a tool call it makes is never refused here.
      */
     private function doorRefusal(Request $request, TokenAbilities $abilities, ?string $operation): array|string|null
     {
-        if ($request->attributes->get(ApiTool::VIA_ATTRIBUTE) === true) {
-            return null;
-        }
-
-        if (! $abilities->mayUseApi()) {
+        if ($request->attributes->get(ApiTool::VIA_ATTRIBUTE) !== true && ! $abilities->mayUseApi()) {
             return Refusal::body('token', self::NOT_FOR_API, 'This token was not issued for the API; it takes a token minted for it.', null);
         }
 
@@ -187,7 +181,7 @@ class EnsureTokenMayUseApi
     private function namedProjectRefusal(Request $request, array $scope, ?string $operation): ?string
     {
         foreach (ProjectFields::referencedIn($request, $operation) as $username) {
-            if (! in_array($username, $scope, true)) {
+            if (! TokenAbilities::scopeNames($scope, $username)) {
                 return $this->outsideScope($scope, $operation);
             }
         }
@@ -213,7 +207,7 @@ class EnsureTokenMayUseApi
     {
         $username = Domain::findByName($domain)?->user?->username;
 
-        return in_array($username, $scope, true) ? null : $this->outsideScope($scope, $operation);
+        return TokenAbilities::scopeNames($scope, $username) ? null : $this->outsideScope($scope, $operation);
     }
 
     /**
@@ -223,7 +217,7 @@ class EnsureTokenMayUseApi
     {
         $username = Task::find($id)?->username;
 
-        return in_array($username, $scope, true) ? null : $this->outsideScope($scope, $operation);
+        return TokenAbilities::scopeNames($scope, $username) ? null : $this->outsideScope($scope, $operation);
     }
 
     /**
@@ -231,7 +225,7 @@ class EnsureTokenMayUseApi
      */
     private function outsideUnless(array $scope, string $username, ?string $operation): ?string
     {
-        return in_array($username, $scope, true) ? null : $this->outsideScope($scope, $operation);
+        return TokenAbilities::scopeNames($scope, $username) ? null : $this->outsideScope($scope, $operation);
     }
 
     /**

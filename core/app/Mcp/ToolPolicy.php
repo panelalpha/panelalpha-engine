@@ -12,12 +12,8 @@ use Laravel\Mcp\Server\Tools\ToolSearch;
 use Throwable;
 
 /**
- * Decides which tools the MCP server exposes, from config/mcp-tools.php.
- *
- * Filtering happens before registration, so a tool that is off is not merely
- * hidden from tools/list -- it is not on the server at all, and calling it by
- * name returns "tool not found". Anything else would be a listing convention
- * rather than a control.
+ * Decides which tools the MCP server exposes, from config/mcp-tools.php. Filtering happens before registration,
+ * so a tool that is off is not on the server at all and calling it returns "tool not found".
  */
 class ToolPolicy
 {
@@ -41,17 +37,25 @@ class ToolPolicy
     ];
 
     /**
-     * Reads that hand out a live credential. They change nothing, but a
-     * readonly client may look, not log in, so these start at modify:
-     * the admin login generated for the deployed app, files such as
-     * docker-compose.panelalpha.yml that hold the app's database password,
-     * and wp-config.php's constants, among them DB_PASSWORD and the salts.
+     * Tools that hand out a live credential, labelled `secret` where a token's commands are chosen. The reads change
+     * nothing, but a readonly client may look, not log in, so these start at modify: the admin login generated for
+     * the deployed app, files such as docker-compose.panelalpha.yml that hold the app's database password,
+     * wp-config.php's constants, among them DB_PASSWORD and the salts, and a database export, which writes the
+     * application's data into a file the client can download (WordPress's as much as MySQL's).
+     *
+     * A command run as the account hands out the same: `wp config get DB_PASSWORD` or `cat wp-config.php` print what
+     * wp_config_get masks. What a command prints cannot be filtered reliably, so wp_cli_run and ssh_run are in this
+     * class too; labelled `write`, a token given every write but no secret could read the salts through them.
      */
     public const CREDENTIAL_TOOLS = [
         'app_credentials_get',
         'file_download',
         'wp_config_list',
         'wp_config_get',
+        'mysql_database_export',
+        'wp_database_export',
+        'wp_cli_run',
+        'ssh_run',
     ];
 
     /**
@@ -74,15 +78,9 @@ class ToolPolicy
     ];
 
     /**
-     * Whether an MCP call of this operation is refused unless it sends
-     * `confirm: true`: every DELETE, and {@see CONFIRM_OPERATIONS}. The
-     * `IsDestructive` annotation and the server's instructions only ask the
-     * assistant to check with the operator; this makes a call that did not
-     * say it did fail with 422 `confirm_required`, and delete nothing.
-     *
-     * `mcp:tool:generate` reads it to give such a tool a required `confirm`
-     * argument, and ApiTool reads it to refuse a call without one, so the two
-     * cannot disagree.
+     * Whether an MCP call of this operation is refused with 422 `confirm_required` unless it sends `confirm:
+     * true`: every DELETE, and {@see CONFIRM_OPERATIONS}. `mcp:tool:generate` and ApiTool both read it, so the
+     * tool schema and the check cannot disagree.
      */
     public static function requiresConfirmation(string $method, string $path): bool
     {
@@ -261,7 +259,7 @@ class ToolPolicy
     }
 
     /**
-     * What a tool does to the server, for display: `read` or `write`.
+     * What a tool does to the server, for display: `read`, `write`, or `secret` for one that hands out a credential.
      *
      * @param  class-string<Tool>  $class
      */

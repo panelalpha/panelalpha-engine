@@ -18,6 +18,7 @@ use App\Mcp\Tools\Api\System\SystemUpdateTool;
 use App\Mcp\Tools\Api\WPCLI\WpCliRunTool;
 use App\Mcp\Tools\Api\WPCLI\WpConfigGetTool;
 use App\Mcp\Tools\Api\WPCLI\WpConfigListTool;
+use App\Mcp\Tools\Api\WPCLI\WpDatabaseExportTool;
 use App\Mcp\Tools\Api\ServerMetrics\MetricsCurrentTool;
 use App\Mcp\Tools\Api\Files\FileDownloadTool;
 use App\Mcp\Tools\Api\Lighthouse\LighthouseReportCreateTool;
@@ -384,6 +385,25 @@ class ToolPolicyTest extends TestCase
             $policy = new ToolPolicy(['toolsets' => 'all', 'permission_mode' => $mode]);
 
             $this->assertSame(self::CREDENTIAL_READS, $policy->filter(self::CREDENTIAL_READS), $mode);
+        }
+    }
+
+    /**
+     * `wp config get DB_PASSWORD` through wp_cli_run printed what wp_config_get masks, while the tool was labelled
+     * `write`: a token given every write but no secret read the salts through it. What a command prints cannot be
+     * filtered, so the tools that run one as the account, and the WordPress database export beside the MySQL one,
+     * are in the credential class. The modes keep them where their verb already put them.
+     */
+    public function test_a_command_run_as_the_account_is_labelled_as_handing_out_a_credential(): void
+    {
+        $readonly = new ToolPolicy(['toolsets' => 'all', 'permission_mode' => 'readonly']);
+        $modify = new ToolPolicy(['toolsets' => 'all', 'permission_mode' => 'modify']);
+
+        foreach ([WpCliRunTool::class, SshRunTool::class, WpDatabaseExportTool::class] as $class) {
+            $this->assertSame('secret', $readonly->accessOf($class), $class);
+            $this->assertTrue($readonly->revealsCredential($class), $class);
+            $this->assertFalse($readonly->permits($class), $class);
+            $this->assertTrue($modify->permits($class), $class);
         }
     }
 

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Mcp;
 
+use App\Mcp\Tools\Api\Backups\StoredBackupGetTool;
 use App\Mcp\Tools\Api\Projects\ProjectCreateTool;
 use App\Mcp\Tools\Api\Projects\ProjectGetTool;
 use App\Mcp\Tools\Api\Tasks\TaskGetTool;
@@ -74,6 +75,15 @@ class ApiToolArgumentTypesTest extends TestCase
     {
         $this->assertSame('required|string', $this->rules(new ProjectGetTool)['name']);
         $this->assertSame('sometimes|nullable|array', $this->rules(new ProjectCreateTool)['source']);
+    }
+
+    /** stored_backup_list gives `backup` as a number, which stored_backup_get refused as not a string. */
+    public function test_a_stored_backup_is_read_by_the_id_its_list_gives(): void
+    {
+        $rules = $this->rules(new StoredBackupGetTool);
+
+        $this->assertTrue(Validator::make(['container' => '1', 'project' => 'shop', 'backup' => 12], $rules)->passes());
+        $this->assertTrue(Validator::make(['container' => '1', 'project' => 'shop', 'backup' => '12'], $rules)->passes());
     }
 
     /** A null is still an omitted argument, and still refused where a value is required. */

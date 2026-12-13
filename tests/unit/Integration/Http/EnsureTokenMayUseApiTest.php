@@ -38,8 +38,7 @@ class EnsureTokenMayUseApiTest extends TestCase
     /**
      * `pae git:*` and the other CLI commands dispatch a route in-process as
      * the root admin, a plain authenticatable that is not the token-bearing
-     * Admin model. There is no token to limit, and asking one for it used to
-     * turn every such command into "HTTP 500: Server Error".
+     * Admin model. There is no token to limit, so the command passes.
      */
     public function test_a_caller_without_a_token_api_passes(): void
     {
@@ -68,11 +67,8 @@ class EnsureTokenMayUseApiTest extends TestCase
      * the router in-process with the caller's bearer, and without this the
      * boundary above would break every MCP tool on the engine.
      *
-     * It passes without asking anything about the token, deliberately. A call
-     * is authorised by the door it arrived at, and this one arrived at `/mcp`,
-     * where it was measured against what its token may call there. Re-deciding
-     * it here, against a REST allow-list it was never given, would refuse
-     * every tool on the engine.
+     * An assistant's token needs no API surface for it: the call arrived at
+     * `/mcp`, where its token was let in.
      */
     public function test_but_it_may_arrive_as_a_tool_call(): void
     {
@@ -80,13 +76,16 @@ class EnsureTokenMayUseApiTest extends TestCase
             TokenAbilities::build(api: false, mcp: true),
             internal: true,
         ));
+    }
 
-        // Even a limited one: its limits are the MCP ones, enforced where the
-        // tool was registered rather than here.
-        $this->assertSame(200, $this->through(
-            TokenAbilities::build(api: true, mcp: true, routes: ['GET /nothing-like-this']),
-            internal: true,
-        ));
+    /** A tool call is a REST operation, so a token limited to some of them may call only those over MCP too. */
+    public function test_a_route_limited_token_is_held_to_its_routes_on_a_tool_call(): void
+    {
+        $abilities = TokenAbilities::build(api: true, mcp: true, routes: ['GET /projects']);
+
+        $this->assertSame(200, $this->through($abilities, internal: true, route: ['GET', 'api/projects']));
+        $this->assertSame(403, $this->through($abilities, internal: true, route: ['DELETE', 'api/projects/{username}'], params: ['username' => 'shop']));
+        $this->assertSame(403, $this->through($abilities, internal: true, route: ['GET', 'api/metrics/current']));
     }
 
     /**
@@ -127,6 +126,15 @@ class EnsureTokenMayUseApiTest extends TestCase
         $this->assertSame(200, $this->through($abilities, route: ['GET', 'api/projects']));
         $this->assertSame(403, $this->through($abilities, route: ['DELETE', 'api/projects/{username}']));
         $this->assertSame(403, $this->through($abilities, route: ['GET', 'api/domains']));
+    }
+
+    /** HEAD is the GET without its body: Laravel answers it with the GET route, so it is the same operation. */
+    public function test_a_head_is_the_get_it_mirrors(): void
+    {
+        $abilities = TokenAbilities::build(api: true, mcp: false, routes: ['GET /projects']);
+
+        $this->assertSame(200, $this->through($abilities, route: ['HEAD', 'api/projects']));
+        $this->assertSame(403, $this->through($abilities, route: ['HEAD', 'api/domains']));
     }
 
     /**

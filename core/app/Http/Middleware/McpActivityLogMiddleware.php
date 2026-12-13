@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Mcp\ToolRegistry;
 use App\Mcp\Tools\Api\ApiTool;
+use App\Mcp\ToolSearch\CatalogueCallLog;
 use App\Models\McpActivityLog;
 use App\Models\PersonalAccessToken;
 use Closure;
@@ -14,12 +15,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /**
  * Records every MCP tools/call into mcp_activity_logs.
  *
- * The hand-rolled McpController used to write this row itself. laravel/mcp owns
- * the JSON-RPC dispatch now, so the log is taken here instead, from the request
- * body on the way in and the JSON-RPC envelope on the way out.
+ * laravel/mcp owns the JSON-RPC dispatch, so the log is taken here, from the
+ * request body on the way in and the JSON-RPC envelope on the way out.
  *
  * An execute_tools call is logged as the catalogue tools it ran, one row each,
- * so the log still names the operation that touched the server.
+ * so the log still names the operation that touched the server. Each row is
+ * written as its call returns ({@see CatalogueCallLog}), with its own time.
  */
 class McpActivityLogMiddleware
 {
@@ -34,7 +35,15 @@ class McpActivityLogMiddleware
             ? ($body['params']['name'] ?? null)
             : null;
 
-        $response = $next($request);
+        $calls = $toolName === 'execute_tools' ? $this->listenToCalls($request) : null;
+
+        try {
+            $response = $next($request);
+        } catch (\Throwable $e) {
+            $calls?->stop();
+
+            throw $e;
+        }
 
         if (! is_string($toolName) || $toolName === '') {
             return $response;
@@ -46,28 +55,42 @@ class McpActivityLogMiddleware
         // answered as SSE, and it only runs when the body is sent -- after this
         // middleware has returned. Log from what the stream carried, once it has.
         if ($response instanceof StreamedResponse) {
-            $this->logWhenStreamed($response, $request, $toolName, $arguments);
+            $this->logWhenStreamed($response, $request, $toolName, $arguments, $calls);
 
             return $response;
         }
 
         // laravel/mcp answers a direct call with a plain Response, not a
         // JsonResponse, so read the body whatever the class.
+        $calls?->stop();
         $reply = json_decode((string) $response->getContent(), true);
-        $this->log($request, $toolName, $arguments, is_array($reply) ? $reply : null, $response->isSuccessful());
+        $this->log($request, $toolName, $arguments, is_array($reply) ? $reply : null, $response->isSuccessful(), $calls);
 
         return $response;
     }
 
-    private function logWhenStreamed(StreamedResponse $response, Request $request, string $toolName, mixed $arguments): void
+    /** Each catalogue call execute_tools runs is written as it returns, so a stream the client drops keeps them. */
+    private function listenToCalls(Request $request): CatalogueCallLog
+    {
+        $calls = new CatalogueCallLog(function (string $name, array $input, array $result) use ($request): void {
+            $this->record($request, $name, $input, ...$this->resultOutcome($result));
+        });
+        $calls->listen();
+
+        return $calls;
+    }
+
+    private function logWhenStreamed(StreamedResponse $response, Request $request, string $toolName, mixed $arguments, ?CatalogueCallLog $calls): void
     {
         $send = $response->getCallback();
 
         if ($send === null) {
+            $calls?->stop();
+
             return;
         }
 
-        $response->setCallback(function () use ($send, $request, $toolName, $arguments): void {
+        $response->setCallback(function () use ($send, $request, $toolName, $arguments, $calls): void {
             $sent = '';
 
             // Chunk size 1 flushes on every write, so this copies the stream as
@@ -82,7 +105,8 @@ class McpActivityLogMiddleware
                 $send();
             } finally {
                 ob_end_flush();
-                $this->log($request, $toolName, $arguments, $this->streamedReply($sent), true);
+                $calls?->stop();
+                $this->log($request, $toolName, $arguments, $this->streamedReply($sent), true, $calls);
             }
         });
     }
@@ -115,8 +139,12 @@ class McpActivityLogMiddleware
     /**
      * @param  array<string, mixed>|null  $reply
      */
-    private function log(Request $request, string $toolName, mixed $arguments, ?array $reply, bool $delivered): void
+    private function log(Request $request, string $toolName, mixed $arguments, ?array $reply, bool $delivered, ?CatalogueCallLog $calls = null): void
     {
+        if ($calls?->heardAny() === true) {
+            return;
+        }
+
         $ran = $toolName === 'execute_tools' ? $this->catalogueCalls($arguments, $reply) : null;
 
         if ($ran === null) {

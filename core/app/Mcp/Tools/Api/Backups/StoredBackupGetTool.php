@@ -53,7 +53,7 @@ class StoredBackupGetTool extends ApiTool
         return [
             'container' => $schema->string()->description('The backup container\'s id or name.')->required(),
             'project' => $schema->string()->description('The name the project had on the engine that wrote the backup.')->required(),
-            'backup' => $schema->string()->description('The backup\'s id on that engine.')->required(),
+            'backup' => $schema->integer()->description('The backup\'s id on that engine, as the list gives it.')->required(),
         ];
     }
 }

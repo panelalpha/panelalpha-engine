@@ -132,4 +132,34 @@ class AssistantGuidanceTest extends TestCase
         $this->assertStringContainsString('After a change, read the state back', $instructions);
         $this->assertStringContainsString('vault_secret_create', $instructions);
     }
+
+    /**
+     * With tool search on only the direct tools are callable by name, so every other tool the instructions name has
+     * to be one the instructions send through `execute_tools` (`wordpress_migration_get` answered "Tool
+     * not found").
+     */
+    public function test_every_tool_the_instructions_name_is_direct_or_sent_through_execute_tools(): void
+    {
+        $attributes = (new ReflectionClass(EngineServer::class))->getAttributes(Instructions::class);
+        $instructions = $attributes[0]->newInstance()->value;
+        $tools = array_values(require base_path('app/Mcp/tool-names.php'));
+        $direct = array_map('trim', explode(',', (string) config('mcp-tools.direct')));
+        $paragraph = substr($instructions, (int) strpos($instructions, 'Only the everyday tools are listed.'));
+
+        preg_match_all('/`([a-z]+(?:_[a-z]+)+)`/', $instructions, $named);
+        $checked = 0;
+        foreach (array_unique($named[1]) as $name) {
+            if (! in_array($name, $tools, true) || in_array($name, $direct, true)) {
+                continue;
+            }
+            $checked++;
+            $family = implode('_', array_slice(explode('_', $name), 0, -1));
+            $this->assertMatchesRegularExpression(
+                '/`' . preg_quote($name, '/') . '`|`' . preg_quote(explode('_', $name)[0], '/') . '_\*`|`' . preg_quote($family, '/') . '_\*`/',
+                $paragraph,
+                "The instructions name {$name}, which is not a direct tool, without saying it runs through execute_tools"
+            );
+        }
+        $this->assertGreaterThan(0, $checked);
+    }
 }

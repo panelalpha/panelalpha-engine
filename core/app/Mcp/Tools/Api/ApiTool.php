@@ -6,6 +6,7 @@ use App\Lib\Findings\Hints\FindingPresenter;
 use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Concerns\OmitsTitle;
 use App\Rules\RuleExpectation;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Http\Request as HttpRequest;
 use Illuminate\JsonSchema\JsonSchema as JsonSchemaFactory;
 use Illuminate\Routing\Router;
@@ -18,36 +19,25 @@ use Laravel\Mcp\Server\Tool;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\Mime\MimeTypes;
 use Throwable;
 
 /**
- * Base for the generated one-tool-per-endpoint API surface.
+ * Base for the generated one-tool-per-endpoint API surface. Method and path are constants written by
+ * mcp:tool:generate, and only declared parameters are substituted into them, so there is no caller-supplied
+ * path to traverse out of.
  *
- * The endpoint is fixed per subclass -- method and path are compile-time
- * constants written by mcp:tool:generate from the OpenAPI annotations, and
- * only declared parameters are ever substituted into them. That is the whole
- * point of generating a tool per operation rather than reviving a single
- * "call any path" proxy: there is no caller-supplied path to traverse out of,
- * and each operation carries its own validated schema.
- *
- * Calls are dispatched through the router in-process. No loopback HTTP, so no
- * second TLS handshake to disable verification on, and no way to be pointed at
- * a host other than this application. The caller's bearer token is forwarded so
- * the API's own auth and any per-route authorisation still decide the outcome:
- * reaching a tool is not the same as being allowed to run it.
+ * Calls go through the router in-process: no loopback HTTP, no second TLS handshake, no way to reach another
+ * host. The caller's bearer token is forwarded, so the API's own auth still decides the outcome.
  */
 abstract class ApiTool extends Tool
 {
     use OmitsTitle;
 
     /**
-     * Marks a sub-request as having come from an MCP tool.
-     *
-     * Nothing authorises on it -- the forwarded bearer token still decides
-     * every outcome -- and a REST caller is free to set it themselves. It
-     * exists so an endpoint that records *which surface* asked, as a bug
-     * report does, does not see every MCP call as an ordinary API call.
+     * Marks a sub-request as coming from an MCP tool, so an endpoint that records which surface asked (a bug
+     * report) can tell. Nothing authorises on it, and a REST caller may set it too.
      */
     public const VIA_HEADER = 'X-PanelAlpha-Via';
 
@@ -149,12 +139,9 @@ abstract class ApiTool extends Tool
     }
 
     /**
-     * Parameters the tool exposes under a different name than the API knows
-     * them by: tool argument => API parameter. The project is the one that
-     * matters: every endpoint takes it as `username`, a leftover from when a
-     * project was called a user, and the tools take it as `name`. The
-     * declarations above use the API's names; the schema and the rules use
-     * the tool's, and dispatch() translates between them.
+     * Parameters the tool exposes under a different name than the API knows them by: tool argument => API
+     * parameter. The project is `username` in the API and `name` in the tools. The declarations above use the
+     * API's names, the schema and the rules the tool's, and dispatch() translates between them.
      *
      * @return array<string, string>
      */
@@ -208,6 +195,7 @@ abstract class ApiTool extends Tool
         $problems = [
             ...$aliasProblems,
             ...$this->unknownArgumentProblems($arguments),
+            ...$this->pathSegmentProblems($arguments),
             ...($validator->fails() ? RuleExpectation::problems($validator) : []),
         ];
         if ($problems !== []) {
@@ -314,6 +302,37 @@ abstract class ApiTool extends Tool
             'code' => 'unknown_field',
             'message' => $this->unknownArgumentMessage($name),
         ], $unknown));
+    }
+
+    /**
+     * A path argument fills one segment of the endpoint's path, and no route takes a slash in one, so an
+     * argument holding one is refused rather than reaching another route.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return list<array{field: string, code: string, message: string}>
+     */
+    private function pathSegmentProblems(array $arguments): array
+    {
+        $problems = [];
+        foreach ($this->pathParams() as $name) {
+            $argument = $this->argument($name);
+            $value = $arguments[$argument] ?? null;
+            if (! is_string($value) || ! self::isNoPathSegment($value)) {
+                continue;
+            }
+            $problems[] = [
+                'field' => $argument,
+                'code' => $argument.'_invalid',
+                'message' => "`{$argument}` names one item: it may not hold / or \\, or be . or ..",
+            ];
+        }
+
+        return $problems;
+    }
+
+    private static function isNoPathSegment(string $value): bool
+    {
+        return $value === '.' || $value === '..' || strpbrk($value, '/\\') !== false;
     }
 
     private function unknownArgumentMessage(string $name): string
@@ -822,7 +841,9 @@ abstract class ApiTool extends Tool
             [],
             [],
             $server + ['CONTENT_TYPE' => 'application/json'],
-            $body === [] ? null : json_encode($body)
+            // Never null: a request with no content of its own reads php://input, which is the
+            // MCP call's JSON-RPC envelope, and the endpoint would judge that as its body.
+            $body === [] ? '' : (string) json_encode($body)
         );
     }
 
@@ -844,9 +865,12 @@ abstract class ApiTool extends Tool
     }
 
     /**
-     * Controllers reach for request() as often as the injected instance, so the binding
-     * points at the sub-request for the duration and is put back afterwards. Whatever
-     * upload the endpoint left behind (a rejected file, a failed call) is removed.
+     * Controllers reach for request() as often as the injected instance, so the binding points at the
+     * sub-request for the duration and is put back afterwards. Whatever upload the endpoint left behind (a
+     * rejected file, a failed call) is removed.
+     *
+     * A path no route takes (an argument outside the route's own constraint, `constant: "a-b"`) is answered as
+     * REST answers it, not with the router's raw "method is not supported" message.
      *
      * @param array<string, mixed> $files
      */
@@ -858,6 +882,8 @@ abstract class ApiTool extends Tool
 
         try {
             return $container->make(Router::class)->dispatch($sub);
+        } catch (HttpExceptionInterface $e) {
+            return $container->make(ExceptionHandler::class)->render($sub, $e);
         } finally {
             if ($original !== null) {
                 $container->instance('request', $original);

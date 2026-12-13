@@ -54,7 +54,7 @@ class SystemMcpScopeController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
                 new OA\Property(property: 'permission_mode', type: 'string', nullable: true, enum: ['readonly', 'modify', 'full'], example: 'modify'),
-                new OA\Property(property: 'commands', type: 'array', nullable: true, items: new OA\Items(type: 'string'), example: ['project_list', 'project_get'], description: 'Every command to offer; [] offers none.'),
+                new OA\Property(property: 'commands', type: 'array', nullable: true, items: new OA\Items(type: 'string'), example: ['project_list', 'project_get'], description: 'Every command to offer, at least one; null offers the default commands.'),
             ],
         )),
         responses: [
@@ -62,7 +62,7 @@ class SystemMcpScopeController extends Controller
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/McpScope')],
             )),
             new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, among them an empty `commands` list', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function update(McpScopeUpdateRequest $request): JsonResponse

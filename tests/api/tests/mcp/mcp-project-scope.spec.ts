@@ -87,17 +87,27 @@ test.describe('MCP project scope', () => {
         'orphan_account_containers named another project'
       ).toBe(true);
 
-      const aliceTasks = await api.listTasks({ username: alice.username });
-      const bobTasks = await api.listTasks({ username: bob.username });
-      skipUnless(bobTasks.data[0], 'the Bob project has no task to refuse.');
-      await session.callOk('task_get', { id: aliceTasks.data[0].id });
-      expectMcpToolError(await session.call('task_get', { id: bobTasks.data[0].id }), 'task_get');
-
+      // The scoped token reads by id exactly what task_list shows it: the tasks it started and the
+      // engine's own. The operator's deploy of Alice's project is another token's task, so it is refused.
       const listed = toolData(await session.callOk('task_list')) as { data: TaskListItem[] };
       expect(
         listed.data.every((task) => task.username === alice.username),
         'the task list leaked another project'
       ).toBe(true);
+      for (const task of listed.data.slice(0, 3)) {
+        await session.callOk('task_get', { id: task.id });
+      }
+
+      const listedIds = new Set(listed.data.map((task) => task.id));
+      const aliceTasks = await api.listTasks({ username: alice.username });
+      const operatorTask = aliceTasks.data.find((task) => !listedIds.has(task.id));
+      if (operatorTask !== undefined) {
+        expectMcpToolError(await session.call('task_get', { id: operatorTask.id }), 'task_get');
+      }
+
+      const bobTasks = await api.listTasks({ username: bob.username });
+      skipUnless(bobTasks.data[0], 'the Bob project has no task to refuse.');
+      expectMcpToolError(await session.call('task_get', { id: bobTasks.data[0].id }), 'task_get');
 
       const logs = await api.listMcpActivityLogs({ project: alice.username });
       expect(logs.data.length, 'no activity log entry carries the project').toBeGreaterThan(0);

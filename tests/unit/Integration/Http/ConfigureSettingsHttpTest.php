@@ -212,7 +212,6 @@ class ConfigureSettingsHttpTest extends TestCase
         $this->assertNull(Setting::get('cert_domain'));
     }
 
-    /** An unknown key was accepted with 200 and dropped. */
     public function test_engine_address_refuses_a_key_it_does_not_have(): void
     {
         $this->putJson('/api/system/engine-address', ['default_tunnel' => 'none', 'bogus' => 1])
@@ -300,6 +299,19 @@ class ConfigureSettingsHttpTest extends TestCase
         $this->putJson('/api/system/mcp-scope', ['permission_mode' => 'root'])->assertStatus(422)->assertJsonValidationErrors('permission_mode');
 
         $this->assertNull(Setting::get('mcp_tools'));
+    }
+
+    /**
+     * `commands: []`, and `{}`, which arrives as the same empty array, would switch every MCP tool off for every client
+     * while the answer still read `permission_mode: full`; a token's own command list refuses it too.
+     */
+    public function test_mcp_scope_refuses_an_empty_command_list_and_keeps_offering_the_commands(): void
+    {
+        $this->putJson('/api/system/mcp-scope', ['commands' => []])->assertStatus(422)->assertJsonValidationErrors('commands');
+        $this->putJson('/api/system/mcp-scope', ['commands' => new \stdClass])->assertStatus(422)->assertJsonValidationErrors('commands');
+
+        $this->assertNull(Setting::get('mcp_tools'));
+        $this->assertNotSame([], $this->getJson('/api/system/mcp-scope')->json('data.offered'));
     }
 
     public function test_sites_db_reads_the_set_sizes_the_defaults_and_the_running_ones(): void

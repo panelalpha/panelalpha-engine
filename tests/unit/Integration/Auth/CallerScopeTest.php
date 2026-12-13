@@ -66,6 +66,16 @@ class CallerScopeTest extends TestCase
         $this->assertSame(['commands'], $caller->exceeded(TokenAbilities::build(api: false, mcp: true, commands: ['project_delete']), null));
     }
 
+    /** A route limit holds over MCP too, so an assistant token it hands on gets only the tools of its operations. */
+    public function test_a_route_limited_caller_hands_on_only_the_tools_of_its_operations(): void
+    {
+        $caller = $this->caller(TokenAbilities::build(api: true, mcp: true, routes: ['GET /projects', 'POST /mcp-tokens']));
+
+        $this->assertSame([], $caller->exceeded(TokenAbilities::build(api: false, mcp: true, commands: ['project_list', 'project_list_summary']), null));
+        $this->assertSame(['commands'], $caller->exceeded(TokenAbilities::build(api: false, mcp: true), null));
+        $this->assertSame(['commands'], $caller->exceeded(TokenAbilities::build(api: false, mcp: true, commands: ['project_delete']), null));
+    }
+
     public function test_a_project_scoped_caller_grants_only_its_own_projects_and_never_an_unscoped_token(): void
     {
         $caller = $this->caller(TokenAbilities::build(api: true, mcp: true, projects: ['alice', 'bob']));

@@ -49,7 +49,16 @@ class ApiSurface
             return null;
         }
 
-        return strtoupper($method).' /'.self::canonical($path);
+        return self::operation($method, '/'.$path);
+    }
+
+    /** The operation a verb and an API path (relative to /api, with its {placeholders}) are, as a token names it. */
+    public static function operation(string $method, string $path): string
+    {
+        // Laravel answers a HEAD with the GET route; it reads the same thing, so it is the same operation.
+        $method = strtoupper($method);
+
+        return ($method === 'HEAD' ? 'GET' : $method).' /'.self::canonical(ltrim($path, '/'));
     }
 
     /**

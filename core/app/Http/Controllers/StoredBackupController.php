@@ -83,7 +83,7 @@ class StoredBackupController extends Controller
         parameters: [
             new OA\Parameter(name: 'container', in: 'path', required: true, schema: new OA\Schema(type: 'string'), description: 'The backup container\'s id or name.'),
             new OA\Parameter(name: 'project', in: 'path', required: true, schema: new OA\Schema(type: 'string'), description: 'The name the project had on the engine that wrote the backup.'),
-            new OA\Parameter(name: 'backup', in: 'path', required: true, schema: new OA\Schema(type: 'string'), description: 'The backup\'s id on that engine.'),
+            new OA\Parameter(name: 'backup', in: 'path', required: true, schema: new OA\Schema(type: 'integer'), description: 'The backup\'s id on that engine, as the list gives it.'),
         ],
         responses: [
             new OA\Response(response: 200, description: 'The backup', content: new OA\JsonContent(

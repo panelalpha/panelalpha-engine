@@ -11,14 +11,15 @@ use App\Mcp\ToolSearch\PagedToolSearch;
 use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Instructions;
 use Laravel\Mcp\Server\Attributes\Name;
-use Laravel\Mcp\Server\Attributes\Version;
 use Laravel\Mcp\Server\Contracts\Transport;
 use Laravel\Mcp\Server\ServerContext;
 use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\ToolSearch;
+use Laravel\Mcp\Server\Transport\HttpTransport;
+use Laravel\Mcp\Transport\JsonRpcRequest;
+use Laravel\Mcp\Transport\JsonRpcResponse;
 
 #[Name('PanelAlpha Engine')]
-#[Version('1.0.0')]
 #[Instructions(<<<'MARKDOWN'
     Manages this PanelAlpha engine: its hosting projects and the server.
 
@@ -80,23 +81,20 @@ use Laravel\Mcp\Server\Tools\ToolSearch;
     backups, firewall, system settings, ...) with `search_tools`, e.g.
     `mysql user`, and run it with `execute_tools` using the exact name and
     arguments returned. Not found means the operator has not enabled it.
+    That includes tools named above that are not in your tool list, such as
+    `vault_secret_create`, the `git_*` and the `wordpress_migration_*` tools:
+    calling them directly answers "Tool not found".
     The `pgsql_*` tools answer `pgsql_not_enabled` while the operator has
     PostgreSQL turned off on this engine (`pae configure pgsql`).
     MARKDOWN)]
 class EngineServer extends Server
 {
     /**
-     * The tools registered with this MCP server.
+     * The two hand-written summaries plus one generated tool per documented API operation (`php artisan
+     * mcp:tool:generate`, named in app/Mcp/tool-names.php).
      *
-     * The two hand-written summaries, plus one generated tool per documented
-     * engine API operation. Their names come from app/Mcp/tool-names.php. The generated list is built by
-     * `php artisan mcp:tool:generate` from the OpenAPI document, so the
-     * tool surface follows the API's own #[OA\...] attributes rather than
-     * drifting from them.
-     *
-     * The constructor filters this and, with tool search on, regroups it under
-     * ToolSearch::class (see ToolPolicy::layout()). The default value stays a
-     * plain list, since ToolRegistry reads it.
+     * The constructor filters this and, with tool search on, regroups it under ToolSearch::class (see
+     * ToolPolicy::layout()). The default stays a plain list, since ToolRegistry reads it.
      *
      * @var array<int|string, class-string<Tool>|Tool|array<int, class-string<Tool>>>
      */
@@ -153,6 +151,8 @@ class EngineServer extends Server
      */
     protected function boot(): void
     {
+        // serverInfo.version is the engine release REST reports (system/info), not a fixed 1.0.0.
+        $this->version = (string) config('system.version');
         $this->addMethod('initialize', Initialize::class);
     }
 
@@ -166,5 +166,63 @@ class EngineServer extends Server
         }
 
         return $context;
+    }
+
+    /**
+     * A method that answers with several messages (execute_tools: its progress notifications, then the result) is sent
+     * as an event stream. A client whose Accept does not take `text/event-stream` cannot read that, so it gets the
+     * final response alone as JSON, as streamable HTTP lets a server answer.
+     */
+    protected function handleMessage(JsonRpcRequest $request, ServerContext $context): void
+    {
+        if ($this->clientReadsEventStreams()) {
+            parent::handleMessage($request, $context);
+
+            return;
+        }
+
+        $response = $this->runMethodHandle($request, $context);
+        if (! is_iterable($response)) {
+            $this->send($response, $context, $request);
+
+            return;
+        }
+
+        $final = null;
+        foreach ($response as $message) {
+            // Notifications carry no id; the response to this request does.
+            if (array_key_exists('id', $message->content)) {
+                $final = $message;
+            }
+        }
+        if ($final instanceof JsonRpcResponse) {
+            $this->send($final, $context, $request);
+        }
+    }
+
+    /**
+     * Whether the client takes an event stream: no Accept, or one naming text/event-stream, any text type or any type.
+     * Only HTTP has a choice. The Accept the client sent is read from the request's server variables, as the route's
+     * middleware sets the header itself to JSON so that errors render as JSON.
+     */
+    private function clientReadsEventStreams(): bool
+    {
+        if (! $this->transport instanceof HttpTransport) {
+            return true;
+        }
+
+        $accept = trim((string) request()->server->get('HTTP_ACCEPT', ''));
+        if ($accept === '') {
+            return true;
+        }
+
+        foreach (explode(',', $accept) as $range) {
+            $type = strtolower(trim(explode(';', $range, 2)[0]));
+            if (in_array($type, ['text/event-stream', 'text/*', '*/*'], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -59,13 +59,13 @@ Your assistant is not using HTTP transport. It needs HTTP, not an SSE-only or st
 The permission settings on your VPS are filtering them. Run `pae mcp:tool:list` on your VPS: [Decide what the assistant may do](your-assistant.md#decide-what-the-assistant-may-do).
 
 **400 Bad Request.**
-The engine refused the request before running anything: the body was not valid JSON, the JSON-RPC message was malformed, or it named a tool this engine does not have. The answer carries a JSON-RPC error that says which.
+The engine refused the request before running anything: the body was not valid JSON, the JSON-RPC message was malformed, or it named a tool this engine does not have. A JSON-RPC batch (an array of messages) is refused too: send one message per request. The answer carries a JSON-RPC error that says which.
 
 **403 Forbidden, "The request origin is not allowed".**
 The request carried a browser `Origin` header that is not the engine's own address. Assistants send none; a web page calling the engine from another site does.
 
 **404 Session not found.**
-The assistant sent a session id this engine never issued, or one it no longer remembers (an id is kept for a week). The assistant has to start a new session: disconnect it and connect again.
+The assistant sent a session id this engine never issued, or one it no longer remembers (an id is kept for a week). The assistant has to start a new session: disconnect it and connect again. An `initialize` is always served, whatever session id it carries, so an assistant that starts over is not refused again.
 
 **Connection times out.**
 Port 2011 is not reachable from your computer. Check any firewall between you and your VPS, and confirm the address is right with `pae mcp:check` on your VPS itself.

@@ -99,7 +99,7 @@ final class CallerScope
     {
         return match ($part) {
             'routes' => 'Your token is limited to part of the API; name only operations it may call itself: '.implode(', ', $this->abilities->routes() ?? []).'.',
-            'commands' => 'Your token is limited to some MCP commands; name only commands it may call itself: '.implode(', ', $this->abilities->commands() ?? []).'.',
+            'commands' => 'Your token is limited to some MCP commands; name only commands it may call itself: '.implode(', ', $this->abilities->mcpCommands() ?? []).'.',
             'projects' => 'Your token reaches only some projects; name only those: '.implode(', ', $this->abilities->projects() ?? []).'.',
             default => sprintf('Your token expires at %s; give a lifetime that ends by then.', $this->expiresAt?->toIso8601String()),
         };

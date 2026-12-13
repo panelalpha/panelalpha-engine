@@ -11,9 +11,9 @@ use ReflectionClass;
 use Tests\TestCase;
 
 /**
- * The MCP server is served by laravel/mcp. These cover the wiring that the
- * hand-rolled McpController used to own: which tools exist, and under exactly
- * which names, since renaming one silently breaks every configured client.
+ * The MCP server is served by laravel/mcp. These cover which tools exist, and
+ * under exactly which names, since renaming one silently breaks every
+ * configured client.
  */
 class EngineServerTest extends TestCase
 {
@@ -64,10 +64,8 @@ class EngineServerTest extends TestCase
     }
 
     /**
-     * call_engine_api proxied arbitrary authenticated /api/ calls with the
-     * caller's bearer token, over a connection with TLS verification disabled
-     * and a prefix check that no dot segment had to survive. It was dropped
-     * deliberately; nothing should reintroduce it.
+     * A tool that proxies arbitrary authenticated /api/ calls with the caller's
+     * bearer token (call_engine_api) must not exist.
      */
     public function test_the_arbitrary_api_proxy_tool_is_gone(): void
     {
@@ -86,8 +84,7 @@ class EngineServerTest extends TestCase
     }
 
     /**
-     * The previous hand-rolled server answered 2024-11-05 to everyone, so that
-     * is what every already-configured client opens with. laravel/mcp 1.x
+     * Already-configured clients open with 2024-11-05. laravel/mcp 1.x
      * negotiates 2025-03-26 and later only; App\Mcp\Methods\Initialize keeps
      * 2024-11-05.
      */
@@ -108,6 +105,7 @@ class EngineServerTest extends TestCase
             $this->assertArrayNotHasKey('error', $reply, "initialize failed for {$version}");
             $this->assertSame($version, $reply['result']['protocolVersion']);
             $this->assertSame('PanelAlpha Engine', $reply['result']['serverInfo']['name']);
+            $this->assertSame(config('system.version'), $reply['result']['serverInfo']['version'], 'MCP names the release system/info reports');
         }
     }
 
@@ -277,6 +275,19 @@ class EngineServerTest extends TestCase
         $this->assertGreaterThan(100, count($seen), 'the whole catalogue, not the first page');
     }
 
+    /** `Limit: null` was a page of 0 tools that "had more" at the same offset, forever. */
+    public function test_a_null_limit_or_offset_browses_the_default_page(): void
+    {
+        config(['mcp-tools.tool_search' => true]);
+
+        $out = $this->callCatalogue('search_tools', ['query' => '', 'limit' => null, 'offset' => null]);
+
+        $this->assertNotSame([], $out['tools']);
+        $this->assertLessThanOrEqual(10, count($out['tools']));
+        $this->assertTrue($out['hasMore']);
+        $this->assertSame(count($out['tools']), $out['nextOffset']);
+    }
+
     public function test_search_results_carry_the_annotations_tools_list_would(): void
     {
         config(['mcp-tools.tool_search' => true]);
@@ -301,6 +312,36 @@ class EngineServerTest extends TestCase
         $this->assertFalse($out['ok']);
         $this->assertSame('mysql_database_list', $out['results'][0]['name']);
         $this->assertStringContainsString('name', $out['results'][0]['content'][0]['text']);
+    }
+
+    /** @return array<string, array{array<string, mixed>, string}> */
+    public static function badCalls(): array
+    {
+        return [
+            'arguments a string' => [['calls' => [['name' => 'mysql_database_list', 'arguments' => 'x']]], 'The calls.0.arguments field must be an object.'],
+            'arguments a list' => [['calls' => [['name' => 'mysql_database_list', 'arguments' => [1]]]], 'The calls.0.arguments field must be an object.'],
+            'an unknown key in a call' => [['calls' => [['name' => 'mysql_database_list', 'junk' => 1]]], 'The calls.0.junk field is not allowed; a call takes only name and arguments.'],
+            'a call that is not an object' => [['calls' => ['mysql_database_list']], 'The calls.0 field must be an object with name and arguments.'],
+            'a call without a name' => [['calls' => [['arguments' => (object) []]]], 'The calls.0.name field is required.'],
+        ];
+    }
+
+    /** @param array<string, mixed> $arguments */
+    #[\PHPUnit\Framework\Attributes\DataProvider('badCalls')]
+    public function test_execute_tools_names_the_member_it_refuses_and_the_shape_it_takes(array $arguments, string $message): void
+    {
+        config(['mcp-tools.tool_search' => true]);
+
+        $reply = $this->dispatch([
+            'jsonrpc' => '2.0',
+            'id' => 9,
+            'method' => 'tools/call',
+            'params' => ['name' => 'execute_tools', 'arguments' => $arguments],
+        ]);
+
+        $this->assertTrue($reply['result']['isError'], json_encode($reply));
+        $this->assertStringContainsString($message, $reply['result']['content'][0]['text']);
+        $this->assertStringNotContainsString('must be an array', $reply['result']['content'][0]['text']);
     }
 
     public function test_the_catalogue_holds_only_what_the_filters_left(): void

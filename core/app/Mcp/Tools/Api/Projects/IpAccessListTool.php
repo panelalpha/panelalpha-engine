@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     List a project's IP access rules
 
-    The allow and deny rules the host proxy applies to every domain and alias of the project. Deny rules are checked first, then allow rules; once any allow rule exists every other address is refused. A refused visitor gets 403. `enforced` is false where the webserver does not apply them (only nginx-proxy does, and behind an edge server only for container projects). A Cloudflare Tunnel hostname reaches the site through the host proxy while the project has rules, but the proxy then sees the tunnel connector, not the visitor: deny rules do not stop a tunnel visitor, and an allow list refuses every one. Use Cloudflare Access to limit a tunnel hostname.
+    The allow and deny rules the host proxy applies to every domain and alias of the project. The rule with the narrowest range that matches a visitor decides, whatever order the rules were added in: `deny 0.0.0.0/0` with `allow 203.0.113.7` lets 203.0.113.7 in. For an allow and a deny of the same range the deny wins. Once any allow rule exists every address no rule matches is refused. A refused visitor gets 403. `enforced` is false where the webserver does not apply them (only nginx-proxy does, and behind an edge server only for container projects). A Cloudflare Tunnel hostname reaches the site through the host proxy while the project has rules, but the proxy then sees the tunnel connector, not the visitor: deny rules do not stop a tunnel visitor, and an allow list refuses every one. Use Cloudflare Access to limit a tunnel hostname.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

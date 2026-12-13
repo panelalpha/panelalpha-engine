@@ -62,6 +62,20 @@ class McpRouteHandshakeTest extends TestCase
         $this->assertStringContainsString('project_create', $called->json('result.content.0.text'));
     }
 
+    /** execute_tools answers with several messages; a client that takes only JSON gets the last one, as JSON. */
+    public function test_execute_tools_answers_json_to_a_client_that_accepts_only_json(): void
+    {
+        $call = ['name' => 'execute_tools', 'arguments' => ['calls' => [['name' => 'search_tools', 'arguments' => ['query' => 'project']]]]];
+
+        $streamed = $this->rpc('tools/call', $call)->assertOk();
+        $this->assertStringStartsWith('text/event-stream', (string) $streamed->headers->get('Content-Type'));
+
+        $json = $this->rpc('tools/call', $call, ['Accept' => 'application/json'])->assertOk();
+        $this->assertStringStartsWith('application/json', (string) $json->headers->get('Content-Type'));
+        $this->assertSame(1, $json->json('id'));
+        $this->assertArrayHasKey('content', $json->json('result'));
+    }
+
     public function test_an_unknown_version_is_answered_with_the_newest_initialize_version(): void
     {
         $handshake = $this->rpc('initialize', ['protocolVersion' => '2023-01-01', 'capabilities' => []])->assertOk();
@@ -75,6 +89,20 @@ class McpRouteHandshakeTest extends TestCase
             ->assertStatus(400)
             ->assertJsonPath('error.message', 'Unsupported protocol version')
             ->assertJsonPath('error.data.requested', '2023-01-01');
+    }
+
+    /** OPTIONS and every 405 agree on `Allow: POST`, with a JSON body rather than the framework's HTML page. */
+    public function test_every_method_but_post_is_the_same_json_405_allowing_post(): void
+    {
+        foreach (['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as $method) {
+            $response = $this->call($method, '/mcp', [], [], [], ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+
+            $this->assertSame(405, $response->getStatusCode(), $method);
+            $this->assertSame('POST', $response->headers->get('Allow'), $method);
+            if ($method !== 'HEAD') {
+                $this->assertSame('The MCP endpoint takes JSON-RPC over POST only.', $response->json('message'), $method);
+            }
+        }
     }
 
     public function test_a_request_without_an_origin_is_answered(): void
