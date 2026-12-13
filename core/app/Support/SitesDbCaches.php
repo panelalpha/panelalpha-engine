@@ -129,7 +129,15 @@ final class SitesDbCaches
      */
     public function apply(array $values): array
     {
-        $changed = $this->env()->set(array_map(fn (string $v) => strtoupper(trim($v)), $values));
+        $written = $this->written();
+        // The default asked for where it already applies (no line, or an empty one) changes nothing: no line is
+        // written for it, and sites-db is not recreated.
+        $values = array_filter(
+            array_map(static fn (string $v): string => strtoupper(trim($v)), $values),
+            static fn (string $v, string $key): bool => ($v === '' ? null : $v) !== ($written[$key] ?? null),
+            ARRAY_FILTER_USE_BOTH,
+        );
+        $changed = $values === [] ? [] : $this->env()->set($values);
         if ($changed === [] || $this->running() === null) {
             return ['changed' => $changed, 'recreated' => false];
         }

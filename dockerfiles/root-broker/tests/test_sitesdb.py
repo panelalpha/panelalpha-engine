@@ -27,7 +27,9 @@ class LeadingDashTest(unittest.TestCase):
                 self.assertNotIn(" '-patest' -", script)
                 if name == 'compose.sitesDbRestoreCopy':
                     self.assertIn("\nD='-patest'\n", script)
-                    self.assertTrue(script.endswith(' -- "$D"'))
+                    # the name reaches the client only after the end of options; a filter of its output may follow it
+                    self.assertEqual(1, script.count('"$D"'))
+                    self.assertRegex(script, r' -- "\$D"(?: \| [a-z]+)?\Z')
                 else:
                     self.assertIn("-- '-patest'", script)
 
@@ -123,7 +125,7 @@ class RefusalTest(unittest.TestCase):
         copy = engineservices.sites_db_copy('alice_wp', 'bob_wp', '', 'bob_app')
         restore_copy = engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app')
         for script in (copy, restore_copy):
-            self.assertTrue(script.endswith(' | MYSQL_PWD="$T" mariadb --sandbox --user="$A" -- "$D"'))
+            self.assertTrue(script.endswith(' | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --sandbox --show-warnings --user="$A" -- "$D" | warnings'))
             self.assertIn("A='bob_app'\nD='bob_wp'\n", script)
             self.assertNotIn('export', script)
         self.assertIn('MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb-dump ', copy)
@@ -212,13 +214,15 @@ class RewriteTest(unittest.TestCase):
 
 
 STUB_MARIADB = r'''#!/bin/bash
-d="$STUB"
+d="${STUB:-$(cd "$(dirname "$0")/.." && pwd)}"
 case " $* " in
 *" --sandbox "*)
     printf 'import pwd=%s %s\n' "$MYSQL_PWD" "$*" >> "$d/log"
+    printf 'import env root=%s stub=%s\n' "${MYSQL_ROOT_PASSWORD-unset}" "${STUB-unset}" >> "$d/log"
     if flock -n "$d/lock" true; then echo 'lock free during import' >> "$d/log"; else echo 'lock held during import' >> "$d/log"; fi
     printf 'grant during import: %s\n' "$(cat "$d/grant" 2>/dev/null)" >> "$d/log"
     cat > "$d/imported"
+    [ -e "$d/import-output" ] && cat "$d/import-output"
     [ -e "$d/import-changes-grant" ] && cp "$d/import-changes-grant" "$d/grant"
     [ -e "$d/import-kill" ] && kill -KILL $$
     exit "$(cat "$d/import-exit" 2>/dev/null || echo 0)" ;;
@@ -315,12 +319,35 @@ class ImportScriptTest(unittest.TestCase):
                 temporary = added.rsplit("PASSWORD('", 1)[1].rstrip("')")
                 self.assertRegex(temporary, r'\A[A-Za-z0-9]{32}\Z')
                 self.assertIn(f"IDENTIFIED VIA mysql_native_password USING '{HASH}' OR mysql_native_password USING", added)
-                imported = f'import pwd={temporary} --sandbox --user=bob_app -- bob_wp'
+                imported = f'import pwd={temporary} --local-infile=0 --sandbox --show-warnings --user=bob_app -- bob_wp'
                 self.assertLess(lines.index(added), lines.index(imported))
                 self.assertIn('lock held during import', lines)
                 self.assertEqual(lines[-1], f"query pwd=r00t ALTER USER 'bob_app'@'%' IDENTIFIED VIA mysql_native_password USING '{HASH}'")
                 self.assertEqual([line for line in lines if temporary in line], [added, imported])
                 self.assertIn('DEFINER=`bob_app`@`%`', self.read('imported'))
+
+    def test_the_client_loading_the_stream_reads_no_local_file_and_has_no_root_password(self):
+        """A dump's `LOAD DATA LOCAL INFILE '/proc/self/environ'` stored the client's environment, sites-db's root
+        password included, in a table the project reads back."""
+        for script in (engineservices.sites_db_copy('alice_wp', 'bob_wp', '', 'bob_app'),
+                       engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app'),
+                       engineservices.sites_db_copy('alice_wp', 'bob_wp', '', '')):
+            with self.subTest(script=script[-60:]):
+                self.fresh()
+                result, lines = self.run_script(script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                imported = next(line for line in lines if line.startswith('import pwd='))
+                self.assertIn(' --local-infile=0 ', imported)
+                self.assertIn('import env root=unset stub=unset', lines)
+
+    def test_only_the_first_warnings_and_their_count_leave_the_import(self):
+        """A dump's SELECT prints its rows to the client's output, beside the warnings the import's task log keeps."""
+        shown = [f'Warning (Code 1265): Data truncated for column \'c{i}\' at row 1' for i in range(engineservices.IMPORT_WARNINGS + 5)]
+        self.flag('import-output', '\n'.join(['secret_row\tvalue', 'Note (Code 1051): Unknown table', *shown]) + '\n')
+        result, _ = self.run_script(engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode().splitlines(),
+                         [*shown[:engineservices.IMPORT_WARNINGS], f'warnings {engineservices.IMPORT_WARNINGS + 5}'])
 
     def test_the_account_has_every_privilege_on_the_target_while_importing_and_its_own_grant_back_after(self):
         result, lines = self.copy()
@@ -403,7 +430,7 @@ class ImportScriptTest(unittest.TestCase):
                 self.assertRegex(name, r'\Apa\.import\.[0-9a-f]{16}\Z')
                 self.assertRegex(password, r'\A[A-Za-z0-9]{32}\Z')
                 self.assertIn(f"query pwd=r00t GRANT ALL PRIVILEGES ON `bob_wp`.* TO '{name}'@'%'", lines)
-                self.assertIn(f'import pwd={password} --sandbox --user={name} -- bob_wp', lines)
+                self.assertIn(f'import pwd={password} --local-infile=0 --sandbox --show-warnings --user={name} -- bob_wp', lines)
                 self.assertIn('lock held during import', lines)
                 self.assertIn(f'DEFINER=`{name}`@`%`', self.read('imported'))
                 self.assertNotIn('`root`', self.read('imported'))

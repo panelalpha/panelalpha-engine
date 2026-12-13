@@ -39,8 +39,18 @@ class DatabaseImporter
         return $task;
     }
 
-    /** The queued import: the project and its database are looked up again, since either may be gone by now. */
-    public function importByName(string $username, string $database, string $file): void
+    /** Tables listed one per line in the task log; a database with more is summed up. */
+    private const TABLES_LOGGED = 50;
+
+    /** How long the rows imported are counted before the server's estimates stand in. */
+    private const COUNT_SECONDS = 30.0;
+
+    /**
+     * The queued import: the project and its database are looked up again, since either may be gone by now.
+     *
+     * @param  ?callable(string, string): void  $log  a task log line and its level
+     */
+    public function importByName(string $username, string $database, string $file, ?callable $log = null): void
     {
         $user = User::findByUsername($username)
             ?? throw new NotFoundException("Project '{$username}' not found.", User::class);
@@ -50,24 +60,83 @@ class DatabaseImporter
             throw new NotFoundException("MySQL database '{$database}' not found.", MysqlDatabase::class);
         }
 
-        $this->import($user, $row, $file);
+        $this->import($user, $row, $file, $log);
     }
 
     /**
      * $file is the regular file the dump resolved to inside the home; the read refuses it if a link has taken its
      * place since, and a DEFINER in the dump becomes the SSO account, so nothing it creates runs as anyone else.
+     *
+     * @param  ?callable(string, string): void  $log  a task log line and its level
      */
-    public function import(User $user, MysqlDatabase $database, string $file): void
+    public function import(User $user, MysqlDatabase $database, string $file, ?callable $log = null): void
     {
         Mysql::assertDatabaseName($database->database);
         [$uid, $gid] = $user->linuxIds();
         $read = Privileged::account()->readRegularFile($uid, $gid, $file);
         $account = new ImportAccount($this->account->provision($user));
 
-        $this->mysql->importInto(
+        if ($log !== null) {
+            $log("Importing {$file} into {$database->database} as the MySQL user {$account->user}", 'info');
+        }
+        $output = $this->mysql->importInto(
             $database->database,
             implode(' ', array_map('escapeshellarg', $read)),
             $account,
         );
+
+        if ($log !== null) {
+            $this->logRows($database->database, $log);
+            $this->logWarnings($output, $log);
+        }
+    }
+
+    /** @param callable(string, string): void $log */
+    private function logRows(string $database, callable $log): void
+    {
+        try {
+            $counts = $this->mysql->tables()->rowCounts($database, self::COUNT_SECONDS);
+        } catch (\Throwable) {
+            $log("Imported into {$database}; its tables could not be counted", 'warning');
+
+            return;
+        }
+
+        $total = array_sum(array_column($counts, 'rows'));
+        $estimated = in_array(false, array_column($counts, 'exact'), true);
+        $log(sprintf(
+            'Imported into %s: %d %s, %s%d %s',
+            $database,
+            count($counts),
+            count($counts) === 1 ? 'table' : 'tables',
+            $estimated ? 'about ' : '',
+            $total,
+            $total === 1 ? 'row' : 'rows',
+        ), 'info');
+
+        foreach (array_slice($counts, 0, self::TABLES_LOGGED, true) as $table => $count) {
+            $log(sprintf('%s: %s%d %s', $table, $count['exact'] ? '' : 'about ', $count['rows'], $count['rows'] === 1 ? 'row' : 'rows'), 'info');
+        }
+        if (count($counts) > self::TABLES_LOGGED) {
+            $log(sprintf('%d more tables', count($counts) - self::TABLES_LOGGED), 'info');
+        }
+    }
+
+    /** @param callable(string, string): void $log */
+    private function logWarnings(ImportOutput $output, callable $log): void
+    {
+        if ($output->warningCount === 0) {
+            $log('No warnings', 'info');
+
+            return;
+        }
+
+        $log(sprintf('%d %s', $output->warningCount, $output->warningCount === 1 ? 'warning' : 'warnings'), 'warning');
+        foreach ($output->warnings as $warning) {
+            $log($warning, 'warning');
+        }
+        if ($output->warningCount > count($output->warnings)) {
+            $log(sprintf('%d more warnings', $output->warningCount - count($output->warnings)), 'warning');
+        }
     }
 }

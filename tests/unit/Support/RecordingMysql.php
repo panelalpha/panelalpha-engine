@@ -92,6 +92,11 @@ class RecordingMysql extends Mysql
             {
                 $this->calls[] = ['changeUserPassword', $name, $password];
             }
+
+            public function killSessions(string $name): void
+            {
+                $this->calls[] = ['killSessions', $name];
+            }
         };
     }
 
@@ -154,6 +159,11 @@ class RecordingMysql extends Mysql
             public function revokeIfExists(string $user, string $database): void
             {
                 $this->calls[] = ['revokeIfExists', $user, $database];
+            }
+
+            public function revokeAllOnDatabase(string $user, string $database): void
+            {
+                $this->calls[] = ['revokeAllOnDatabase', $user, $database];
             }
 
             public function revokeAll(string $user): void

@@ -8,8 +8,10 @@ use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Privileged\RootEngineComposeLines;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Projects;
 use App\System\Services\Mysql\Databases;
 use App\System\Services\Mysql\ImportAccount;
+use App\System\Services\Mysql\ImportOutput;
 use App\System\Services\Mysql\Privileges;
 use App\System\Services\Mysql\Tables;
 use App\System\Services\Mysql\Users;
@@ -102,10 +104,24 @@ class Mysql
         }
     }
 
+    /**
+     * Each table of a dump is dropped and created empty before its rows are loaded under LOCK TABLES, and a site still
+     * serving requests can write a row in between (WordPress puts back `cron` in `wp_options` on the next page load).
+     * An INSERT of the dump's own row then failed the restore with a duplicate key; loaded as REPLACE, the backup's row
+     * wins. Every row of a dump statement starts its line, so only statements are rewritten.
+     */
+    private const ROWS_REPLACE = "sed -e 's/^INSERT INTO /REPLACE INTO /'";
+
+    /** How much of one line of a failed client's output the reason keeps. */
+    private const REASON_LINE_MAX = 300;
+
     public function restoreFromGzip(string $name, string $sqlGzPath): void
     {
         self::assertDatabaseName($name);
-        $this->runInCore('gunzip -c '.escapeshellarg($sqlGzPath).' | '.$this->sitesDb()->sitesDbRestore($name), 'database restore failed');
+        $this->runInCore(
+            'gunzip -c '.escapeshellarg($sqlGzPath).' | '.self::ROWS_REPLACE.' | '.$this->sitesDb()->sitesDbRestore($name),
+            'database restore failed',
+        );
     }
 
     /** A dump of $from loaded into $to as copyInSitesDb() loads a stream. */
@@ -123,12 +139,36 @@ class Mysql
      * What the shell command $source prints, loaded into $database as $account with every DEFINER given to it: a copy
      * whose source is the target itself, so no schema name is rewritten.
      */
-    public function importInto(string $database, string $source, ImportAccount $account): void
+    public function importInto(string $database, string $source, ImportAccount $account): ImportOutput
     {
         self::assertDatabaseName($database);
-        $this->runInCore(
-            $source.' | '.$this->sitesDb()->sitesDbRestoreCopy($database, $database, $account->user),
-            'database import failed',
+        try {
+            $output = $this->runInCore(
+                $source.' | '.$this->sitesDb()->sitesDbRestoreCopy($database, $database, $account->user),
+                'database import failed',
+            );
+        } catch (RuntimeException $e) {
+            throw self::namedImportRefusal($e);
+        }
+
+        return ImportOutput::parse($output);
+    }
+
+    /**
+     * The client runs with LOCAL INFILE off, so a dump's LOAD DATA LOCAL INFILE stops the import with an error that
+     * does not name the statement it refused.
+     */
+    private static function namedImportRefusal(RuntimeException $e): RuntimeException
+    {
+        if (preg_match('/ERROR (1148|4166) \(/', $e->getMessage()) !== 1) {
+            return $e;
+        }
+
+        return new RuntimeException(
+            'database import failed: the dump runs LOAD DATA LOCAL INFILE, which an import does not run: a dump loads '
+            .'its rows with INSERT statements. '.substr($e->getMessage(), strlen('database import failed: ')),
+            0,
+            $e,
         );
     }
 
@@ -162,12 +202,13 @@ class Mysql
     }
 
     /**
-     * The account a copy into $database imports as: the application database's own; else the one of $owner's users
-     * granted on it that ImportAccount::choose() picks; a temporary one when none is.
+     * The account a copy into $database imports as: a container project's application database's own; else the one of
+     * $owner's users granted on it that ImportAccount::choose() picks; a temporary one when none is. A classic project's
+     * database may be called `<prefix>app` too, with no account of that name.
      */
     public function importAccount(User $owner, string $database): ImportAccount
     {
-        if ($database === AppDatabase::nameFor($owner)) {
+        if (Projects::isDind($owner) && $database === AppDatabase::nameFor($owner)) {
             return new ImportAccount($database);
         }
 
@@ -204,11 +245,29 @@ class Mysql
     {
         $process = $this->system()->runProcess(['bash', '-c', 'set -o pipefail; '.$command], [], $this->commandTimeout());
         if (! $process->isSuccessful()) {
-            $message = $process->getErrorOutput() ?: $process->getOutput();
-            throw new RuntimeException($failurePrefix.': '.trim($message));
+            throw new RuntimeException($failurePrefix.': '.self::failureReason($process->getErrorOutput() ?: $process->getOutput()));
         }
 
         return $process->getOutput();
+    }
+
+    /**
+     * Why a dump, restore or import failed, without the statements a client can print beside its error: a restore's
+     * output can hold the rows it was fed, and the reason is stored on the backup and served on every read of it. The
+     * client's own `ERROR nnnn (state)` lines when there are any, else the last lines; each cut to a few hundred
+     * characters.
+     */
+    public static function failureReason(string $output): string
+    {
+        preg_match_all('/ERROR \d+ \([0-9A-Z]+\)[^\n]*/', $output, $errors);
+        $lines = $errors[0] !== []
+            ? $errors[0]
+            : array_slice(array_values(array_filter(array_map('trim', explode("\n", $output)), static fn (string $line): bool => $line !== '')), -3);
+
+        return implode("\n", array_map(
+            static fn (string $line): string => mb_strimwidth(trim($line), 0, self::REASON_LINE_MAX, '…'),
+            $lines,
+        ));
     }
 
     private function commandTimeout(): int

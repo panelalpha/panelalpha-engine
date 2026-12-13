@@ -45,11 +45,27 @@ phpMyAdmin opens on the project's main domain. On a free `panelalpha.online` add
 Rename the database shop on this project to store.
 ```
 
-The new name gets the project's prefix, like any new database. The data is moved, every user keeps the access it had and the old name disappears. If anything fails along the way, the old database is kept as it was. Update your application to the new prefixed name afterwards, and rebuild.
+The new name gets the project's prefix, like any new database. The data is moved, every user keeps the access it had and the old name disappears. If anything fails along the way, the old database is kept as it was. A WordPress site on a traditional PHP project is pointed at the new name for you. Update any other application to the new prefixed name afterwards, and rebuild.
 
 A database that holds only tables is renamed in one quick step. **A database that also holds views, triggers, stored routines or events is copied instead, and for that time its users lose access to the old name and their open connections are closed.** A write from your application during the copy fails with an error, so nothing is lost without a sign. Access is put back if the rename fails. Do it when the site is quiet.
 
 The application database that the engine creates for a container project (its name ends in `app`) cannot be renamed. A name that another database of the project already uses is refused. So is a rename while a push between the project and its staging copy is running, and a push while a rename is running.
+
+## Exporting a database
+
+```text
+Export the database shop on this project to a file.
+```
+
+You get `~/exports/<database>-<timestamp>.sql.gz`, a gzip dump of that one database, as the project's own file. It is owned by the project's account and readable by it alone, so it counts against the project's disk space, and you download it the same way as any other file of the project: over SFTP, or with `pae project:file:download`. One table only:
+
+```text
+Export just the wp_posts table of the database shop on this project.
+```
+
+The export runs as a task, so it needs a project that is not deploying or busy with another job, and it holds the project's deploy lock while the dump is read: a rename, a push or a deploy that would move the data is refused until it finishes. An export that fails leaves no file behind, and one that would not fit on the disk is refused before it starts. Delete the dumps you no longer need: the engine does not remove them.
+
+A dump holds your application's data, so the `mysql_database_export` tool is offered from the modify permission mode. Read-only access cannot take a dump.
 
 ## Copies of a project
 
@@ -57,7 +73,7 @@ On a traditional PHP project, a staging copy or a clone brings the databases wit
 
 ## Limits
 
-Passwords must be at least 8 characters. Each project's plan caps how many databases it may have.
+Passwords must be at least 8 characters, without a tab, a line break or another control character. Changing a user's password ends the connections it has open, so nothing keeps working on the old one. Each project's plan caps how many databases it may have.
 
 The list of a project's databases shows the size of each one.
 
@@ -195,7 +211,15 @@ Upload shop.sql to tshop and import it into the database shop. Then list the
 tables it holds.
 ```
 
-Mode: modify. Tools: `file_upload`, `mysql_database_import`, `task_get`. Check: the import runs as a task and finishes, the dump's tables are in shop, and a file outside the project's home, or a database of another project, is refused before anything runs. The dump is read as the project's own account and imported with the project's phpMyAdmin account, which every DEFINER in it is given to, so it cannot reach another project's databases; a compressed `.sql.gz` has to be unpacked first, which `file_unzip` does.
+Mode: modify. Tools: `file_upload`, `mysql_database_import`, `task_get`. Check: the import runs as a task and finishes, the dump's tables are in shop, and a file outside the project's home, or a database of another project, is refused before anything runs. The dump is read as the project's own account and imported with the project's phpMyAdmin account, which every DEFINER in it is given to, so it cannot reach another project's databases; a compressed `.sql.gz` has to be unpacked first, which `file_unzip` does. A dump that runs `LOAD DATA LOCAL INFILE` fails by name: an import reads no file of the server. The task's log lists the tables with their rows and the warnings MySQL gave.
+
+**Take a dump out**
+
+```text
+Export the database shop on tshop to a file, then download it.
+```
+
+Mode: modify. Tools: `mysql_database_export` with `dbname`, `task_get`, `file_download`. Check: the task finishes with a `~/exports/<database>-<timestamp>.sql.gz` path, its size and its sha256, the file is listed in the project's files, and the assistant says it counts against the project's disk space.
 
 **Remove**
 
@@ -230,6 +254,6 @@ Every project's databases share one PostgreSQL server, and PostgreSQL shows a us
 
 ## From the server
 
-Databases have no `pae` command of their own. Ask your assistant, or use phpMyAdmin.
+`pae mysql:database:export {project} {database}` writes the same dump, and `--table=` narrows it to one table. Everything else about databases is asked of your assistant, or done in phpMyAdmin.
 
 The PostgreSQL server is the `sites-pgsql` container, in the `pgsql` compose profile only. `pae configure pgsql` turns it on: it adds `pgsql` to `COMPOSE_PROFILES` in `.env`, so updates and reboots keep the container running, starts it and opens the API once it answers. Turning it off stops and removes the container and keeps its data volume; it is refused while any project still has a PostgreSQL database or user. Its `postgres` password is `USERS_PGSQL_ROOT_PASSWORD` in `.env`, which the installer generates; `SITES_PGSQL_SHARED_BUFFERS` (16MB) and `SITES_PGSQL_MAX_CONNECTIONS` (200) size it.

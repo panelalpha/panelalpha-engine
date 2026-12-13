@@ -6,6 +6,7 @@ use App\Http\Middleware\Authenticate;
 use App\Models\MysqlUser;
 use App\Models\User;
 use App\System;
+use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\Privileges;
 use App\System\Services\Mysql\Users;
@@ -30,6 +31,19 @@ class MysqlUserRefusedHttpTest extends TestCase
         $this->bootInMemoryDatabase();
         $this->withoutMiddleware(Authenticate::class);
         $this->shop = $this->makeUser('shop', ['mysql_prefix' => 'shop_']);
+        // These projects run no WordPress: a delete reads no wp-config.php (MysqlSiteDatabaseUserDeleteHttpTest covers one that does).
+        $this->app->instance(SiteDatabase::class, new class extends SiteDatabase
+        {
+            public function nameOf(User $user): ?string
+            {
+                return null;
+            }
+
+            public function userOf(User $user): ?string
+            {
+                return null;
+            }
+        });
     }
 
     public function test_a_password_change_the_server_refuses_is_refused_with_its_reason(): void

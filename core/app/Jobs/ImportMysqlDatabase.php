@@ -37,7 +37,12 @@ class ImportMysqlDatabase implements ShouldQueue
     {
         $this->runTask(function (): void {
             $mysql = app(System::class)->mysql();
-            (new DatabaseImporter($mysql, new SsoAccount($mysql)))->importByName($this->username, $this->database, $this->file);
+            (new DatabaseImporter($mysql, new SsoAccount($mysql)))->importByName(
+                $this->username,
+                $this->database,
+                $this->file,
+                fn (string $line, string $level) => $this->logTaskStep($line, $level),
+            );
         });
     }
 }

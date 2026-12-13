@@ -124,6 +124,23 @@ class MysqlDatabaseImportHttpTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    /**
+     * A `.sql.gz`, as the engine's own export writes, was queued and then failed the task on MySQL's syntax error,
+     * which quotes the compressed bytes; it is refused by name before anything is queued.
+     */
+    public function test_a_compressed_dump_is_refused_by_name_before_anything_is_queued(): void
+    {
+        $this->projectWithDatabase('shop', 'shop_db');
+
+        $this->postJson('/api/projects/shop/mysql/databases/shop_db/import', ['file' => 'exports/shop_db-20261213T050000Z.sql.gz'])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'file')
+            ->assertJsonPath('problems.0.code', 'compressed_dump');
+
+        $this->assertSame(0, Task::query()->count());
+        Queue::assertNothingPushed();
+    }
+
     public function test_a_path_that_is_not_a_file_in_the_home_is_refused(): void
     {
         $this->projectWithDatabase('shop', 'shop_db');

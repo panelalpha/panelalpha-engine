@@ -84,6 +84,38 @@ export class MySqlApi extends PhpApi {
     return task;
   }
 
+  /**
+   * POST .../export answers 202 with the task that writes the dump. Polls it
+   * until it is terminal and throws unless it completed.
+   */
+  async exportMySqlDatabase(
+    username: string,
+    database: string,
+    options: { table?: string } = {}
+  ): Promise<TaskSnapshot> {
+    const response = await this.api.post(
+      `projects/${username}/mysql/databases/${encodeURIComponent(database)}/export`,
+      options.table === undefined ? undefined : { data: { table: options.table } }
+    );
+    await this.assertStatus(response, 202);
+    const body: unknown = await response.json();
+    const taskId = taskIdFromBody(body);
+    if (taskId === undefined) {
+      throw new Error('POST mysql database export returned 202 without a task id');
+    }
+    const task = await waitForTask(
+      { getTaskRaw: async (id) => this.rawCall(await this.api.get(`tasks/${id}`)) },
+      taskId,
+      { timeout: Timeouts.deploy }
+    );
+    if (task.status !== 'completed') {
+      throw new Error(
+        `mysql database export task ${taskId} ended ${task.status}: ${JSON.stringify(task.details)}`
+      );
+    }
+    return task;
+  }
+
   async listMySqlUsers(username: string): Promise<ApiListResponse<MySqlUser>> {
     const response = await this.api.get(`projects/${username}/mysql/users`);
     await this.assertStatus(response, 200);

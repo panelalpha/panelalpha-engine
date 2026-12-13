@@ -4,6 +4,7 @@ namespace App\Http\Controllers\User\Mysql;
 
 use App\Exceptions\ProblemException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MysqlDatabaseExportRequest;
 use App\Http\Requests\MysqlDatabaseImportRequest;
 use App\Http\Requests\MysqlDatabaseRenameRequest;
 use App\Http\Requests\MysqlDatabaseStoreRequest;
@@ -19,9 +20,12 @@ use App\Models\Task;
 use App\Models\User;
 use App\System;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Projects;
+use App\System\Services\Mysql\DatabaseExporter;
 use App\System\Services\Mysql\DatabaseImporter;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
@@ -129,8 +133,6 @@ class DatabaseController extends Controller
             ], 404));
         }
 
-        $this->refuseOverLimit($user, $user->mysql_databases_count);
-
         /**
          * @var array{
          *   name: string
@@ -157,17 +159,21 @@ class DatabaseController extends Controller
             ]);
         }
 
+        $recorded = $user->mysqlDatabases()->getQuery()->where('database', $dbname)->exists();
+        if (! $recorded) {
+            $this->refuseOverLimit($user, $user->mysql_databases_count);
+        }
+
         // Counted again under the lock: a create sent alongside this one has added its row by then.
         /** @var MysqlDatabase */
         $db = CreateLock::hold($user, 'mysql_databases', function () use ($user, $dbname): MysqlDatabase {
-            $this->refuseOverLimit($user, $user->mysqlDatabases()->count());
-
-            if ($user->mysqlDatabases()->getQuery()->where('database', $dbname)->exists()) {
-                throw ValidationException::withMessages([
-                    'name' => 'Database with given name already exists.',
-                ]);
+            /** @var ?MysqlDatabase $row */
+            $row = $user->mysqlDatabases()->where('database', $dbname)->first();
+            if ($row !== null) {
+                return $this->recreateLost($user, $row);
             }
 
+            $this->refuseOverLimit($user, $user->mysqlDatabases()->count());
             $this->createDatabase($dbname);
 
             /** @var MysqlDatabase */
@@ -178,6 +184,24 @@ class DatabaseController extends Controller
         });
 
         return new MysqlDatabaseResource($db);
+    }
+
+    /**
+     * A database the project records but the server no longer has (dropped outside the engine) is created again under
+     * its row, empty, so a backup can be restored into it; one the server still has is refused as taken by MySQL itself.
+     *
+     * @throws ValidationException
+     */
+    private function recreateLost(User $user, MysqlDatabase $row): MysqlDatabase
+    {
+        $name = (string) $row->database;
+        $this->createDatabase($name);
+        Log::warning('Recreated a database the project records but the server no longer had', [
+            'username' => $user->username,
+            'database' => $name,
+        ]);
+
+        return $row;
     }
 
     private function refuseOverLimit(User $user, int $count): void
@@ -211,8 +235,12 @@ class DatabaseController extends Controller
     #[OA\Delete(
         path: '/projects/{username}/mysql/databases/{dbname}',
         summary: 'Delete a MySQL database',
+        description: 'Deletes the database and every table and row in it; this cannot be undone. Refuses (422 '
+            .'`managed_database`) the deploy-managed dind application database (<prefix>app) and the database the '
+            .'project\'s WordPress runs on (DB_NAME of its wp-config.php): deleting either takes the site down.',
         x: ['mcp-description' => 'Deletes the database and every table and row in it; this cannot be undone. The '
-            .'project\'s MySQL users stay but lose access to it. Ask the operator to confirm first.'],
+            .'project\'s MySQL users stay but lose access to it. The database the project\'s site runs on is refused. '
+            .'Ask the operator to confirm first.'],
         security: [['bearerAuth' => []]],
         tags: ['MySQL Databases'],
         parameters: [
@@ -222,6 +250,8 @@ class DatabaseController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Database deleted', content: new OA\JsonContent(ref: '#/components/schemas/MysqlDatabase')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Project busy with another job (a restore, backup or rename), or a push of its staging pair is in progress', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'The database the project\'s site runs on', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -243,10 +273,15 @@ class DatabaseController extends Controller
             ], 404));
         }
 
+        $this->refuseSiteDatabase($user, $db);
+        // A restore, backup or rename of the project reads or writes its databases; dropping one under it answered
+        // 200 and the job then failed on "Unknown database" after it had been reported started.
+        $this->assertIdle($user);
+
         $mysql = app(System::class)->mysql();
         $mysql->databases()->deleteDatabase($db->database);
         foreach ($user->mysqlUsers as $dbuser) {
-            $mysql->privileges()->revokeIfExists($dbuser->user, $db->database);
+            $mysql->privileges()->revokeAllOnDatabase($dbuser->user, $db->database);
         }
         $db->delete();
 
@@ -257,7 +292,8 @@ class DatabaseController extends Controller
         path: '/projects/{username}/mysql/databases/{dbname}/rename',
         summary: 'Rename a MySQL database',
         description: 'Renames one of a project\'s MySQL databases: copies its data, moves the grants of every project '
-            .'MySQL user to the new name, updates the stored row and drops the old database. Works for classic and '
+            .'MySQL user to the new name, updates the stored row and drops the old database. When the project\'s '
+            .'WordPress runs on it, DB_NAME in its wp-config.php is set to the new name. Works for classic and '
             .'dind projects. Refuses the deploy-managed dind application database (<prefix>app) and a name another '
             .'database of the project already uses. A database of base tables only is renamed in one atomic step; one '
             .'that also holds views, triggers, routines or events is copied by a dump, and the project\'s MySQL users '
@@ -283,6 +319,10 @@ class DatabaseController extends Controller
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
+    /**
+     * Saving a database under the name it already has (a form sent back unchanged) is nothing to do, as it is for a
+     * MySQL user: it was refused as a name another database uses. Its task is answered already completed.
+     */
     public function rename($username, $dbname, MysqlDatabaseRenameRequest $request): JsonResponse
     {
         $user = $this->projectOr404($username);
@@ -292,6 +332,18 @@ class DatabaseController extends Controller
         /** @var array{name: string} $params */
         $params = $request->validated();
         $newName = $user->qualifyMysqlDatabase($params['name']);
+
+        if ($newName === $db->database) {
+            $task = Task::start(
+                jobType: RenameMysqlDatabase::class,
+                queue: 'default',
+                username: $user->username,
+                details: ['action' => 'mysql_database_rename', 'from' => $db->database, 'to' => $newName],
+            );
+            $task->markCompleted();
+
+            return TaskResource::make($task)->response()->setStatusCode(202);
+        }
 
         $this->refuseUnusableName($user, $db, $newName);
 
@@ -318,8 +370,9 @@ class DatabaseController extends Controller
             .'every DEFINER in it is given to the project\'s own phpMyAdmin MySQL account (`sso_<username>`), which '
             .'runs the statements and holds the project\'s databases and nothing else. The file is left as it was, '
             .'and an open phpMyAdmin session stays signed in. A compressed dump must be unpacked first. A statement '
-            .'MySQL rejects fails the task, and what ran before it stays in the database. Returns HTTP 202 with the '
-            .'import Task; poll `GET /tasks/{id}`.',
+            .'MySQL rejects fails the task, and what ran before it stays in the database; `LOAD DATA LOCAL INFILE` is '
+            .'one, since a dump reads no file of the server. The task log names the tables with their rows and the '
+            .'warnings MySQL gave. Returns HTTP 202 with the import Task; poll `GET /tasks/{id}`.',
         security: [['bearerAuth' => []]],
         tags: ['MySQL Databases'],
         parameters: [
@@ -341,7 +394,7 @@ class DatabaseController extends Controller
             )),
             new OA\Response(response: 404, description: 'Project or database not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'Project busy with another job, or a push of its staging pair is in progress', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'No regular file at `file` inside the project home', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'No regular file at `file` inside the project home (`file_not_found`), or a compressed file such as a `.sql.gz` (`compressed_dump`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function import(string $username, string $dbname, MysqlDatabaseImportRequest $request): JsonResponse
@@ -350,6 +403,50 @@ class DatabaseController extends Controller
         $db = $this->databaseOr404($user, $dbname);
         $this->assertIdle($user);
         $task = DatabaseImporter::queue($user, $db, $request->dumpFile($user));
+
+        return TaskResource::make($task)->response()->setStatusCode(202);
+    }
+
+    #[OA\Post(
+        path: '/projects/{username}/mysql/databases/{dbname}/export',
+        summary: 'Export a MySQL database to a gzip dump in the project home',
+        description: 'Dumps one of a project\'s MySQL databases with the engine\'s database tools and writes it as '
+            .'`~/exports/<database>-<UTC timestamp>.sql.gz`, owned by the project\'s account, readable by it alone and '
+            .'counted against its disk use. A dump holds the application\'s data, so it starts at the modify permission '
+            .'tier. Refused (409) while a deploy or another job runs on the project. Returns HTTP 202 with the export '
+            .'Task; poll `GET /tasks/{id}`: its details carry `path`, `size_bytes` and `sha256` once it has finished.',
+        security: [['bearerAuth' => []]],
+        tags: ['MySQL Databases'],
+        parameters: [
+            new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'dbname', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+        ],
+        requestBody: new OA\RequestBody(required: false, content: new OA\JsonContent(
+            properties: [
+                new OA\Property(
+                    property: 'table',
+                    type: 'string',
+                    example: 'wp_posts',
+                    description: 'Only this table. Omitted: every table of the database.',
+                ),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 202, description: 'Export accepted; `data` is the task to follow', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', type: 'object')],
+            )),
+            new OA\Response(response: 404, description: 'Project or database not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Project busy with another job, or a push of its staging pair is in progress', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+        ],
+    )]
+    public function export(string $username, string $dbname, MysqlDatabaseExportRequest $request): JsonResponse
+    {
+        $user = $this->projectOr404($username);
+        $db = $this->databaseOr404($user, $dbname);
+        $this->assertIdle($user);
+
+        $task = DatabaseExporter::queue($user, $db, $request->table());
 
         return TaskResource::make($task)->response()->setStatusCode(202);
     }
@@ -395,6 +492,31 @@ class DatabaseController extends Controller
 
         if ($user->mysqlDatabases()->getQuery()->where('database', $name)->exists()) {
             throw ProblemException::one('name', 'name_taken', 'Database with given name already exists.');
+        }
+    }
+
+    /**
+     * 422 for the database the site runs on. A rename already refuses the deploy's application database; a delete
+     * drops the data as well, and the site answers 500 until the database is back, so it also refuses the one the
+     * project's WordPress names in its wp-config.php.
+     */
+    private function refuseSiteDatabase(User $user, MysqlDatabase $db): void
+    {
+        if ($this->isManagedDatabase($user, $db->database)) {
+            throw ProblemException::one(
+                'database',
+                'managed_database',
+                "The application database '{$db->database}' is managed by the deploy and cannot be deleted."
+            );
+        }
+
+        if (app(SiteDatabase::class)->nameOf($user) === $db->database) {
+            throw ProblemException::one(
+                'database',
+                'managed_database',
+                "The database '{$db->database}' is the one the project's WordPress runs on (DB_NAME in wp-config.php) "
+                .'and cannot be deleted while the site uses it.'
+            );
         }
     }
 

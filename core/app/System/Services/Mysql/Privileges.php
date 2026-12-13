@@ -13,6 +13,9 @@ class Privileges
 {
     private const DATABASE_GRANT_TARGET = '/^`((?:[^`]|``)+)`\.\*$/';
 
+    /** A table of a database, or a routine: `db`.`t`, PROCEDURE `db`.`p`, FUNCTION `db`.`f`. */
+    private const OBJECT_GRANT_TARGET = '/^(?:(?:PROCEDURE|FUNCTION) )?`((?:[^`]|``)+)`\.`(?:[^`]|``)+`$/';
+
     public function __construct(
         protected PDO $pdo,
         protected string $host,
@@ -32,6 +35,50 @@ class Privileges
         }
     }
 
+    /**
+     * Every grant $user holds on $database, for a revoke of all of them or a database that goes: the one on the database
+     * and those on its tables, columns and routines. Revoked on the database alone, the user would keep reading its
+     * tables, and MySQL would apply the grant again to a database created later under the same name.
+     */
+    public function revokeAllOnDatabase(string $user, string $database): void
+    {
+        $this->revokeIfExists($user, $database);
+        foreach ($this->objectGrantsOn($user, $database) as [$privileges, $on]) {
+            StatementRefusal::guard(
+                fn () => $this->execFlushed("REVOKE {$privileges} ON {$on} FROM `{$user}`@'{$this->host}'"),
+                "Revoking the privileges of MySQL user '{$user}' on {$on}",
+            );
+        }
+    }
+
+    /**
+     * The grants $user holds on a table, column or routine of $database, as SHOW GRANTS writes them, so each is revoked
+     * exactly as it was granted.
+     *
+     * @return list<array{0: string, 1: string}> the privileges and what they are on
+     */
+    private function objectGrantsOn(string $user, string $database): array
+    {
+        $query = StatementRefusal::guard(fn () => $this->grantsOf($user), "Reading the privileges of MySQL user '{$user}'");
+        if ($query === null) {
+            return [];
+        }
+
+        $grants = [];
+        while ($res = $query->fetch()) {
+            if (! is_array($res) || ! is_string($res[0] ?? null)) {
+                continue;
+            }
+            $on = Str::betweenFirst($res[0], ' ON ', " TO `{$user}`@`{$this->host}`");
+            if (preg_match(self::OBJECT_GRANT_TARGET, $on, $match) !== 1 || str_replace('``', '`', $match[1]) !== $database) {
+                continue;
+            }
+            $grants[] = [Str::betweenFirst($res[0], 'GRANT ', ' ON '), $on];
+        }
+
+        return $grants;
+    }
+
     public function revokeAll(string $user): void
     {
         StatementRefusal::guard(
@@ -40,11 +87,34 @@ class Privileges
         );
     }
 
-    /** @throws MysqlUserMissingException when sites-db no longer has $user, which a GRANT must never create */
+    /**
+     * A GRANT the server refuses puts the user's previous privileges on $database back: the REVOKE before it has
+     * already run, and a site whose user was left with none answers 500 until someone grants them again.
+     *
+     * @throws MysqlUserMissingException when sites-db no longer has $user, which a GRANT must never create
+     */
     public function updatePrivileges(string $user, string $database, string $privileges): void
     {
         (new Users($this->pdo, $this->host))->refuseMissing($user);
+        $previous = $this->showPrivileges($user)[$database] ?? null;
         $this->revokeIfExists($user, $database);
+        try {
+            $this->grant($user, $database, $privileges);
+        } catch (MysqlUserRefusedException $refused) {
+            if ($previous !== null) {
+                try {
+                    $this->grant($user, $database, $previous);
+                } catch (MysqlUserRefusedException) {
+                    // The refusal of the requested grant is the answer; the server is refusing grants altogether.
+                }
+            }
+            throw $refused;
+        }
+    }
+
+    /** @throws MysqlUserRefusedException */
+    private function grant(string $user, string $database, string $privileges): void
+    {
         $conn = new Connection($this->pdo);
         StatementRefusal::guard(
             function () use ($conn, $user, $database, $privileges): void {

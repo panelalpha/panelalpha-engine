@@ -71,6 +71,21 @@ class MysqlDatabaseRenameHttpTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    /** A form sent back unchanged is not "Database with given name already exists", as a MySQL user's is not. */
+    public function test_renaming_to_the_name_it_already_has_changes_nothing_and_succeeds(): void
+    {
+        $this->projectWithDatabase('shop', 'shop_old');
+
+        foreach (['old', 'shop_old'] as $name) {
+            $this->putJson('/api/projects/shop/mysql/databases/shop_old/rename', ['name' => $name])
+                ->assertStatus(202)
+                ->assertJsonPath('data.status', Task::STATUS_COMPLETED)
+                ->assertJsonPath('data.details.to', 'shop_old');
+        }
+
+        Queue::assertNothingPushed();
+    }
+
     public function test_a_reserved_name_is_refused(): void
     {
         $this->projectWithDatabase('shop', 'olddb', '');

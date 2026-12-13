@@ -82,14 +82,23 @@ class MysqlPrivilegesUpdateRequest extends FormRequest
         return 'send a comma-separated list of '.implode(', ', self::PRIVILEGES).'.';
     }
 
-    /** Each privilege trimmed, its inner spaces collapsed and upper-cased; empty entries dropped. */
+    /**
+     * Each privilege trimmed, its inner spaces collapsed and upper-cased; empty entries and repeats dropped.
+     * ALL PRIVILEGES already holds every other privilege here, and MySQL refuses a GRANT that lists it next to
+     * another one, so a list holding it is sent as ALL PRIVILEGES alone.
+     */
     private static function normalised(string $privileges): string
     {
         $names = array_map(
             static fn (string $name): string => strtoupper((string) preg_replace('/\s+/', ' ', trim($name))),
             explode(',', $privileges),
         );
+        $names = array_values(array_unique(array_filter($names, static fn (string $name): bool => $name !== '')));
+        $known = array_filter($names, static fn (string $name): bool => in_array($name, self::PRIVILEGES, true));
+        if (in_array('ALL PRIVILEGES', $names, true) && count($known) === count($names)) {
+            return 'ALL PRIVILEGES';
+        }
 
-        return implode(',', array_values(array_filter($names, static fn (string $name): bool => $name !== '')));
+        return implode(',', $names);
     }
 }

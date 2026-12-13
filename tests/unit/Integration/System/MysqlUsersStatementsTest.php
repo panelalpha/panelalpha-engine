@@ -31,13 +31,26 @@ class MysqlUsersStatementsTest extends TestCase
         $this->assertSame([["CREATE USER ?@'%' IDENTIFIED BY ?", 'alice_u', 's3cret']], $this->statements($pdo));
     }
 
-    public function test_a_user_is_dropped_on_the_host(): void
+    /** DROP USER refused only new sign-ins: a session the user had open kept reading the database after the delete. */
+    public function test_a_user_is_dropped_on_the_host_and_its_open_sessions_are_ended_after(): void
     {
         $pdo = $this->server();
 
         (new Users($pdo, 'localhost'))->deleteUser('alice_u');
 
-        $this->assertSame([["DROP USER IF EXISTS ?@'localhost'", 'alice_u', null]], $this->statements($pdo));
+        $this->assertSame([
+            ["DROP USER IF EXISTS ?@'localhost'", 'alice_u', null],
+            ["KILL CONNECTION USER 'alice_u'@'localhost'", null, null],
+        ], $this->statements($pdo));
+    }
+
+    public function test_a_kill_the_server_refuses_does_not_fail_the_delete(): void
+    {
+        $pdo = $this->server(refuseKill: true);
+
+        (new Users($pdo, '%'))->deleteUser('alice_u');
+
+        $this->assertSame([["DROP USER IF EXISTS ?@'%'", 'alice_u', null]], $this->statements($pdo));
     }
 
     public function test_a_user_is_renamed_on_the_same_host(): void
@@ -194,14 +207,15 @@ class MysqlUsersStatementsTest extends TestCase
     }
 
     /**
-     * A SQLite stand-in: `mysql.user` holds $users, every other statement lands in `statements` with its bindings.
+     * A SQLite stand-in: `mysql.user` holds $users, every other statement lands in `statements` with its bindings, and
+     * with $refuseKill a KILL is refused as a server without the privilege refuses it.
      *
      * @param  list<string>  $users
      */
-    private function server(array $users = []): PDO
+    private function server(array $users = [], bool $refuseKill = false): PDO
     {
-        $pdo = new class extends PDO {
-            public function __construct()
+        $pdo = new class ($refuseKill) extends PDO {
+            public function __construct(private bool $refuseKill)
             {
                 parent::__construct('sqlite::memory:');
                 $this->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -224,6 +238,10 @@ class MysqlUsersStatementsTest extends TestCase
 
             public function exec(string $statement): int|false
             {
+                if ($this->refuseKill && str_starts_with($statement, 'KILL')) {
+                    throw new \PDOException('SQLSTATE[HY000]: General error: 1095 You are not owner of thread');
+                }
+
                 return parent::exec('INSERT INTO statements VALUES ('.$this->quote($statement).', NULL, NULL)');
             }
         };

@@ -8,6 +8,7 @@ use App\Models\MysqlUser;
 use App\Models\User;
 use App\System;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Services\Mysql;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingMysql;
@@ -38,6 +39,19 @@ class MysqlAccountStatementsHttpTest extends TestCase
             public function mysql(): Mysql
             {
                 return $this->recording;
+            }
+        });
+        // These projects run no WordPress; MysqlSiteDatabaseDeleteHttpTest covers the one that does.
+        $this->app->instance(SiteDatabase::class, new class extends SiteDatabase
+        {
+            public function nameOf(User $user): ?string
+            {
+                return null;
+            }
+
+            public function userOf(User $user): ?string
+            {
+                return null;
             }
         });
     }
@@ -74,6 +88,46 @@ class MysqlAccountStatementsHttpTest extends TestCase
         $this->assertFalse(MysqlDatabase::query()->where('database', 'shop_race')->exists());
     }
 
+    /** A database dropped outside the engine can be created again, so a backup can be restored into it. */
+    public function test_a_recorded_database_the_server_lost_is_created_again_under_its_row(): void
+    {
+        $row = $this->shop->mysqlDatabases()->create(['database' => 'shop_wp']);
+
+        $this->postJson('/api/projects/shop/mysql/databases', ['name' => 'wp'])
+            ->assertSuccessful()
+            ->assertJsonPath('data.database', 'shop_wp');
+
+        $this->assertSame([['createDatabase', 'shop_wp']], $this->mysql->recorded());
+        $this->assertSame([$row->id], MysqlDatabase::query()->where('database', 'shop_wp')->pluck('id')->all());
+    }
+
+    /** Recreating it adds no database, so a project at its limit gets it back too. */
+    public function test_a_lost_database_is_created_again_at_the_databases_limit(): void
+    {
+        $this->shop->setMysqlDatabasesLimit(1);
+        $this->shop->save();
+        $this->shop->mysqlDatabases()->create(['database' => 'shop_wp']);
+
+        $this->postJson('/api/projects/shop/mysql/databases', ['name' => 'shop_wp'])->assertSuccessful();
+
+        $this->assertSame([['createDatabase', 'shop_wp']], $this->mysql->recorded());
+        $this->postJson('/api/projects/shop/mysql/databases', ['name' => 'other'])
+            ->assertUnprocessable()
+            ->assertJsonPath('error_type', 'mysql_databases_limit_reached');
+    }
+
+    public function test_a_recorded_database_the_server_has_is_still_refused_as_taken(): void
+    {
+        $this->shop->mysqlDatabases()->create(['database' => 'shop_main']);
+        $this->mysql->existingDatabases = ['shop_main'];
+
+        $this->postJson('/api/projects/shop/mysql/databases', ['name' => 'main'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.name.0', 'Database with given name already exists.');
+
+        $this->assertSame(1, MysqlDatabase::query()->where('database', 'shop_main')->count());
+    }
+
     public function test_a_deleted_database_is_dropped_and_revoked_from_every_user(): void
     {
         $this->shop->mysqlDatabases()->create(['database' => 'shop_main']);
@@ -86,8 +140,8 @@ class MysqlAccountStatementsHttpTest extends TestCase
 
         $this->assertSame([
             ['deleteDatabase', 'shop_main'],
-            ['revokeIfExists', 'shop_one', 'shop_main'],
-            ['revokeIfExists', 'shop_two', 'shop_main'],
+            ['revokeAllOnDatabase', 'shop_one', 'shop_main'],
+            ['revokeAllOnDatabase', 'shop_two', 'shop_main'],
         ], $this->mysql->recorded());
         $this->assertFalse(MysqlDatabase::query()->where('database', 'shop_main')->exists());
     }
@@ -135,6 +189,21 @@ class MysqlAccountStatementsHttpTest extends TestCase
         $this->assertSame(['shop_two'], MysqlUser::query()->pluck('user')->all());
     }
 
+    public function test_a_rename_onto_the_users_own_name_is_a_no_op(): void
+    {
+        $this->shop->mysqlUsers()->create(['user' => 'shop_one']);
+
+        $this->putJson('/api/projects/shop/mysql/users/shop_one/rename', ['name' => 'shop_one'])
+            ->assertOk()
+            ->assertJsonPath('data.user', 'shop_one');
+        $this->putJson('/api/projects/shop/mysql/users/one/rename', ['name' => 'one'])
+            ->assertOk()
+            ->assertJsonPath('data.user', 'shop_one');
+
+        $this->assertSame([], $this->mysql->recorded());
+        $this->assertSame(['shop_one'], MysqlUser::query()->pluck('user')->all());
+    }
+
     public function test_a_password_change_reaches_sites_db_and_leaves_other_users_stored_password_alone(): void
     {
         $this->shop->mysqlUsers()->create(['user' => 'shop_one']);
@@ -143,8 +212,43 @@ class MysqlAccountStatementsHttpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.user', 'shop_one');
 
-        $this->assertSame([['changeUserPassword', 'shop_one', 'another-secret']], $this->mysql->recorded());
+        $this->assertSame(['changeUserPassword', 'shop_one', 'another-secret'], $this->mysql->recorded()[0] ?? null);
         $this->assertArrayNotHasKey(AppDatabase::PASSWORD_DETAIL, $this->shop->fresh()->getDetails());
+    }
+
+    /**
+     * ALTER USER refuses the old password to new sign-ins only, so a password change ends the connections opened with
+     * it.
+     */
+    public function test_a_password_change_ends_the_sessions_opened_with_the_old_one(): void
+    {
+        $this->shop->mysqlUsers()->create(['user' => 'shop_one']);
+
+        $this->putJson('/api/projects/shop/mysql/users/one/change-password', ['password' => 'another-secret'])->assertOk();
+
+        $this->assertSame([
+            ['changeUserPassword', 'shop_one', 'another-secret'],
+            ['killSessions', 'shop_one'],
+        ], $this->mysql->recorded());
+    }
+
+    /** A password holding a NUL is refused: MySQL would store one no client could send back. */
+    public function test_a_password_with_a_control_character_is_refused_on_create_and_on_change(): void
+    {
+        $this->shop->mysqlUsers()->create(['user' => 'shop_one']);
+        $message = 'Password cannot contain a tab, a line break or another control character.';
+
+        foreach (["abcd\0efgh", "abcd\tefgh", "abcd\nefgh"] as $password) {
+            $this->postJson('/api/projects/shop/mysql/users', ['name' => 'writer', 'password' => $password])
+                ->assertStatus(422)
+                ->assertJsonPath('errors.password.0', $message);
+            $this->putJson('/api/projects/shop/mysql/users/one/change-password', ['password' => $password])
+                ->assertStatus(422)
+                ->assertJsonPath('errors.password.0', $message);
+        }
+
+        $this->assertSame([], $this->mysql->recorded());
+        $this->assertFalse(MysqlUser::query()->where('user', 'shop_writer')->exists());
     }
 
     public function test_a_password_change_of_the_app_user_is_kept_for_the_next_deploy(): void
@@ -171,7 +275,7 @@ class MysqlAccountStatementsHttpTest extends TestCase
 
         $this->assertSame([
             ['updatePrivileges', 'shop_one', 'shop_main', 'ALL PRIVILEGES'],
-            ['revokeIfExists', 'shop_one', 'shop_main'],
+            ['revokeAllOnDatabase', 'shop_one', 'shop_main'],
         ], $this->mysql->recorded());
     }
 

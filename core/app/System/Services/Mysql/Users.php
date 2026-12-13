@@ -4,7 +4,9 @@ namespace App\System\Services\Mysql;
 
 use App\Exceptions\MysqlUserMissingException;
 use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\Log;
 use PDO;
+use Throwable;
 
 class Users
 {
@@ -90,11 +92,22 @@ class Users
         StatementRefusal::guard(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'", $password);
     }
 
+    /**
+     * DROP USER refuses new sign-ins only: a connection the user already had kept running with its privileges until it
+     * closed, so those are ended after the drop, when none can open again. Ending them cannot undo the drop, so a
+     * failure to is logged rather than failing the delete.
+     */
     public function deleteUser(string $name): void
     {
         $conn = new Connection($this->pdo);
         $query = "DROP USER IF EXISTS ?@'{$this->host}'";
         StatementRefusal::guard(fn () => $conn->statement($query, [$name]), "Deleting MySQL user '{$name}'");
+
+        try {
+            $this->killSessions($name);
+        } catch (Throwable $e) {
+            Log::warning('The open sessions of a deleted MySQL user could not be ended', ['user' => $name, 'error' => $e->getMessage()]);
+        }
     }
 
     public function renameUser(string $name, string $newName): void

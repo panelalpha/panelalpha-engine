@@ -2,19 +2,24 @@
 
 namespace App\Http\Controllers\User\Mysql;
 
+use App\Exceptions\ProblemException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MysqlUserChangePasswordRequest;
 use App\Http\Requests\MysqlUserRenameRequest;
 use App\Http\Requests\MysqlUserStoreRequest;
 use App\Http\Resources\MysqlUserCollection;
 use App\Http\Resources\MysqlUserResource;
+use App\Lib\Limits\CreateLock;
 use App\Models\MysqlUser;
 use App\Models\User;
 use App\System;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Project\PhpHosting\WordPress\SiteDatabase;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
+use Throwable;
 
 class UserController extends Controller
 {
@@ -117,16 +122,22 @@ class UserController extends Controller
 
         $this->refuseUnusableName($user, $dbuser);
 
-        $mysql = app(System::class)->mysql();
-        $mysql->users()->createUser($dbuser, $params['password']);
-
+        // Checked again under the lock: two creates of one name sent together both passed the check above, and the
+        // second CREATE USER failed with the server's raw error 1396 instead of this check's answer.
         /** @var MysqlUser */
-        $dbuser = MysqlUser::create([
-            'user_id' => $user->id,
-            'user' => $dbuser,
-        ]);
+        $created = CreateLock::hold($user, 'mysql_users', function () use ($user, $dbuser, $params): MysqlUser {
+            $this->refuseUnusableName($user, $dbuser);
 
-        return new MysqlUserResource($dbuser);
+            app(System::class)->mysql()->users()->createUser($dbuser, $params['password']);
+
+            /** @var MysqlUser */
+            return MysqlUser::create([
+                'user_id' => $user->id,
+                'user' => $dbuser,
+            ]);
+        });
+
+        return new MysqlUserResource($created);
     }
 
     #[OA\Delete(
@@ -144,7 +155,7 @@ class UserController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'MySQL user deleted, also when the database server no longer had the account', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The user the site connects as: the deploy\'s application user, or the one the project\'s WordPress names in wp-config.php (code managed_database); or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -157,6 +168,7 @@ class UserController extends Controller
         $user = $this->projectOr404($username);
 
         $dbuser = $this->mysqlUserOr404($user, $dbuser);
+        $this->refuseSiteDatabaseUser($user, $dbuser);
 
         $mysql = app(System::class)->mysql();
         $mysql->users()->deleteUser($dbuser->user);
@@ -206,6 +218,20 @@ class UserController extends Controller
 
         $this->refuseUnusableName($user, $newName, $dbuser->user);
 
+        // Saving a user under the name it already has (a form sent back unchanged) is nothing to do: MySQL refuses
+        // RENAME USER onto the same name with error 1396.
+        if ($newName === $dbuser->user) {
+            return new MysqlUserResource($dbuser);
+        }
+
+        // wp-config.php names this user, so renaming it would take the site down.
+        if (app(SiteDatabase::class)->userOf($user) === $dbuser->user) {
+            throw ValidationException::withMessages([
+                'name' => "The MySQL user '{$dbuser->user}' is the one the project's WordPress connects as (DB_USER in wp-config.php) "
+                    .'and cannot be renamed while the site uses it.',
+            ]);
+        }
+
         $mysql = app(System::class)->mysql();
         $mysql->users()->renameUser($dbuser->user, $newName);
         $dbuser->update([
@@ -254,10 +280,50 @@ class UserController extends Controller
 
         $mysql = app(System::class)->mysql();
         $mysql->users()->changeUserPassword($dbuser->user, $params['password']);
+        $this->endSessions($dbuser->user);
         $dbuser->touch();
         $this->keepAppDatabasePassword($user, $dbuser, $params['password']);
 
         return new MysqlUserResource($dbuser);
+    }
+
+    /**
+     * 422 for the user the site connects as, as DatabaseController refuses the database it runs on: deleting the user
+     * WordPress names in wp-config.php (DB_USER) would take the site down. The deploy's application user is the one the
+     * running app connects as until the next deploy.
+     */
+    private function refuseSiteDatabaseUser(User $user, MysqlUser $dbuser): void
+    {
+        if (($user->getTemplate() === 'dind' || $user->hasGitProject()) && $dbuser->user === AppDatabase::nameFor($user)) {
+            throw ProblemException::one(
+                'user',
+                'managed_database',
+                "The MySQL user '{$dbuser->user}' is the application's, managed by the deploy, and cannot be deleted."
+            );
+        }
+
+        if (app(SiteDatabase::class)->userOf($user) === $dbuser->user) {
+            throw ProblemException::one(
+                'user',
+                'managed_database',
+                "The MySQL user '{$dbuser->user}' is the one the project's WordPress connects as (DB_USER in wp-config.php) "
+                .'and cannot be deleted while the site uses it.'
+            );
+        }
+    }
+
+    /**
+     * ALTER USER refuses the old password to new sign-ins only, so the connections opened with it are ended here, as
+     * SFTP and FTP end theirs on a change. Ending them cannot undo the change, so a failure to is logged rather than
+     * answered.
+     */
+    private function endSessions(string $name): void
+    {
+        try {
+            app(System::class)->mysql()->users()->killSessions($name);
+        } catch (Throwable $e) {
+            Log::warning('The open sessions of a MySQL user whose password changed could not be ended', ['user' => $name, 'error' => $e->getMessage()]);
+        }
     }
 
     private function mysqlUserOr404(User $user, string $dbuser): MysqlUser

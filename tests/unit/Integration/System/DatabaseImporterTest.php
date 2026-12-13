@@ -10,6 +10,7 @@ use App\System\Privileged;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\DatabaseImporter;
 use App\System\Services\Mysql\SsoAccount;
+use App\System\Services\Mysql\Tables;
 use Mockery;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
@@ -28,6 +29,12 @@ class DatabaseImporterTest extends TestCase
 
     /** @var list<list<string>> */
     private array $recorded = [];
+
+    /** What sites-db hands back from a successful import. */
+    private string $output = '';
+
+    /** What a failed import prints on its error output. */
+    private string $stderr = 'boom';
 
     protected function tearDown(): void
     {
@@ -51,6 +58,42 @@ class DatabaseImporterTest extends TestCase
         $this->expectExceptionMessage('database import failed: boom');
 
         $this->importer(successful: false)->import($this->project(), new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql');
+    }
+
+    /** A successful import left its task with no log line at all, so nothing said what it loaded or what MySQL warned of. */
+    public function test_a_successful_import_logs_its_tables_rows_and_warnings(): void
+    {
+        $this->output = "Warning (Code 1265): Data truncated for column 'note' at row 2\nwarnings 3\n";
+        $logged = [];
+
+        $this->importer(successful: true, tables: ['orders' => ['rows' => 2, 'exact' => true], 'products' => ['rows' => 40, 'exact' => false]])
+            ->import($this->project(), new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql', function (string $line, string $level) use (&$logged): void {
+                $logged[] = [$level, $line];
+            });
+
+        $this->assertSame([
+            ['info', 'Importing /home/shop/dump.sql into shop_db as the MySQL user sso_shop'],
+            ['info', 'Imported into shop_db: 2 tables, about 42 rows'],
+            ['info', 'orders: 2 rows'],
+            ['info', 'products: about 40 rows'],
+            ['warning', '3 warnings'],
+            ['warning', "Warning (Code 1265): Data truncated for column 'note' at row 2"],
+            ['warning', '2 more warnings'],
+        ], $logged);
+    }
+
+    /** With LOCAL INFILE off the client stops the dump with an error that does not say which statement it refused. */
+    public function test_a_dump_that_runs_load_data_local_infile_fails_by_name(): void
+    {
+        $this->stderr = "ERROR 4166 (HY000) at line 2: The used command is not allowed because the MariaDB server or client has disabled the local infile capability\n";
+
+        try {
+            $this->importer(successful: false)->import($this->project(), new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql');
+            $this->fail('the import should have failed');
+        } catch (\RuntimeException $e) {
+            $this->assertStringStartsWith('database import failed: the dump runs LOAD DATA LOCAL INFILE, which an import does not run', $e->getMessage());
+            $this->assertStringContainsString('ERROR 4166 (HY000) at line 2', $e->getMessage());
+        }
     }
 
     public function test_an_invalid_database_name_never_reaches_a_shell(): void
@@ -104,9 +147,32 @@ class DatabaseImporterTest extends TestCase
         return $user;
     }
 
-    private function importer(bool $successful, bool $provisions = true): DatabaseImporter
+    /** @param array<string, array{rows: int, exact: bool}> $tables what counting the database's rows answers */
+    private function importer(bool $successful, bool $provisions = true, array $tables = []): DatabaseImporter
     {
-        $mysql = new Mysql($this->recordingSystem($successful));
+        $mysql = new class($this->recordingSystem($successful), $tables) extends Mysql
+        {
+            /** @param array<string, array{rows: int, exact: bool}> $counts */
+            public function __construct(System $system, private readonly array $counts)
+            {
+                parent::__construct($system);
+            }
+
+            public function tables(): Tables
+            {
+                return new class($this->counts) extends Tables
+                {
+                    /** @param array<string, array{rows: int, exact: bool}> $counts */
+                    public function __construct(private readonly array $counts) {}
+
+                    /** @return array<string, array{rows: int, exact: bool}> */
+                    public function rowCounts(string $database, float $seconds): array
+                    {
+                        return $this->counts;
+                    }
+                };
+            }
+        };
         $account = Mockery::mock(SsoAccount::class);
         if ($provisions) {
             $account->shouldReceive('provision')->once()->andReturn('sso_shop');
@@ -119,10 +185,16 @@ class DatabaseImporterTest extends TestCase
 
     private function recordingSystem(bool $successful): System
     {
-        return new class($this->recorded, $successful, self::ENGINE_DIR) extends System
+        return new class($this->recorded, $successful, self::ENGINE_DIR, $this->output, $this->stderr) extends System
         {
             /** @param list<list<string>> $recorded */
-            public function __construct(private array &$recorded, private bool $successful, private string $engineDir) {}
+            public function __construct(
+                private array &$recorded,
+                private bool $successful,
+                private string $engineDir,
+                private string $output,
+                private string $stderr,
+            ) {}
 
             public function engineDirPath(): string
             {
@@ -133,7 +205,7 @@ class DatabaseImporterTest extends TestCase
             {
                 $this->recorded[] = is_array($cmd) ? array_values($cmd) : [$cmd];
 
-                return $this->successful ? FakeProcess::ok() : FakeProcess::failed('boom');
+                return $this->successful ? FakeProcess::ok($this->output) : FakeProcess::failed($this->stderr);
             }
         };
     }

@@ -23,9 +23,21 @@ class ImportAccountTest extends TestCase
 
     public function test_the_application_database_is_imported_as_its_own_account(): void
     {
-        $bob = $this->makeUser('bob', ['mysql_prefix' => 'bob_']);
+        $bob = $this->makeUser('bob', ['template' => 'dind', 'mysql_prefix' => 'bob_']);
 
         $this->assertSame('bob_app', $this->mysql([])->importAccount($bob, 'bob_app')->user);
+    }
+
+    /**
+     * A classic project's database may be called `<prefix>app` with no account of that name: its copy imports like any
+     * other.
+     */
+    public function test_a_classic_projects_database_named_like_an_application_database_is_imported_as_any_other(): void
+    {
+        $bob = $this->projectWithUsers('bob_shop');
+
+        $this->assertSame('', $this->mysql([])->importAccount($bob, 'bob_app')->user);
+        $this->assertSame('bob_shop', $this->mysql(['bob_shop' => ['bob_app' => 'ALL PRIVILEGES']])->importAccount($bob, 'bob_app')->user);
     }
 
     public function test_any_other_database_is_imported_as_the_one_account_of_the_project_granted_on_it(): void

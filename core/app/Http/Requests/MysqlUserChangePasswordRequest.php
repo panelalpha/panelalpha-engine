@@ -37,6 +37,8 @@ class MysqlUserChangePasswordRequest extends FormRequest
                 'required',
                 'min:8',
                 'max:255',
+                // MySQL would store one holding a NUL as a password no client can send back.
+                'not_regex:'.FtpAccountStoreRequest::CONTROL_CHARACTERS,
             ],
         ];
     }
@@ -50,6 +52,7 @@ class MysqlUserChangePasswordRequest extends FormRequest
     {
         return [
             'password.min' => 'Password must be at least 8 characters long.',
+            'password.not_regex' => FtpAccountStoreRequest::CONTROL_CHARACTERS_MESSAGE,
         ];
     }
 }

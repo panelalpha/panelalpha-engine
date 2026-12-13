@@ -8,6 +8,8 @@ use App\Models\MysqlDatabase;
 use App\Models\User;
 use App\Support\JobBudget;
 use App\System;
+use App\System\Project\PhpHosting\WordPress\SiteDatabase;
+use App\System\Project\PhpHosting\WordPress\SiteDatabaseRename;
 use App\System\Services\Mysql\DatabaseCopier;
 use App\System\Services\Mysql\DatabaseRenamer;
 use Illuminate\Bus\Queueable;
@@ -41,13 +43,14 @@ class RenameMysqlDatabase implements ShouldQueue
         $this->runTask(function (): void {
             $user = User::findByUsername($this->username)
                 ?? throw new NotFoundException("Project '{$this->username}' not found.", User::class);
-            $database = $user->mysqlDatabases()->getQuery()->where('database', $this->from)->first();
+            $database = MysqlDatabase::query()->where('user_id', $user->id)->where('database', $this->from)->first();
             if ($database === null) {
                 throw new NotFoundException("MySQL database '{$this->from}' not found.", MysqlDatabase::class);
             }
 
             $mysql = (new System)->mysql();
-            (new DatabaseRenamer($mysql, new DatabaseCopier($mysql)))->rename($user, $database, $this->to);
+            $renamer = new DatabaseRenamer($mysql, new DatabaseCopier($mysql));
+            (new SiteDatabaseRename($renamer, app(SiteDatabase::class)))->rename($user, $database, $this->to);
         });
     }
 }

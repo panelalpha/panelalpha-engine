@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\DeployLog;
 
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Lib\DeployHook\Coalescing;
+use App\Lib\Project\ProjectDeleter;
 use RuntimeException;
 
 /**
@@ -22,6 +23,9 @@ final class DeployLock
 
     /** What an env var apply writes, so a refusal without a task can still name who holds the lock. */
     public const HOLDER_ENV_VARS = 'env_vars';
+
+    /** What a database export writes: it reads a database a rename or a push would move. */
+    public const HOLDER_DB_EXPORT = 'database export';
 
     /** @var resource|null */
     private $handle = null;
@@ -102,6 +106,7 @@ final class DeployLock
             self::HOLDER_BACKUP => 'A backup is already running for this user.',
             self::HOLDER_RESTORE => 'A restore is already running for this user.',
             self::HOLDER_ENV_VARS => 'The environment variables of this user are being applied.',
+            self::HOLDER_DB_EXPORT => 'A database export is already running for this user.',
             default => 'A deployment is already running for this user.',
         };
     }
@@ -119,8 +124,30 @@ final class DeployLock
     }
 
     /**
+     * Wait while a delete holds the account's lock, checking five times a second for at most $seconds. A delete takes the
+     * lock before it looks at the account's tasks, so a job whose task is already running finds it held by a delete that
+     * is about to refuse ({@see ProjectDeleter::delete()}).
+     *
+     * @param  null|callable(): void  $pause  one step of the wait; a fifth of a second by default
+     * @return bool false when a delete still holds it after $seconds
+     */
+    public static function waitWhileDeleting(string $username, int $seconds, ?callable $pause = null): bool
+    {
+        $pause ??= static fn () => usleep(200_000);
+        for ($step = $seconds * 5; self::heldBy($username) === self::HOLDER_DELETE; $step--) {
+            if ($step <= 0) {
+                return false;
+            }
+            $pause();
+        }
+
+        return true;
+    }
+
+    /**
      * Whether some process holds the lock, without taking it: a deploy that died before finish() is still `running`,
-     * but the kernel dropped its lock with it, so this tells the two apart.
+     * but the kernel dropped its lock with it, so this tells the two apart. Opened for reading only: the lock of a
+     * `pae` command is root's file, which a web worker may read and not write.
      */
     public function isHeld(): bool
     {
@@ -128,7 +155,7 @@ final class DeployLock
             return true;
         }
 
-        $handle = @fopen($this->paths->lock(), 'c');
+        $handle = @fopen($this->paths->lock(), 'r');
         if ($handle === false) {
             return false;
         }

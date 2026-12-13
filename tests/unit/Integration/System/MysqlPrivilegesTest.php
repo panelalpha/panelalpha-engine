@@ -40,6 +40,44 @@ class MysqlPrivilegesTest extends TestCase
         $this->assertSame([], $executed);
     }
 
+    /**
+     * "Revoke all" on a database revokes table grants too, or they would survive and come back on a database created
+     * later under the same name (deleting a database revokes through here too).
+     */
+    public function test_revoking_all_on_a_database_revokes_a_table_grant_too(): void
+    {
+        $executed = [];
+        $privileges = $this->privileges(['GRANT SELECT ON `alice_db`.`wp_posts` TO `alice_u`@`%`'], $executed);
+
+        $privileges->revokeAllOnDatabase('alice_u', 'alice_db');
+
+        $this->assertSame(["REVOKE SELECT ON `alice_db`.`wp_posts` FROM `alice_u`@'%'", 'FLUSH PRIVILEGES'], $executed);
+    }
+
+    public function test_revoking_all_on_a_database_revokes_column_and_routine_grants_as_granted_and_leaves_other_databases(): void
+    {
+        $executed = [];
+        $privileges = $this->privileges([
+            'GRANT USAGE ON *.* TO `alice_u`@`%`',
+            'GRANT ALL PRIVILEGES ON `alice_db`.* TO `alice_u`@`%`',
+            'GRANT SELECT (`id`, `title`), UPDATE (`title`) ON `alice_db`.`wp_posts` TO `alice_u`@`%`',
+            'GRANT EXECUTE ON PROCEDURE `alice_db`.`tidy` TO `alice_u`@`%`',
+            'GRANT SELECT ON `alice_db2`.`wp_posts` TO `alice_u`@`%`',
+            'GRANT SELECT ON `alice_dbx`.* TO `alice_u`@`%`',
+        ], $executed);
+
+        $privileges->revokeAllOnDatabase('alice_u', 'alice_db');
+
+        $this->assertSame([
+            "REVOKE ALL ON `alice_db`.* FROM `alice_u`@'%'",
+            'FLUSH PRIVILEGES',
+            "REVOKE SELECT (`id`, `title`), UPDATE (`title`) ON `alice_db`.`wp_posts` FROM `alice_u`@'%'",
+            'FLUSH PRIVILEGES',
+            "REVOKE EXECUTE ON PROCEDURE `alice_db`.`tidy` FROM `alice_u`@'%'",
+            'FLUSH PRIVILEGES',
+        ], $executed);
+    }
+
     public function test_a_database_grant_is_revoked(): void
     {
         $executed = [];

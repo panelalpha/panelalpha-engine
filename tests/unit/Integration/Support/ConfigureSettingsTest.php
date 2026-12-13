@@ -258,6 +258,63 @@ class ConfigureSettingsTest extends TestCase
         $this->assertNull($caches->toArray()['key_buffer_size']['running_mb']);
     }
 
+    public function test_sites_db_default_asked_for_a_cache_already_at_its_default_writes_and_recreates_nothing(): void
+    {
+        foreach (["APP_KEY=base64:x\n", "APP_KEY=base64:x\nSITES_DB_KEY_BUFFER_SIZE=\n"] as $env) {
+            file_put_contents($this->dir . '/.env', $env);
+            $commands = new \ArrayObject();
+            $caches = new SitesDbCaches($this->runningSitesDb($commands));
+
+            $result = $caches->set(['SITES_DB_KEY_BUFFER_SIZE' => null]);
+
+            $this->assertSame([], $result['changed']);
+            $this->assertFalse($result['recreated'], 'nothing changed, so sites-db is left running');
+            $this->assertSame($env, $this->written());
+            $this->assertSame([], $commands->getArrayCopy());
+        }
+    }
+
+    public function test_sites_db_a_new_size_on_a_running_sites_db_is_written_and_recreates_it(): void
+    {
+        file_put_contents($this->dir . '/.env', "APP_KEY=base64:x\n");
+        $commands = new \ArrayObject();
+        $caches = new SitesDbCaches($this->runningSitesDb($commands));
+
+        $result = $caches->set(['SITES_DB_KEY_BUFFER_SIZE' => '16m', 'SITES_DB_ARIA_PAGECACHE_BUFFER_SIZE' => null]);
+
+        $this->assertSame(['SITES_DB_KEY_BUFFER_SIZE'], $result['changed']);
+        $this->assertTrue($result['recreated']);
+        $this->assertSame("APP_KEY=base64:x\n\nSITES_DB_KEY_BUFFER_SIZE=16M\n", $this->written());
+        $this->assertCount(2, $commands, 'the running sizes are read, then sites-db is recreated');
+    }
+
+    /**
+     * A System whose sites-db answers its cache sizes, recording every command it is given.
+     *
+     * @param  \ArrayObject<int, string>  $commands
+     */
+    private function runningSitesDb(\ArrayObject $commands): System
+    {
+        return new class ($this->dir, $commands) extends System {
+            /** @param  \ArrayObject<int, string>  $commands */
+            public function __construct(private string $dir, private \ArrayObject $commands)
+            {
+            }
+
+            public function engineDirPath(): string
+            {
+                return $this->dir;
+            }
+
+            public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
+            {
+                $this->commands[] = is_array($cmd) ? implode(' ', $cmd) : $cmd;
+
+                return "33554432 8388608 8388608\n";
+            }
+        };
+    }
+
     public function test_token_lifetimes(): void
     {
         Carbon::setTestNow('2026-11-16 12:00:00');

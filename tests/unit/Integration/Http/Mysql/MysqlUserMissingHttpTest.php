@@ -6,6 +6,7 @@ use App\Http\Middleware\Authenticate;
 use App\Models\MysqlUser;
 use App\Models\User;
 use App\System;
+use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\Privileges;
 use App\System\Services\Mysql\Users;
@@ -39,6 +40,19 @@ class MysqlUserMissingHttpTest extends TestCase
         $this->shop->mysqlUsers()->create(['user' => 'shop_app']);
         $this->shop->mysqlDatabases()->create(['database' => 'shop_db']);
         $this->serverWithoutTheAccount();
+        // These projects run no WordPress: a delete reads no wp-config.php (MysqlSiteDatabaseUserDeleteHttpTest covers one that does).
+        $this->app->instance(SiteDatabase::class, new class extends SiteDatabase
+        {
+            public function nameOf(User $user): ?string
+            {
+                return null;
+            }
+
+            public function userOf(User $user): ?string
+            {
+                return null;
+            }
+        });
     }
 
     public function test_deleting_a_user_the_server_no_longer_has_removes_the_record(): void

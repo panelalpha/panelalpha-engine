@@ -29,7 +29,18 @@ class MysqlDatabasesStatementsTest extends TestCase
         $databases->createDatabase('shop_wp');
         $databases->deleteDatabase('shop_wp');
 
-        $this->assertSame(['CREATE DATABASE `shop_wp`', 'DROP DATABASE `shop_wp`'], $this->executed($pdo));
+        $this->assertSame(['CREATE DATABASE `shop_wp`', 'DROP DATABASE IF EXISTS `shop_wp`'], $this->executed($pdo));
+    }
+
+    public function test_a_drop_of_a_database_already_gone_is_no_failure(): void
+    {
+        // Two parallel DELETEs of one database both pass the record check; the second drop must not raise
+        // "1008 Can't drop database ...; database doesn't exist" and answer 500.
+        $pdo = $this->server();
+
+        (new Databases($pdo))->deleteDatabase('shop_gone');
+
+        $this->assertSame(['DROP DATABASE IF EXISTS `shop_gone`'], $this->executed($pdo));
     }
 
     public function test_only_the_base_tables_of_the_database_are_listed_in_order(): void
