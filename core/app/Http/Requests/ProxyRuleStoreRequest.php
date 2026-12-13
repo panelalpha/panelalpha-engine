@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Rules\ListenIp;
 use App\Rules\ProxyServerName;
 use App\Rules\UpstreamHost;
+use App\System\Services\Webserver\ProxyListenPort;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -27,7 +28,7 @@ class ProxyRuleStoreRequest extends FormRequest
             'username' => ['nullable', 'string', 'exists:users,username'],
             'transport' => ['required', Rule::in(['http', 'tcp', 'udp'])],
             'listen_ip' => ['nullable', 'string', new ListenIp],
-            'listen_port' => ['required', 'integer', 'min:1', 'max:65535'],
+            'listen_port' => ['required', 'integer', 'min:1', 'max:65535', $this->projectPort(...)],
             'server_name' => ['nullable', 'string', new ProxyServerName],
             'upstream_host' => ['required', 'string', new UpstreamHost],
             'upstream_port' => ['required', 'integer', 'min:1', 'max:65535'],
@@ -35,5 +36,28 @@ class ProxyRuleStoreRequest extends FormRequest
             'enabled' => ['boolean'],
             'metadata' => ['nullable', 'array'],
         ];
+    }
+
+    /**
+     * A project's rule (owner_scope user, the default) stays off the privileged ports, enabled or not: a disabled
+     * one would take the port when switched on.
+     *
+     * @param  \Closure(string): void  $fail
+     */
+    private function projectPort(string $attribute, mixed $value, \Closure $fail): void
+    {
+        $ownerScope = $this->input('owner_scope');
+        $transport = $this->input('transport');
+        if (! is_int($value) && ! (is_string($value) && ctype_digit($value))) {
+            return;
+        }
+        $refusal = ProxyListenPort::projectPortRefusal(
+            is_string($ownerScope) ? $ownerScope : null,
+            is_string($transport) ? $transport : '',
+            (int) $value,
+        );
+        if ($refusal !== null) {
+            $fail($refusal);
+        }
     }
 }

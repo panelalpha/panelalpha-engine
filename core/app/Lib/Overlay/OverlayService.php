@@ -5,10 +5,13 @@ namespace App\Lib\Overlay;
 use App\Models\Domain;
 use App\Models\User;
 use App\System;
+use App\System\Services\Webserver\NginxProxy;
+use App\System\Services\Webserver\VhostLock;
+use App\System\Services\Webserver\WebserverInterface;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Sets and removes overlays, then re-renders the host proxy vhosts they reach.
+ * Sets and removes overlays, then re-renders the nginx-proxy vhosts they reach.
  * Only nginx-proxy writes overlays into pages.
  */
 class OverlayService
@@ -72,25 +75,48 @@ class OverlayService
     }
 
     /**
+     * Only nginx-proxy writes overlays into pages, so only its vhosts are written again: the front's and, behind an
+     * edge server, the internal one's. Other drivers never render the overlay, and asking them would rewrite and
+     * reload the shared (Open)LiteSpeed backend once per domain. Each domain is written under the vhost lock.
+     *
      * @param  list<User>  $users
      */
     private function applyToProjects(array $users): void
     {
         $this->warnWhenNotEnforced();
 
+        $webserver = $this->system->webserver();
+        $proxies = array_values(array_filter(
+            [$webserver->driver(), $webserver->internalProxyDriver()],
+            static fn (?WebserverInterface $driver): bool => $driver instanceof NginxProxy,
+        ));
+        if ($proxies === []) {
+            return;
+        }
+
         foreach ($users as $user) {
             $user->loadMissing('domains');
             foreach ($user->domains as $domain) {
-                $this->rebuildHostVhost($domain);
+                $this->rebuildOverlayVhost($proxies, $domain);
             }
         }
-        $this->system->webserver()->scheduleWebserverReloadInBackground();
+        $webserver->scheduleWebserverReloadInBackground();
     }
 
-    private function rebuildHostVhost(Domain $domain): void
+    /**
+     * @param  list<NginxProxy>  $proxies
+     */
+    private function rebuildOverlayVhost(array $proxies, Domain $domain): void
     {
         try {
-            $this->system->webserver()->rebuildDomainConfig($domain);
+            VhostLock::run(static function () use ($proxies, $domain): void {
+                if (! VhostLock::stillStored($domain)) {
+                    return;
+                }
+                foreach ($proxies as $proxy) {
+                    $proxy->rebuildDomainConfig($domain);
+                }
+            });
         } catch (\Throwable $e) {
             Log::warning("Overlay: rebuilding the vhost of {$domain->domain} failed: ".$e->getMessage());
         }

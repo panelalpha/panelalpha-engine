@@ -20,6 +20,9 @@ final class ProxyListenPort
     /** The engine's own listeners (scripts/firewall/ufw.sh managed_rules). */
     public const RESERVED = [21, 22, 2011, 2222, 30000, 30001, 30002, 30003, 30004, 30005, 30006, 30007, 30008, 30009];
 
+    /** The lowest port a project's own rule may listen on: below it are the host's privileged services' ports. */
+    public const FIRST_PROJECT_PORT = 1024;
+
     private const RECHECKS = 3;
 
     /** @param  int  $recheckPause  seconds between probes of a port the webserver may still be letting go of */
@@ -63,6 +66,23 @@ final class ProxyListenPort
         return $this->boundOnHost($protocol, $listenIp, $port) ? self::inUse($port) : null;
     }
 
+    /**
+     * Why a project's (user) rule may not listen there, or null when it may. sites-http runs on the host's network
+     * as root, so a client's rule on 1-1023 took ports the host's own services (mail, DNS, ...) need. Only an http
+     * rule on the webserver's own 80/443 is below the line; a system rule is the operator's and is not limited.
+     */
+    public static function projectPortRefusal(?string $ownerScope, string $transport, int $port): ?string
+    {
+        if ($ownerScope === 'system' || $port >= self::FIRST_PROJECT_PORT) {
+            return null;
+        }
+        if (in_array($port, self::WEBSERVER, true) && $transport === 'http') {
+            return null;
+        }
+
+        return "Port {$port} is a privileged port; a project's rule listens on ".self::FIRST_PROJECT_PORT.' or above.';
+    }
+
     private static function inUse(int $port): string
     {
         return "Port {$port} is already in use on this host.";
@@ -78,7 +98,8 @@ final class ProxyListenPort
         $listenIp = $rule->listen_ip ?? '*';
         $port = (int) $rule->listen_port;
 
-        $refusal = $this->refusal($rule->transport, $listenIp, $port)
+        $refusal = self::projectPortRefusal($rule->owner_scope, $rule->transport, $port)
+            ?? $this->refusal($rule->transport, $listenIp, $port)
             ?? ProxyRuleDuplicate::ruleRefusal($rule->transport, $listenIp, $port, $rule->server_name, (int) $rule->id);
         if ($refusal !== self::inUse($port)) {
             return $refusal;

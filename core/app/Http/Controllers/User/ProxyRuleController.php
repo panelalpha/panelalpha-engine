@@ -7,12 +7,15 @@ use App\Http\Requests\ProxyRuleStoreRequest;
 use App\Http\Requests\ProxyRuleUpdateRequest;
 use App\Http\Resources\ProxyRuleCollection;
 use App\Http\Resources\ProxyRuleResource;
+use App\Lib\Limits\CreateLock;
 use App\Models\ProxyRule;
 use App\System;
 use App\System\Services\Webserver\ProxyListenPort;
 use App\System\Services\Webserver\ProxyRuleDuplicate;
+use App\System\Services\Webserver\ProxyRuleListenIp;
 use App\System\Services\Webserver\ProxyRuleServerName;
 use App\System\Services\Webserver\ProxyRuleUpstream;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,6 +24,9 @@ use OpenApi\Attributes as OA;
 
 class ProxyRuleController extends Controller
 {
+    /** Columns a rule cannot be without: a null sent for one on update keeps its value. */
+    private const NOT_NULL_ON_UPDATE = ['upstream_host', 'upstream_port', 'enabled'];
+
     private const WARNINGS_DESCRIPTION = 'Present when an enabled HTTP rule on port 443 is not served under a certificate for its name. '
         .'One whose server_name is no domain or alias on this engine, such as a wildcard, and that no publicly trusted '
         .'certificate on the server covers (the engine\'s own, or one in /etc/letsencrypt/live), or one named after a '
@@ -102,6 +108,7 @@ class ProxyRuleController extends Controller
                     new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: self::WARNINGS_DESCRIPTION),
                 ],
             )),
+            new OA\Response(response: 409, description: 'Another proxy rule is being added on this server (`create_in_progress`); try again', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -135,26 +142,42 @@ class ProxyRuleController extends Controller
         }
         $this->refuseForeignServerName($ownerScope, $username, $validated['server_name'] ?? null);
         $this->refuseDefaultServer($ownerScope, $validated['transport'], (int) $validated['listen_port'], $validated['server_name'] ?? null);
+        $this->refuseForeignListenIp($ownerScope, $username, $validated['listen_ip'] ?? '*');
 
-        if ($validated['enabled'] ?? true) {
-            $this->refuseClashingRule($validated);
+        // The duplicate check and the insert run under one engine-wide lock: creates of one rule sent together all
+        // passed the check and stored a row each.
+        try {
+            /** @var ProxyRule $rule */
+            $rule = ProxyRuleDuplicate::hold(
+                (int) config('limits.create_lock_wait_seconds', CreateLock::WAIT_SECONDS),
+                function () use ($validated, $ownerScope, $username): ProxyRule {
+                    if ($validated['enabled'] ?? true) {
+                        $this->refuseClashingRule($validated);
+                    }
+
+                    /** @var ProxyRule */
+                    return ProxyRule::create([
+                        'owner_scope' => $ownerScope,
+                        'username' => $username,
+                        'transport' => $validated['transport'],
+                        'listen_ip' => $validated['listen_ip'] ?? '*',
+                        'listen_port' => $validated['listen_port'],
+                        'server_name' => $validated['server_name'] ?? null,
+                        'upstream_host' => $validated['upstream_host'],
+                        'upstream_port' => $validated['upstream_port'],
+                        'upstream_protocol' => $validated['upstream_protocol'] ?? null,
+                        'enabled' => $validated['enabled'] ?? true,
+                        'is_generated' => false,
+                        'metadata' => $validated['metadata'] ?? null,
+                    ]);
+                },
+            );
+        } catch (LockTimeoutException) {
+            abort(new JsonResponse([
+                'message' => 'Another proxy rule is being added on this server; try again.',
+                'error_type' => 'create_in_progress',
+            ], 409));
         }
-
-        /** @var ProxyRule */
-        $rule = ProxyRule::create([
-            'owner_scope' => $ownerScope,
-            'username' => $username,
-            'transport' => $validated['transport'],
-            'listen_ip' => $validated['listen_ip'] ?? '*',
-            'listen_port' => $validated['listen_port'],
-            'server_name' => $validated['server_name'] ?? null,
-            'upstream_host' => $validated['upstream_host'],
-            'upstream_port' => $validated['upstream_port'],
-            'upstream_protocol' => $validated['upstream_protocol'] ?? null,
-            'enabled' => $validated['enabled'] ?? true,
-            'is_generated' => false,
-            'metadata' => $validated['metadata'] ?? null,
-        ]);
 
         $this->rebuildProxyConfig();
 
@@ -201,9 +224,18 @@ class ProxyRuleController extends Controller
             $this->refuseForeignTargets($rule, $validated['upstream_host'] ?? $rule->upstream_host);
         }
 
-        $rule->update($validated);
-
-        $this->rebuildProxyConfig();
+        // upstream_host, upstream_port and enabled are NOT NULL columns: a null sent for one keeps the rule's value, as
+        // the checks above read it, instead of an UPDATE the database refuses with a 500. A write that changes nothing
+        // does not rebuild and reload the webserver.
+        $rule->fill(array_filter(
+            $validated,
+            fn (mixed $value, string $field): bool => $value !== null || ! in_array($field, self::NOT_NULL_ON_UPDATE, true),
+            ARRAY_FILTER_USE_BOTH,
+        ));
+        if ($rule->isDirty()) {
+            $rule->save();
+            $this->rebuildProxyConfig();
+        }
 
         return self::withCertificateWarning($rule);
     }
@@ -355,6 +387,15 @@ class ProxyRuleController extends Controller
         $refusal = ProxyRuleUpstream::refusal($ownerScope, $username, $upstreamHost);
         if ($refusal !== null) {
             throw ValidationException::withMessages(['upstream_host' => $refusal]);
+        }
+    }
+
+    /** 422 for an address a project's rule may not listen on: one the project does not bind fails every reload. */
+    private function refuseForeignListenIp(?string $ownerScope, ?string $username, string $listenIp): void
+    {
+        $refusal = ProxyRuleListenIp::refusal($ownerScope, $username, $listenIp);
+        if ($refusal !== null) {
+            throw ValidationException::withMessages(['listen_ip' => $refusal]);
         }
     }
 

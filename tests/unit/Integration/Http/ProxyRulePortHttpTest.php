@@ -4,6 +4,9 @@ namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
 use App\Models\ProxyRule;
+use App\Models\Setting;
+use App\System\Services\Webserver\ProxyRuleDuplicate;
+use Illuminate\Support\Facades\Cache;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordsWebserverApply;
 use Tests\Support\TestNetwork;
@@ -102,6 +105,8 @@ class ProxyRulePortHttpTest extends TestCase
     /** Two HTTP rules on one name and port: the vhost keys one entry per port, so one is refused. */
     public function test_an_http_duplicate_on_another_listen_ip_or_owner_scope_is_refused(): void
     {
+        // A project's rule listens on one of its project's own addresses ({@see ProxyRuleListenIpHttpTest}).
+        Setting::set('default_ipv4', TestNetwork::private(5));
         $this->postJson('/api/proxy-rules', $this->httpRule('shop.test', 8081, 'user', 'alice', TestNetwork::private(5)))->assertSuccessful();
         // Same name and port, different listen IP.
         $this->postJson('/api/proxy-rules', $this->httpRule('shop.test', 8081, 'user', 'alice', '*'))
@@ -189,5 +194,37 @@ class ProxyRulePortHttpTest extends TestCase
 
         $this->putJson("/api/proxy-rules/{$id}", ['upstream_port' => 3001, 'enabled' => true])->assertOk();
         $this->assertSame(3001, ProxyRule::query()->sole()->upstream_port);
+    }
+
+    /**
+     * The duplicate check and the insert run under one engine-wide lock, so creates of one rule sent together store
+     * one row, and a create that cannot get the lock adds nothing.
+     */
+    public function test_a_create_that_cannot_get_the_rules_lock_is_answered_409_and_adds_nothing(): void
+    {
+        config(['limits.create_lock_wait_seconds' => 0]);
+        $running = Cache::lock(ProxyRuleDuplicate::LOCK, ProxyRuleDuplicate::LOCK_SECONDS);
+        $this->assertTrue($running->get());
+
+        try {
+            $this->postJson('/api/proxy-rules', $this->rule('tcp', 25577))
+                ->assertStatus(409)
+                ->assertExactJson([
+                    'message' => 'Another proxy rule is being added on this server; try again.',
+                    'error_type' => 'create_in_progress',
+                ]);
+        } finally {
+            $running->release();
+        }
+
+        $this->assertSame(0, ProxyRule::query()->count());
+        $this->assertWebserverApplied(0);
+        $this->assertTrue(Cache::lock(ProxyRuleDuplicate::LOCK, 1)->get(), 'a refused create leaves the lock free');
+
+        // Once the other create is done, the same rule is stored once and its twin refused.
+        Cache::lock(ProxyRuleDuplicate::LOCK)->forceRelease();
+        $this->postJson('/api/proxy-rules', $this->rule('tcp', 25577))->assertSuccessful();
+        $this->postJson('/api/proxy-rules', $this->rule('tcp', 25577))->assertStatus(422);
+        $this->assertSame(1, ProxyRule::query()->count());
     }
 }

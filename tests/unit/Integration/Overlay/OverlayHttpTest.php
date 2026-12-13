@@ -114,6 +114,23 @@ class OverlayHttpTest extends TestCase
         $this->assertSame(['set shop', 'remove shop'], $this->overlays->calls);
     }
 
+    public function test_an_unknown_field_is_refused_and_the_overlay_kept(): void
+    {
+        $this->putJson('/api/projects/shop/overlay', ['html' => '<b>Staging</b>'])->assertOk();
+
+        $this->putJson('/api/projects/shop/overlay', ['overley' => '<div>typo</div>'])
+            ->assertUnprocessable()
+            ->assertJsonPath('problems.0.field', 'overley')
+            ->assertJsonPath('problems.0.code', 'unknown_field');
+        $this->putJson('/api/system/overlay', ['html' => '<p>x</p>', 'positon' => 'head_end'])
+            ->assertUnprocessable()
+            ->assertJsonPath('problems.0.field', 'positon')
+            ->assertJsonPath('problems.0.code', 'unknown_field');
+
+        $this->getJson('/api/projects/shop/overlay')->assertOk()->assertJsonPath('html', '<b>Staging</b>');
+        $this->assertSame(['set shop'], $this->overlays->calls);
+    }
+
     public function test_an_unknown_project_has_no_overlay(): void
     {
         $this->getJson('/api/projects/nobody/overlay')->assertNotFound();

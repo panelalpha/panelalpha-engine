@@ -2,16 +2,25 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Lib\Overlay\Overlay;
 use App\Lib\Overlay\OverlayPosition;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
+/** A field the body has no rule for (a typo of `position`) is refused rather than dropped without a word. */
 class OverlaySetRequest extends FormRequest
 {
+    use RefusesUnknownFields;
+
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $this->refuseUnknownFields();
     }
 
     public function rules(): array

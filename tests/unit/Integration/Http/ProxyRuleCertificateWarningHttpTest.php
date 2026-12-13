@@ -23,9 +23,6 @@ class ProxyRuleCertificateWarningHttpTest extends TestCase
         . 'on port 443 is served with the host\'s default self-signed certificate and clients will warn. Name a container '
         . 'project\'s domain, or put a publicly trusted certificate for *.shop.test in /etc/letsencrypt/live on the server.';
 
-    private const CATCH_ALL_WARNING = 'No domain or alias on this engine is named _, so this rule on port 443 is served with the host\'s '
-        . 'default self-signed certificate and clients will warn. Name a container project\'s domain to use its certificate.';
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -52,11 +49,12 @@ class ProxyRuleCertificateWarningHttpTest extends TestCase
             ->assertJsonPath('warnings', [self::WARNING]);
     }
 
-    public function test_a_rule_without_a_name_on_443_is_warned_about_too(): void
+    /** The proxy's own catch-all is the default server on 443, so a rule without a name there is refused. */
+    public function test_a_rule_without_a_name_on_443_is_refused(): void
     {
         $this->postJson('/api/proxy-rules', $this->rule(null))
-            ->assertCreated()
-            ->assertJsonPath('warnings.0', self::CATCH_ALL_WARNING);
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('server_name');
     }
 
     public function test_a_rule_a_certificate_covers_or_that_is_not_on_443_has_no_warning(): void

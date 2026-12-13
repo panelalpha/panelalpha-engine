@@ -41,6 +41,16 @@ class OverlayRequestsTest extends TestCase
         $this->assertFalse($request->showGlobal());
     }
 
+    /** The schema declares show_global nullable. */
+    public function test_a_null_show_global_is_accepted_and_shows_the_global_overlay(): void
+    {
+        $this->assertFalse(Validator::make(['show_global' => null], (new ProjectOverlaySetRequest)->rules())->fails());
+
+        $request = $this->validated(ProjectOverlaySetRequest::class, ['html' => '<!--x-->', 'show_global' => null]);
+
+        $this->assertTrue($request->showGlobal());
+    }
+
     public function test_an_empty_project_request_means_no_own_overlay_and_the_global_one_shown(): void
     {
         $request = $this->validated(ProjectOverlaySetRequest::class, []);

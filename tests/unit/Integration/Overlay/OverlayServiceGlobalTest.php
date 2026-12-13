@@ -9,6 +9,8 @@ use App\Lib\Overlay\OverlayStore;
 use App\Models\Setting;
 use App\System;
 use App\System\Services\Webserver;
+use App\System\Services\Webserver\NginxProxy;
+use App\System\Services\Webserver\WebserverInterface;
 use Illuminate\Support\Facades\Log;
 use Mockery;
 use Tests\Support\InMemoryDatabase;
@@ -31,8 +33,10 @@ class OverlayServiceGlobalTest extends TestCase
         $this->makeMainDomain($this->makeUser('alice'), 'alice.example.test');
         $this->makeMainDomain($this->makeUser('bob'), 'bob.example.test');
         $this->makeUser('carol');
-        $webserver = $this->webserver('nginx-proxy');
-        $webserver->shouldReceive('rebuildDomainConfig')->twice();
+        $front = Mockery::mock(NginxProxy::class);
+        $front->shouldReceive('rebuildDomainConfig')->twice();
+        $webserver = $this->webserver('nginx-proxy', $front);
+        $webserver->shouldNotReceive('rebuildDomainConfig');
         $webserver->shouldReceive('scheduleWebserverReloadInBackground')->once();
         $service = new OverlayService(new OverlayStore, $this->system($webserver));
 
@@ -47,9 +51,10 @@ class OverlayServiceGlobalTest extends TestCase
         $store = new OverlayStore;
         $store->setGlobal(new Overlay('<p>old</p>'));
         Log::spy();
-        $webserver = $this->webserver('apache');
-        $webserver->shouldReceive('rebuildDomainConfig')->once();
-        $webserver->shouldReceive('scheduleWebserverReloadInBackground')->once();
+        $front = Mockery::mock(WebserverInterface::class);
+        $front->shouldNotReceive('rebuildDomainConfig');
+        $webserver = $this->webserver('apache', $front);
+        $webserver->shouldNotReceive('rebuildDomainConfig', 'scheduleWebserverReloadInBackground');
         $service = new OverlayService($store, $this->system($webserver));
 
         $service->removeGlobal();
@@ -85,10 +90,12 @@ class OverlayServiceGlobalTest extends TestCase
         );
     }
 
-    private function webserver(string $current): Webserver&\Mockery\MockInterface
+    private function webserver(string $current, ?WebserverInterface $front = null): Webserver&\Mockery\MockInterface
     {
         $webserver = Mockery::mock(Webserver::class);
         $webserver->shouldReceive('getCurrentWebserver')->andReturn($current);
+        $webserver->shouldReceive('driver')->andReturn($front ?? Mockery::mock(NginxProxy::class));
+        $webserver->shouldReceive('internalProxyDriver')->andReturnNull();
 
         return $webserver;
     }

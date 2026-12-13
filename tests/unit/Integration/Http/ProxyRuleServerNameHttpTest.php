@@ -10,10 +10,9 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * A project's rule answers for no name or for its own domains. A rule named
- * after another project's domain was rendered into that domain's vhost, on a
- * port the engine opened; one named after an alias or a traditional PHP
- * project's domain was rendered nowhere. MCP goes through the same calls.
+ * A project's rule answers for no name or for its own domains: any other name
+ * would be rendered into another project's vhost, or nowhere. MCP goes
+ * through the same calls.
  */
 class ProxyRuleServerNameHttpTest extends TestCase
 {
@@ -80,7 +79,25 @@ class ProxyRuleServerNameHttpTest extends TestCase
             }
         }
         $this->postJson('/api/proxy-rules', $this->rule('alice', 'alice.test', ['listen_port' => 80]))->assertCreated();
-        $this->postJson('/api/proxy-rules', ['owner_scope' => 'system'] + $this->rule('alice', null, ['listen_port' => 443, 'upstream_host' => TestNetwork::private(5)]))->assertCreated();
+    }
+
+    /**
+     * The proxy's own catch-all is the default server on 80 and 443, so nginx ignored a system rule's
+     * `server_name _` there as a duplicate: stored, listed as enabled, and never sent a request.
+     */
+    public function test_a_system_rule_with_no_name_on_the_webservers_own_ports_is_refused(): void
+    {
+        foreach ([80, 443] as $port) {
+            foreach ([null, '_'] as $name) {
+                $this->postJson('/api/proxy-rules', ['owner_scope' => 'system'] + $this->rule('alice', $name, ['listen_port' => $port, 'upstream_host' => TestNetwork::private(5)]))
+                    ->assertStatus(422)
+                    ->assertJsonPath('errors.server_name.0', "A system rule on port {$port} needs a server_name: the webserver's own catch-all already answers there for every name no site claims, so a rule without one would never be served.");
+            }
+        }
+        $this->postJson('/api/proxy-rules', ['owner_scope' => 'system'] + $this->rule('alice', null, ['listen_port' => 8443, 'upstream_host' => TestNetwork::private(5)]))->assertCreated();
+        $this->postJson('/api/proxy-rules', ['owner_scope' => 'system'] + $this->rule('alice', 'public.example.test', ['listen_port' => 443, 'upstream_host' => TestNetwork::private(5)]))->assertCreated();
+
+        $this->assertSame(2, ProxyRule::query()->count());
     }
 
     public function test_a_project_rule_on_its_own_domain_or_no_name_is_stored(): void
