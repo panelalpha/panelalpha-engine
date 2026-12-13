@@ -210,6 +210,7 @@ class ProjectOrphansTest extends TestCase
         $this->assertSame(['rm -rf /home/stray'], $orphans->foreignSteps('stray', [System::HOLDER_HOME]));
         $this->assertSame(['userdel foreign'], $orphans->foreignSteps('foreign', [System::HOLDER_ACCOUNT]));
         $this->assertSame(['docker rm -f box'], $orphans->foreignSteps('box', [System::HOLDER_CONTAINER]));
+        $this->assertSame(['groupdel admin'], $orphans->foreignSteps('admin', [System::HOLDER_GROUP]));
     }
 
     public function test_a_name_nothing_holds_is_refused_rather_than_quietly_done(): void

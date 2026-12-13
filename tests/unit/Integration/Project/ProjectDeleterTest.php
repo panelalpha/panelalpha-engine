@@ -11,9 +11,11 @@ use App\Jobs\CreateStaging;
 use App\Jobs\DeployProject;
 use App\Jobs\PushState;
 use App\Jobs\RebuildProject;
+use App\Jobs\RestoreBackupInto;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\ProcessIdentity;
+use App\Lib\Domains\MainDomainRename;
 use App\Lib\Project\ProjectDeleter;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Task\ProcessTreeKiller;
@@ -22,6 +24,7 @@ use App\Models\SecretVaultEntry;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
@@ -111,6 +114,23 @@ class ProjectDeleterTest extends TestCase
             return $e;
         }
         $this->fail('The delete was not refused.');
+    }
+
+    public function test_a_running_rename_of_the_main_domain_refuses_the_delete(): void
+    {
+        $user = $this->makeUser($this->name);
+        $rename = Cache::lock(MainDomainRename::lockKey($user), 60);
+        $this->assertTrue($rename->get());
+
+        $refusal = $this->refusal(fn () => $this->deleter()->delete($user));
+
+        $this->assertStringContainsString('its main domain is being changed', $refusal->getMessage());
+        $this->assertSame([], $this->destroyed);
+
+        $rename->release();
+        $this->deleter()->delete($user);
+        $this->assertSame([$this->name], $this->destroyed);
+        $this->assertTrue($rename->get(), 'the delete keeps the rename lock');
     }
 
     public function test_queued_tasks_are_cancelled_before_the_account_is_torn_down(): void
@@ -315,37 +335,81 @@ class ProjectDeleterTest extends TestCase
         $this->assertSame([], $this->destroyed);
     }
 
-    public function test_a_queued_project_copy_is_cancelled_before_its_source_is_torn_down(): void
+    public function test_a_queued_restore_into_reading_its_backup_refuses_deleting_the_source(): void
     {
         $source = $this->makeUser($this->name);
-        $copy = $this->task(CopyProject::class, $this->name . 'cp', ['from' => $source->username, 'action' => 'copy']);
-        $status = null;
+        $restore = $this->task(RestoreBackupInto::class, $this->name . 'rst', ['source' => $source->username, 'target' => $this->name . 'rst', 'backup_id' => 4, 'action' => 'restore_into']);
 
-        $this->deleter(function () use ($copy, &$status): void {
-            $status = $copy->refresh()->status;
-        })->delete($source);
+        $e = $this->refusal(fn () => $this->deleter()->delete($source));
 
-        $this->assertSame([$this->name], $this->destroyed);
-        $this->assertSame(Task::STATUS_CANCELLED, $status);
+        $this->assertStringStartsWith(
+            "Project '{$this->name}' is busy: restore into a new project task {$restore->id} is queued.",
+            $e->getMessage(),
+        );
+        $this->assertSame(409, $e->getCode());
+        $this->assertSame([], $this->destroyed);
+        $this->assertSame(Task::STATUS_QUEUED, $restore->refresh()->status, 'the restore is not cancelled with the source');
     }
 
-    public function test_a_project_copy_taken_between_the_check_and_the_cancel_refuses_deleting_its_source(): void
+    public function test_a_running_restore_into_reading_its_backup_refuses_deleting_the_source(): void
+    {
+        $source = $this->makeUser($this->name);
+        $restore = $this->running($this->task(RestoreBackupInto::class, $this->name . 'rst', ['source' => $source->username, 'backup_id' => 4]));
+
+        $e = $this->refusal(fn () => $this->deleter()->delete($source));
+
+        $this->assertStringContainsString("restore into a new project task {$restore->id} is running", $e->getMessage());
+        $this->assertSame([], $this->destroyed);
+    }
+
+    public function test_a_finished_restore_into_does_not_hold_its_source(): void
+    {
+        $source = $this->makeUser($this->name);
+        $restore = $this->running($this->task(RestoreBackupInto::class, $this->name . 'rst', ['source' => $source->username, 'backup_id' => 4]));
+        $restore->markCompleted();
+
+        $this->deleter()->delete($source);
+
+        $this->assertSame([$this->name], $this->destroyed);
+    }
+
+    public function test_a_queued_project_copy_refuses_deleting_its_source(): void
     {
         $source = $this->makeUser($this->name);
         $copy = $this->task(CopyProject::class, $this->name . 'cp', ['from' => $source->username, 'action' => 'copy']);
-        $canceller = new class (Mockery::mock(ProcessTreeKiller::class)) extends TaskCanceller {
-            public function cancelQueued(Task $task): bool
-            {
-                Task::query()->whereKey($task->id)->first()->markRunning('job-raced');
 
-                return parent::cancelQueued($task);
-            }
-        };
+        $e = $this->refusal(fn () => $this->deleter()->delete($source));
 
-        $e = $this->refusal(fn () => $this->deleter(canceller: $canceller)->delete($source));
-
-        $this->assertStringContainsString("project copy task {$copy->id} is running", $e->getMessage());
+        $this->assertStringStartsWith(
+            "Project '{$this->name}' is busy: project copy task {$copy->id} is queued.",
+            $e->getMessage(),
+        );
+        $this->assertSame(409, $e->getCode());
         $this->assertSame([], $this->destroyed);
+        $this->assertSame(Task::STATUS_QUEUED, $copy->refresh()->status, 'the copy is not cancelled with its source');
+    }
+
+    public function test_a_finished_project_copy_does_not_hold_its_source(): void
+    {
+        $source = $this->makeUser($this->name);
+        $copy = $this->running($this->task(CopyProject::class, $this->name . 'cp', ['from' => $source->username, 'action' => 'copy']));
+        $copy->markCompleted();
+
+        $this->deleter()->delete($source);
+
+        $this->assertSame([$this->name], $this->destroyed);
+    }
+
+    public function test_the_copys_own_queued_work_is_still_cancelled_with_the_copy(): void
+    {
+        $this->makeUser($this->name . 'src');
+        $copyUser = $this->makeUser($this->name);
+        $copy = $this->task(CopyProject::class, $this->name, ['from' => $this->name . 'src', 'action' => 'copy']);
+
+        $this->deleter()->delete($copyUser);
+
+        $this->assertSame([$this->name], $this->destroyed);
+        $this->assertSame(Task::STATUS_CANCELLED, $copy->refresh()->status);
     }
 
     public function test_a_push_refuses_deleting_either_project_of_the_pair(): void

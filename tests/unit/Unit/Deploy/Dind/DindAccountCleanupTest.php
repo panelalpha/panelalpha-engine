@@ -2,10 +2,8 @@
 
 namespace Tests\Unit\Deploy\Dind;
 
-use App\Lib\Deploy\Dind\AccountImage;
 use App\Lib\Deploy\Dind\DindAccountCleanup;
 use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
-use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\ProjectCache;
 use PHPUnit\Framework\TestCase;
@@ -27,11 +25,8 @@ class DindAccountCleanupTest extends TestCase
     }
 
     /**
-     * The layout used to be cache-first, so this script had to name each cache
-     * and only ever named the JS one -- every deleted PHP account leaked ~19MB
-     * of Composer cache. Project-first means removing one directory covers
-     * every cache, including ones added after this test was written, so that
-     * is what is asserted rather than a list that would drift the same way.
+     * Caches are laid out project-first, so removing the project directory covers every cache, including ones added
+     * later; that is asserted rather than a list of caches.
      */
     public function test_host_cleanup_removes_every_cache_by_removing_the_project_directory(): void
     {
@@ -73,107 +68,13 @@ class DindAccountCleanupTest extends TestCase
         $this->assertNotContains(ProjectCache::ROOT, $files);
     }
 
-    public function test_host_cleanup_removes_sidecar_images_but_not_prewarm(): void
-    {
-        [$store] = DindAccountCleanup::hostCleanupArgvs(
-            'shopware',
-            '/home/shopware',
-            ['opensearchproject/opensearch:2', 'mysql:8.4']
-        );
-
-        $this->assertSame(['2', 'opensearchproject/opensearch:2', 'mysql:8.4'], array_slice($store, 5));
-        $this->assertNotContains('nginx:alpine', $store);
-        $this->assertNotContains('panelalpha/php', $store);
-    }
-
     public function test_host_cleanup_rejects_unsafe_paths(): void
     {
         $this->expectException(\InvalidArgumentException::class);
         DindAccountCleanup::hostCleanupArgvs('alice', '/tmp/alice');
     }
 
-    public function test_sidecar_removal_keeps_prewarm_engine_and_in_use_images(): void
-    {
-        $account = [
-            'opensearchproject/opensearch:2',
-            'mysql:8.4',
-            Images::NGINX_IMAGE,
-            'node:20-bookworm-slim',
-            AccountImage::REF,
-            'panelalpha/php:8.4-apache-bookworm-pab1ff14ca',
-            'postgres:16',
-        ];
-        $inUse = ['ghcr.io/panelalpha/engine-core:20260603'];
-
-        $remove = DindAccountCleanup::hostSidecarRefsToRemove($account, $inUse);
-
-        $this->assertSame(
-            ['opensearchproject/opensearch:2', 'mysql:8.4', 'postgres:16'],
-            $remove
-        );
-    }
-
-    public function test_protects_prewarm_catalog_and_panelalpha_images(): void
-    {
-        $this->assertTrue(DindAccountCleanup::isProtectedHostImage(Images::NGINX_IMAGE));
-        $this->assertTrue(DindAccountCleanup::isProtectedHostImage(Images::NODE_IMAGE));
-        $this->assertTrue(DindAccountCleanup::isProtectedHostImage('oven/bun:1'));
-        $this->assertTrue(DindAccountCleanup::isProtectedHostImage('ghcr.io/panelalpha/engine-lighthouse:20260526'));
-        $this->assertTrue(DindAccountCleanup::isProtectedHostImage('panelalpha/php:8.3-apache-bookworm-paoldfinger'));
-        $this->assertFalse(DindAccountCleanup::isProtectedHostImage('opensearchproject/opensearch:2'));
-        $this->assertFalse(DindAccountCleanup::isProtectedHostImage('ghcr.io/shopware/docker-dev:php8.4-node24-caddy'));
-        $this->assertFalse(DindAccountCleanup::isProtectedHostImage('typesense/typesense:27.1'));
-    }
-
-    public function test_skips_unsafe_sidecar_refs_in_argv(): void
-    {
-        [$store] = DindAccountCleanup::hostCleanupArgvs(
-            'acme',
-            '/home/acme',
-            ['mysql:8.4', 'evil; rm -rf /', '']
-        );
-
-        $this->assertSame(['1', 'mysql:8.4'], array_slice($store, 5));
-    }
-
-    public function test_sidecar_removal_keeps_images_another_account_declares(): void
-    {
-        $remove = DindAccountCleanup::hostSidecarRefsToRemove(
-            ['opensearchproject/opensearch:2', 'mysql:8.4'],
-            ['mysql:8.4']
-        );
-
-        $this->assertSame(['opensearchproject/opensearch:2'], $remove);
-    }
-
-    public function test_sibling_compose_scan_rejects_unsafe_input(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        DindAccountCleanup::otherAccountComposeImagesArgv('/home', 'alice; rm -rf /');
-    }
-
-    public function test_parses_image_lines_and_drops_unresolvable_refs(): void
-    {
-        $output = <<<TXT
-    image: mysql:8.4
-    image: "redis:7"
-      image: 'opensearchproject/opensearch:2'
-    image: \${APP_IMAGE}
-    image: node
-    image: mysql:8.4
-TXT;
-
-        $this->assertSame(
-            ['mysql:8.4', 'redis:7', 'opensearchproject/opensearch:2', 'node:latest'],
-            DindAccountCleanup::parseComposeImageLines($output)
-        );
-    }
-
-    /**
-     * `docker images` and `docker ps --format {{.Image}}` both answer one ref
-     * per line, and both callers used to keep their own copy of this loop —
-     * which is how the two drifted, one normalising and the other not.
-     */
+    /** `docker images` and `docker ps --format {{.Image}}` both answer one ref per line, parsed and normalised in one place. */
     public function test_parses_one_ref_per_line_and_normalises_each(): void
     {
         $refs = DindAccountCleanup::parseImageRefLines(

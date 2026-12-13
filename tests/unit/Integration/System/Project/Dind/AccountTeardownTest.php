@@ -3,7 +3,6 @@
 namespace Tests\Integration\System\Project\Dind;
 
 use App\Exceptions\DockerErrorException;
-use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Dind\DindAccountStorage;
 use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Lib\Deploy\Engine\EngineAccount;
@@ -12,9 +11,6 @@ use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AccountTeardown;
-use App\System\Project\Dind\Inner\StorageReclaim;
-use App\System\Project\Dind\InnerDocker;
-use App\System\Project\Dind\Services\ServiceManager;
 use App\System\Project\Dind\ShellOperations;
 use Illuminate\Support\Facades\Log;
 use Mockery;
@@ -26,109 +22,72 @@ use Tests\TestCase;
 use Tests\Support\AccountStack;
 
 /**
- * Deleting a DinD account wipes its inner Docker store through the account's
- * dockerd. A deploy log left cancelled must not stop that, and an account
- * whose container is not running has no dockerd to wipe through: its store
- * goes with the home, and nothing is worth a warning.
+ * Deleting a DinD account asks nothing of its own daemon: its account container goes first
+ * ({@see Dind::remove()}), and everything the account ran, pulled or stored goes with its ~/docker.
+ * An aborted deploy still prunes its build cache there.
  */
-class DataRootWipeTest extends TestCase
+class AccountTeardownTest extends TestCase
 {
     use MockeryPHPUnitIntegration;
 
     /** @var list<array{0: string, 1: list<string>}> */
     private array $asked = [];
 
-    /** A delete that follows a cancelled deploy: latest.json still says cancelled. */
-    public function test_a_cancelled_deploy_log_does_not_stop_the_wipe(): void
-    {
-        $username = 'wipe' . bin2hex(random_bytes(3));
-        $this->beforeApplicationDestroyed(static fn () => DeployLogger::deleteUserLogs($username));
-        DeployLogger::start($username)->stage(DeployLogger::STAGE_PREPARING);
-        DeployLogger::requestCancel($username);
+    /** @var list<string> every root broker action asked for, in order */
+    private array $order = [];
 
-        $ran = [];
-        $system = Mockery::mock(System::class);
-        $system->shouldReceive('runProcess')->andReturnUsing(static function (array $cmd) use (&$ran): Process {
-            $ran[] = end($cmd);
-
-            return new Process(['true']);
-        });
-        $system->shouldReceive('exec')->andReturnUsing(static function (array $cmd) use (&$ran): string {
-            $ran[] = end($cmd);
-
-            return '';
-        });
-
-        $services = Mockery::mock(ServiceManager::class);
-        $services->shouldReceive('stopArgv')->with('docker')->andReturn(['sh', '-c', 'stop dockerd']);
-        $engine = Mockery::mock(ContainerEngine::class);
-        $engine->shouldReceive('storage')->andReturn(new DindAccountStorage());
-
-        $dind = Mockery::mock(Dind::class);
-        $dind->shouldReceive('username')->andReturn($username);
-        $dind->shouldReceive('composeFilePath')->andReturn("/opt/panelalpha/shared-hosting/users/{$username}/docker-compose.yml");
-        $dind->shouldReceive('homeDirPath')->andReturn("/home/{$username}");
-        $dind->shouldReceive('system')->andReturn($system);
-        $dind->shouldReceive('services')->andReturn($services);
-        $dind->shouldReceive('engine')->andReturn($engine);
-        $shell = new ShellOperations($dind);
-        $dind->shouldReceive('shell')->andReturn($shell);
-        $inner = Mockery::mock(InnerDocker::class);
-        $inner->shouldReceive('dind')->andReturn($dind);
-
-        (new StorageReclaim($inner))->wipeDataRoot();
-
-        $this->assertSame(['stop dockerd', (new DindAccountStorage())->fullWipeScript()], $ran);
-    }
-
-    /** Stopped with `docker stop`: compose names no running service. */
-    public function test_a_stopped_account_is_not_wiped_and_nothing_is_logged(): void
+    public function test_deleting_a_running_account_runs_nothing_inside_it(): void
     {
         Log::spy();
-        $dind = $this->teardownOf(outerStackExists: true, running: false);
+        $dind = $this->teardownOf(outerStackExists: true, running: true);
         $dind->shouldNotReceive('innerDocker');
+        $dind->shouldNotReceive('userAppComposeCommand');
 
         (new AccountTeardown($dind))->delete();
 
+        $this->assertSame([], $this->asked);
         Log::shouldNotHaveReceived('warning');
     }
 
-    public function test_an_account_whose_outer_stack_is_gone_is_not_wiped(): void
+    public function test_deleting_a_stopped_account_logs_nothing(): void
     {
         Log::spy();
         $dind = $this->teardownOf(outerStackExists: false, running: false);
-        $dind->shouldNotReceive('innerDocker');
 
         (new AccountTeardown($dind))->delete();
 
+        $this->assertSame([], $this->asked);
         Log::shouldNotHaveReceived('warning');
     }
 
-    public function test_a_running_account_is_still_wiped(): void
+    public function test_the_account_container_goes_before_what_it_leaves_on_the_host(): void
     {
         $dind = $this->teardownOf(outerStackExists: true, running: true);
-        $inner = Mockery::mock(InnerDocker::class);
-        $inner->shouldReceive('wipeDataRoot')->once();
-        $dind->shouldReceive('innerDocker')->andReturn($inner);
 
-        (new AccountTeardown($dind))->delete();
+        $dind->remove();
+
+        $this->assertSame(
+            ['compose.downWithVolumes', 'host.removeAccountDockerStore', 'host.removeAccountDockerFiles'],
+            array_values(array_filter($this->order, static fn (string $action): bool => in_array(
+                $action,
+                ['compose.downWithVolumes', 'host.removeAccountDockerStore', 'host.removeAccountDockerFiles'],
+                true
+            )))
+        );
     }
 
-    /** The build cache goes with the aborted deploy, then everything, volumes included: they are the account's. */
-    public function test_deleting_an_account_prunes_its_daemon_down_to_the_volumes(): void
+    public function test_what_it_leaves_on_the_host_goes_even_when_the_container_could_not(): void
     {
-        $dind = $this->teardownOf(outerStackExists: true, running: true);
-        $inner = Mockery::mock(InnerDocker::class);
-        $inner->shouldReceive('wipeDataRoot');
-        $dind->shouldReceive('innerDocker')->andReturn($inner);
+        $dind = $this->teardownOf(outerStackExists: true, running: true, downFails: true);
 
-        (new AccountTeardown($dind))->delete();
+        try {
+            $dind->remove();
+            $this->fail('the failed compose down is the delete\'s to handle');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('compose down failed', $e->getMessage());
+        }
 
-        $prunes = array_values(array_filter($this->asked, static fn (array $asked): bool => str_contains($asked[0], 'prune')));
-        $this->assertSame([
-            ['account-docker.pruneBuildCache', ['alice']],
-            ['account-docker.pruneSystem', ['alice', 'volumes']],
-        ], $prunes);
+        $this->assertContains('host.removeAccountDockerFiles', $this->order);
     }
 
     /** An aborted deploy takes only the build cache: the images and volumes may be the live version's. */
@@ -141,15 +100,17 @@ class DataRootWipeTest extends TestCase
         $this->assertSame([['account-docker.pruneBuildCache', ['alice']]], $this->asked);
     }
 
-    private function teardownOf(bool $outerStackExists, bool $running): Dind&MockInterface
+    private function teardownOf(bool $outerStackExists, bool $running, bool $downFails = false): Dind&MockInterface
     {
         $filesystem = Mockery::mock(SystemFilesystem::class);
         $filesystem->shouldReceive('fileExists')->andReturn(false);
         $system = Mockery::mock(System::class);
         $system->shouldReceive('homesDirPath')->andReturn('/home');
+        $system->shouldReceive('projectDirPath')->andReturn('/opt/panelalpha/shared-hosting/users/alice');
         $system->shouldReceive('filesystem')->andReturn($filesystem);
         $system->shouldReceive('exec')->andReturnUsing(function (string|array $cmd) use ($running): string {
             $action = (string) LocalRoot::action((array) $cmd);
+            $this->order[] = $action;
             if ($action === 'compose.runningServices') {
                 return $running ? "dind\n" : '';
             }
@@ -162,7 +123,15 @@ class DataRootWipeTest extends TestCase
 
             return '';
         });
-        $system->shouldReceive('runProcess')->andReturn(new Process(['true']));
+        $system->shouldReceive('runProcess')->andReturnUsing(function (array $cmd) use ($downFails): Process {
+            $action = (string) LocalRoot::action($cmd);
+            $this->order[] = $action;
+            if ($downFails && $action === 'compose.downWithVolumes') {
+                throw new \RuntimeException('compose down failed');
+            }
+
+            return new Process(['true']);
+        });
 
         $engine = Mockery::mock(ContainerEngine::class);
         $engine->shouldReceive('storage')->andReturn(new DindAccountStorage());

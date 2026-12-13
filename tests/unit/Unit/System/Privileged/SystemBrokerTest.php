@@ -29,6 +29,7 @@ final class SystemBrokerTest extends TestCase
         yield 'users.delete' => [fn () => Privileged::users()->delete('alice'), self::onHost('users.delete', 'alice')];
         yield 'users.uid' => [fn () => Privileged::users()->uid('alice'), self::onHost('users.uid', 'alice')];
         yield 'users.gid' => [fn () => Privileged::users()->gid('alice'), self::onHost('users.gid', 'alice')];
+        yield 'users.group' => [fn () => Privileged::users()->group('alice'), self::onHost('users.group', 'alice')];
         yield 'users.setQuota' => [fn () => Privileged::users()->setQuota('alice', 1048576, 50000, '/'), self::onHost('users.setQuota', 'alice', '1048576', '50000', '/')];
         yield 'users.setQuota, no limit' => [fn () => Privileged::users()->setQuota('alice', 0, 0, '/home'), self::onHost('users.setQuota', 'alice', '0', '0', '/home')];
         yield 'users.hostingAccounts' => [fn () => Privileged::users()->hostingAccounts(), self::onHost('users.hostingAccounts')];

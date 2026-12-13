@@ -8,6 +8,7 @@ use App\Lib\Project\PublicRouting\HostDomain;
 use App\Models\Domain;
 use App\Models\Tunnel;
 use App\Models\User;
+use App\Rules\DomainName;
 use Illuminate\Support\Str;
 
 /**
@@ -53,8 +54,9 @@ final class CopyDomain
     }
 
     /**
-     * Why the copy may not take its name, or null: a name already on the engine, or the server's own that
-     * $destUsername may not hold. A name still to be allocated is neither: the allocator only offers free ones.
+     * Why the copy may not take its name, or null: a name longer than a domain on this engine may be, a name already
+     * on the engine, or the server's own that $destUsername may not hold. A name still to be allocated is none of
+     * these: the allocator only offers short, free ones.
      *
      * @return ?array{code: string, message: string}
      */
@@ -62,6 +64,13 @@ final class CopyDomain
     {
         if ($this->name === null) {
             return null;
+        }
+        // `clone.` or `staging.` in front of a source near the limit is past it: the copy was made under that name,
+        // failed on its vhost file ("File name too long"), and neither its rollback nor any later delete could remove it.
+        if (strlen($this->name) > DomainName::MAX_LENGTH) {
+            return ['code' => 'domain_too_long', 'message' => "The copy would be named {$this->name}, which is "
+                .strlen($this->name).' characters: a domain on this engine may have at most '.DomainName::MAX_LENGTH
+                .'. Send a shorter `domain` for the copy.'];
         }
         if (Domain::domainOrAliasExists($this->name)) {
             return ['code' => 'domain_taken', 'message' => 'Domain already exists.'];

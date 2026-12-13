@@ -77,7 +77,18 @@ class RoutingCompilerTest extends TestCase
         return $rule;
     }
 
-    // --- generated defaults ---
+    public function test_a_domain_whose_project_is_gone_does_not_fail_the_others(): void
+    {
+        $gone = $this->plainDomainFor('bob', 'gone.test');
+        $shop = $this->plainDomainFor('alice', 'shop.test');
+        User::query()->whereKey($gone->user_id)->delete();
+
+        $rules = $this->generated($this->compile([$gone->fresh(), $shop->fresh()])['http']);
+
+        $this->assertSame(['shop.test'], array_column($rules, 'server_name'));
+    }
+
+    // generated defaults
 
     public function test_no_domains_compiles_to_nothing(): void
     {
@@ -138,7 +149,7 @@ class RoutingCompilerTest extends TestCase
         );
     }
 
-    // --- suppression ---
+    // suppression
 
     /** An operator rule on :80 with no server_name claims the whole port. */
     public function test_a_port_wide_rule_suppresses_every_generated_vhost_on_that_port(): void
@@ -212,7 +223,7 @@ class RoutingCompilerTest extends TestCase
         $this->assertNotContains(false, array_column($http, 'is_generated'));
     }
 
-    // --- persisted rules reaching the output ---
+    // persisted rules reaching the output
 
     public function test_an_http_rule_is_carried_through_with_its_upstream(): void
     {
@@ -245,7 +256,7 @@ class RoutingCompilerTest extends TestCase
         $this->assertSame('udp', $this->compile()['stream'][0]['transport']);
     }
 
-    // --- what a project's rule may reach ---
+    // what a project's rule may reach
 
     /**
      * A project's rule stored before upstreams were checked, pointing at

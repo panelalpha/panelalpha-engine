@@ -118,12 +118,14 @@ final class ProjectOrphans
         return array_map(fn (string $holder): string => match ($holder) {
             System::HOLDER_ACCOUNT => "userdel {$name}",
             System::HOLDER_HOME => 'rm -rf '.$this->system->projectHomeDirPath($name),
+            System::HOLDER_GROUP => "groupdel {$name}",
             default => "docker rm -f {$name}",
         }, $holders);
     }
 
     /**
-     * The holders of $name this engine did not make. The project directory is always the engine's own.
+     * The holders of $name this engine did not make. The project directory is always the engine's own; a group with no
+     * account of its name never is, as removing the account removes the group it was made with.
      *
      * @param  list<string>  $holders
      * @return list<string>
@@ -134,6 +136,7 @@ final class ProjectOrphans
             System::HOLDER_ACCOUNT => ! $this->engineMadeAccount($name),
             System::HOLDER_HOME => ! $this->engineMadeHome($name),
             System::HOLDER_CONTAINER => ! (new AccountContainers($this->system))->ownsContainerNamed($name),
+            System::HOLDER_GROUP => true,
             default => false,
         }));
     }

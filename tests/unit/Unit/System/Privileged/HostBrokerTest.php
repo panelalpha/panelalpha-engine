@@ -62,8 +62,8 @@ final class HostBrokerTest extends TestCase
             ])
         );
         $this->assertSame(
-            [self::CLIENT, '--host', 'host.removeAccountDockerStore', '--', 'pa-nm-a', '1', 'redis:7'],
-            Privileged::host()->removeAccountDockerStore('pa-nm-a', ['redis:7'])
+            [self::CLIENT, '--host', 'host.removeAccountDockerStore', '--', 'pa-nm-a', '0'],
+            Privileged::host()->removeAccountDockerStore('pa-nm-a')
         );
         $this->assertSame(
             [self::CLIENT, '--host', 'host.removeAccountDockerFiles', '--', '/c/a', '0', '/home/a/docker'],
@@ -86,14 +86,14 @@ final class HostBrokerTest extends TestCase
     /** @return iterable<string, array{\Closure(RootHost): mixed}> */
     public static function refusedHost(): iterable
     {
-        yield 'docker volume that is an option' => [fn (RootHost $host) => $host->removeAccountDockerStore('-v', [])];
-        yield 'image with a command' => [fn (RootHost $host) => $host->removeAccountDockerStore('pa-nm-a', ['redis:7; id'])];
+        yield 'docker volume that is an option' => [fn (RootHost $host) => $host->removeAccountDockerStore('-v')];
         yield 'project cache climbing out' => [fn (RootHost $host) => $host->removeAccountDockerFiles('/c/a/../..', [], '/home/a/docker')];
         yield 'relative legacy cache' => [fn (RootHost $host) => $host->removeAccountDockerFiles('/c/a', ['c/b'], '/home/a/docker')];
         yield 'build network that is an option' => [fn (RootHost $host) => $host->applyBuildNetworkFirewall('--help')];
         yield 'build network with a space' => [fn (RootHost $host) => $host->applyBuildNetworkFirewall('a b')];
-        yield 'cache username climbing out' => [fn (RootHost $host) => $host->prepareProjectCache('../root', '0:0')];
-        yield 'cache owner that is not uid:gid' => [fn (RootHost $host) => $host->prepareProjectCache('alice', '1004:1004; rm -rf /')];
+        yield 'cache username climbing out' => [fn (RootHost $host) => $host->prepareProjectCache('../root', '0:0', ['npm'])];
+        yield 'cache climbing out' => [fn (RootHost $host) => $host->prepareProjectCache('alice', '1004:1004', ['../bob'])];
+        yield 'cache owner that is not uid:gid' => [fn (RootHost $host) => $host->prepareProjectCache('alice', '1004:1004; rm -rf /', ['npm'])];
         yield 'negative cache age' => [fn (RootHost $host) => $host->pruneProjectCaches(-1, false, [])];
         yield 'skipped username with a comma' => [fn (RootHost $host) => $host->pruneProjectCaches(60, false, ['a,b'])];
         yield 'skipped username that is an option' => [fn (RootHost $host) => $host->pruneProjectCaches(60, false, ['--dry-run'])];

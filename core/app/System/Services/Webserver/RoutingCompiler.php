@@ -80,7 +80,8 @@ class RoutingCompiler
     }
 
     /**
-     * Compile routing rules from domains and persisted rules.
+     * Compile routing rules from domains and persisted rules. A domain whose project is gone gets none: it would
+     * otherwise fail the render of every other project's.
      *
      * @param  array<Domain>  $domains
      * @return array{http: array<array>, stream: array<array>}
@@ -90,7 +91,9 @@ class RoutingCompiler
     public function compile(array $domains): array
     {
         foreach ($domains as $domain) {
-            $this->generateDomainRules($domain);
+            if ($domain->user !== null) {
+                $this->generateDomainRules($domain);
+            }
         }
 
         $this->suppressConflictingDefaults();

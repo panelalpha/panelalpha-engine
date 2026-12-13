@@ -3,6 +3,9 @@
 namespace Tests\Integration;
 
 use App\Exceptions\ProblemException;
+use App\Lib\Domains\AllocatedDomain;
+use App\Lib\Domains\DomainAllocator;
+use App\Lib\Domains\DomainPlan;
 use App\Lib\Project\ProjectCreator;
 use App\Models\Domain;
 use App\Models\User;
@@ -122,6 +125,29 @@ class ConcurrentProjectCreateTest extends TestCase
         $this->assertSame(['field' => 'name', 'code' => 'name_taken'], $problem);
     }
 
+    /**
+     * The loser of a race for one name reached the domain check first and found the winner's domain, which is named
+     * after the project: it answered domain_taken on `domain` for a name it never sent.
+     */
+    public function test_losing_the_race_for_a_name_before_saving_is_name_taken_under_the_sent_field(): void
+    {
+        $this->save($this->user('race', 'race.example.test'));
+        $check = new ReflectionMethod(ProjectCreator::class, 'assertAllocatedDomainFree');
+
+        $this->assertSame(
+            ['field' => 'username', 'code' => 'name_taken'],
+            $this->problemOf(fn () => $check->invoke(null, 'race.example.test', 'race', 'username')),
+        );
+        $this->assertSame(
+            ['field' => 'name', 'code' => 'name_taken'],
+            $this->problemOf(fn () => $check->invoke(null, 'race.example.test', 'race', 'name')),
+        );
+        $this->assertSame(
+            ['field' => 'domain', 'code' => 'domain_taken'],
+            $this->problemOf(fn () => $check->invoke(null, 'race.example.test', 'other', 'username')),
+        );
+    }
+
     public function test_losing_the_race_for_a_domain_is_domain_taken(): void
     {
         $this->save($this->user('first', 'same.example.test'));
@@ -130,6 +156,54 @@ class ConcurrentProjectCreateTest extends TestCase
 
         $this->assertSame(['field' => 'domain', 'code' => 'domain_taken'], $problem);
         $this->assertFalse(User::existsByUsername('second'));
+    }
+
+    /**
+     * The whole create after its checks: the domain is allocated, then refused as taken because a parallel create
+     * of the same name saved its user and main domain in between.
+     */
+    private function createOn(string $username, string $domain, string $nameField = 'username'): void
+    {
+        $this->app->instance(DomainAllocator::class, new class($domain) extends DomainAllocator
+        {
+            public function __construct(private readonly string $domain) {}
+
+            public function allocate(string $username, ?string $requested = null, ?string $tunnel = null): AllocatedDomain
+            {
+                return new AllocatedDomain($this->domain, DomainPlan::SOURCE_LOCAL);
+            }
+        });
+
+        (new ReflectionMethod(ProjectCreator::class, 'saveUnderAllocatedDomain'))
+            ->invoke(null, ['username' => $username, 'email' => 'race@example.test'], $nameField, null);
+    }
+
+    public function test_losing_the_race_to_the_winners_domain_is_still_name_taken(): void
+    {
+        $this->save($this->user('race', 'race.example.test'));
+
+        $problem = $this->problemOf(fn () => $this->createOn('race', 'race.example.test'));
+
+        $this->assertSame(['field' => 'username', 'code' => 'name_taken'], $problem);
+        $this->assertSame(1, User::query()->count());
+    }
+
+    public function test_losing_the_race_to_the_winners_domain_names_the_field_it_was_sent_as(): void
+    {
+        $this->save($this->user('race', 'race.example.test'));
+
+        $problem = $this->problemOf(fn () => $this->createOn('race', 'race.example.test', 'name'));
+
+        $this->assertSame(['field' => 'name', 'code' => 'name_taken'], $problem);
+    }
+
+    public function test_a_domain_another_name_holds_is_still_domain_taken(): void
+    {
+        $this->save($this->user('first', 'race.example.test'));
+
+        $problem = $this->problemOf(fn () => $this->createOn('second', 'race.example.test'));
+
+        $this->assertSame(['field' => 'domain', 'code' => 'domain_taken'], $problem);
     }
 
     public function test_a_failed_main_domain_leaves_no_user_behind(): void

@@ -20,6 +20,7 @@ use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\Networking;
 use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
+use App\System\Services\Mysql\TableBaseline;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -95,13 +96,29 @@ class UserResource extends JsonResource
             return null;
         }
 
+        $limit = ResourceLimit::scaled($user->getDiskSpaceLimit(), 1024 * 1024);
+
         return [
             'files_bytes' => $disk['files_bytes'],
             'docker_bytes' => $disk['docker_bytes'],
             'total_bytes' => $disk['total_bytes'],
-            'limit_bytes' => ResourceLimit::scaled($user->getDiskSpaceLimit(), 1024 * 1024),
+            'limit_bytes' => $limit,
+            'over_limit' => self::overLimit($disk['total_bytes'], $limit),
             'measured_at' => $disk['measured_at'],
         ];
+    }
+
+    /**
+     * No quota bounds what a container project's Docker writes (it is root's, never the account's), so a project 4.7 times
+     * over its limit read as fine: the measurement says it. Null when either side is unknown or there is no limit.
+     */
+    private static function overLimit(int|float|null $total, int|float|null $limit): ?bool
+    {
+        if ($total === null || $limit === null || $limit < 0) {
+            return null;
+        }
+
+        return $total > $limit;
     }
 
     /**
@@ -214,6 +231,7 @@ class UserResource extends JsonResource
             $details[User::DETAIL_SYSTEM],
             $details[ProjectPublicRouting::DETAIL],
             $details[KeptCertificate::DETAIL],
+            $details[TableBaseline::DETAIL],
         );
 
         $details['password_protection'] = $passwordProtected;

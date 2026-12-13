@@ -2,12 +2,12 @@
 
 namespace App\Lib\Deploy\CacheManager;
 
-use App\Lib\Deploy\Dind\DindAccountCleanup;
 use App\Lib\Deploy\Dind\DindImageStore;
 
 /**
- * Which host images the daily prune may remove: only what the deploy path puts on the host, never
- * the engine's own images or compose sidecars ({@see DindAccountCleanup}); "cannot judge" means keep.
+ * Which host images the daily prune may remove: only what the deploy path puts on the host, never the
+ * engine's own images; an account's compose sidecars never reach the host ({@see DindImageStore::seedCommand()}).
+ * "Cannot judge" means keep.
  */
 final class HostImageRetention
 {

@@ -52,10 +52,6 @@ final class ScriptsLinesBrokerTest extends TestCase
             $scripts->makeHomeEntry('/home/alice/public_html', '0755', '1004:1004')
         );
         $this->assertSame(
-            [self::CLIENT, 'scripts.composeImageLines', '--', '/home', 'alice', 'compose.yaml', 'docker-compose.yml'],
-            $scripts->composeImageLines('/home', 'alice', ['compose.yaml', 'docker-compose.yml'])
-        );
-        $this->assertSame(
             [self::CLIENT, 'scripts.publishBuildCache', '--', '/w/out', TestNetwork::LOOPBACK.':5000/buildcache/a/b:main'],
             $scripts->publishBuildCache('/w/out', TestNetwork::LOOPBACK.':5000/buildcache/a/b:main')
         );
@@ -69,8 +65,8 @@ final class ScriptsLinesBrokerTest extends TestCase
             Privileged::dockerLines()->imageLabel('ghcr.io/a/b:1', 'panelalpha.dockerfile.sha256')
         );
         $this->assertSame(
-            self::CLIENT." lines.buildToolsImage -- a:1 '' rust:1 2 g++ make",
-            Privileged::dockerLines()->buildToolsImage('a:1', false, 'rust:1', ['g++', 'make'])
+            self::CLIENT." lines.buildEngineImage -- a:1 ''",
+            Privileged::dockerLines()->buildEngineImage('a:1', false)
         );
         $this->assertSame(
             self::CLIENT." lines.emptyDirectory -- '/opt/my engine/users/a/apache-sites'",
@@ -93,7 +89,7 @@ final class ScriptsLinesBrokerTest extends TestCase
             $this->assertStringContainsString(self::CLIENT.' lines.', $script);
         }
         $this->assertStringContainsString(
-            '|| { /usr/local/lib/panelalpha/pa-root lines.buildPhpBaseImage -- '.self::IMAGE.' pull php:8.3-cli-bookworm 1 imap 0; }',
+            '|| { printf %s '.escapeshellarg(self::recipe()->dockerfile()).' | /usr/local/lib/panelalpha/pa-root lines.buildEngineImage -- '.self::IMAGE.' pull; }',
             $pipelines->hostBuild(self::IMAGE, self::recipe(), null, false, true)
         );
     }
@@ -147,10 +143,6 @@ final class ScriptsLinesBrokerTest extends TestCase
         yield 'home entry mode with a path' => [fn (RootScripts $scripts) => $scripts->makeHomeEntry('/home/alice/x', '0755 /etc', '1004:1004')];
         yield 'home entry that is the Docker storage' => [fn (RootScripts $scripts) => $scripts->makeHomeEntry('/home/alice/docker/', '0755', '1004:1004')];
         yield 'home entry owner that is an option' => [fn (RootScripts $scripts) => $scripts->makeHomeEntry('/home/alice/x', '0755', '--from=root')];
-        yield 'relative homes dir' => [fn (RootScripts $scripts) => $scripts->composeImageLines('home', 'shopware', ['compose.yaml'])];
-        yield 'excluded username climbing out' => [fn (RootScripts $scripts) => $scripts->composeImageLines('/home', '../root', ['compose.yaml'])];
-        yield 'compose file name with a command' => [fn (RootScripts $scripts) => $scripts->composeImageLines('/home', 'shopware', ['x; id'])];
-        yield 'compose file name with a slash' => [fn (RootScripts $scripts) => $scripts->composeImageLines('/home', 'shopware', ['../x.yml'])];
     }
 
     /** @param  \Closure(RootScripts): mixed  $build */
@@ -173,14 +165,8 @@ final class ScriptsLinesBrokerTest extends TestCase
         yield 'tag source with a space' => [fn (RootDockerLines $d) => $d->tag('a b', 'c:1')];
         yield 'tag target that is an option' => [fn (RootDockerLines $d) => $d->tag('a:1', '-f')];
         yield 'removal of uppercase' => [fn (RootDockerLines $d) => $d->removeImage('Nginx')];
-        yield 'build tag that is an option' => [fn (RootDockerLines $d) => $d->buildNodeBuildImage('--network=host', true, 'gradle:8', 'node:22')];
-        yield 'build of a command' => [fn (RootDockerLines $d) => $d->buildNodeBuildImage('x$(id)', false, 'gradle:8', 'node:22')];
-        yield 'php base image that is an option' => [fn (RootDockerLines $d) => $d->buildPhpBaseImage('a:1', true, '--pull', [], [])];
-        yield 'php base extension with a newline' => [fn (RootDockerLines $d) => $d->buildPhpBaseImage('a:1', true, 'php:8.3', ["imap\nRUN id"], [])];
-        yield 'php base package with a second command' => [fn (RootDockerLines $d) => $d->buildPhpBaseImage('a:1', true, 'php:8.3', [], ['ffmpeg;id'])];
-        yield 'ruby base package that is an option' => [fn (RootDockerLines $d) => $d->buildRubyBaseImage('a:1', true, 'ruby:3.3', ['--allow-downgrades'])];
-        yield 'python base image climbing out' => [fn (RootDockerLines $d) => $d->buildPythonBaseImage('a:1', true, '../python:3', ['gcc'])];
-        yield 'build tools package with a space' => [fn (RootDockerLines $d) => $d->buildToolsImage('a:1', true, 'rust:1', ['a b'])];
+        yield 'build tag that is an option' => [fn (RootDockerLines $d) => $d->buildEngineImage('--network=host', true)];
+        yield 'build of a command' => [fn (RootDockerLines $d) => $d->buildEngineImage('x$(id)', false)];
         yield 'quiet build of a relative context' => [fn (RootDockerLines $d) => $d->buildQuietly('a:1', 'ctx')];
         yield 'quiet build of a context climbing out' => [fn (RootDockerLines $d) => $d->buildQuietly('a:1', '/opt/../etc')];
         yield 'running check of a second command' => [fn (RootDockerLines $d) => $d->isRunning('reg; sudo id')];

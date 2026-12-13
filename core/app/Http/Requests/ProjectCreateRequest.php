@@ -22,8 +22,10 @@ class ProjectCreateRequest extends UserStoreRequest
     /** The typed body; null when the caller sent the flat one. */
     private ?CreateBody $body = null;
 
+    /** No body at all is refused before the shape is read: it has no keys, so CreateShape took it for the typed `{}`. */
     protected function prepareForValidation(): void
     {
+        $this->refuseMissingBody();
         if (! CreateShape::isTyped($this->all())) {
             parent::prepareForValidation();
 

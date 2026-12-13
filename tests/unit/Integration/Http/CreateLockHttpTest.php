@@ -3,10 +3,13 @@
 namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
+use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Limits\CreateLock;
 use App\Models\Domain;
 use App\Models\FtpAccount;
 use App\Models\MysqlDatabase;
+use App\Models\MysqlUser;
 use App\Models\SftpAccount;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
@@ -53,6 +56,7 @@ class CreateLockHttpTest extends TestCase
     {
         yield 'addon domain' => ['domains', '/api/projects/alice/domains', ['domain' => 'two.test', 'type' => 'addon']];
         yield 'MySQL database' => ['mysql_databases', '/api/projects/alice/mysql/databases', ['name' => 'second']];
+        yield 'MySQL user' => ['mysql_users', '/api/projects/alice/mysql/users', ['name' => 'second', 'password' => 'secret-pass-1']];
         yield 'FTP account' => ['ftp_accounts', '/api/projects/alice/ftp-accounts', ['user' => 'deploy', 'domain' => 'shop.test', 'password' => 'secret-pass-1']];
         yield 'SFTP account' => ['sftp_accounts', '/api/projects/alice/sftp-accounts', ['sftp_username' => 'second', 'auth_method' => 'password', 'password' => 'secret-pass']];
     }
@@ -77,9 +81,28 @@ class CreateLockHttpTest extends TestCase
 
         $this->assertSame(1, Domain::query()->count(), 'only the main domain');
         $this->assertSame(0, MysqlDatabase::query()->count());
+        $this->assertSame(0, MysqlUser::query()->count());
         $this->assertSame(0, FtpAccount::query()->count());
         $this->assertSame(0, SftpAccount::query()->count());
         $this->assertSame([], $this->broker->requests(), 'nothing was asked of the host');
+    }
+
+    public function test_a_domain_is_not_added_to_a_project_being_deleted(): void
+    {
+        $name = 'dom' . bin2hex(random_bytes(4));
+        $this->beforeApplicationDestroyed(static fn () => DeployLogger::deleteUserLogs($name));
+        $this->makeUser($name, ['template' => 'default', 'UID' => 1003, 'GID' => 1003]);
+        $delete = DeployLock::acquireFor($name, DeployLock::HOLDER_DELETE);
+
+        try {
+            $this->postJson("/api/projects/{$name}/domains", ['domain' => 'extra.test', 'type' => 'addon'])
+                ->assertStatus(409)
+                ->assertJsonPath('problems.0.code', 'project_busy');
+        } finally {
+            $delete->release();
+        }
+
+        $this->assertSame(1, Domain::query()->count(), 'only the main domain');
     }
 
     /** The limit is counted under the lock, so a row the create before it added counts. */

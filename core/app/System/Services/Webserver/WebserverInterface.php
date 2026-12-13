@@ -19,6 +19,14 @@ interface WebserverInterface
      */
     public function rebuildConfig(?array $domains = null): void;
 
+    /**
+     * The config once a project's domains are gone and their own vhosts removed: what spans the domains, without
+     * writing the others' vhosts again where the driver can tell them apart.
+     *
+     * @param  ?array<Domain>  $domains
+     */
+    public function rebuildAfterDomainsRemoved(?array $domains = null): void;
+
     public function reload(bool $rebindIpListeners = false): void;
 
     /**

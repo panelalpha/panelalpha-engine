@@ -131,14 +131,6 @@ class StorageReclaim
         $dind->awaitReady(10, 2);
     }
 
-    /** Part of deleting the account; quiet, so a deploy log left cancelled before the delete cannot stop it. */
-    public function wipeDataRoot(): void
-    {
-        $dind = $this->inner->dind();
-        $dind->shell()->runProcess($dind->services()->stopArgv('docker'), [], 120);
-        $dind->shell()->execQuiet(['sh', '-lc', $this->storage()->fullWipeScript()], [], 300);
-    }
-
     private function storage(): AccountStorage
     {
         return $this->inner->dind()->engine()->storage();

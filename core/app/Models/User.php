@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Exceptions\MissingLinuxUserException;
 use App\Exceptions\NotFoundException;
+use App\Jobs\DeployProject;
 use App\Lib\Deploy\Credentials\AppCredentials;
 use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Deploy\Workload\Workload;
@@ -19,6 +20,7 @@ use App\Lib\Vault\RequestVault;
 use App\System;
 use App\System\Project as AppSystemProject;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Project\SiteProtectionCopy;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -162,6 +164,20 @@ class User extends Authenticatable
         'email_verified_at' => 'datetime',
         'details' => 'array',
     ];
+
+    /**
+     * A delete frees the project's name and the next project may take it, while the tasks the earlier project left
+     * keep the name: the new owner's task list, task reads and task logs then held the earlier owner's history, its
+     * old domain included. The earlier tasks are detached from the name when a new project takes it; every task of
+     * a project starts after its row is stored. Kept until then, a create that failed and was rolled back still
+     * shows its task under the name it asked for.
+     */
+    protected static function booted(): void
+    {
+        static::created(static function (self $user): void {
+            Task::detachFromEarlierProject((string) $user->username);
+        });
+    }
 
     public static function findByUsername(string $username): ?User
     {
@@ -310,6 +326,7 @@ class User extends Authenticatable
     public function makePendingStaging(string $destUsername, CopyDomain $copyDomain, string $source = 'api'): self
     {
         $newDetails = $this->detailsForCopiedProject($destUsername, [
+            ...SiteProtectionCopy::fromDetails($this->getDetails()),
             'async_status' => [
                 'staging' => 'running',
                 'source' => $source,
@@ -329,7 +346,8 @@ class User extends Authenticatable
     {
         return self::createCopy($destUsername, $copyDomain, [
             'email' => $this->email,
-            'status' => 'active',
+            // A suspension is the operator's (abuse, an unpaid service): a copy of a suspended project came out live.
+            'status' => $this->status === 'suspended' ? 'suspended' : 'active',
             'details' => $this->detailsForCopiedProject($destUsername),
         ]);
     }
@@ -1184,6 +1202,11 @@ class User extends Authenticatable
         return $this->intDetail('GID');
     }
 
+    public function isSuspended(): bool
+    {
+        return $this->status === 'suspended';
+    }
+
     /**
      * The account's own UID and GID, never a fallback.
      *
@@ -1196,10 +1219,32 @@ class User extends Authenticatable
         $uid = $this->getUid();
         $gid = $this->getGid();
         if ($uid === null || $gid === null) {
-            throw MissingLinuxUserException::for((string) $this->username);
+            throw $this->isStillBeingCreated()
+                ? MissingLinuxUserException::whileCreating((string) $this->username)
+                : MissingLinuxUserException::for((string) $this->username);
         }
 
         return [$uid, $gid];
+    }
+
+    /**
+     * A new project has its row, and answers, before its first deploy (or the copy or restore it is made by) has made
+     * its Linux user: asking for a rebuild then would only queue behind the work that makes it.
+     */
+    private function isStillBeingCreated(): bool
+    {
+        if ($this->status === 'pending') {
+            return true;
+        }
+        if (! $this->exists) {
+            return false;
+        }
+
+        return Task::query()
+            ->where('username', (string) $this->username)
+            ->where('job_type', DeployProject::class)
+            ->whereNotIn('status', Task::TERMINAL_STATUSES)
+            ->exists();
     }
 
     public function getChownString(): ?string

@@ -7,8 +7,10 @@ use App\Exceptions\DeployAlreadyRunningException;
 use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
+use App\Jobs\RestoreBackupInto;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Domains\MainDomainRename;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
 use App\Lib\Task\ProcessTreeKiller;
 use App\Lib\Task\TaskCanceller;
@@ -24,6 +26,8 @@ use Illuminate\Support\Facades\Log;
 /**
  * Deleting a project never overlaps a job on its account: queued jobs are cancelled first, a running one refuses the
  * delete, and the deploy lock held throughout refuses a deploy, rebuild or push that arrives meanwhile.
+ * A rename of its main domain refuses it as well.
+ * A new project being made from this one (a copy, a restore into a new project) refuses it too, queued or running.
  */
 class ProjectDeleter
 {
@@ -78,6 +82,7 @@ class ProjectDeleter
         }
 
         try {
+            MainDomainRename::assertNotRunning($user);
             $this->assertIdle($user);
             $user->project()->assertDeletable();
             $user->project()->assertBackupsDeletable($keepBackups);
@@ -92,6 +97,18 @@ class ProjectDeleter
             return $kept;
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * For a request that adds a row of the project, which a delete would leave behind.
+     *
+     * @throws ProjectBusyException while the project is being deleted, and once it is gone
+     */
+    public static function assertNotDeleting(User $user): void
+    {
+        if (DeployLock::heldBy($user->username) === DeployLock::HOLDER_DELETE || ! User::query()->whereKey($user->getKey())->exists()) {
+            throw ProjectBusyException::deleting($user->username);
         }
     }
 
@@ -158,7 +175,36 @@ class ProjectDeleter
     {
         $this->assertNoTaskRunning($user, $lockHeldElsewhere);
         $this->assertNoCancelledTaskStopping($user, $lockHeldElsewhere);
+        $this->assertNoNewProjectReading($user);
         Projects::assertNoPushInPair($user);
+    }
+
+    /**
+     * A restore into a new project reads one of this project's backups, and a project copy reads its home, databases
+     * and the backup it takes of them, all of which the delete removes. Their tasks belong to the new project, so the
+     * delete is refused while one is queued or running rather than cancelling it with this project's own tasks.
+     *
+     * @throws ProjectBusyException
+     */
+    private function assertNoNewProjectReading(User $user): void
+    {
+        $reader = Task::query()
+            ->where('username', '!=', $user->username)
+            ->whereNotIn('status', Task::TERMINAL_STATUSES)
+            ->where(static function (Builder $query) use ($user): void {
+                $query->where(static function (Builder $restore) use ($user): void {
+                    $restore->where('job_type', RestoreBackupInto::class)
+                        ->where('details->source', $user->username);
+                })->orWhere(static function (Builder $copy) use ($user): void {
+                    $copy->where('job_type', CopyProject::class)
+                        ->where('details->from', $user->username);
+                });
+            })
+            ->orderBy('id')
+            ->first();
+        if ($reader !== null) {
+            throw ProjectBusyException::taskRunning($user->username, $reader);
+        }
     }
 
     /**

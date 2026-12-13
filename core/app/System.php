@@ -38,6 +38,9 @@ class System implements ProcessRunner
 
     public const HOLDER_CONTAINER = 'container';
 
+    /** A host group with no account of its name: `useradd -U` refuses to make the account's own group then. */
+    public const HOLDER_GROUP = 'group';
+
     /**
      * The two roots every other path derives from; methods rather than
      * constants so a test subclass can redirect every derived path at once.
@@ -243,6 +246,19 @@ class System implements ProcessRunner
     }
 
     /**
+     * {@see rebuildDomains()} once a project's domains and their vhosts are gone: the other domains' vhosts are
+     * not written again ({@see Webserver::rebuildAfterDomainsRemoved()}).
+     *
+     * @return bool false when the proxy was down and the reload is pending in the background
+     */
+    public function rebuildAfterDomainsRemoved(): bool
+    {
+        $this->webserver()->rebuildAfterDomainsRemoved();
+
+        return $this->reloadWebserver();
+    }
+
+    /**
      * Reload the webserver, deferring when its container is not running. The config
      * on disk is already rendered, so a proxy that comes back loads it anyway.
      *
@@ -266,6 +282,19 @@ class System implements ProcessRunner
         $this->scheduleWebserverReload();
 
         return false;
+    }
+
+    /**
+     * {@see rebuildDomains()} for one project whose change shows only in its own vhosts (a suspend or unsuspend): the
+     * other sites are not written again ({@see Webserver::rebuildProjectDomains()}).
+     *
+     * @return bool false when the proxy was down and the reload is pending in the background
+     */
+    public function rebuildProjectDomains(ModelsUser $user): bool
+    {
+        $this->webserver()->rebuildProjectDomains(...$user->getDomains());
+
+        return $this->reloadWebserver();
     }
 
     /** Best-effort: a failure to schedule is only logged. */
@@ -299,8 +328,8 @@ class System implements ProcessRunner
     }
 
     /**
-     * What keeps the host from taking $username, in the order an operator looks: the account, its home, the
-     * project directory, a container. Empty when nothing holds it.
+     * What keeps the host from taking $username, in the order an operator looks: the account (or a group of that name
+     * without one), its home, the project directory, a container. Empty when nothing holds it.
      *
      * @return list<string>
      *
@@ -311,6 +340,8 @@ class System implements ProcessRunner
         $holders = [];
         if ($this->isUidExists($username)) {
             $holders[] = self::HOLDER_ACCOUNT;
+        } elseif ($this->isGroupExists($username)) {
+            $holders[] = self::HOLDER_GROUP;
         }
         if (is_dir($this->projectHomeDirPath($username))) {
             $holders[] = self::HOLDER_HOME;
@@ -358,6 +389,35 @@ class System implements ProcessRunner
             1 => false,
             default => throw new Exception(
                 "The host did not answer whether the account '{$username}' exists (exit code "
+                .($code === null ? 'none' : (string) $code).'): '.trim($error)
+            ),
+        };
+    }
+
+    /**
+     * Whether the host has a group of that name. `getent` answers 0 for one and 2 for none (1, a lookup it could not
+     * make, finds none either); any other answer leaves the question open, so it raises instead of reading as "no group".
+     *
+     * @throws Exception
+     */
+    public function isGroupExists(string $name): bool
+    {
+        $result = $this->runProcessOnHost(Privileged::users()->group($name));
+        if ($result->isSuccessful()) {
+            return true;
+        }
+
+        $error = $result->getErrorOutput() ?: $result->getOutput();
+        if (Privileged::hostNamespacesUnavailable($error)) {
+            throw new Exception($error);
+        }
+
+        $code = $result->getExitCode();
+
+        return match ($code) {
+            1, 2 => false,
+            default => throw new Exception(
+                "The host did not answer whether the group '{$name}' exists (exit code "
                 .($code === null ? 'none' : (string) $code).'): '.trim($error)
             ),
         };

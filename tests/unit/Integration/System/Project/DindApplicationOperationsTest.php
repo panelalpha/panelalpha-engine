@@ -261,8 +261,13 @@ class DindApplicationOperationsTest extends TestCase
         };
         $aggregate->deprovision();
 
-        // The app's own compose, run inside the account; the outer stack's down comes later.
-        $this->assertSame(['down', '-v', '--remove-orphans'], $this->composeDowns()[0] ?? null);
+        // The app and its volumes live in the account's own Docker store, which goes with its ~/docker once the
+        // account container is down: nothing is taken down inside the account first.
+        $this->assertSame([], $this->composeDowns());
+        $this->assertContains(
+            Privileged::compose($this->tmpRoot . '/users/alice/docker-compose.yml')->downWithVolumes(),
+            $this->executed
+        );
     }
 
     public function test_app_certificate_remember_records_missing_ssl_when_no_certificate(): void
@@ -340,10 +345,7 @@ class DindApplicationOperationsTest extends TestCase
         $this->assertSame(0, $result['exit_code']);
     }
 
-    /**
-     * The host backstop firing used to escape as a ProcessTimedOutException, which the
-     * SSH endpoint answered as a 500. A killed command is a result, not an error.
-     */
+    /** A command killed by the host backstop is a result, not an error. */
     public function test_a_shell_command_killed_by_the_host_backstop_reports_exit_124(): void
     {
         $runtime = $this->sshRuntime(function (string|array $cmd, int $timeout): Process {

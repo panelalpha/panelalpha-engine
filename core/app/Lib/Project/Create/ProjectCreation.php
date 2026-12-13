@@ -32,6 +32,7 @@ class ProjectCreation
      */
     public function queue(ProjectSpec $spec): QueuedDeploy
     {
+        ProjectCreator::refuseWhileWebserverSwitches();
         $source = $spec->source;
         if ($source === null) {
             return new QueuedDeploy($this->creator->queue($spec->input), $this->creator->inspection());

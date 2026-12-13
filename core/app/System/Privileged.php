@@ -54,6 +54,12 @@ final class Privileged
         return BrokerRefusal::reasonIn($said);
     }
 
+    /** Whether the broker refused a request because the project's Linux account is no longer on the host. */
+    public static function refusedForGoneAccount(string $output): bool
+    {
+        return BrokerRefusal::namesGoneAccount($output);
+    }
+
     public static function files(): RootFiles
     {
         return new RootFiles;

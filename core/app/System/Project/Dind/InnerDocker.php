@@ -12,17 +12,9 @@ use App\System\Project\Dind\Inner\SharedBaseImages;
 use App\System\Project\Dind\Inner\StorageReclaim;
 
 /**
- * The Docker daemon running *inside* an account's dind container.
- *
- * Two concerns only make sense for that nested daemon, and they are what the
- * collaborators below divide up: getting base images into it without a Hub
- * round-trip per account, and keeping its data-root — which lives on the
- * account's disk quota at ~/docker, not the host's — from filling up.
- *
- * Every command issued comes from the account's container engine
- * ({@see ContainerEngine}) rather than being written
- * out here, so the policy — when to seed, when to reclaim, when to fall back
- * to the stock image — holds for whichever engine is configured.
+ * The Docker daemon running inside an account's dind container: getting base images into it without a Hub
+ * round-trip per account, and keeping its data-root (~/docker, on the account's quota) from filling up. Commands
+ * come from the account's {@see ContainerEngine}, so the policy holds for whichever engine is configured.
  *
  *   {@see ImageSeeding}      get images in, preferring the host over the registry
  *   {@see SharedBaseImages}  bases the host builds once and every account borrows
@@ -57,10 +49,6 @@ class InnerDocker
         return $this->project->engine()->images();
     }
 
-    // -------------------------------------------------------------------------
-    // Collaborators
-    // -------------------------------------------------------------------------
-
     public function seeding(): ImageSeeding
     {
         return $this->seeding ??= new ImageSeeding($this);
@@ -81,9 +69,7 @@ class InnerDocker
         return $this->host ??= new HostCommands($this);
     }
 
-    // -------------------------------------------------------------------------
-    // Base image availability — see {@see ImageSeeding}, {@see SharedBaseImages}
-    // -------------------------------------------------------------------------
+    // Base image availability: {@see ImageSeeding}, {@see SharedBaseImages}
 
     public function preloadFrameworkBaseImages(?string $strategy = null, ?string $runtime = null): void
     {
@@ -178,9 +164,7 @@ class InnerDocker
         return $this->bases()->ensurePython($pythonImage, $packages);
     }
 
-    // -------------------------------------------------------------------------
-    // Build cache and data-root — see {@see StorageReclaim}
-    // -------------------------------------------------------------------------
+    // Build cache and data-root: {@see StorageReclaim}
 
     public function reclaimStorageIfNeeded(): void
     {
@@ -200,10 +184,5 @@ class InnerDocker
     public function reclaimStorageAfterDiskLimit(): void
     {
         $this->storage()->reclaimAfterDiskLimit();
-    }
-
-    public function wipeDataRoot(): void
-    {
-        $this->storage()->wipeDataRoot();
     }
 }

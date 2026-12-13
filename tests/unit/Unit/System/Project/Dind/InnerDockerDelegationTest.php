@@ -81,14 +81,12 @@ class InnerDockerDelegationTest extends TestCase
         $storage->expects($this->once())->method('canAggressivelyReclaim')->willReturn(true);
         $storage->expects($this->once())->method('reclaim')->with(true);
         $storage->expects($this->once())->method('reclaimAfterDiskLimit');
-        $storage->expects($this->once())->method('wipeDataRoot');
         $inner = $this->inner(storage: $storage);
 
         $inner->reclaimStorageIfNeeded();
         $this->assertTrue($inner->canAggressivelyReclaim());
         $inner->reclaimStorage(true);
         $inner->reclaimStorageAfterDiskLimit();
-        $inner->wipeDataRoot();
     }
 
     private function inner(?ImageSeeding $seeding = null, ?SharedBaseImages $bases = null, ?StorageReclaim $storage = null): InnerDocker

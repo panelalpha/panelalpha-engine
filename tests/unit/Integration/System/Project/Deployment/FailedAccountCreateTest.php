@@ -3,14 +3,17 @@
 namespace Tests\Integration\System\Project\Deployment;
 
 use App\Exceptions\DeployCancelledException;
+use App\Exceptions\NameHeldOnHostException;
 use App\Exceptions\ProblemException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Models\Domain as DomainModel;
 use App\Models\User as ModelsUser;
+use App\System;
 use App\System\Project as SystemProject;
 use App\System\Project\Deployment\DeploymentWorkflow;
 use App\System\Project\Deployment\DindDeployMechanics;
 use App\System\Project\Deployment\FailureDisposition;
+use App\System\Project\Deployment\ForgetProject;
 use App\System\Project\Deployment\RollBackProject;
 use App\System\Project\Dind;
 use App\System\Project\Dind\ShellOperations;
@@ -113,6 +116,55 @@ class FailedAccountCreateTest extends TestCase
         $this->assertFalse($mechanics->removedTheAccount());
     }
 
+    /** useradd refused the name (a host group of it existed): the directories made for it go, and the project too. */
+    public function test_a_linux_user_that_could_not_be_made_rolls_the_create_back(): void
+    {
+        $project = Mockery::mock(SystemProject::class);
+        $project->shouldReceive('hostingExists')->andReturn(false);
+        $project->shouldReceive('createDirectories')->once();
+        $project->shouldReceive('syncLinuxUser')->once()
+            ->andThrow(new \Exception('useradd: group admin exists - if you want to add this user to that group, use -g.'));
+        $project->shouldNotReceive('createFromTemplate', 'up');
+        $project->shouldReceive('delete')->once();
+        $mechanics = new DindDeployMechanics($this->dind($project));
+
+        $this->runExpecting($mechanics, $this->keepsNothing(), 'deploy_failed');
+
+        $this->assertTrue($mechanics->removedTheAccount());
+        $this->assertInstanceOf(RollBackProject::class, $this->dispositionFor($mechanics));
+    }
+
+    /**
+     * Something on the host held the name before the create made anything: the project is not kept without an
+     * account, and what holds the name is not this create's to remove.
+     */
+    public function test_a_name_held_on_the_host_forgets_the_project_and_leaves_the_holder(): void
+    {
+        $system = Mockery::mock(System::class);
+        $system->shouldReceive('usernameHolders')->with('shop')->andReturn([System::HOLDER_PROJECT_DIRECTORY]);
+        $this->app->instance(System::class, $system);
+        $model = new ModelsUser;
+        $model->username = 'shop';
+        $project = Mockery::mock(SystemProject::class);
+        $project->shouldReceive('hostingExists')->andReturn(true);
+        $project->shouldReceive('model')->andReturn($model);
+        $project->shouldNotReceive('createDirectories', 'syncLinuxUser', 'createFromTemplate', 'up', 'delete');
+        $mechanics = new DindDeployMechanics($this->dind($project));
+
+        try {
+            DeploymentWorkflow::forMechanics($mechanics, $this->keepsNothing())->run();
+            $this->fail('Expected the create to fail');
+        } catch (ProblemException $e) {
+            $this->assertSame(
+                "'shop' is still held on this server by a project directory. Remove what holds it, or choose another name.",
+                $e->getMessage(),
+            );
+        }
+
+        $this->assertFalse($mechanics->removedTheAccount());
+        $this->assertInstanceOf(ForgetProject::class, $this->dispositionFor($mechanics, new NameHeldOnHostException('held')));
+    }
+
     private function accountMadeInFull(): SystemProject&Mockery\MockInterface
     {
         $project = $this->project();
@@ -144,11 +196,11 @@ class FailedAccountCreateTest extends TestCase
         }
     }
 
-    private function dispositionFor(DindDeployMechanics $mechanics): object
+    private function dispositionFor(DindDeployMechanics $mechanics, ?\Throwable $failure = null): object
     {
         $workflow = DeploymentWorkflow::forMechanics($mechanics, Mockery::mock(FailureDisposition::class));
 
-        return (new ReflectionMethod($workflow, 'dispositionFor'))->invoke($workflow, $mechanics);
+        return (new ReflectionMethod($workflow, 'dispositionFor'))->invoke($workflow, $mechanics, $failure);
     }
 
     /** A new account, prepared up to the step that builds and starts its container. */

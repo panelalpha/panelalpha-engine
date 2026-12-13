@@ -6,6 +6,7 @@ use App\Exceptions\ProblemException;
 use App\Integrations\Statistics\Statistics;
 use App\Integrations\Tunnels\Cloudflare;
 use App\Integrations\Tunnels\PanelAlphaConnect;
+use App\Jobs\RebuildDomainConfigs;
 use App\Lib\Backup\KeptBackups;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
@@ -14,6 +15,7 @@ use App\Lib\DeployHook\DeployHooks;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
 use App\Lib\HttpAcmeChallengeStore;
+use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\ApiAccess;
 use App\Models\Backup as BackupRecord;
 use App\Models\Domain as DomainModel;
@@ -38,15 +40,18 @@ use App\System\Project\Dind\CopiedRunFile;
 use App\System\Project\Dind\CopyVolumes;
 use App\System\Project\Dind\HeldImage;
 use App\System\Project\Domain as DomainProject;
+use App\System\Project\FileLogins;
 use App\System\Project\FileManager;
 use App\System\Project\Ftp;
 use App\System\Project\Git as ProjectGit;
+use App\System\Project\MaintenanceMode;
 use App\System\Project\Php;
 use App\System\Project\PhpHosting;
 use App\System\Project\Runtime;
 use App\System\Project\Settings;
 use App\System\Project\Sftp;
 use App\System\Project\Snapshots;
+use App\System\Services\Webserver\VhostLock;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
@@ -58,9 +63,15 @@ class Project
     /** The directory every home the engine makes carries, so a home left without an account is still known as its own. */
     public const string ENGINE_TRACE = '.panelalpha';
 
+    /** Seconds the queued rebuild waits, so an Engine or proxy that is restarting is back when it runs. */
+    public const int REBUILD_AFTER_DELETE_DELAY_SECONDS = 30;
+
     private Runtime $runtime;
 
     private ?DeploymentWorkflow $templateDeployment = null;
+
+    /** setquota's own words when the last configureQuota() was refused for the limits it was given. */
+    private ?string $quotaRefusal = null;
 
     public function __construct(
         private readonly EngineSystem $system,
@@ -163,6 +174,11 @@ class Project
     public function sftp(): Sftp
     {
         return new Sftp($this);
+    }
+
+    public function fileLogins(): FileLogins
+    {
+        return new FileLogins($this);
     }
 
     public function git(?string $path = null): ProjectGit
@@ -334,6 +350,21 @@ class Project
      */
     public function destroy(bool $keepBackups = false): array
     {
+        return $this->deleteProject($keepBackups, tearDownHosting: true);
+    }
+
+    /**
+     * The project's records only, for a create refused because something on the host already held its name: the create
+     * made nothing there, and what holds the name is not this project's to remove, so the host is left as it is.
+     */
+    public function forgetRecords(): void
+    {
+        $this->deleteProject(false, tearDownHosting: false);
+    }
+
+    /** @return list<int> the ids of the backups kept */
+    private function deleteProject(bool $keepBackups, bool $tearDownHosting): array
+    {
         $this->assertDeletable();
         $this->assertBackupsDeletable($keepBackups);
         $user = $this->model;
@@ -345,9 +376,12 @@ class Project
         $this->tearDownCloudflare($user);
         PanelAlphaConnect::releaseProjectSites($user);
         $this->deleteProxyRules($user->username);
-        $this->deleteDomains($user);
+        $this->deleteDomains($user, $tearDownHosting);
         $this->deleteSftpLogins($user);
-        $this->tearDownHosting();
+        if ($tearDownHosting) {
+            $this->tearDownHosting();
+            $this->removeMaintenancePage($user);
+        }
         $this->deleteFtpLogins($user);
         $this->deleteMysqlDatabasesAndUsers($user);
         $this->deletePgsqlDatabasesAndUsers($user);
@@ -370,6 +404,16 @@ class Project
             if (BackupRecord::query()->find($backupId) !== null) {
                 throw new \RuntimeException("Backup {$backupId} storage delete failed");
             }
+        }
+    }
+
+    /** The client's page HTML is client data, kept on the host past the delete otherwise; a failure is only logged. */
+    private function removeMaintenancePage(ModelsUser $user): void
+    {
+        try {
+            MaintenanceMode::removePageOfDeletedProject($user, $this->system);
+        } catch (\Throwable $e) {
+            Log::warning("Maintenance page removal failed for {$user->username}: ".$e->getMessage());
         }
     }
 
@@ -405,11 +449,22 @@ class Project
         ProxyRule::pruneOrphanUserRules();
     }
 
-    private function deleteDomains(ModelsUser $user): void
+    /**
+     * Without $tearDownHosting the project never ran on the host ({@see forgetRecords()}): no certificate was ordered
+     * for its domains, so no challenge of theirs is there to forget, and the host is not asked.
+     */
+    private function deleteDomains(ModelsUser $user, bool $tearDownHosting): void
+    {
+        VhostLock::run(fn () => $this->deleteDomainsLocked($user, $tearDownHosting));
+    }
+
+    private function deleteDomainsLocked(ModelsUser $user, bool $tearDownHosting): void
     {
         $domainNames = $user->domains->pluck('domain')->all();
         $closesPorts = $user->domains->contains(static fn (DomainModel $domain): bool => HttpsPorts::hasExtra($domain));
-        $this->forgetAcmeChallenges($domainNames);
+        if ($tearDownHosting) {
+            $this->forgetAcmeChallenges($domainNames);
+        }
         $user->domains()->delete();
         $this->system->webserver()->deleteDomainsConfigs($domainNames);
         if ($closesPorts) {
@@ -583,6 +638,10 @@ class Project
      * The row goes before the proxy rebuild, and the rebuild is best-effort (it defers
      * the reload when sites-http is not running), so a down proxy cannot keep the row.
      * Backups kept from it are detached in the same transaction that deletes it.
+     *
+     * The proxy keeps routing the removed vhosts until it reloads, so a rebuild that fails here is queued again.
+     * The project's own vhosts went with its domains ({@see deleteDomains()}), so the
+     * other projects' are not written again.
      */
     public function deleteAccountRow(ModelsUser $user, ?KeptBackups $kept = null): void
     {
@@ -591,10 +650,36 @@ class Project
         } else {
             $kept->detachDeleting($user);
         }
+        $this->deleteLeftoverDomains();
         try {
-            $this->system->rebuildDomains();
+            $this->system->rebuildAfterDomainsRemoved();
         } catch (\Throwable $e) {
-            Log::warning("Webserver rebuild after deleting '{$user->username}' failed: ".$e->getMessage());
+            Log::warning("Webserver rebuild after deleting '{$user->username}' failed, queued again: ".$e->getMessage());
+            $this->queueRebuildAfterDelete($user->username);
+        }
+    }
+
+    /** A request under way when the delete began can add a domain once the project's are deleted; the rebuild drops its vhost. */
+    private function deleteLeftoverDomains(): void
+    {
+        try {
+            $names = DomainModel::deleteWithoutProject();
+        } catch (\Throwable $e) {
+            Log::warning('Could not delete the domains left without a project: '.$e->getMessage());
+
+            return;
+        }
+        if ($names !== []) {
+            Log::warning('Deleted the domains left without a project: '.implode(', ', $names));
+        }
+    }
+
+    private function queueRebuildAfterDelete(string $username): void
+    {
+        try {
+            RebuildDomainConfigs::dispatch()->delay(now()->addSeconds(self::REBUILD_AFTER_DELETE_DELAY_SECONDS));
+        } catch (\Throwable $e) {
+            Log::warning("Could not queue the webserver rebuild after deleting '{$username}': ".$e->getMessage());
         }
     }
 
@@ -678,7 +763,7 @@ class Project
      * or, from a model read before it, the account it removed.
      *
      * Only a PHP hosting project reaches here. A running PHP container is refreshed
-     * in place (see refreshRunningHostSide()); a stopped one is recreated as before.
+     * in place (see refreshRunningHostSide()); a stopped one is recreated.
      */
     private function recreateHostSideUnderDeployLock(): void
     {
@@ -709,10 +794,15 @@ class Project
         $this->up();
     }
 
+    /**
+     * A running account keeps its directories, but its quota is set again too: a rebuild is how an operator brings the
+     * enforced disk and inode limits back to the stored ones, and setquota changes nothing for a running process.
+     */
     public function prepareLinuxIsolation(): void
     {
         if ($this->isRunning()) {
             $this->syncLinuxUser();
+            $this->configureQuota();
 
             return;
         }
@@ -1204,8 +1294,9 @@ class Project
      */
     public function configureQuota(): bool
     {
-        $limitBlocks = self::positiveOrZero($this->model->getDiskSpaceLimit()) * 1024;
-        $limitInodes = self::positiveOrZero($this->model->getInodesLimit());
+        $this->quotaRefusal = null;
+        $limitBlocks = self::quotaValue($this->model->getDiskSpaceLimit(), 1024);
+        $limitInodes = self::quotaValue($this->model->getInodesLimit(), 1);
 
         $mountPoint = $this->system->filesystem()->getHomeFilesystemMountPoint();
         $process = $this->system->runProcessOnHost(Privileged::users()->setQuota($this->username(), $limitBlocks, $limitInodes, $mountPoint));
@@ -1216,13 +1307,40 @@ class Project
         }
 
         $this->warnQuotaNotEnforced($limitBlocks, $limitInodes, $mountPoint, $process);
+        if (preg_match(self::LIMIT_REFUSED, $process->getErrorOutput(), $refusal) === 1) {
+            $this->quotaRefusal = trim($refusal[0]);
+        }
 
         return false;
     }
 
-    private static function positiveOrZero(mixed $limit): int
+    /**
+     * setquota's message when the last configureQuota() failed on the limits themselves, null otherwise. Such a
+     * failure changes nothing, so the account kept the quota it had before, possibly a previous holder of its uid's.
+     */
+    public function quotaRefusal(): ?string
     {
-        return is_int($limit) && $limit > 0 ? $limit : 0;
+        return $this->quotaRefusal;
+    }
+
+    /**
+     * setquota's refusal of a number it cannot parse, or the kernel's of one it cannot hold. A filesystem without
+     * quota fails with other words and stays a warning: every limit fails there alike.
+     */
+    private const LIMIT_REFUSED = '/[^\n]*(?:Bad (?:block|inode) (?:soft|hard)limit|Numerical result out of range)[^\n]*/';
+
+    /**
+     * The setquota value for a limit, where 0 means no limit: unset and UNLIMITED. A limit of 0 is a real zero
+     * ({@see ResourceLimit}) and was stored and reported as a 0 MB cap while it switched the quota off, so it gets
+     * the smallest limit setquota can carry: one block, or one inode.
+     */
+    private static function quotaValue(?int $limit, int $unit): int
+    {
+        if ($limit === null || ResourceLimit::isUnlimited($limit)) {
+            return 0;
+        }
+
+        return max(1, $limit * $unit);
     }
 
     private function warnQuotaNotEnforced(int $limitBlocks, int $limitInodes, string $mountPoint, Process $process): void
@@ -1414,14 +1532,17 @@ class Project
         return is_dir($this->projectDirPath());
     }
 
-    /** `.panelalpha` holds generated secrets and tunnel tokens, so it is closed to all but its owner. */
+    /**
+     * `.panelalpha` holds generated secrets and tunnel tokens, so it is closed to all but its owner. It is made in the
+     * same step as the home: a create stopped between the two left a home without it, which the orphan tools leave to
+     * the operator as one the engine did not make.
+     */
     private function createHomeDirectory(): void
     {
         $home = $this->homeDirPath();
         $files = Privileged::files();
-        $this->system->exec($files->makeDirectories($home));
-        $this->system->exec($files->changeOwner('root:root', $home));
         $this->system->exec($files->makeDirectories($home.'/'.self::ENGINE_TRACE));
+        $this->system->exec($files->changeOwner('root:root', $home));
         $this->system->exec($files->changeMode('700', $home.'/'.self::ENGINE_TRACE));
     }
 

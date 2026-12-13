@@ -33,11 +33,6 @@ final class DindAccountStorage implements AccountStorage
         return DindBuildStorage::parseDfAvailableBytes($output);
     }
 
-    public function fullWipeScript(): string
-    {
-        return DindBuildStorage::fullWipeScript();
-    }
-
     /**
      * Stop the nested Docker daemon. The caller must exec as root inside dind
      * (not `-u uid:gid`): the init script refuses non-root.
@@ -50,15 +45,10 @@ final class DindAccountStorage implements AccountStorage
     }
 
     /**
-     * @param  list<string>  $sidecarRefs
      * @return list<list<string>>
      */
-    public function hostCleanupArgvs(EngineAccount $account, array $sidecarRefs = []): array
+    public function hostCleanupArgvs(EngineAccount $account): array
     {
-        return DindAccountCleanup::hostCleanupArgvs(
-            $account->username,
-            $account->homeDir,
-            $sidecarRefs
-        );
+        return DindAccountCleanup::hostCleanupArgvs($account->username, $account->homeDir);
     }
 }

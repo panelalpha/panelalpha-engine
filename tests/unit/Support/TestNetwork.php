@@ -3,14 +3,10 @@
 namespace Tests\Support;
 
 /**
- * Every IP address a test uses. A test writes no address literal (a guard test
- * enforces it): scenario addresses come from the `TEST_NET_*` networks in
- * tests/test-network.env, shared with the API and shell tests, which an
- * environment variable of the same name overrides, and addresses fixed by a
- * standard or by the engine are the constants below.
- *
- * A scenario address keeps its host number: `public(7)` is the 7th address of
- * the public test network, so a test reads as it did with literals.
+ * Every IP address a test uses; tests write no address literal (a guard test enforces it). Scenario addresses come
+ * from the `TEST_NET_*` networks in tests/test-network.env, overridable by an environment variable of the same name;
+ * addresses fixed by a standard or by the engine are the constants below. `public(7)` is the 7th address of the public
+ * test network.
  */
 final class TestNetwork
 {
@@ -70,6 +66,9 @@ final class TestNetwork
 
     /** RFC 1112 reserved for future use. */
     public const FUTURE_USE = '240.0.0.1';
+
+    /** RFC 919 limited broadcast. */
+    public const BROADCAST = '255.255.255.255';
 
     public const MASK_24 = '255.255.255.0';
 

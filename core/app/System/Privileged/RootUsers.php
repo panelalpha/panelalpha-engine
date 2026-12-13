@@ -36,6 +36,16 @@ final class RootUsers
     }
 
     /**
+     * The host's group of that name: `getent` exits 0 for one and 2 for none.
+     *
+     * @return list<string>
+     */
+    public function group(string $name): array
+    {
+        return $this->onHost(__FUNCTION__, [Arguments::username($name)]);
+    }
+
+    /**
      * Every hosting account, each as `name<TAB>uid<TAB>gid<TAB>home<TAB>shell<TAB>engine`, engine 1 for one `create` made.
      *
      * @return list<string>

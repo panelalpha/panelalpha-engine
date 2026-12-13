@@ -27,6 +27,11 @@ class UsernameOccupancyTest extends TestCase
                 return false;
             }
 
+            public function isGroupExists(string $name): bool
+            {
+                return false;
+            }
+
             public function isContainerNameTaken(string $name): bool
             {
                 return false;

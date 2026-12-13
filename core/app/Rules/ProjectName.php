@@ -4,13 +4,7 @@ namespace App\Rules;
 
 use Closure;
 
-/**
- * A project (account) name, reported as one problem that states the format.
- *
- * It used to be five Laravel rules, so a bad name came back as up to three
- * sentences like "The username format is invalid." with no word on what the
- * format is.
- */
+/** A project (account) name, reported as one problem that states the format. */
 final class ProjectName implements ProblemRule
 {
     use RaisesProblem;
@@ -20,6 +14,13 @@ final class ProjectName implements ProblemRule
     public const EXPECTED = '3-15 characters: lowercase letters a-z and digits, starting with a letter';
 
     public const EXAMPLES = ['shop', 'blog2', 'myapp01'];
+
+    /**
+     * Run on a blank string too. Laravel skips every other rule for `''` and `' '`, and MCP and the CLI skip the
+     * middleware that turns them into null, so `" "` reached the root broker (500) and `""` became the generated `app`.
+     * An absent or null name still passes: the create generates one then.
+     */
+    public bool $implicit = true;
 
     /** @param string $field the name the caller sent it under: `name` or `username` */
     public function __construct(private readonly string $field = 'username') {}

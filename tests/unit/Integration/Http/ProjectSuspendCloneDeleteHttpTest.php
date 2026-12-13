@@ -33,6 +33,9 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
 
     public ?\Throwable $mysqlFailure = null;
 
+    /** @var list<bool> the keep_backups each delete was asked for */
+    public array $keptBackups = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -55,6 +58,11 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
             }
 
             public function rebuildDomains(): bool
+            {
+                return $this->test->reloaded;
+            }
+
+            public function rebuildProjectDomains(User $user): bool
             {
                 return $this->test->reloaded;
             }
@@ -201,6 +209,54 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
         $this->deleteJson('/api/projects/shop')->assertOk()->assertJsonPath('data.username', 'shop');
 
         $this->assertNull(User::findByUsername('shop'));
+    }
+
+    public function test_a_delete_with_a_field_it_does_not_take_is_refused_and_deletes_nothing(): void
+    {
+        $this->deleterThrows(new RuntimeException('the delete must not run'));
+
+        $this->deleteJson('/api/projects/shop', ['confirm' => 42])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'confirm')
+            ->assertJsonPath('problems.0.code', 'unknown_field');
+        $this->deleteJson('/api/projects/shop?keep_backup=1')
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'keep_backup')
+            ->assertJsonPath('problems.0.code', 'unknown_field');
+
+        $this->assertNotNull(User::findByUsername('shop'));
+    }
+
+    public function test_a_delete_still_takes_keep_backups_in_the_body_or_the_query(): void
+    {
+        $test = $this;
+        $this->app->instance(UserController::class, new class($test) extends UserController
+        {
+            public function __construct(private readonly ProjectSuspendCloneDeleteHttpTest $test) {}
+
+            protected function projectDeleter(): ProjectDeleter
+            {
+                $test = $this->test;
+
+                return new class($test) extends ProjectDeleter
+                {
+                    public function __construct(private readonly ProjectSuspendCloneDeleteHttpTest $test) {}
+
+                    public function delete(User $user, bool $keepBackups = false): array
+                    {
+                        $this->test->keptBackups[] = $keepBackups;
+
+                        return [];
+                    }
+                };
+            }
+        });
+
+        $this->deleteJson('/api/projects/shop', ['keep_backups' => true])->assertOk();
+        $this->deleteJson('/api/projects/shop?keep_backups=false')->assertOk();
+        $this->deleteJson('/api/projects/shop')->assertOk();
+
+        $this->assertSame([true, false, false], $this->keptBackups);
     }
 
     public function test_a_delete_whose_token_scope_cleanup_stays_locked_answers_the_project_it_removed(): void

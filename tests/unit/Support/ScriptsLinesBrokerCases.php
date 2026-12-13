@@ -4,7 +4,6 @@ namespace Tests\Support;
 
 use App\Lib\Deploy\CacheManager\PublishedBaseImage;
 use App\Lib\Deploy\Dind\AccountImage;
-use App\Lib\Deploy\Dind\DindAccountCleanup;
 use App\System\Privileged;
 
 /** Broker requests for the cases in scripts-cases.json, which the broker's own tests plan. */
@@ -50,7 +49,6 @@ final class ScriptsLinesBrokerCases
         yield 'isRealDirectory' => [fn () => $s()->isRealDirectory('/home/alice/public_html'), false];
         yield 'makeHomeEntry' => [fn () => $s()->makeHomeEntry('/home/alice/public_html', '0755', '1004:1004'), false];
         yield 'makeHomeEntry, private' => [fn () => $s()->makeHomeEntry('/home/alice/.panelalpha', '0700', '1004:1004'), false];
-        yield 'composeImageLines' => [fn () => DindAccountCleanup::otherAccountComposeImagesArgv('/home', 'alice'), false];
         yield 'publishBuildCache' => [
             fn () => $s()->publishBuildCache(self::ENGINE.'/data/build-cache/0a1b2c3d4e5f/out-1a2b3c4d', TestNetwork::LOOPBACK.':5000/buildcache/github.com/acme/app:main'),
             false,
@@ -69,21 +67,8 @@ final class ScriptsLinesBrokerCases
         yield 'pushQuietly' => [fn () => $d()->pushQuietly(TestNetwork::LOOPBACK.':5000/'.self::BASE), false];
         yield 'tag' => [fn () => $d()->tag($published, self::BASE), false];
         yield 'removeImage' => [fn () => $d()->removeImage($published), false];
-        yield 'buildPhpBaseImage' => [fn () => $d()->buildPhpBaseImage('panelalpha/php:8.3-apache-bookworm-pa20261007', true, 'php:8.3-apache-bookworm', [], []), false];
-        yield 'buildPhpBaseImage, a variant without a pull' => [
-            fn () => $d()->buildPhpBaseImage('panelalpha/php:8.4-apache-bookworm-pa20261007-x22eecd45', false, 'php:8.4-apache-bookworm', ['imap'], ['mediainfo']),
-            false,
-        ];
-        yield 'buildRubyBaseImage' => [
-            fn () => $d()->buildRubyBaseImage('panelalpha/ruby:3.3-slim-bookworm-paa8965b04', true, 'ruby:3.3-slim-bookworm', ['build-essential', 'curl', 'git', 'libjemalloc2', 'libpq-dev', 'libyaml-dev']),
-            false,
-        ];
-        yield 'buildPythonBaseImage' => [
-            fn () => $d()->buildPythonBaseImage('panelalpha/python:3.12-slim-pa2a0d75ad', true, 'python:3.12-slim', ['build-essential', 'curl', 'git', 'libpq-dev', 'pkg-config']),
-            false,
-        ];
-        yield 'buildNodeBuildImage' => [fn () => $d()->buildNodeBuildImage('panelalpha/build-node:gradle-8-jdk21-pac5cbf98b', true, 'gradle:8-jdk21', 'node:22-bookworm-slim'), false];
-        yield 'buildToolsImage' => [fn () => $d()->buildToolsImage('panelalpha/build-rust:rust-1-bookworm-pac78c6cee', true, 'rust:1-bookworm', ['libprotobuf-dev', 'protobuf-compiler']), false];
+        yield 'buildEngineImage' => [fn () => $d()->buildEngineImage('panelalpha/php:8.3-apache-bookworm-pa20261007', true), false];
+        yield 'buildEngineImage, without a pull' => [fn () => $d()->buildEngineImage('panelalpha/build-node:gradle-8-jdk21-pac5cbf98b', false), false];
         yield 'buildQuietly' => [fn () => $d()->buildQuietly(AccountImage::REF, self::ENGINE.'/templates/user/dind/project'), false];
         yield 'isRunning' => [fn () => $d()->isRunning('panelalpha-cache-registry-writer'), false];
     }

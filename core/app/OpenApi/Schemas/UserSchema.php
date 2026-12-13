@@ -80,14 +80,19 @@ use OpenApi\Attributes as OA;
         new OA\Property(
             property: 'disk',
             description: 'Disk the project uses, measured every 15 minutes in the background; null before the first '
-                .'measurement. files_bytes is its home without ~/docker; docker_bytes is its own Docker\'s images, '
-                .'build cache, containers and volumes (null when it has none). limit_bytes is the project '
-                .'disk_space_limit in bytes; -1 when unlimited, null when no limit is set.',
+                .'measurement. files_bytes is its home without ~/docker, files of every owner counted (what its '
+                .'containers write there included); docker_bytes is its own Docker\'s images, build cache, containers '
+                .'and volumes, and its account container\'s writable layer and writable mounts outside the home (null '
+                .'when it has none). total_bytes is what the disk limit is held to. limit_bytes is the project '
+                .'disk_space_limit in bytes; -1 when unlimited, null when no limit is set. over_limit is whether '
+                .'total_bytes exceeds limit_bytes (null when either is unknown or unlimited): nothing stops a container '
+                .'project\'s Docker from writing past the limit, so this measurement is where it shows.',
             properties: [
                 new OA\Property(property: 'files_bytes', type: 'integer', nullable: true, example: 23363584),
                 new OA\Property(property: 'docker_bytes', type: 'integer', nullable: true, example: 1848709120),
                 new OA\Property(property: 'total_bytes', type: 'integer', nullable: true, example: 1872072704),
                 new OA\Property(property: 'limit_bytes', type: 'integer', nullable: true, example: 10737418240),
+                new OA\Property(property: 'over_limit', type: 'boolean', nullable: true, example: false),
                 new OA\Property(property: 'measured_at', type: 'string', example: '2026-10-07T09:15:02Z'),
             ],
             type: 'object',

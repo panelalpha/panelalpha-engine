@@ -8,6 +8,7 @@ use App\Http\Requests\Concerns\ReportsProblems;
 use App\Lib\Host\HostMemory;
 use App\Lib\Host\HostMemoryProbe;
 use App\Lib\Project\NewProjectRules;
+use App\Mcp\Tools\Api\ApiTool;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UserStoreRequest extends FormRequest
@@ -27,6 +28,7 @@ class UserStoreRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $this->refuseMissingBody();
         $this->refuseUnknownFields();
 
         // `name` is accepted for `username`; see NewProjectRules::normalised().
@@ -90,5 +92,24 @@ class UserStoreRequest extends FormRequest
     protected function expectations(): array
     {
         return NewProjectRules::expectations();
+    }
+
+    /**
+     * POST /projects and POST /users document their body as required: a call that sent none at all made and deployed a
+     * project with every field generated. `{}` is still the documented empty container project. An MCP tool call
+     * builds its body from its arguments, so one without any is that same `{}`.
+     *
+     * @throws ProblemException 400 `body_required`
+     */
+    protected function refuseMissingBody(): void
+    {
+        if ($this->attributes->get(ApiTool::VIA_ATTRIBUTE) === true
+            || trim((string) $this->getContent()) !== '' || $this->request->all() !== []) {
+            return;
+        }
+        $e = ProblemException::one('body', 'body_required', 'Send the project as a JSON body. {} makes an empty container project with a generated name and domain.');
+        $e->status = 400;
+
+        throw $e;
     }
 }

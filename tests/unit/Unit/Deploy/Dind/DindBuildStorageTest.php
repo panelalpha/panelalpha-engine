@@ -70,23 +70,4 @@ TXT;
             true
         ));
     }
-
-    /** Stopping dockerd before the wipe is StorageReclaim's, through the account's service manager. */
-    public function test_the_wipe_script_only_touches_the_disk(): void
-    {
-        $full = DindBuildStorage::fullWipeScript();
-
-        $this->assertStringContainsString('rm -rf "$ROOT"', $full);
-        $this->assertStringNotContainsString('supervisorctl', $full);
-        $this->assertStringNotContainsString('s6-svc', $full);
-    }
-
-    public function test_full_wipe_script_removes_entire_data_root_without_restart(): void
-    {
-        $script = DindBuildStorage::fullWipeScript();
-
-        $this->assertStringContainsString('rm -rf "$ROOT"', $script);
-        $this->assertStringNotContainsString('service docker start', $script);
-        $this->assertStringNotContainsString('/buildkit"', $script);
-    }
 }

@@ -4,6 +4,7 @@ namespace App\System\Privileged;
 
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Domains\HttpsPorts;
+use App\System\Project\Dind\AccountTeardown;
 
 /** Commands in the host's namespaces. */
 final class RootHost
@@ -25,17 +26,15 @@ final class RootHost
     private const EMAIL = '/\A[^\s@-][^\s@]*@[^\s@]+\z/';
 
     /**
-     * The account's node_modules volume and the images only it pulled, removed through the host's daemon.
+     * The account's node_modules volume, removed through the host's daemon. The action also takes images, as a
+     * count and their refs; the engine sends none, as the host holds no account's images
+     * ({@see AccountTeardown::delete()}).
      *
-     * @param  list<string>  $images  sidecar images only this account pulled
      * @return list<string>
      */
-    public function removeAccountDockerStore(string $volume, array $images): array
+    public function removeAccountDockerStore(string $volume): array
     {
-        return $this->onHost(__FUNCTION__, [
-            Arguments::name($volume),
-            ...$this->counted(Arguments::images($images)),
-        ]);
+        return $this->onHost(__FUNCTION__, [Arguments::name($volume), ...$this->counted([])]);
     }
 
     /**
@@ -172,18 +171,19 @@ final class RootHost
     }
 
     /**
-     * Hands each cache directory, never what a build left in it, to $identity (`uid:gid`) and moves the account's older
-     * caches in.
+     * Hands each of the $caches in the account's project cache, never what a build left in it, to $identity (`uid:gid`)
+     * and moves the account's older caches in.
      *
+     * @param  list<string>  $caches
      * @return list<string>
      */
-    public function prepareProjectCache(string $username, string $identity): array
+    public function prepareProjectCache(string $username, string $identity, array $caches): array
     {
         if (preg_match(self::CACHE_OWNER, $identity) !== 1) {
             throw InvalidArgument::of('cache owner', $identity);
         }
 
-        return $this->onHost(__FUNCTION__, [Arguments::username($username), $identity]);
+        return $this->onHost(__FUNCTION__, [Arguments::username($username), $identity, ...array_map(Arguments::name(...), $caches)]);
     }
 
     /**

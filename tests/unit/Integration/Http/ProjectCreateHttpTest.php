@@ -167,6 +167,19 @@ class ProjectCreateHttpTest extends TestCase
         $this->assertNothingCreated();
     }
 
+    /** A create and the env-vars endpoint take the same name grammar (`A\nB` is refused by both). */
+    public function test_an_env_var_name_the_env_vars_endpoint_refuses(): void
+    {
+        foreach (self::uris() as $uri) {
+            foreach (["A\nB", 'A B', '1A', 'A-B'] as $name) {
+                $response = $this->postJson($uri, ['username' => 'fresh', 'domain' => 'fresh.example.test', 'env_vars' => [$name => 'c']]);
+                $response->assertStatus(422);
+                $this->assertSame('env_vars_invalid_key', $response->json('problems.0.code'), $name);
+            }
+        }
+        $this->assertNothingCreated();
+    }
+
     public function test_a_provision_failure_is_a_500_and_leaves_nothing(): void
     {
         DB::statement("CREATE TRIGGER refuse_domains BEFORE INSERT ON domains BEGIN SELECT RAISE(ABORT, 'refused'); END");
@@ -202,7 +215,8 @@ class ProjectCreateHttpTest extends TestCase
                 ->assertStatus(422)
                 ->assertJsonPath('problems.0.field', 'git_repo')
                 ->assertJsonPath('problems.0.code', 'host_refused')
-                ->assertJsonPath('problems.0.message', TestNetwork::private(25).' is an address this engine does not fetch from.');
+                ->assertJsonPath('problems.0.message', TestNetwork::private(25).' is an address this engine does not fetch from.'
+                    .' Set EGRESS_ALLOW_PRIVATE=true to allow a private address.');
             $this->postJson($uri, ['username' => 'fresh', 'domain' => 'fresh.example.test', 'git_repo' => 'http://localhost/acme/app.git'])
                 ->assertStatus(422)
                 ->assertJsonPath('problems.0.code', 'host_refused');
@@ -327,6 +341,64 @@ class ProjectCreateHttpTest extends TestCase
         });
 
         return $asked;
+    }
+
+    /** The file list holds the repository's own recipes, so an id neither it nor the engine has could only fail the deploy. */
+    public function test_a_recipe_the_inspected_repository_cannot_have_is_refused_before_anything_is_created(): void
+    {
+        OutboundUrl::setResolverForTests(static fn (string $host): array => $host === 'github.com' ? [TestNetwork::routable(4)] : []);
+        $this->app->instance(GitRemoteProbe::class, new class extends GitRemoteProbe {
+            public function __construct()
+            {
+            }
+
+            public function problem(
+                string $repoField,
+                string $repoUrl,
+                ?string $token,
+                string $tokenField = 'git_token',
+                ?string $branch = null,
+                string $branchField = 'git_branch',
+                ?array $deployKey = null,
+            ): ?array {
+                return null;
+            }
+        });
+        $this->app->instance(CreateInspector::class, new class extends CreateInspector {
+            public function __construct()
+            {
+            }
+
+            public function inspect(
+                string $repoUrl,
+                ?string $branch = null,
+                ?string $token = null,
+                ?string $recipe = null,
+                ?DeployPlan $plan = null
+            ): CreateInspection {
+                return CreateInspection::fromReport([
+                    'application' => ['strategy' => 'fallback', 'label' => 'Unknown', 'verdict' => DeployVerdict::NOT_DEPLOYABLE, 'deployable' => false, 'issue' => [
+                        'code' => 'recipe_unknown',
+                        'message' => "No recipe called '{$recipe}'. Inspect the source to see which recipes can deploy it.",
+                    ]],
+                ], $repoUrl, $branch);
+            }
+        });
+
+        $this->postJson('/api/projects', [
+            'name' => 'norecipe',
+            'domain' => 'norecipe.example.test',
+            'tunnel' => 'none',
+            'git_repo' => 'https://github.com/getgrav/grav.git',
+            'recipe' => 'nosuchrecipe',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'recipe')
+            ->assertJsonPath('problems.0.code', 'recipe_unknown')
+            ->assertJsonPath('problems.0.message', "No recipe called 'nosuchrecipe'. Inspect the source to see which recipes can deploy it.");
+
+        $this->assertFalse(User::query()->where('username', 'norecipe')->exists());
+        Queue::assertNotPushed(DeployProject::class);
     }
 
     public function test_a_create_without_a_repository_inspects_nothing(): void

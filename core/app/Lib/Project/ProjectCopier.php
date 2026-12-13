@@ -6,15 +6,19 @@ use App\Exceptions\NotFoundException;
 use App\Exceptions\ProblemException;
 use App\Jobs\CopyProject;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
+use App\Lib\Deploy\DeployLog\ProcessIdentity;
 use App\Lib\Domains\CopyDomain;
 use App\Lib\Helper;
 use App\Lib\Host\ProjectMemory;
 use App\Lib\Project\Create\CreateShape;
+use App\Lib\Task\FailureCode;
 use App\Lib\Task\TaskTrigger;
 use App\Models\Task;
 use App\Models\User;
 use App\System;
 use App\System\Projects;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
@@ -33,7 +37,57 @@ class ProjectCopier
      */
     public function cloneNow(User $source, ?string $name, ?string $domain, bool $copyDatabases): array
     {
-        return $this->copy($source, $this->prepare($source, $name, $domain), $copyDatabases);
+        $copy = $this->prepare($source, $name, $domain);
+        // The copy's task, as a queued copy has, so deletes, backups, rebuilds and deploys of either project are
+        // refused while the files are being copied.
+        $task = self::startCopyTask($source, $copy, $copyDatabases, 'clone');
+        try {
+            $copied = $this->copy($source, $copy, $copyDatabases);
+        } catch (\Throwable $e) {
+            $task->markFailed($e->getMessage(), FailureCode::of($e), FailureCode::facts($e));
+            throw $e;
+        }
+        $task->markCompleted();
+
+        return $copied;
+    }
+
+    /**
+     * A running CopyProject task for a copy this process makes itself, with this process as its worker: the delete
+     * of either project and every deploy-lock check ({@see ProjectRebuild::pendingTask()}) see it until it settles,
+     * and the reconciler retires it if this process dies first.
+     */
+    private static function startCopyTask(User $source, User $copy, bool $copyDatabases, string $action): Task
+    {
+        $task = Task::start(
+            jobType: CopyProject::class,
+            queue: 'default',
+            username: $copy->username,
+            details: [
+                'username' => $copy->username,
+                'domain' => $copy->domain,
+                'action' => $action,
+                'trigger' => TaskTrigger::current(),
+                'source_type' => CreateShape::SOURCE_PROJECT,
+                'from' => $source->username,
+                'copy_databases' => $copyDatabases,
+            ],
+        );
+        $pid = getmypid();
+        $start = is_int($pid) ? ProcessIdentity::startTime($pid) : null;
+        $task->markRunning(null, $start === null ? [] : [Task::WORKER => ['pid' => $pid, 'start' => $start]]);
+        // A fatal error ends the request but not its php-fpm worker, so the reconciler would see a live worker and leave
+        // both projects busy for good.
+        register_shutdown_function(static function () use ($task): void {
+            try {
+                if (! $task->refresh()->isTerminal()) {
+                    $task->markFailed('The copy stopped before it finished.');
+                }
+            } catch (\Throwable) {
+            }
+        });
+
+        return $task;
     }
 
     /**
@@ -122,7 +176,25 @@ class ProjectCopier
         Projects::assertDatabaseNamesFit($source, $newUsername.'_');
         $this->assertHostingFree($source, $newUsername, $system);
 
-        return $source->makeClone($newUsername, $copyDomain);
+        try {
+            return $source->makeClone($newUsername, $copyDomain);
+        } catch (UniqueConstraintViolationException $e) {
+            throw self::takenMeanwhile($e, $newUsername);
+        }
+    }
+
+    /**
+     * The name or domain was free when checked and taken by the insert: two clones of one source at once both plan
+     * `clone.<domain>`, and the second one's row hits users.domain's unique index.
+     */
+    private static function takenMeanwhile(UniqueConstraintViolationException $e, string $newUsername): ProblemException
+    {
+        if (User::existsByUsername($newUsername)) {
+            return ProblemException::one('new_username', 'name_taken', ProjectNameRefusal::taken($newUsername));
+        }
+
+        return ProblemException::one('domain', 'domain_taken', 'Another project took this domain while the copy was '
+            .'being prepared; send the request again for a new one, or name a `domain`.');
     }
 
     /**
@@ -135,12 +207,22 @@ class ProjectCopier
     public function copy(User $source, User $copy, bool $copyDatabases): array
     {
         try {
-            $warnings = (new System)->projects()->clone($source, $copy, $copyDatabases)->warnings ?? [];
+            $warnings = $this->copyFiles($source, $copy, $copyDatabases);
 
             return [$copy->refresh(), $warnings];
         } catch (\Throwable $e) {
-            $this->failed($copy, $e);
+            $this->failed($source, $copy, $e);
         }
+    }
+
+    /**
+     * The copying itself: files, databases, the copy's site and app.
+     *
+     * @return list<string> what it could not carry over
+     */
+    protected function copyFiles(User $source, User $copy, bool $copyDatabases): array
+    {
+        return (new System)->projects()->clone($source, $copy, $copyDatabases)->warnings ?? [];
     }
 
     /** @throws ValidationException when no free name can be generated, or the name is taken */
@@ -194,12 +276,18 @@ class ProjectCopier
         }
     }
 
-    /** Destroys the half-made copy, best-effort, and reports the failure as a deploy problem. */
-    private function failed(User $copy, \Throwable $e): never
+    /**
+     * Destroys the half-made copy, best-effort, and reports the failure as a deploy problem. Both are logged, so a copy
+     * its rollback could not remove has a reason on the engine's side.
+     */
+    private function failed(User $source, User $copy, \Throwable $e): never
     {
+        Log::warning("Copying project {$source->username} into {$copy->username} failed: ".$e->getMessage(), ['exception' => $e]);
         try {
             $copy->refresh()->project()->destroy();
-        } catch (\Throwable) {
+        } catch (\Throwable $rollback) {
+            Log::error("The failed copy {$copy->username} could not be removed; delete it once the cause is fixed: "
+                .$rollback->getMessage(), ['exception' => $rollback]);
         }
         $match = DeployFailureExplainer::match($e->getMessage());
         throw ProblemException::deploy(

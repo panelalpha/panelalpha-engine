@@ -140,6 +140,12 @@ final class Root
         return trim((string) preg_replace('/^pa-root:\s*(?:refused:\s*)?/', '', trim($said)));
     }
 
+    /** Whether the client refused a request because the account it names, by uid or by name, is not on the host. */
+    public static function refusedForGoneAccount(string $said): bool
+    {
+        return preg_match('/^pa-root:\s*refused:\s*(?:uid \d+|\'[^\']*\'|"[^"]*") is no account\s*$/m', $said) === 1;
+    }
+
     /** Replaces pa-root for tests and the dind-test harness, e.g. with pa-root-local. Null restores it. */
     public static function answerWith(?string $client): void
     {

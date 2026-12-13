@@ -110,6 +110,11 @@ final class ProjectIpAddresses
             }
         }
 
+        // One address held twice (rows from before an assign refused that) renders duplicate `listen` lines, which
+        // nginx refuses for every site on the host.
+        $ips['ipv4'] = array_values(array_unique($ips['ipv4']));
+        $ips['ipv6'] = array_values(array_unique($ips['ipv6']));
+
         $defaults = self::defaultIpAddresses();
         if (empty($ips['ipv4'])) {
             $ips['ipv4'] = $defaults['ipv4'];

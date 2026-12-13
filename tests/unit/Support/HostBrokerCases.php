@@ -99,13 +99,9 @@ final class HostBrokerCases
     /** @return iterable<string, \Closure(): list<string>> */
     private static function accountDockerCleanup(): iterable
     {
-        foreach ([[
-            'alice', '/home/alice', ['mysql:8.4', 'redis:7'],
-        ], [
-            'my.shop', '/home/my.shop/', [],
-        ]] as [$username, $home, $refs]) {
-            $argvs = DindAccountCleanup::hostCleanupArgvs($username, $home, $refs);
-            $suffix = $refs === [] ? ', no images' : '';
+        foreach (['alice' => '/home/alice', 'my.shop' => '/home/my.shop/'] as $username => $home) {
+            $argvs = DindAccountCleanup::hostCleanupArgvs($username, $home);
+            $suffix = $username === 'alice' ? '' : ', a home with a trailing slash';
             yield 'removeAccountDockerStore'.$suffix => static fn () => $argvs[0];
             yield 'removeAccountDockerFiles'.$suffix => static fn () => $argvs[1];
         }

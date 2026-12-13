@@ -190,4 +190,21 @@ class CopyDomainTest extends TestCase
         $this->assertSame(0, Tunnel::query()->count());
         $this->assertSame([], $this->allocator->asked);
     }
+
+    /**
+     * A source near the limit has a copy name past it: the clone or staging copy was made under that name, failed on
+     * its vhost file, and could be neither rolled back nor deleted.
+     */
+    public function test_a_generated_copy_name_longer_than_a_domain_may_be_is_refused(): void
+    {
+        // 225 characters: a domain the engine takes, whose `clone.` (231) and `staging.` (233) names it does not.
+        $source = str_repeat('a', 63).'.'.str_repeat('b', 63).'.'.str_repeat('c', 63).'.'.str_repeat('d', 28).'.test';
+        $this->assertSame(225, strlen($source));
+
+        foreach ([CopyDomain::forClone($source, null), CopyDomain::forStaging($source, null)] as $copy) {
+            $this->assertNotNull($copy);
+            $this->assertSame('domain_too_long', $copy->refusal('shopcopy')['code'] ?? null);
+        }
+        $this->assertNull(CopyDomain::forClone('shop.example.com', null)?->refusal('shopcopy'));
+    }
 }

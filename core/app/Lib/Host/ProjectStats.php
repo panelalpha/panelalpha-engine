@@ -299,6 +299,77 @@ class ProjectStats
     }
 
     /**
+     * The compose service of each container its latest sample saw inside a project (null where the account's daemon did
+     * not name it), for the projects in $latest ({@see latestOf()}). A project left out could not be read.
+     *
+     * @param  array<string, array{sampled_at: string}>  $latest
+     * @return array<string, list<?string>>
+     */
+    public static function containersAtLatest(array $latest): array
+    {
+        $at = [];
+        foreach ($latest as $username => $row) {
+            $at[(string) $username] = Carbon::parse($row['sampled_at'])->setTimezone('UTC')->format('Y-m-d H:i:s');
+        }
+        if ($at === []) {
+            return [];
+        }
+
+        try {
+            $rows = DB::table(self::MINUTES)
+                ->whereIn('username', array_keys($at))
+                ->whereIn('timestamp', array_values(array_unique($at)))
+                ->where('container_id', '!=', self::WHOLE_PROJECT)
+                ->orderBy('id')
+                ->get(['username', 'timestamp', 'service']);
+        } catch (QueryException) {
+            return [];
+        }
+
+        $services = array_fill_keys(array_keys($at), []);
+        foreach ($rows as $row) {
+            $username = (string) $row->username;
+            if (Carbon::parse((string) $row->timestamp, 'UTC')->format('Y-m-d H:i:s') === $at[$username]) {
+                $services[$username][] = is_string($row->service) && $row->service !== '' ? $row->service : null;
+            }
+        }
+
+        return $services;
+    }
+
+    /**
+     * When a container inside each project was last sampled, within the minute rows still kept.
+     *
+     * @param  list<string>  $usernames
+     * @return array<string, Carbon>
+     */
+    public static function containersLastSeen(array $usernames): array
+    {
+        if ($usernames === []) {
+            return [];
+        }
+        try {
+            $rows = DB::table(self::MINUTES)
+                ->selectRaw('username, MAX(timestamp) AS seen')
+                ->whereIn('username', $usernames)
+                ->where('container_id', '!=', self::WHOLE_PROJECT)
+                ->groupBy('username')
+                ->get();
+        } catch (QueryException) {
+            return [];
+        }
+
+        $seen = [];
+        foreach ($rows as $row) {
+            if (is_string($row->seen) && $row->seen !== '') {
+                $seen[(string) $row->username] = Carbon::parse($row->seen, 'UTC');
+            }
+        }
+
+        return $seen;
+    }
+
+    /**
      * A project's DinD totals over a history range.
      *
      * @return array{data: list<array<string, mixed>>, meta: array{range: string, bucket_seconds: int, from: string, to: string}}

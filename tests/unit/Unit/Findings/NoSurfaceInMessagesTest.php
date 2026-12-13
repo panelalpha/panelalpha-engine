@@ -16,8 +16,8 @@ class NoSurfaceInMessagesTest extends TestCase
 
     private const SURFACES = ['/Console/', '/OpenApi/', '/Mcp/', '/Lib/Findings/Hints/'];
 
-    /** Writes a shell script an operator reads on the host. */
-    private const NOT_A_MESSAGE = ['Support/QueueWorkers.php'];
+    /** Code, not sentences: a shell script an operator reads on the host, PHP that WP-CLI evaluates. */
+    private const NOT_A_MESSAGE = ['Support/QueueWorkers.php', 'System/Project/PhpHosting/WordPress/Maintenance.php'];
 
     /** Refusals of what only an HTTP caller can send, such as a header: naming the HTTP call is the answer. */
     private const HTTP_ONLY = [

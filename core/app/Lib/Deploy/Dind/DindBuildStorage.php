@@ -2,8 +2,6 @@
 
 namespace App\Lib\Deploy\Dind;
 
-use App\Lib\Deploy\Template\Template;
-
 /**
  * Storage heuristics and reclaim scripts for heavy DinD builds (thresholds, ENOSPC vocabulary), reached
  * through DindAccountStorage.
@@ -57,19 +55,6 @@ class DindBuildStorage
         }
 
         return null;
-    }
-
-    /**
-     * Remove the entire inner Docker data-root (user delete / failed deploy).
-     */
-    public static function fullWipeScript(): string
-    {
-        return self::script('wipe-docker-root');
-    }
-
-    private static function script(string $name): string
-    {
-        return rtrim(Template::named('script/'.$name)->render([]), "\n");
     }
 
     public static function shouldReclaimBeforeBuild(

@@ -13,6 +13,7 @@ use App\Lib\Deploy\DeployLog\DeployRequest;
 use App\Lib\Deploy\EnvVarOverrides;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
+use App\Lib\Deploy\Platform\UnknownRecipeException;
 use App\Lib\Deploy\ProjectName;
 use App\Lib\Deploy\Source\GitRemoteProbe;
 use App\Lib\Deploy\Source\GitRepoInput;
@@ -24,6 +25,7 @@ use App\Lib\Domains\AllocatedDomain;
 use App\Lib\Domains\DomainAllocationException;
 use App\Lib\Domains\DomainAllocator;
 use App\Lib\Domains\DomainPlan;
+use App\Lib\Domains\NewDomain;
 use App\Lib\Git\DeployKey;
 use App\Lib\Helper;
 use App\Lib\Project\Create\CreateFollowUp;
@@ -76,10 +78,29 @@ class ProjectCreator
      */
     public function provisionForDeploy(NewProjectInput $input): User
     {
+        self::refuseWhileWebserverSwitches();
         app(DeployPlanContext::class)->set(DeployPlanInput::parse($input->stages));
         app(RecipeChoiceContext::class)->set(RecipeChoiceInput::parse($input->recipe));
 
         return $this->provision($input);
+    }
+
+    /**
+     * PUT /system/php-webserver answers at once and rebuilds every project in the background. A project created
+     * meanwhile writes its webserver config into a tree the switch is replacing, fails half way and leaves its cleanup
+     * failing too, so a create is refused until the switch has ended.
+     *
+     * @throws ProblemException 409 webserver_switching
+     */
+    public static function refuseWhileWebserverSwitches(): void
+    {
+        if (app(System::class)->isChangeWebserverScriptRunning()) {
+            throw ProblemException::conflict(
+                'webserver',
+                'webserver_switching',
+                'The PHP webserver is being switched; try again in a minute.',
+            );
+        }
     }
 
     /** The deploy log for a project that has something to deploy, or null. */
@@ -112,6 +133,21 @@ class ProjectCreator
     }
 
     /**
+     * $input with the name a create without one is given, for a caller that needs the name before
+     * {@see provisionForDeploy()}, which keeps it.
+     *
+     * @throws ProblemException username_required
+     */
+    public static function named(NewProjectInput $input): NewProjectInput
+    {
+        if (! empty($input->params['username'])) {
+            return $input;
+        }
+
+        return new NewProjectInput(self::namedParams($input), $input->nameField, $input->gitToken, $input->envVars, $input->stages, $input->recipe, $input->deployKey);
+    }
+
+    /**
      * Throws ValidationException after finishing the deploy log (cancelled/failed) and cleaning up on errors. A plain
      * template writes no deploy log to hold the account's lock, so it is taken here, or a delete would tear the account down.
      */
@@ -130,12 +166,6 @@ class ProjectCreator
         return $user->hasGitProject() || $user->getTemplate() === 'dind';
     }
 
-    /**
-     * Provision here and leave the deploy to a DeployProject job. The plan and recipe
-     * are parsed before provision, so a malformed one leaves no account behind.
-     *
-     * @throws ValidationException
-     */
     /**
      * The projects that deploy this repository: the same host, owner and name, whatever the scheme, credentials or
      * `.git` the address was given with. What `project:create --update-existing` looks for.
@@ -228,6 +258,7 @@ class ProjectCreator
 
         if (! empty($params['git_repo'])) {
             $this->inspection = self::inspectRepository($params, $input);
+            self::refuseUnknownRecipe($this->inspection);
         }
 
         return self::saveUnderAllocatedDomain($params, $input->nameField, $input->envVars, $followUp);
@@ -261,13 +292,30 @@ class ProjectCreator
      */
     private static function saveUnderAllocatedDomain(array $params, string $nameField, mixed $sentEnvVars, ?CreateFollowUp $followUp = null): User
     {
-        $allocated = self::allocateDomain($params);
         try {
-            return self::saveOnAllocatedDomain($params, $allocated, $nameField, $sentEnvVars, $followUp);
-        } catch (\Throwable $failure) {
-            PanelAlphaConnect::releaseAllocated($allocated);
-            throw $failure;
+            $allocated = self::allocateDomain($params);
+            try {
+                return self::saveOnAllocatedDomain($params, $allocated, $nameField, $sentEnvVars, $followUp);
+            } catch (\Throwable $failure) {
+                PanelAlphaConnect::releaseAllocated($allocated);
+                throw $failure;
+            }
+        } catch (ProblemException $refusal) {
+            throw self::lostNameRace($refusal, $params['username'], $nameField);
         }
+    }
+
+    /**
+     * A parallel create of the same name saves its user and main domain together, so the loser usually finds the domain
+     * taken before the name: the name is what it lost, and it is told so the way a sequential duplicate is.
+     */
+    private static function lostNameRace(ProblemException $refusal, string $username, string $nameField): ProblemException
+    {
+        if (($refusal->problems[0]['field'] ?? null) === 'domain' && User::existsByUsername($username)) {
+            return ProblemException::one($nameField, 'name_taken', ProjectNameRefusal::taken($username));
+        }
+
+        return $refusal;
     }
 
     /**
@@ -277,14 +325,14 @@ class ProjectCreator
     private static function saveOnAllocatedDomain(array $params, AllocatedDomain $allocated, string $nameField, mixed $sentEnvVars, ?CreateFollowUp $followUp = null): User
     {
         $params['domain'] = $allocated->domain;
-        self::assertAllocatedDomainFree($params['domain']);
+        self::assertAllocatedDomainFree($params['domain'], (string) $params['username'], $nameField);
 
         if (! empty($params['git_repo']) && empty($params['template'])) {
             $params['template'] = 'dind';
         }
 
         $user = self::newUser($params, $allocated, $sentEnvVars, $followUp);
-        self::assertNameStillFree($user, $params['domain']);
+        self::assertNameStillFree($user, $params['domain'], $nameField);
 
         $domain = self::saveNewProject($user, self::isWorker($params) ? null : self::mainDomainFor($params), $nameField);
         $followUp?->claimFor($user);
@@ -484,8 +532,8 @@ class ProjectCreator
     }
 
     /**
-     * Seconds, and never a refusal: what it finds is reported in the response and the
-     * deploy log, and the create goes ahead.
+     * Seconds: what it finds is reported in the response and the deploy log, and the create goes ahead, but for a
+     * recipe the repository cannot have ({@see refuseUnknownRecipe()}).
      *
      * @param  array<string, mixed>  $params
      */
@@ -498,6 +546,22 @@ class ProjectCreator
             RecipeChoiceInput::parse($input->recipe),
             DeployPlanInput::parse($input->stages),
         );
+    }
+
+    /**
+     * The file list it read holds the repository's own `.panelalpha` recipes whole, so a recipe id neither they nor
+     * this engine have can never deploy and is refused before the account is made. Not inspected, the id is left to
+     * the deploy, which reads the clone.
+     *
+     * @throws ProblemException
+     */
+    private static function refuseUnknownRecipe(CreateInspection $inspection): void
+    {
+        if ($inspection->code !== UnknownRecipeException::CODE) {
+            return;
+        }
+
+        throw ProblemException::one(RecipeChoiceInput::FIELD, UnknownRecipeException::CODE, (string) $inspection->reason);
     }
 
     /**
@@ -536,10 +600,11 @@ class ProjectCreator
      * The allocator only offers a name it has just found free, so this catches a race,
      * which is worth a 422 rather than a duplicate.
      *
-     * @throws ProblemException domain_taken
+     * @throws ProblemException name_taken, domain_taken
      */
-    private static function assertAllocatedDomainFree(string $domain): void
+    private static function assertAllocatedDomainFree(string $domain, string $username, string $nameField): void
     {
+        self::assertNameNotTaken($username, $nameField);
         if (Domain::existsByName($domain)) {
             throw ProblemException::one(
                 'domain',
@@ -591,12 +656,15 @@ class ProjectCreator
 
     /**
      * Asked again with the username on the model, which ProvisionChecks cannot see: a name left with a home or OS user by an
-     * unfinished rollback would otherwise fail inside the deploy instead of as a 422 the caller can act on.
+     * unfinished rollback would otherwise fail inside the deploy instead of as a 422 the caller can act on. The main
+     * domain is held to the zone rule an addon is ({@see NewDomain::zoneProblem()}): a new project could otherwise serve
+     * its site on a name inside another project's zone.
      *
      * @throws ProblemException
      */
-    private static function assertNameStillFree(User $user, string $domain): void
+    private static function assertNameStillFree(User $user, string $domain, string $nameField): void
     {
+        self::assertNameNotTaken($user->username, $nameField);
         if ($user->project()->hostingExists()) {
             throw ProblemException::one('username', 'name_unavailable', ProjectNameRefusal::heldOnHost($user->username, app(System::class)));
         }
@@ -609,6 +677,10 @@ class ProjectCreator
         $claim = HostDomain::claimRefusal($user->username, $domain);
         if ($claim !== null) {
             throw ProblemException::one('domain', $claim['code'], $claim['message']);
+        }
+        $zone = NewDomain::zoneProblem($user, $domain, []);
+        if ($zone !== null) {
+            throw ProblemException::one('domain', $zone['code'], $zone['message']);
         }
     }
 
@@ -656,6 +728,19 @@ class ProjectCreator
 
         if (! empty($params['dedicated_ipv6']) && ! $user->assignFreeDedicatedIpv6()) {
             self::dropUnassignedDedicatedIp($user, 'dedicated_ipv6');
+        }
+    }
+
+    /**
+     * A create that lost the race for its name to a parallel one finds the winner's project and its domain, which is
+     * named after the project: the name is what collided, so it is answered as the sequential duplicate is.
+     *
+     * @throws ProblemException name_taken
+     */
+    private static function assertNameNotTaken(string $username, string $nameField): void
+    {
+        if ($username !== '' && User::existsByUsername($username)) {
+            throw ProblemException::one($nameField, 'name_taken', ProjectNameRefusal::taken($username));
         }
     }
 

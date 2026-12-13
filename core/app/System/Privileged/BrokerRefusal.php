@@ -13,4 +13,9 @@ final class BrokerRefusal
     {
         return Root::refusalReason($said);
     }
+
+    public static function namesGoneAccount(string $said): bool
+    {
+        return Root::refusedForGoneAccount($said);
+    }
 }

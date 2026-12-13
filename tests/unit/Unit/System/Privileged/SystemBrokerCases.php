@@ -49,6 +49,7 @@ final class SystemBrokerCases
         yield 'users.delete' => [fn () => $u()->delete('alice'), true];
         yield 'users.uid' => [fn () => $u()->uid('alice'), true];
         yield 'users.gid' => [fn () => $u()->gid('alice'), true];
+        yield 'users.group' => [fn () => $u()->group('alice'), true];
         yield 'users.setQuota' => [fn () => $u()->setQuota('alice', 1048576, 50000, '/'), true];
         yield 'users.setQuota, no limit' => [fn () => $u()->setQuota('alice', 0, 0, '/home'), true];
         yield 'users.hostingAccounts' => [fn () => $u()->hostingAccounts(), true];

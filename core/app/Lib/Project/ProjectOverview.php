@@ -10,6 +10,7 @@ use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\HttpsPorts;
 use App\Models\Tunnel;
 use App\Models\User;
+use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\WorkerHealth;
 use App\System\Projects;
 
@@ -143,7 +144,29 @@ final class ProjectOverview
             return self::STATUS_NONE;
         }
 
-        return $facts->isRunning($user) === false ? self::STATUS_DOWN : self::STATUS_LIVE;
+        $running = $facts->isRunning($user);
+        if ($running === true && self::appGone($user, $details, $facts)) {
+            return self::STATUS_DOWN;
+        }
+
+        return $running === false ? self::STATUS_DOWN : self::STATUS_LIVE;
+    }
+
+    /**
+     * A container project whose account runs while the application inside it stopped or was killed: down too, unless
+     * the stop was asked for.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private static function appGone(User $user, array $details, ProjectListFacts $facts): bool
+    {
+        if (! Projects::isDind($user) || $user->isAppStoppedByRequest()) {
+            return false;
+        }
+        $services = $details[AppHealth::DETAIL_SERVICES] ?? null;
+        $services = is_array($services) ? array_values(array_filter($services, 'is_string')) : null;
+
+        return $facts->appRunning($user, $services) === false;
     }
 
     /** A tunnel is reachable from anywhere; a bare local domain may not be. */

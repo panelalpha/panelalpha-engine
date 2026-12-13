@@ -3,6 +3,7 @@
 {"name":"users.delete","host":true,"sudo":["sudo","nsenter","--target","1","--all","userdel","alice"],"broker":["/usr/local/lib/panelalpha/pa-root","--host","users.delete","--","alice"]},
 {"name":"users.uid","host":true,"sudo":["sudo","nsenter","--target","1","--all","id","-u","alice"],"broker":["/usr/local/lib/panelalpha/pa-root","--host","users.uid","--","alice"]},
 {"name":"users.gid","host":true,"sudo":["sudo","nsenter","--target","1","--all","id","-g","alice"],"broker":["/usr/local/lib/panelalpha/pa-root","--host","users.gid","--","alice"]},
+{"name":"users.group","host":true,"sudo":["sudo","nsenter","--target","1","--all","getent","group","alice"],"broker":["/usr/local/lib/panelalpha/pa-root","--host","users.group","--","alice"]},
 {"name":"users.setQuota","host":true,"sudo":["sudo","nsenter","--target","1","--all","setquota","-u","alice","1048576","1048576","50000","50000","/"],"broker":["/usr/local/lib/panelalpha/pa-root","--host","users.setQuota","--","alice","1048576","50000","/"]},
 {"name":"users.setQuota, no limit","host":true,"sudo":["sudo","nsenter","--target","1","--all","setquota","-u","alice","0","0","0","0","/home"],"broker":["/usr/local/lib/panelalpha/pa-root","--host","users.setQuota","--","alice","0","0","/home"]},
 {"name":"users.hostingAccounts","host":true,"broker":["/usr/local/lib/panelalpha/pa-root","--host","users.hostingAccounts","--"]},

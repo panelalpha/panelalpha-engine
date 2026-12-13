@@ -12,8 +12,6 @@ final class RootScripts
 {
     private const AREA = 'scripts';
 
-    private const FILE_NAME = '/\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z/';
-
     private const DOCKER_STORAGE = 'docker';
 
     /**
@@ -48,21 +46,6 @@ final class RootScripts
         }
 
         return Root::action(self::AREA, __FUNCTION__, [Arguments::path($entry), Arguments::mode($mode), Arguments::owner($owner)]);
-    }
-
-    /**
-     * Every `image:` line in the other accounts' compose files, by grep, so a stray match is possible.
-     *
-     * @param  array<int, string>  $composeFileNames
-     * @return list<string>
-     */
-    public function composeImageLines(string $homesDir, string $excludedUsername, array $composeFileNames): array
-    {
-        return Root::action(self::AREA, __FUNCTION__, [
-            Arguments::path($homesDir),
-            Arguments::username($excludedUsername),
-            ...array_map($this->fileName(...), array_values($composeFileNames)),
-        ]);
     }
 
     /**
@@ -115,15 +98,6 @@ final class RootScripts
     public function publishBuildCache(string $layoutDir, string $hostRef): array
     {
         return Root::action(self::AREA, __FUNCTION__, [Arguments::mountPath($layoutDir), Arguments::image($hostRef)]);
-    }
-
-    private function fileName(string $name): string
-    {
-        if (preg_match(self::FILE_NAME, $name) !== 1) {
-            throw InvalidArgument::of('file name', $name);
-        }
-
-        return $name;
     }
 
     /** @return list<string> */

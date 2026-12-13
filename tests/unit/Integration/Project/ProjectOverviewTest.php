@@ -2,11 +2,16 @@
 
 namespace Tests\Integration\Project;
 
+use App\Jobs\DeleteBackup;
+use App\Jobs\DeployProject;
+use App\Jobs\PushState;
+use App\Jobs\RebuildProject;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigLocator;
 use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
 use App\Lib\Project\ProjectDeployState;
 use App\Lib\Project\ProjectOverview;
+use App\Models\Task;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -108,6 +113,42 @@ class ProjectOverviewTest extends TestCase
         $this->assertSame('live', $this->statusOf('new-app', 'active', ['deploy_strategy' => 'php']));
     }
 
+    /** A PHP hosting deploy keeps no deploy log, so the task's completion says when it finished. */
+    public function test_a_deploy_task_completed_after_the_sample_is_not_down_yet(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->deployTask('php-app', '-20 seconds');
+
+        $this->assertSame('live', $this->statusOf('php-app', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    /** A rebuild (and a push, restore or env change) also starts new containers the last sample has not seen. */
+    public function test_a_rebuild_or_push_completed_after_the_sample_is_not_down_yet(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->deployTask('rebuilt', '-20 seconds', RebuildProject::class);
+        $this->deployTask('pushed', '-20 seconds', PushState::class);
+
+        $this->assertSame('live', $this->statusOf('rebuilt', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+        $this->assertSame('live', $this->statusOf('pushed', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    public function test_a_task_that_starts_no_containers_does_not_hide_a_down_project(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->deployTask('php-app', '-20 seconds', DeleteBackup::class);
+
+        $this->assertSame('down', $this->statusOf('php-app', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    public function test_a_deploy_task_completed_before_the_sample_still_reports_down(): void
+    {
+        $this->deployTask('php-app', '-3 minutes');
+        $this->sampleRun('-1 minute', true);
+
+        $this->assertSame('down', $this->statusOf('php-app', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
     public function test_the_stored_deploy_decides_building_and_failed(): void
     {
         $this->sampleRun('-1 minute', true);
@@ -122,6 +163,63 @@ class ProjectOverviewTest extends TestCase
 
         ProjectDeployState::record('up-app', ['id' => '', 'status' => 'failed']);
         $this->assertSame('live', $this->statusOf('up-app', 'active', $details), 'a pointer with no deploy has no verdict');
+    }
+
+    public function test_a_container_project_whose_app_stopped_inside_a_running_account_is_down(): void
+    {
+        $this->sampleRun('-3 minutes', true);
+        $this->sampled('web-app', '-3 minutes');
+        $this->sampledInside('web-app', '-3 minutes', 'app');
+        $this->sampledInside('web-app', '-3 minutes', 'db');
+        $this->sampleRun('-1 minute', true);
+        $this->sampled('web-app', '-1 minute');
+        $this->sampledInside('web-app', '-1 minute', 'db');
+        $details = ['template' => 'dind', 'deploy_strategy' => 'node', 'deployment_status' => 'success', 'health_services' => ['app']];
+
+        $this->assertSame('down', $this->statusOf('web-app', 'active', $details), 'the database alone does not serve the site');
+
+        $this->sampledInside('web-app', '-1 minute', 'app');
+        $this->assertSame('live', $this->statusOf('web-app', 'active', $details));
+    }
+
+    public function test_a_container_project_with_nothing_left_running_inside_is_down(): void
+    {
+        $this->sampleRun('-3 minutes', true);
+        $this->sampled('web-app', '-3 minutes');
+        $this->sampledInside('web-app', '-3 minutes', 'app');
+        $this->sampleRun('-1 minute', true);
+        $this->sampled('web-app', '-1 minute');
+
+        $this->assertSame('down', $this->statusOf('web-app', 'active', ['template' => 'dind', 'deploy_strategy' => 'node', 'deployment_status' => 'success']));
+    }
+
+    public function test_an_app_down_inside_is_not_reported_when_the_sample_cannot_tell(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->sampled('blind-app', '-1 minute');
+        $dind = ['template' => 'dind', 'deploy_strategy' => 'node', 'deployment_status' => 'success', 'health_services' => ['app']];
+
+        $this->assertSame('live', $this->statusOf('blind-app', 'active', $dind), 'no container ever sampled inside: the host may not show them');
+
+        $this->sampledInside('blind-app', '-1 minute', null);
+        $this->assertSame('live', $this->statusOf('blind-app', 'active', $dind), 'a container the daemon did not name may be the app');
+
+        $this->sampled('stopped-app', '-1 minute');
+        $this->sampledInside('stopped-app', '-5 minutes', 'app');
+        $this->assertSame('live', $this->statusOf('stopped-app', 'active', $dind + ['app_stopped_by_request' => true]), 'a stop asked for is not a fault');
+
+        $this->sampled('php-app', '-1 minute');
+        $this->assertSame('live', $this->statusOf('php-app', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']), 'PHP hosting runs no containers inside');
+    }
+
+    public function test_containers_sampled_only_before_the_last_deploy_say_nothing(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->sampled('redeployed', '-1 minute');
+        $this->sampledInside('redeployed', '-10 minutes', 'app');
+        ProjectDeployState::record('redeployed', ['id' => 'd4', 'status' => 'success', 'finished_at' => Carbon::now()->subMinutes(5)->getTimestamp()]);
+
+        $this->assertSame('live', $this->statusOf('redeployed', 'active', ['template' => 'dind', 'deploy_strategy' => 'node']));
     }
 
     /** Its welcome site may be up: the project is still neither building nor deployed. */
@@ -169,9 +267,37 @@ class ProjectOverviewTest extends TestCase
         DB::table('project_sample_runs')->insert(['timestamp' => Carbon::now('UTC')->modify($ago)->format('Y-m-d H:i:s'), 'listed' => $listed]);
     }
 
+    private function deployTask(string $username, string $ago, string $jobType = DeployProject::class): void
+    {
+        // A project's tasks start after its row is stored; a row stored after them takes the name from them.
+        User::query()->firstOrNew(['username' => $username])->forceFill(['domain' => $username . '.example.com'])->save();
+        $at = Carbon::now('UTC')->modify($ago);
+        Task::query()->forceCreate([
+            'job_id' => 'job-'.$username,
+            'queue' => 'default',
+            'job_type' => $jobType,
+            'status' => 'completed',
+            'username' => $username,
+            'queued_at' => $at,
+            'started_at' => $at,
+            'completed_at' => $at,
+        ]);
+    }
+
     private function sampled(string $username, string $ago): void
     {
         DB::table('project_metrics')->insert(['timestamp' => Carbon::now('UTC')->modify($ago)->format('Y-m-d H:i:s'), 'username' => $username, 'cpu_percent' => 1.0]);
+    }
+
+    private function sampledInside(string $username, string $ago, ?string $service): void
+    {
+        DB::table('project_metrics')->insert([
+            'timestamp' => Carbon::now('UTC')->modify($ago)->format('Y-m-d H:i:s'),
+            'username' => $username,
+            'container_id' => substr(hash('sha256', $username . $ago . $service . microtime()), 0, 64),
+            'service' => $service,
+            'cpu_percent' => 1.0,
+        ]);
     }
 
     private function shipped(string $gitUrl): AppConfig

@@ -2,7 +2,14 @@
 
 namespace App\Lib\Project;
 
+use App\Jobs\ApplyEnvVars;
+use App\Jobs\ApplyOperatorImage;
+use App\Jobs\CreateStaging;
 use App\Jobs\DeployProject;
+use App\Jobs\PushState;
+use App\Jobs\RebuildProject;
+use App\Jobs\RestoreBackup;
+use App\Jobs\RestoreBackupInto;
 use App\Lib\Host\ProjectStats;
 use App\Models\Domain;
 use App\Models\Task;
@@ -25,6 +32,10 @@ final class ProjectListFacts
      * @param  array<string, array{cpu_percent: ?float, memory_bytes: ?int, memory_limit_bytes: ?int, sampled_at: string}>  $usage  by username
      * @param  array<string, array{status: string, finished_at: ?int}>  $deploys  latest deploy by username
      * @param  ?Carbon  $listedAt  the newest recent sample that saw every running container
+     * @param  array<string, list<?string>>  $containers  by username: the compose service of each container its latest sample saw inside it
+     * @param  array<string, Carbon>  $containersSeen  by username: when a container inside it was last sampled
+     * @param  array<string, int>  $deployTasksFinished  when the last deploy task completed, by username: a PHP hosting
+     *                                                   deploy keeps no deploy log, so $deploys has no finished_at for it
      */
     private function __construct(
         private readonly array $usernames,
@@ -34,6 +45,9 @@ final class ProjectListFacts
         private readonly array $usage,
         private readonly array $deploys,
         private readonly ?Carbon $listedAt,
+        private readonly array $containers = [],
+        private readonly array $containersSeen = [],
+        private readonly array $deployTasksFinished = [],
     ) {}
 
     /**
@@ -48,15 +62,19 @@ final class ProjectListFacts
             return new self([], [], [], [], [], [], null);
         }
         $usernames = $saved->map(static fn (User $user): string => (string) $user->username)->values()->all();
+        $usage = ProjectStats::latestOf($usernames);
 
         return new self(
             array_fill_keys($usernames, true),
             self::queuedDeploys($usernames),
             self::tunnels($saved->keys()->all()),
             self::mainDomains($saved),
-            ProjectStats::latestOf($usernames),
+            $usage,
             ProjectDeployState::of($usernames),
             ProjectStats::listedAt(),
+            ProjectStats::containersAtLatest($usage),
+            ProjectStats::containersLastSeen($usernames),
+            self::deployTasksFinished($usernames),
         );
     }
 
@@ -85,13 +103,49 @@ final class ProjectListFacts
         if ($this->listedAt === null) {
             return null;
         }
-        $finishedAt = $this->deployOf($user)['finished_at'] ?? null;
-        if ($finishedAt !== null && $finishedAt > $this->listedAt->getTimestamp()) {
+        $finishedAt = max($this->deployOf($user)['finished_at'] ?? 0, $this->deployTasksFinished[(string) $user->username] ?? 0);
+        if ($finishedAt > $this->listedAt->getTimestamp()) {
             return null;
         }
         $sampledAt = $this->usageOf($user)['sampled_at'] ?? null;
 
         return $sampledAt !== null && Carbon::parse($sampledAt)->greaterThanOrEqualTo($this->listedAt);
+    }
+
+    /**
+     * Whether the latest sample of a running account saw its application inside it: one of $services (the services
+     * publishing its port) when they are known, else any container. False only when that sample proves it gone: a
+     * container it did not name is not "another service", and an account with no container sampled since its last
+     * deploy finished may only be one whose containers the host cannot see.
+     *
+     * @param  ?list<string>  $services
+     */
+    public function appRunning(User $user, ?array $services): ?bool
+    {
+        $username = (string) $user->username;
+        $seen = $this->containers[$username] ?? null;
+        if ($seen === null) {
+            return null;
+        }
+
+        if ($seen === []) {
+            $lastSeen = $this->containersSeen[$username] ?? null;
+            $finishedAt = $this->deployOf($user)['finished_at'] ?? null;
+            if ($lastSeen === null || ($finishedAt !== null && $lastSeen->getTimestamp() < $finishedAt)) {
+                return null;
+            }
+
+            return false;
+        }
+
+        if ($services === null || $services === []) {
+            return true;
+        }
+        if (array_intersect($services, array_filter($seen, 'is_string')) !== []) {
+            return true;
+        }
+
+        return in_array(null, $seen, true) ? null : false;
     }
 
     /** @return Collection<int, Tunnel> */
@@ -132,6 +186,49 @@ final class ProjectListFacts
             ->all();
 
         return array_fill_keys(array_map('strval', $queued), true);
+    }
+
+    /**
+     * The tasks that start a project's containers again: a deploy, a rebuild, a push or restore into it, a staging
+     * copy, an env var or image change. Until the host samples the new containers, the last sample cannot prove the
+     * project down.
+     */
+    private const CONTAINER_STARTING_JOBS = [
+        DeployProject::class,
+        RebuildProject::class,
+        PushState::class,
+        RestoreBackup::class,
+        RestoreBackupInto::class,
+        CreateStaging::class,
+        ApplyEnvVars::class,
+        ApplyOperatorImage::class,
+    ];
+
+    /**
+     * When each project's last task that started its containers again completed (unix time).
+     *
+     * @param  list<string>  $usernames
+     * @return array<string, int>
+     */
+    private static function deployTasksFinished(array $usernames): array
+    {
+        $rows = Task::query()
+            ->whereIn('username', $usernames)
+            ->whereIn('job_type', self::CONTAINER_STARTING_JOBS)
+            ->whereNotNull('completed_at')
+            ->groupBy('username')
+            ->selectRaw('username, MAX(completed_at) AS finished')
+            ->toBase()
+            ->get();
+
+        $finished = [];
+        foreach ($rows as $row) {
+            if (is_string($row->finished) && $row->finished !== '') {
+                $finished[(string) $row->username] = Carbon::parse($row->finished, 'UTC')->getTimestamp();
+            }
+        }
+
+        return $finished;
     }
 
     /**

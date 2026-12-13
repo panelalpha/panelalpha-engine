@@ -58,11 +58,6 @@ class DindAccountStorageTest extends TestCase
         $this->assertNull($this->storage->parseFreeBytes("df: /home/x/docker: No such file or directory\n"));
     }
 
-    public function test_the_wipe_script_is_shell_the_account_can_run(): void
-    {
-        $this->assertNotSame('', trim($this->storage->fullWipeScript()));
-    }
-
     public function test_stopping_the_engine_uses_the_accounts_own_init(): void
     {
         // No systemd inside the account container.

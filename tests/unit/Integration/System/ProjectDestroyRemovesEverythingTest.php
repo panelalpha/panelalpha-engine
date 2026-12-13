@@ -33,6 +33,9 @@ class ProjectDestroyRemovesEverythingTest extends TestCase
     /** @var list<string> */
     private array $calls = [];
 
+    /** @var list<list<string>> */
+    private array $hostCommands = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -76,6 +79,46 @@ class ProjectDestroyRemovesEverythingTest extends TestCase
 
         $this->assertNull(User::findByUsername('shop'));
         $this->assertSame(['rebuild domains'], $this->calls);
+    }
+
+    /** The custom maintenance page lives in the engine's directory, not the home, and outlived the deleted project. */
+    public function test_the_maintenance_page_of_a_project_in_maintenance_goes_with_it(): void
+    {
+        $user = $this->makeUser('shop', ['template' => 'default', 'maintenance_enabled' => true, 'maintenance_page_html' => '<html>page</html>']);
+
+        $this->system()->project($user->refresh())->destroy();
+
+        $this->assertNull(User::findByUsername('shop'));
+        $removed = array_values(array_filter(
+            $this->hostCommands,
+            static fn (array $cmd): bool => LocalRoot::action($cmd) === 'files.removeIfExists'
+                && str_ends_with((string) (LocalRoot::values($cmd)[0] ?? ''), '/webserver-config/maintenance/shop.html'),
+        ));
+        $this->assertCount(1, $removed);
+    }
+
+    /**
+     * A create refused because something on the host already held its name made nothing there: its records go, and the
+     * home and project directory that hold the name are left where a delete would have removed them.
+     */
+    public function test_forgetting_the_records_leaves_what_holds_the_name_on_the_host(): void
+    {
+        mkdir($this->root . '/engine', 0777, true);
+        mkdir($this->root . '/home', 0777, true);
+        $user = $this->makeUser('shop', ['template' => 'default']);
+
+        try {
+            $this->system()->project($user->refresh())->forgetRecords();
+
+            $this->assertNull(User::findByUsername('shop'));
+            $this->assertDirectoryExists($this->root . '/engine');
+            $this->assertDirectoryExists($this->root . '/home');
+            $this->assertSame(['rebuild domains'], $this->calls);
+        } finally {
+            rmdir($this->root . '/engine');
+            rmdir($this->root . '/home');
+            rmdir($this->root);
+        }
     }
 
     public function test_the_webhook_a_hook_registered_at_the_git_provider_is_deleted_there_too(): void
@@ -135,9 +178,13 @@ class ProjectDestroyRemovesEverythingTest extends TestCase
         $webserver = Mockery::mock(Webserver::class);
         $webserver->shouldReceive('deleteDomainsConfigs', 'deleteDomainsLogsDirs');
         $ftp = Mockery::mock(PureFtpd::class);
-        $ftp->shouldReceive('userExists')->andReturnUsing(static fn (string $name): bool => $name === 'shop_ftp');
-        $ftp->shouldReceive('deleteUser')->andReturnUsing(function (string $name): void {
+        $ftp->shouldReceive('deleteUserIfExists')->andReturnUsing(function (string $name): bool {
+            if ($name !== 'shop_ftp') {
+                return false;
+            }
             $this->calls[] = "ftp delete {$name}";
+
+            return true;
         });
         $ftp->shouldReceive('reload')->andReturnUsing(function (): void {
             $this->calls[] = 'ftp reload';
@@ -170,10 +217,11 @@ class ProjectDestroyRemovesEverythingTest extends TestCase
         });
         $system->shouldReceive('exec')->andReturnUsing(function (array $cmd): string {
             $this->calls[] = 'host ' . LocalRoot::action($cmd);
+            $this->hostCommands[] = $cmd;
 
             return '';
         });
-        $system->shouldReceive('rebuildDomains')->andReturnUsing(function (): bool {
+        $system->shouldReceive('rebuildAfterDomainsRemoved')->andReturnUsing(function (): bool {
             $this->calls[] = 'rebuild domains';
 
             return true;

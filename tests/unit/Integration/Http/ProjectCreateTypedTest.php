@@ -248,6 +248,15 @@ class ProjectCreateTypedTest extends TestCase
         $this->assertNothingCreated();
     }
 
+    public function test_an_env_var_name_the_env_vars_endpoint_refuses_names_the_typed_field(): void
+    {
+        $response = $this->create(['name' => 'envname', 'source' => ['type' => 'none'], 'build' => ['env_vars' => ["A\nB" => 'c']]]);
+
+        $response->assertStatus(422);
+        $this->assertSame([['field' => 'build.env_vars', 'code' => 'env_vars_invalid_key']], $this->problems($response, ['field', 'code']));
+        $this->assertNothingCreated();
+    }
+
     public function test_a_provisioning_refusal_names_the_typed_field(): void
     {
         $this->makeUser('takenname');
@@ -541,6 +550,21 @@ class ProjectCreateTypedTest extends TestCase
         $this->assertSame('source_inspect', $hints[1]['tool']);
         $this->assertSame(['source' => 'https://github.com/octocat/Spoon-Knife', 'branch' => 'test-branch', 'recipe' => null], $hints[1]['arguments']);
         $this->assertSame(['name' => 'mcprefused', 'recipe' => null], $hints[3]['arguments']);
+    }
+
+    /** MCP skips the trimming middleware: a blank name is refused like any other bad name, never a 500 or the fallback `app`. */
+    public function test_a_blank_name_over_mcp_is_refused_on_the_name_field(): void
+    {
+        Setting::setRuntimeSettings(['default_wildcard_domain' => 'sites.example.test']);
+
+        foreach ([' ', '', "\t", "\n"] as $name) {
+            $content = (string) (new ProjectCreateTool)->handle(new Request(['name' => $name]))->content();
+            $answer = json_decode($content, true);
+
+            $this->assertSame(422, $answer['status'] ?? null, json_encode($name).': '.$content);
+            $this->assertSame('name', $answer['data']['problems'][0]['field'] ?? null, $content);
+        }
+        $this->assertNothingCreated();
     }
 
     private function create(array $body): TestResponse

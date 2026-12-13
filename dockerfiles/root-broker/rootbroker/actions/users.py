@@ -140,6 +140,7 @@ ACTIONS = {
     'delete': host(reads(values.username), delete),
     'uid': host(reads(values.username), lambda context, name: ['id', '-u', name]),
     'gid': host(reads(values.username), lambda context, name: ['id', '-g', name]),
+    'group': host(reads(values.username), lambda context, name: ['getent', 'group', name]),
     'hostingAccounts': host(reads(), hosting_accounts, native=True),
     'setQuota': host(reads(values.username, values.count, values.count, values.path), set_quota),
 }

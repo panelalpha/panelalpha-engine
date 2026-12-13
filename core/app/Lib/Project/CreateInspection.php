@@ -9,7 +9,8 @@ use App\Lib\Findings\Finding;
 
 /**
  * What the inspection a create runs before cloning found: a verdict, or why it was not inspected.
- * It never refuses a create; it is reported in the create response and the deploy log.
+ * It refuses a create only for a recipe the repository cannot have; the rest is reported in the create response and
+ * the deploy log.
  */
 final class CreateInspection
 {

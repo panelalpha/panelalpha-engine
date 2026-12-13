@@ -150,6 +150,20 @@ class Domain extends Model
             ->first();
     }
 
+    /**
+     * Deletes the rows of domains whose project is gone, which would keep their names taken and their vhosts rendered.
+     *
+     * @return list<string> the names deleted
+     */
+    public static function deleteWithoutProject(): array
+    {
+        /** @var list<string> $names */
+        $names = self::query()->whereDoesntHave('user')->pluck('domain')->all();
+        self::query()->whereDoesntHave('user')->delete();
+
+        return $names;
+    }
+
     public function getUser(): User
     {
         if ($this->user === null) {
@@ -253,9 +267,13 @@ class Domain extends Model
         return array_values(array_unique(['/'.$this->domain, $this->getDocumentRoot()]));
     }
 
+    /**
+     * Never with SSL turned off: such a domain has no HTTPS site, and a redirect to one sent visitors to whichever
+     * site answers the address on 443 (the default one, another certificate, a 404).
+     */
     public function forceHttpsRedirectEnabled(): bool
     {
-        return ! empty($this->getDetails()['force_https_redirect']);
+        return ! empty($this->getDetails()['force_https_redirect']) && $this->sslEnabled();
     }
 
     public function setForceHttpsRedirect(bool $force): void

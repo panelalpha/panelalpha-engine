@@ -15,10 +15,12 @@ use App\Models\IpSubnet;
 use App\Models\Setting;
 use App\Models\User;
 use App\System;
+use App\System\Services\Webserver\PanelHostNames;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
@@ -27,6 +29,23 @@ use Symfony\Component\Process\Process;
 
 class IpController extends Controller
 {
+    private const ASSIGN_LOCK = 'ip-assign';
+
+    private const ASSIGN_LOCK_SECONDS = 10;
+
+    /**
+     * Ranges no site can be served from: "this network", multicast and the reserved block holding the limited broadcast
+     * address, and IPv6's unspecified, loopback and multicast addresses.
+     */
+    private const UNUSABLE_RANGES = [
+        '0.0.0.0/8' => 'the "this network" block',
+        '224.0.0.0/4' => 'multicast',
+        '240.0.0.0/4' => 'the reserved block with the broadcast address',
+        '::/128' => 'the unspecified address',
+        '::1/128' => 'loopback',
+        'ff00::/8' => 'multicast',
+    ];
+
     #[OA\Get(
         path: '/ip/subnets',
         summary: 'List IP subnets',
@@ -157,6 +176,7 @@ class IpController extends Controller
          */
         $params = $request->validated();
         $family = $this->subnetFamily($params['ip'], $params['mask']);
+        $this->assertUsableSubnet($params['ip'], (int) $params['mask']);
         $this->assertSubnetIsNew($params['ip'], $params['mask']);
         if ($family === 4) {
             $this->assertOffTheHostsOwnNetworks(app(System::class), $params['ip'], (int) $params['mask']);
@@ -268,6 +288,24 @@ class IpController extends Controller
         }
     }
 
+    /**
+     * A subnet that lies inside one of {@see UNUSABLE_RANGES}. One that only overlaps one is left to the check against
+     * the host's own networks.
+     *
+     * @throws ValidationException
+     */
+    private function assertUsableSubnet(string $ip, int $mask): void
+    {
+        foreach (self::UNUSABLE_RANGES as $range => $what) {
+            [, $rangeMask] = explode('/', $range);
+            if ($mask >= (int) $rangeMask && IpUtils::checkIp($ip, $range)) {
+                throw ValidationException::withMessages([
+                    'ip' => "Subnet {$ip}/{$mask} is in {$range}, {$what}: no site can be served from it.",
+                ]);
+            }
+        }
+    }
+
     private function assertSubnetIsNew(string $ip, int|string $mask): void
     {
         if (IpSubnet::query()->where([
@@ -342,6 +380,7 @@ class IpController extends Controller
         )),
         responses: [
             new OA\Response(response: 201, description: 'IP assigned', content: new OA\JsonContent(ref: '#/components/schemas/AssignedIp')),
+            new OA\Response(response: 422, description: 'Validation error, or the project is a system project (the panel\'s own among them), which keeps the server\'s address', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function assignIpAddress(AssignIpRequest $request): IpAssignedResource
@@ -356,15 +395,21 @@ class IpController extends Controller
          */
         $params = $request->validated();
         $user = $this->projectFromParams($params);
+        $this->refuseSystemProject($user, $params);
         $ipSubnet = $this->subnetFromParams($params);
         $address = self::canonicalAddress($params['ip_address']);
-        $this->assertAssignable($address, $ipSubnet, $user);
 
-        $ip = IpAssigned::create([
-            'user_id' => $user->id,
-            'ip_subnet_id' => $params['ip_subnet_id'],
-            'ip_address' => $address,
-        ]);
+        // The check and the insert hold one lock, so parallel assigns of one address cannot both pass the check.
+        /** @var IpAssigned $ip */
+        $ip = Cache::lock(self::ASSIGN_LOCK, self::ASSIGN_LOCK_SECONDS)->block(self::ASSIGN_LOCK_SECONDS, function () use ($address, $ipSubnet, $user): IpAssigned {
+            $this->assertAssignable($address, $ipSubnet, $user);
+
+            return IpAssigned::create([
+                'user_id' => $user->id,
+                'ip_subnet_id' => $ipSubnet->id,
+                'ip_address' => $address,
+            ]);
+        });
 
         $system = app(System::class);
         $this->addAddressToHostOrRollBack($system, $ip, $ipSubnet);
@@ -399,6 +444,27 @@ class IpController extends Controller
     }
 
     /**
+     * System projects, the panel's own among them, answer on the server's address, where the catch-all and the Admin
+     * Area's port send their visitors. An address assigned to one would move its vhosts and the proxy's default servers
+     * off that address, which only a shell on the host could undo.
+     *
+     * @param  array{user_id?: int, username?: string}  $params
+     *
+     * @throws ValidationException
+     */
+    private function refuseSystemProject(User $user, array $params): void
+    {
+        if (! $user->isSystem() && ! PanelHostNames::isPanel($user)) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            (! empty($params['user_id']) ? 'user_id' : 'username') => "{$user->username} is a system project of this "
+                .'engine and answers on the server\'s own address, so no IP address can be assigned to it.',
+        ]);
+    }
+
+    /**
      * @param  array{ip_subnet_id: int}  $params
      *
      * @throws ValidationException
@@ -430,19 +496,21 @@ class IpController extends Controller
             ]);
         }
 
-        /** @var ?IpAssigned */
-        $alreadyAssigned = IpAssigned::query()
-            ->where('ip_subnet_id', $ipSubnet->id)
-            ->where('ip_address', $address)
-            ->first();
+        // Every row of the address counts, whatever subnet it came through: only the first row of this subnet was
+        // read, so a second assign to the same project passed whenever another project's row came first (duplicate
+        // `listen` lines nginx refuses), and an overlapping subnet dedicated the address twice.
+        /** @var Collection<int, IpAssigned> $holders */
+        $holders = IpAssigned::query()->with('ipSubnet')->where('ip_address', $address)->get();
 
-        if ($alreadyAssigned && $alreadyAssigned->user_id == $user->id) {
+        if ($holders->contains(static fn (IpAssigned $row): bool => (int) $row->user_id === (int) $user->id)) {
             throw ValidationException::withMessages([
                 'ip_address' => "IP address {$address} is already assigned to the user.",
             ]);
         }
 
-        if (! $ipSubnet->is_shared && $alreadyAssigned) {
+        $exclusive = ! $ipSubnet->is_shared
+            || $holders->contains(static fn (IpAssigned $row): bool => ! $row->ipSubnet?->is_shared);
+        if ($exclusive && $holders->isNotEmpty()) {
             throw ValidationException::withMessages([
                 'ip_address' => "IP address {$address} is not shared and it's already assigned.",
             ]);

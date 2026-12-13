@@ -11,6 +11,7 @@ use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Http\Controllers\Concerns\StreamsNdjson;
 use App\Http\Requests\ArchiveModeInput;
+use App\Http\Requests\Concerns\PageNumber;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\ProjectCreateRequest;
 use App\Http\Requests\ProjectDeleteRequest;
@@ -38,6 +39,7 @@ use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\Create\ProjectCreation;
 use App\Lib\Project\Create\ProjectSourceSetter;
 use App\Lib\Project\CreateInspection;
+use App\Lib\Project\LsphpSettingsChange;
 use App\Lib\Project\ProjectCopier;
 use App\Lib\Project\ProjectCreator;
 use App\Lib\Project\ProjectDeleter;
@@ -46,10 +48,17 @@ use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\WorkloadChange;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
+use App\Rules\EnvVarKeys;
+use App\Rules\EnvVarKeysNotReserved;
 use App\Rules\EnvVarValues;
 use App\System;
+use App\System\Project as ProjectAggregate;
+use App\System\Project\Cron;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
+use App\System\Project\FileLogins;
+use App\System\Project\PhpHosting;
+use App\System\Project\Runtime;
 use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -65,10 +74,13 @@ class UserController extends Controller
 {
     use StreamsNdjson;
 
+    /** The limits a disk quota enforces. */
+    private const QUOTA_LIMITS = ['disk_space_limit', 'inodes_limit'];
+
     /** How a create answers with what it found in the repository before cloning it. */
     private const INSPECTION_DOC = 'A public github.com repository with no git_token is inspected from its '
         .'file list before anything is created, by the detection POST /source/inspect runs, in '
-        .'seconds. It never refuses the create: `data.inspection` carries `verdict` and `strategy`, '
+        .'seconds. It refuses the create only for a `recipe` neither the repository nor this engine has (422 `recipe_unknown`); otherwise `data.inspection` carries `verdict` and `strategy`, '
         .'and when the repository may not deploy as it stands (`verdict` not_deployable, '
         .'placeholder or no_start_command) also `reason` and `suggestion`, which open the deploy '
         .'log as warnings. It is null when nothing was inspected: no git_repo, another host, a '
@@ -86,7 +98,7 @@ class UserController extends Controller
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [
-            new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 15, minimum: 1)),
+            new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 15, minimum: 1, maximum: 200)),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Paginated list of users', content: new OA\JsonContent(
@@ -104,13 +116,14 @@ class UserController extends Controller
     public function index(Request $request)
     {
         $params = $request->validate([
-            'per_page' => 'integer|min:1',
+            'per_page' => 'integer|min:1|max:200',
+            'page' => PageNumber::rules(),
         ]);
 
         $query = $this->listedProjects();
 
         /** @var LengthAwarePaginator */
-        $users = $query->paginate($params['per_page'] ?? 15);
+        $users = $query->paginate($params['per_page'] ?? 15)->withQueryString();
 
         return new UserCollection($users);
     }
@@ -212,7 +225,7 @@ class UserController extends Controller
             .'`restore_into_pgsql_unsupported` (one holding PostgreSQL databases); unscoped tokens only; '
             .'`details.action` `create_from_backup`. A template or a backup whose manifest has its secret values sealed '
             .'with a backup key this engine does not hold (GET /system/backup-key) is refused before anything is made: '
-            .'409 `backup_key_mismatch` on `source.name` or `source.backup`, with the `key_fingerprint` it needs. The task of a `template` or `backup` create carries `details.domain`, the '
+            .'409 `backup_key_mismatch` on `source.name` or `source.backup`, with the `key_fingerprint` it needs. A template whose delete is queued is refused with 409 `template_busy` on `source.name`. The task of a `template` or `backup` create carries `details.domain`, the '
             .'new project\'s domain, allocated when none was sent, and when it fails `details.error_code` beside '
             .'`details.error`: `checksum_mismatch` (an item does not match the manifest\'s sha256), `template_changed` or '
             .'`backup_changed` (the manifest changed since the call), `template_not_found`, `stored_backup_not_found`, '
@@ -233,7 +246,8 @@ class UserController extends Controller
             .'/system/info lists `project_source` in `features` where this body is understood. Unless the caller has a '
             .'domain of its own, leave `domain` out: the engine picks the best public name it can (a configured sites '
             .'base domain, else a free panelalpha.online label, else <name>.<cert_domain>; a copy of a project is named '
-            .'clone.<source domain>), and project_get says which. X-Deploy-Stream is not supported here. '
+            .'clone.<source domain>), and project_get says which. X-Deploy-Stream is not supported here. A call that '
+            .'sends no body at all is refused with 400 `body_required`; `{}` is the empty container project. '
             .self::INSPECTION_DOC,
         summary: 'Create a new hosting project (async)',
         x: ['mcp-description' => 'Creates a project and deploys it in the background: answers a task `id`; poll task_get until '
@@ -282,6 +296,7 @@ class UserController extends Controller
             )),
             new OA\Response(response: 400, description: 'X-Deploy-Stream is not supported on the async path'),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'The PHP webserver is being switched (problems[].code webserver_switching); try again once it has ended', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function storeAsync(ProjectCreateRequest $request, ProjectCreation $creation): JsonResponse
@@ -298,6 +313,7 @@ class UserController extends Controller
             .'body POST /projects still accepts, so over the REST API a body of only a name is classic hosting '
             .'unless `template` is dind; the MCP tool sends dind when `template` is omitted. Supports X-Deploy-Stream: ndjson '
             .'for a container project (template dind or a git_repo); with classic hosting the header is refused with 400. '
+            .'A call that sends no body at all is refused with 400 `body_required`. '
             .'Unless the caller has a domain of its own, the name to give a project is a free '
             .'label under panelalpha.online: the zone is a wildcard in front of the PanelAlpha Online '
             .'proxy, so any label resolves worldwide, with a trusted certificate, and no DNS to '
@@ -458,6 +474,7 @@ class UserController extends Controller
             new OA\Response(response: 201, description: 'Project created; the User resource plus `inspection`, as described above.', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 400, description: 'X-Deploy-Stream with an unsupported value, or for classic hosting'),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'The PHP webserver is being switched (problems[].code webserver_switching); try again once it has ended', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function store(UserStoreRequest $request, ProjectCreator $creator): JsonResponse|StreamedResponse
@@ -687,7 +704,7 @@ class UserController extends Controller
                     ]
                 ),
                 new OA\Property(
-                    property: 'zip_path',
+                    property: 'zip_path', maxLength: 4096,
                     type: 'string',
                     nullable: true,
                     description: 'Optional archive under the project home to import into ~/project before detect/apply'
@@ -704,7 +721,7 @@ class UserController extends Controller
                     x: ['mcp-description' => 'replace (default): ~/project becomes the archive, files it does not carry are removed. overwrite: its files are written over the ones there, nothing is removed.']
                 ),
                 new OA\Property(
-                    property: 'recipe',
+                    property: 'recipe', maxLength: 64,
                     type: 'string',
                     nullable: true,
                     description: 'Deploy with this recipe instead of the one detection picks. Takes an id '
@@ -750,7 +767,8 @@ class UserController extends Controller
 
         /** @var array{env_vars?: array<string, string>, zip_path?: string} $params */
         $params = $request->validate([
-            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarValues],
+            // The same keys PUT /env-vars takes, refused with the same 422.
+            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarKeys, new EnvVarKeysNotReserved($user->getEnvVars()), new EnvVarValues],
             'env_vars.*' => 'string|nullable|max:8192',
             'zip_path' => 'string|nullable|max:4096',
             'stages' => 'array|nullable',
@@ -868,7 +886,7 @@ class UserController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['zip_path'],
             properties: [
-                new OA\Property(property: 'zip_path', type: 'string', example: '/project/app.zip'),
+                new OA\Property(property: 'zip_path', maxLength: 4096, type: 'string', example: '/project/app.zip'),
                 new OA\Property(
                     property: 'mode',
                     type: 'string',
@@ -893,7 +911,7 @@ class UserController extends Controller
                     ]
                 ),
                 new OA\Property(
-                    property: 'recipe',
+                    property: 'recipe', maxLength: 64,
                     type: 'string',
                     nullable: true,
                     description: 'Deploy with this recipe instead of the one detection picks. Takes an id '
@@ -941,7 +959,8 @@ class UserController extends Controller
         /** @var array{zip_path: string, env_vars?: array<string, string>} $params */
         $params = $request->validate([
             'zip_path' => 'string|required|max:4096',
-            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarValues],
+            // The same keys PUT /env-vars takes, refused with the same 422.
+            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarKeys, new EnvVarKeysNotReserved($user->getEnvVars()), new EnvVarValues],
             'env_vars.*' => 'string|nullable|max:8192',
             'stages' => 'array|nullable',
             'recipe' => 'string|nullable|max:64',
@@ -1199,12 +1218,12 @@ class UserController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'Updated project. A container project takes a new memory or CPU limit at once; '
+            new OA\Response(response: 200, description: 'Updated project. A project takes a new memory or CPU limit at once on its account container; '
                 .'`warnings` is present when its running container could not take the CPU limit, which then applies when '
                 .'the container is next recreated. `task` is the redeploy a changed `workload` queued', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'A new `domain` while a backup or restore of the project is queued or running, or while it is being deleted. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error; on domain: domain_taken when the domain is already on this engine, domain_proxy_zone for a name under panelalpha.online, domain_has_tunnels while the main domain has tunnels other than its own PanelAlpha Online name, domain_rename_failed when the rename itself fails', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -1239,6 +1258,8 @@ class UserController extends Controller
          * }
          */
         $params = $request->validated();
+        $lsphpBefore = $user->getLsPhpSettings();
+        $quotaBefore = self::quotaLimits($user);
 
         if (array_key_exists('email', $params)) {
             $user->email = $params['email'];
@@ -1246,12 +1267,17 @@ class UserController extends Controller
         $this->applyResourceLimits($user, $params);
         $this->applyServiceSettings($user, $params);
 
-        if (array_key_exists('domain', $params)) {
-            MainDomainRename::apply($user, (string) $params['domain']);
+        if (array_key_exists('domain', $params) && strcasecmp(trim((string) $params['domain']), (string) $user->domain) !== 0) {
+            // Not under a running backup or restore, and none starts while the main domain moves.
+            app(ProjectRebuild::class)->whileNoBackup($user, static function () use ($user, $params): void {
+                MainDomainRename::apply($user, (string) $params['domain']);
+                $user->save();
+            });
         }
 
         $user->save();
-        $warnings = $this->applyLimitsNow($user, $params);
+        app(LsphpSettingsChange::class)->apply($user, $lsphpBefore);
+        $warnings = $this->applyLimitsNow($user, $params, $quotaBefore);
         $task = array_key_exists(WorkloadChange::FIELD, $params) ? app(WorkloadChange::class)->apply($user, (string) $params[WorkloadChange::FIELD]) : null;
         $resource = new UserResource($user);
 
@@ -1287,16 +1313,60 @@ class UserController extends Controller
     }
 
     /**
-     * A new memory or CPU limit is applied to the running account at once, not at the next rebuild.
+     * A new disk, inode, memory or CPU limit is applied at once, not at the next rebuild: a running project is never
+     * re-provisioned, so a quota set only there would keep the limit it was created with.
+     *
+     * A quota setquota refuses for the limits themselves fails the request instead of being stored unenforced.
      *
      * @param  array<string, mixed>  $params
-     * @return list<string> why a limit waits for the account's container to be recreated
+     * @param  array{disk_space_limit: int|null, inodes_limit: int|null}  $quotaBefore
+     * @return list<string> why a limit is saved but not in force yet
+     *
+     * @throws ValidationException
      */
-    private function applyLimitsNow(User $user, array $params): array
+    private function applyLimitsNow(User $user, array $params, array $quotaBefore): array
     {
-        $runtime = $user->project(app(System::class))->runtime();
-        if (! $runtime instanceof Dind) {
-            return [];
+        $project = $user->project(app(System::class));
+        $sentQuota = array_intersect(array_keys($params), self::QUOTA_LIMITS);
+        $quotaApplied = $sentQuota === [] || self::quotaApplied($project);
+        $refusal = $quotaApplied ? null : $project->quotaRefusal();
+        $warnings = $this->applyRuntimeLimits($project, $params);
+
+        if ($refusal !== null) {
+            // setquota changed nothing, so the stored limits go back to the ones the account still runs with.
+            $user->setDetails($quotaBefore);
+            $user->save();
+            $message = "The disk and inode limits were not changed: setquota refused them ({$refusal}), so the account "
+                .'keeps its previous quota. The rest of the request was applied.';
+            throw ValidationException::withMessages(array_fill_keys(array_values($sentQuota), $message));
+        }
+        if (! $quotaApplied) {
+            array_unshift($warnings, 'The disk limit is saved, but this server does not enforce it: setting the disk quota failed, '
+                .'and the engine log says why.');
+        }
+
+        return $warnings;
+    }
+
+    /** @return array{disk_space_limit: int|null, inodes_limit: int|null} */
+    private static function quotaLimits(User $user): array
+    {
+        $details = $user->getDetails();
+        $limit = static fn (string $key): ?int => isset($details[$key]) ? (int) $details[$key] : null;
+
+        return ['disk_space_limit' => $limit('disk_space_limit'), 'inodes_limit' => $limit('inodes_limit')];
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return list<string>
+     */
+    private function applyRuntimeLimits(ProjectAggregate $project, array $params): array
+    {
+        $warnings = [];
+        $runtime = $project->runtime();
+        if (! $runtime instanceof Dind && ! $runtime instanceof PhpHosting) {
+            return $warnings;
         }
 
         if (array_key_exists('memory_limit', $params)) {
@@ -1306,17 +1376,51 @@ class UserController extends Controller
             try {
                 $runtime->applyCpuLimit();
             } catch (CpuLimitDeferred $deferred) {
-                return [$deferred->getMessage()];
+                $warnings[] = $deferred->getMessage();
             }
         }
 
-        return [];
+        return [...$warnings, ...self::appliedAtTheNextRebuild($runtime, $params)];
+    }
+
+    /**
+     * Docker changes no device read or write limit on a running container, and the php-fpm pool is written when the
+     * account is provisioned, so both apply at the next rebuild. The console command says the same.
+     *
+     * @param  array<string, mixed>  $params
+     * @return list<string>
+     */
+    private static function appliedAtTheNextRebuild(Runtime $runtime, array $params): array
+    {
+        $warnings = [];
+        if (array_key_exists('device_read_bps', $params) || array_key_exists('device_write_bps', $params)) {
+            $warnings[] = 'The disk read and write limits are saved, but the running account keeps its current ones '
+                .'until its container is next recreated: rebuild the project to apply them.';
+        }
+        if ($runtime instanceof PhpHosting && array_key_exists('php_fpm_pool_settings', $params)) {
+            $warnings[] = 'The php-fpm pool settings are saved, but php-fpm keeps its current pool until the project is '
+                .'next rebuilt: rebuild the project to apply them.';
+        }
+
+        return $warnings;
+    }
+
+    /** The limit is already saved: a quota that could not be set is a warning, not an error page. */
+    private static function quotaApplied(ProjectAggregate $project): bool
+    {
+        try {
+            return $project->configureQuota();
+        } catch (\Throwable $e) {
+            Log::warning("Disk limit for project {$project->username()} is NOT enforced: {$e->getMessage()}");
+
+            return false;
+        }
     }
 
     #[OA\Put(
         path: '/projects/{username}/suspend',
         summary: 'Suspend a project',
-        description: 'Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
+        description: 'Its sites show the suspended page and its FTP and SFTP logins are refused, open sessions included. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -1325,6 +1429,7 @@ class UserController extends Controller
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the project is saved in its new state and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function suspend(string $username): UserResource
@@ -1336,9 +1441,30 @@ class UserController extends Controller
 
         $system = app(System::class);
         $this->rotatePhpMyAdminSsoPassword($system, $user);
-        $reloaded = $system->rebuildDomains();
+        $this->applyFileLoginSuspension($system, $user);
+        $this->applyCronSuspension($system, $user);
+        $reloaded = $system->rebuildProjectDomains($user);
+        $this->applyFileLogins($system, $user, 'The project is suspended');
 
-        return (new UserResource($user))->additional(['reload_pending' => ! $reloaded]);
+        return (new UserResource($user))->additional(['reload_pending' => ! $reloaded, 'file_logins' => FileLogins::state($user)]);
+    }
+
+    /**
+     * The FTP and SFTP logins follow the project's state. A service that could not be reached is a 503 the caller
+     * repeats: the state is saved already, and applying it again is safe.
+     */
+    private function applyFileLogins(System $system, User $user, string $done): void
+    {
+        try {
+            $system->project($user)->fileLogins()->apply();
+        } catch (\Throwable $e) {
+            Log::error("FTP/SFTP logins of {$user->username} could not follow the project: ".$e->getMessage());
+            abort(new JsonResponse([
+                'message' => "{$done}, but its FTP and SFTP logins could not be changed to match: "
+                    .$e->getMessage().' Send the same request again.',
+                'file_logins' => FileLogins::state($user),
+            ], 503));
+        }
     }
 
     /**
@@ -1357,10 +1483,51 @@ class UserController extends Controller
         }
     }
 
+    /**
+     * FTP and SFTP sign in past the web server, so a suspended project still read and wrote its files over them. Its
+     * FTP logins are turned off and its SFTP logins left out of the sftp service, with their open sessions ended; on
+     * unsuspend they come back. Best-effort, as the SSO rotation: a host without the ftp or sftp profile still
+     * suspends, and a failure is only logged.
+     */
+    private function applyFileLoginSuspension(System $system, User $user): void
+    {
+        try {
+            $user->project($system)->ftp()->applySuspension();
+        } catch (\Throwable $e) {
+            Log::warning("Could not apply the suspension to the FTP logins of {$user->username}: ".$e->getMessage());
+        }
+        try {
+            $system->sftp()->rebuildSftpAccounts();
+            if ($user->isSuspended()) {
+                $system->sftp()->endSessions($user->sftpAccounts()->pluck('username')->all());
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Could not apply the suspension to the SFTP logins of {$user->username}: ".$e->getMessage());
+        }
+    }
+
+    /**
+     * cron runs the account's jobs past the web server too, so a suspended project kept running every one of them. Its
+     * crontab keeps them as comments while it is suspended ({@see Cron}), and unsuspend writes them
+     * back. Best-effort, as the file logins: a failure is only logged.
+     */
+    private function applyCronSuspension(System $system, User $user): void
+    {
+        try {
+            $project = $user->project($system);
+            $project->cron()->rewrite();
+            if ($project->cron()->contents() !== '') {
+                $project->reloadCron();
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Could not apply the suspension to the cron jobs of {$user->username}: ".$e->getMessage());
+        }
+    }
+
     #[OA\Put(
         path: '/projects/{username}/unsuspend',
         summary: 'Unsuspend a project',
-        description: 'Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
+        description: 'Its sites and its FTP and SFTP logins come back, unless its file logins are turned off (`file-logins/disable`). Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -1368,6 +1535,7 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'Project unsuspended', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the project is saved in its new state and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function unsuspend(string $username): UserResource
@@ -1377,10 +1545,61 @@ class UserController extends Controller
         $user->status = 'active';
         $user->save();
 
-        $system = new System;
-        $reloaded = $system->rebuildDomains();
+        $system = app(System::class);
+        $this->applyFileLoginSuspension($system, $user);
+        $this->applyCronSuspension($system, $user);
+        $reloaded = $system->rebuildProjectDomains($user);
+        $this->applyFileLogins($system, $user, 'The project is unsuspended');
 
-        return (new UserResource($user))->additional(['reload_pending' => ! $reloaded]);
+        return (new UserResource($user))->additional(['reload_pending' => ! $reloaded, 'file_logins' => FileLogins::state($user)]);
+    }
+
+    #[OA\Put(
+        path: '/projects/{username}/file-logins/disable',
+        summary: 'Turn off the FTP and SFTP logins of a project',
+        description: 'Every FTP and SFTP account of the project is refused at login and its open sessions end; the sites keep running. The accounts, passwords and keys are kept, so `file-logins/enable` lets the same logins in again. A suspended project has its file logins off as well, whatever this says, until it is unsuspended. Repeating it changes nothing. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
+        security: [['bearerAuth' => []]],
+        tags: ['Projects'],
+        parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
+        responses: [
+            new OA\Response(response: 200, description: 'File logins off; `file_logins` beside `data` says `off`', content: new OA\JsonContent(ref: '#/components/schemas/User')),
+            new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the switch is saved and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ],
+    )]
+    public function disableFileLogins(string $username): UserResource
+    {
+        return $this->switchFileLogins($username, false);
+    }
+
+    #[OA\Put(
+        path: '/projects/{username}/file-logins/enable',
+        summary: 'Turn the FTP and SFTP logins of a project back on',
+        description: 'The FTP and SFTP accounts of the project log in again with the passwords and keys they had. While the project is suspended they stay refused, and come back when it is unsuspended. Repeating it changes nothing. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
+        security: [['bearerAuth' => []]],
+        tags: ['Projects'],
+        parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
+        responses: [
+            new OA\Response(response: 200, description: 'File logins on; `file_logins` beside `data` says `on`, or `off` while the project is suspended', content: new OA\JsonContent(ref: '#/components/schemas/User')),
+            new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the switch is saved and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ],
+    )]
+    public function enableFileLogins(string $username): UserResource
+    {
+        return $this->switchFileLogins($username, true);
+    }
+
+    private function switchFileLogins(string $username, bool $on): UserResource
+    {
+        $user = $this->projectOr404($username);
+        $system = app(System::class);
+        $system->project($user)->fileLogins()->turn($on);
+        $this->applyFileLogins($system, $user, 'The switch is saved');
+
+        return (new UserResource($user))->additional(['file_logins' => FileLogins::state($user)]);
     }
 
     #[OA\Delete(
@@ -1419,8 +1638,8 @@ class UserController extends Controller
             )),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE.' send `keep_backups`', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'The delete is refused: a task, deploy or push is working on the project, its staging copy still exists, or a backup it would delete is in a read-only backup container (`backup_container_read_only`; nothing is torn down). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
-            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'The delete is refused: a task, deploy, push or main domain rename is working on the project, its staging copy still exists, or a backup it would delete is in a read-only backup container (`backup_container_read_only`; nothing is torn down). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 422, description: 'Validation error, or a field the delete does not take (`unknown_field`): nothing is deleted', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function destroy(string $username, ProjectDeleteRequest $request): JsonResponse

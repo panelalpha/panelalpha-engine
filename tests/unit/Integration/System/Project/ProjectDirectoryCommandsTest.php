@@ -35,6 +35,10 @@ class ProjectDirectoryCommandsTest extends TestCase
         parent::tearDown();
     }
 
+    /**
+     * The home is made with the engine's trace in one step: made apart, a create stopped between them left a home no
+     * orphan tool frees.
+     */
     public function test_creating_the_directories_passes_each_path_as_one_argument(): void
     {
         $system = $this->system();
@@ -43,9 +47,8 @@ class ProjectDirectoryCommandsTest extends TestCase
 
         $home = $this->root . '/homes/' . self::USERNAME;
         $this->assertSame([
-            [LocalRoot::CLIENT, 'files.makeDirectories', '--', $home],
-            [LocalRoot::CLIENT, 'files.changeOwner', '--', 'root:root', $home],
             [LocalRoot::CLIENT, 'files.makeDirectories', '--', $home . '/.panelalpha'],
+            [LocalRoot::CLIENT, 'files.changeOwner', '--', 'root:root', $home],
             [LocalRoot::CLIENT, 'files.changeMode', '--', '700', $home . '/.panelalpha'],
             [LocalRoot::CLIENT, 'files.makeDirectories', '--', $this->root . '/engine/users/' . self::USERNAME],
             [LocalRoot::CLIENT, 'files.changeOwnerRecursively', '--', 'www-data:www-data', $this->root . '/engine/users/' . self::USERNAME],
@@ -60,9 +63,8 @@ class ProjectDirectoryCommandsTest extends TestCase
 
         $home = $this->root . '/homes/' . self::USERNAME;
         $this->assertSame([
-            [LocalRoot::CLIENT, 'files.makeDirectories', '--', $home],
-            [LocalRoot::CLIENT, 'files.changeOwner', '--', 'root:root', $home],
             [LocalRoot::CLIENT, 'files.makeDirectories', '--', $home . '/.panelalpha'],
+            [LocalRoot::CLIENT, 'files.changeOwner', '--', 'root:root', $home],
             [LocalRoot::CLIENT, 'files.changeMode', '--', '700', $home . '/.panelalpha'],
             [LocalRoot::CLIENT, 'files.makeDirectories', '--', $this->root . '/engine/users/' . self::USERNAME],
             [LocalRoot::CLIENT, 'files.changeOwnerRecursively', '--', 'www-data:www-data', $this->root . '/engine/users/' . self::USERNAME],

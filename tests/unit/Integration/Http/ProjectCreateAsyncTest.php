@@ -81,6 +81,20 @@ class ProjectCreateAsyncTest extends TestCase
         parent::tearDown();
     }
 
+    /** The body is documented as required: one sent with none at all made and deployed a project with every field generated. */
+    public function test_a_call_with_no_body_at_all_is_refused_and_makes_nothing(): void
+    {
+        Queue::fake();
+
+        $response = $this->call('POST', '/api/projects', [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'], '');
+
+        $this->assertSame(400, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'body');
+        $response->assertJsonPath('problems.0.code', 'body_required');
+        $this->assertSame(0, User::query()->count());
+        Queue::assertNothingPushed();
+    }
+
     public function test_stream_header_is_rejected_before_provision(): void
     {
         Queue::fake();
@@ -178,10 +192,7 @@ class ProjectCreateAsyncTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    /**
-     * A branch the remote does not have was accepted (202) and failed the
-     * deploy at clone, after the account and its domain had been made.
-     */
+    /** A branch the remote does not have is refused before the account and its domain are made. */
     #[\PHPUnit\Framework\Attributes\Group('network')]
     public function test_a_branch_the_remote_lacks_is_refused_before_anything_is_created(): void
     {

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration;
 
+use App\Models\IpAssigned;
 use App\Models\Ipv4NatMap;
 use App\Models\Setting;
 use App\Models\User;
@@ -43,6 +44,23 @@ class UserIpAddressesTest extends TestCase
 
         $this->assertEquals([TestNetwork::public(50)], $ips['ipv4']);
         $this->assertEmpty($ips['ipv6']);
+    }
+
+    public function test_an_address_held_twice_is_listed_once(): void
+    {
+        // Two rows of one address (assigned twice by an older engine) must render one `listen` line:
+        // nginx refuses a duplicate listen for every site on the host.
+        User::setAssignedIpAddressesOverride([
+            new IpAssigned(['ip_address' => TestNetwork::public3(5)]),
+            new IpAssigned(['ip_address' => TestNetwork::public3(5)]),
+            new IpAssigned(['ip_address' => '2001:db8::5']),
+            new IpAssigned(['ip_address' => '2001:db8::5']),
+        ]);
+        $user = new User();
+
+        $this->assertSame([TestNetwork::public3(5)], $user->getBindIpAddresses()['ipv4']);
+        $this->assertSame(['2001:db8::5'], $user->getBindIpAddresses()['ipv6']);
+        $this->assertSame([TestNetwork::public3(5)], $user->getIpAddresses()['ipv4']);
     }
 
     public function test_get_bind_ip_addresses_keeps_a_public_default_ipv4(): void

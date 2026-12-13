@@ -12,8 +12,6 @@ use App\Lib\Deploy\Engine\EngineFactory;
 use App\Lib\Deploy\Engine\HostBuilder;
 use App\Lib\Deploy\Engine\ImageStore;
 use App\Lib\Deploy\Engine\UnknownEngineException;
-use App\System\Privileged\BuildCommands;
-use App\System\Privileged\PhpBuildSteps;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -187,7 +185,8 @@ final class FakeEngine implements ContainerEngine
             public function nodeBuildArgv(
                 EngineAccount $account,
                 string $image,
-                BuildCommands $commands,
+                string $install,
+                string $build,
                 array $env = [],
                 bool $isolateNodeModules = true,
                 bool $isNode = true,
@@ -201,7 +200,7 @@ final class FakeEngine implements ContainerEngine
                 return ['podman', 'run'];
             }
 
-            public function siteBuildArgv(EngineAccount $account, string $image, BuildCommands $commands, array $env = [], string $appRoot = ''): array
+            public function siteBuildArgv(EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array
             {
                 return ['podman', 'run'];
             }
@@ -209,7 +208,7 @@ final class FakeEngine implements ContainerEngine
             public function phpBuildArgv(
                 EngineAccount $account,
                 string $image,
-                PhpBuildSteps $steps,
+                string $script,
                 string $appRoot = '',
                 bool $withCache = true,
                 ?string $manifest = null
@@ -261,17 +260,12 @@ final class FakeEngine implements ContainerEngine
                 return null;
             }
 
-            public function fullWipeScript(): string
-            {
-                return 'true';
-            }
-
             public function stopEngineArgv(): array
             {
                 return ['true'];
             }
 
-            public function hostCleanupArgvs(EngineAccount $account, array $sidecarRefs = []): array
+            public function hostCleanupArgvs(EngineAccount $account): array
             {
                 return [['true']];
             }

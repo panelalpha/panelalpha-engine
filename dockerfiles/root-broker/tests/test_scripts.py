@@ -42,7 +42,7 @@ class CasesTest(unittest.TestCase):
                     scratch.close()
 
     def test_no_path_reaches_a_command_as_the_caller_named_it_but_the_ones_named_on_purpose(self):
-        by_name = ('composeImageLines', 'publishBuildCache')
+        by_name = ('publishBuildCache',)
         for case in scriptwork.load():
             if case['name'].startswith(by_name) or 'sudo' not in case:
                 continue
@@ -124,12 +124,6 @@ class ScriptRefusalsTest(Scratch):
         self.refused('scripts.removeStartingWith', '/home/alice/a.conf', why='not below')
         self.refused('scripts.removeStartingWith', '/etc/nginx/a.conf', why='not below')
 
-    def test_the_compose_image_lines_read_the_homes_and_nothing_else(self):
-        self.refused('scripts.composeImageLines', '/home/alice', 'bob', 'compose.yaml')
-        self.refused('scripts.composeImageLines', '/home', '../root', 'compose.yaml')
-        self.refused('scripts.composeImageLines', '/home', 'bob', '../x.yml')
-        self.refused('scripts.composeImageLines', '/home', 'bob', 'x; id')
-
     def test_a_build_cache_is_published_from_the_engines_layout_to_the_writer_only(self):
         self.plan('scripts.publishBuildCache', LAYOUT, '127.0.0.1:5000/buildcache/a/b:main')
         self.refused('scripts.publishBuildCache', LAYOUT, 'ghcr.io/acme/app:main', why='cache registry')
@@ -177,8 +171,12 @@ class LineRefusalsTest(Scratch):
         self.refused('lines.inspectImage', '--size')
         self.refused('lines.imageLabel', 'nginx:1', 'x" }}{{ .Os')
         self.refused('lines.tag', 'a:1', '-f')
-        self.refused('lines.buildPhpBaseImage', 'a:1', '--pull', 'php:8.3', '0', '0')
-        self.refused('lines.buildPhpBaseImage', 'x$(id)', '', 'php:8.3', '0', '0')
+        self.refused('lines.buildEngineImage', 'a:1', '--pull')
+        self.refused('lines.buildEngineImage', 'x$(id)', '')
+        self.refused('lines.buildEngineImage', '--network=host', '')
+        self.refused('lines.buildEngineImage', 'panelalpha/php', '')
+        self.refused('lines.buildEngineImage', 'panelalpha/php@sha256:' + 'a' * 64, '')
+        self.refused('lines.buildEngineImage', 'a:1', '', 'extra')
         self.refused('lines.isRunning', 'reg; id')
 
 
@@ -209,15 +207,6 @@ class RunsTest(Scratch):
             open(os.path.join(directory, name), 'w').close()
         self.run_plan(self.plan('scripts.removeStartingWith', ENGINE + '/webserver-config/apache/vhosts/a.com.conf'))
         self.assertEqual(os.listdir(directory), ['b.com.conf'])
-
-    def test_the_compose_image_lines_skip_the_excluded_account(self):
-        for user, image in (('alice', 'mine:1'), ('bob', 'theirs:1')):
-            path = self.inside(f'/home/{user}/project/compose.yaml')
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, 'w') as f:
-                f.write(f'services:\n  app:\n    image: {image}\n')
-        result = self.run_plan(self.plan('scripts.composeImageLines', '/home', 'alice', 'compose.yaml', 'docker-compose.yml'))
-        self.assertEqual((result.returncode, result.stdout), (0, b'    image: theirs:1\n'))
 
 
 @unittest.skipUnless(1000 <= os.getuid() < 65534, 'needs an unprivileged account-like uid to chown to itself')

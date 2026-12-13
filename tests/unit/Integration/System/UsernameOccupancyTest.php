@@ -37,6 +37,11 @@ class UsernameOccupancyTest extends TestCase
                 return false;
             }
 
+            public function isGroupExists(string $name): bool
+            {
+                return false;
+            }
+
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
                 $this->ran[] = $cmd;
@@ -48,6 +53,67 @@ class UsernameOccupancyTest extends TestCase
         $this->assertFalse($system->isUsernameAvailable('alice'));
         $this->assertSame('docker.containerNamed', LocalRoot::action($system->ran[0]));
         $this->assertSame(['alice'], LocalRoot::values($system->ran[0]));
+    }
+
+    /**
+     * A host group with no account of the name (`admin`, `www`) passed the check, and the create then died in `useradd -U`:
+     * "group admin exists - if you want to add this user to that group, use -g".
+     */
+    public function test_rejects_a_legal_name_only_a_host_group_has(): void
+    {
+        $system = new class extends System {
+            /** @var list<string> */
+            public array $asked = [];
+
+            public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+            {
+                $action = LocalRoot::action((array) $cmd);
+                $this->asked[] = $action;
+
+                return match ($action) {
+                    'users.uid' => FakeProcess::failed("id: 'admin': no such user"),
+                    'users.group' => FakeProcess::ok("admin:x:1001:\n"),
+                    default => UsernameOccupancyTest::finished(''),
+                };
+            }
+        };
+
+        $this->assertSame([System::HOLDER_GROUP], $system->usernameHolders('admin'));
+        $this->assertFalse($system->isUsernameAvailable('admin'));
+        $this->assertContains('users.group', $system->asked);
+    }
+
+    /** `getent` exits 2 for a group that does not exist. */
+    public function test_getent_finding_no_group_is_a_free_name(): void
+    {
+        $system = new class extends System {
+            public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+            {
+                return match (LocalRoot::action((array) $cmd)) {
+                    'users.uid' => FakeProcess::failed("id: 'alice': no such user"),
+                    'users.group' => FakeProcess::failed('', 2),
+                    default => UsernameOccupancyTest::finished(''),
+                };
+            }
+        };
+
+        $this->assertFalse($system->isGroupExists('alice'));
+        $this->assertSame([], $system->usernameHolders('alice'));
+    }
+
+    /** A killed or refused lookup is not read as "no group". */
+    public function test_a_group_lookup_that_did_not_answer_is_not_a_free_name(): void
+    {
+        $system = new class extends System {
+            public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+            {
+                return FakeProcess::failed('pa-root: refused: the group database is not readable', 77);
+            }
+        };
+
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessage("did not answer whether the group 'alice' exists (exit code 77)");
+        $system->isGroupExists('alice');
     }
 
     public function test_a_name_no_container_has_is_not_taken(): void

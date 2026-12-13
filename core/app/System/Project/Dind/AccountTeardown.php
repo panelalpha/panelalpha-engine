@@ -3,9 +3,6 @@
 namespace App\System\Project\Dind;
 
 use App\Exceptions\DockerErrorException;
-use App\Lib\Deploy\Compose\DeployCompose;
-use App\Lib\Deploy\Dind\DindAccountCleanup;
-use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Generation\CancelledGeneration;
 use App\System\Project\Dind\Generation\GenerationState;
@@ -13,7 +10,7 @@ use App\System\Project\Dind\Generation\RoutingSnapshot;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Inner application teardown and full account inner Docker cleanup.
+ * Inner application teardown on a cancelled deploy, and what a deleted account leaves on the host.
  *
  * Every step is best-effort and logged rather than thrown — same contract as Lib.
  */
@@ -23,48 +20,14 @@ final class AccountTeardown
         private DindProject $project,
     ) {}
 
+    /**
+     * Removes what a deleted account leaves outside its home: its node_modules volume on the host's daemon, its
+     * caches and its ~/docker. Everything the account ran, pulled or built lives in that ~/docker, so nothing inside
+     * it needs pruning first, and the host holds no images of the account's.
+     */
     public function delete(): void
     {
-        $username = $this->project->username();
-        $sidecarRefs = $this->hostSidecarRefsToRemove($username);
-
-        $this->abortRunningDeploy(false, removeVolumes: true);
-        $this->tryDaemonStep('system prune', static fn (AccountDaemon $daemon) => $daemon->pruneSystem(true, 300));
-        $this->wipeInnerDockerStore($username);
-
-        $this->purgeHostDockerCache($sidecarRefs);
-    }
-
-    /**
-     * Host sidecar images only this account uses; none when the other accounts could not be scanned.
-     *
-     * @return list<string>
-     */
-    private function hostSidecarRefsToRemove(string $username): array
-    {
-        $neighbourRefs = $this->otherAccountImageRefs($username);
-
-        return $neighbourRefs === null ? [] : DindAccountCleanup::hostSidecarRefsToRemove(
-            $this->accountImageRefsForHostCleanup(),
-            array_merge($this->hostContainerImageRefs(), $neighbourRefs)
-        );
-    }
-
-    /**
-     * Stops dockerd through the account's init, then removes its store. A stopped account
-     * has no dockerd to reach, and its store goes with the home.
-     */
-    private function wipeInnerDockerStore(string $username): void
-    {
-        try {
-            if ($this->project->isRunning()) {
-                $this->project->innerDocker()->wipeDataRoot();
-            }
-        } catch (\Exception $e) {
-            Log::warning(
-                "Could not wipe inner Docker data-root for {$username}: ".$e->getMessage(),
-            );
-        }
+        $this->purgeHostDockerCache();
     }
 
     /**
@@ -130,118 +93,12 @@ final class AccountTeardown
         }
     }
 
-    /**
-     * @return list<string>
-     */
-    private function accountImageRefsForHostCleanup(): array
-    {
-        $refs = array_merge($this->composeFileImageRefs(), $this->innerDaemonImageRefs());
-
-        return array_values(array_unique($refs));
-    }
-
-    /**
-     * Images named by the run file and the client's own compose file.
-     *
-     * @return list<string>
-     */
-    private function composeFileImageRefs(): array
-    {
-        $refs = [];
-        $system = $this->project->system();
-        $filesystem = $system->filesystem();
-        $paths = array_unique(array_filter([
-            $this->project->userAppComposeFilePath(),
-            $this->project->userAppExistingComposeFilePath(),
-        ]));
-        foreach ($paths as $path) {
-            if (! $filesystem->fileExists($path)) {
-                continue;
-            }
-            $contents = $filesystem->fileGetContents($path);
-            if ($contents === '') {
-                continue;
-            }
-            foreach (DeployCompose::imageRefs($contents, 32) as $image) {
-                $refs[] = $image;
-            }
-        }
-
-        return $refs;
-    }
-
-    /**
-     * Images the inner daemon holds; none when it is already down, where the compose refs are enough.
-     *
-     * @return list<string>
-     */
-    private function innerDaemonImageRefs(): array
-    {
-        try {
-            $tags = $this->project->accountDaemon()->imageTags();
-        } catch (\Exception) {
-            return [];
-        }
-
-        return DindAccountCleanup::parseImageRefLines(implode("\n", $tags));
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function hostContainerImageRefs(): array
-    {
-        try {
-            $out = $this->project->system()->exec(
-                Privileged::docker()->containerImages(),
-                [],
-                30
-            );
-        } catch (\Exception) {
-            return [];
-        }
-
-        return DindAccountCleanup::parseImageRefLines((string) $out);
-    }
-
-    /**
-     * @return list<string>|null
-     */
-    private function otherAccountImageRefs(string $username): ?array
-    {
-        $system = $this->project->system();
-        try {
-            $out = $system->exec(
-                DindAccountCleanup::otherAccountComposeImagesArgv(
-                    $system->homesDirPath(),
-                    $username
-                ),
-                [],
-                60
-            );
-        } catch (\Exception $e) {
-            Log::warning(
-                "Could not scan sibling compose files before deleting {$username}: ".$e->getMessage(),
-            );
-
-            return null;
-        }
-
-        return DindAccountCleanup::parseComposeImageLines((string) $out);
-    }
-
-    /**
-     * @param  list<string>  $sidecarRefs
-     */
-    private function purgeHostDockerCache(array $sidecarRefs = []): void
+    private function purgeHostDockerCache(): void
     {
         $username = $this->project->username();
 
         try {
-            $commands = $this->project->engine()->storage()->hostCleanupArgvs(
-                $this->project->engineAccount(),
-                $sidecarRefs
-            );
+            $commands = $this->project->engine()->storage()->hostCleanupArgvs($this->project->engineAccount());
         } catch (\Exception $e) {
             $this->reportHostDockerCacheFailure($username, $e);
 

@@ -17,10 +17,8 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * `POST /ip/assign` used to store the assignment, try to add the address to
- * the host interface, and answer 200 whatever happened -- the only trace of a
- * failure was a log warning. The caller believed the dedicated IP was live
- * while the sites had been rebuilt to listen on an address the host lacks.
+ * `POST /ip/assign` answers 200 only when the address is on the host
+ * interface, so sites are never rebuilt to listen on an address the host lacks.
  */
 class IpAssignVerificationTest extends TestCase
 {
@@ -166,6 +164,63 @@ class IpAssignVerificationTest extends TestCase
         ])->assertStatus(422);
 
         $this->assertCount(1, $this->removals($system, TestNetwork::public3(2).'/29'), 'the address is taken off the interface');
+    }
+
+    public function test_a_project_that_holds_an_address_on_a_shared_subnet_cannot_take_it_again(): void
+    {
+        // Only the first row of (subnet, address) was compared with the project, so with another project's
+        // row first the same project got the address again, and its vhost two `listen` lines nginx refuses.
+        $alice = $this->user('alice');
+        $bob = $this->user('bob');
+        $subnet = IpSubnet::create(['ip' => TestNetwork::public3(0), 'mask' => 29, 'family' => 4, 'is_shared' => 1]);
+        $this->app->instance(System::class, $this->fakeSystem(interface: [TestNetwork::public3(2).'/29'], noDefaultRoute: false));
+        $assign = fn (User $user) => $this->postJson('/api/ip/assign', [
+            'user_id' => $user->id,
+            'ip_subnet_id' => $subnet->id,
+            'ip_address' => TestNetwork::public3(2),
+        ]);
+
+        $assign($alice)->assertStatus(201);
+        $assign($bob)->assertStatus(201);
+        $again = $assign($bob);
+
+        $again->assertStatus(422);
+        $again->assertJsonPath('errors.ip_address.0', 'IP address '.TestNetwork::public3(2).' is already assigned to the user.');
+        $this->assertSame(2, IpAssigned::query()->count());
+    }
+
+    public function test_an_address_dedicated_through_one_subnet_is_not_dedicated_again_through_an_overlapping_one(): void
+    {
+        // Uniqueness was looked up per subnet, so a /25 inside a /24 gave the /24's address to a second project.
+        $alice = $this->user('alice');
+        $bob = $this->user('bob');
+        $wide = IpSubnet::create(['ip' => TestNetwork::public3(0), 'mask' => 24, 'family' => 4, 'is_shared' => 0]);
+        $narrow = IpSubnet::create(['ip' => TestNetwork::public3(0), 'mask' => 25, 'family' => 4, 'is_shared' => 0]);
+        $this->app->instance(System::class, $this->fakeSystem(interface: [TestNetwork::public3(10).'/24', TestNetwork::public3(10).'/25'], noDefaultRoute: false));
+
+        $this->postJson('/api/ip/assign', ['user_id' => $alice->id, 'ip_subnet_id' => $wide->id, 'ip_address' => TestNetwork::public3(10)])
+            ->assertStatus(201);
+        $this->postJson('/api/ip/assign', ['user_id' => $bob->id, 'ip_subnet_id' => $narrow->id, 'ip_address' => TestNetwork::public3(10)])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.ip_address.0', 'IP address '.TestNetwork::public3(10)." is not shared and it's already assigned.");
+        $this->postJson('/api/ip/assign', ['user_id' => $alice->id, 'ip_subnet_id' => $narrow->id, 'ip_address' => TestNetwork::public3(10)])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.ip_address.0', 'IP address '.TestNetwork::public3(10).' is already assigned to the user.');
+        $this->assertSame(1, IpAssigned::query()->count());
+    }
+
+    public function test_a_shared_address_held_through_a_dedicated_subnet_is_not_shared_through_an_overlapping_shared_one(): void
+    {
+        $alice = $this->user('alice');
+        $bob = $this->user('bob');
+        $dedicated = IpSubnet::create(['ip' => TestNetwork::public3(0), 'mask' => 24, 'family' => 4, 'is_shared' => 0]);
+        $shared = IpSubnet::create(['ip' => TestNetwork::public3(0), 'mask' => 25, 'family' => 4, 'is_shared' => 1]);
+        $this->app->instance(System::class, $this->fakeSystem(interface: [TestNetwork::public3(10).'/24', TestNetwork::public3(10).'/25'], noDefaultRoute: false));
+
+        $this->postJson('/api/ip/assign', ['user_id' => $alice->id, 'ip_subnet_id' => $dedicated->id, 'ip_address' => TestNetwork::public3(10)])
+            ->assertStatus(201);
+        $this->postJson('/api/ip/assign', ['user_id' => $bob->id, 'ip_subnet_id' => $shared->id, 'ip_address' => TestNetwork::public3(10)])
+            ->assertStatus(422);
     }
 
     /** @return list<list<string>> */

@@ -3,6 +3,7 @@
 namespace App\System\Project\Deployment;
 
 use App\Exceptions\DeployCancelledException;
+use App\Exceptions\NameHeldOnHostException;
 use App\Exceptions\NotFoundException;
 use App\Exceptions\ProblemException;
 use App\Http\Controllers\UserController;
@@ -25,7 +26,7 @@ use App\System\Project\Dind\WorkerSettle;
 use Illuminate\Support\Facades\Log;
 
 /**
- * DinD-from-source Deploy orchestration on the App\System path (ADR-0003).
+ * DinD-from-source Deploy orchestration on the App\System path.
  * Provision stays on the DinD Project implementation; failed Deploy retains the Project.
  */
 final class DeploymentWorkflow
@@ -64,9 +65,15 @@ final class DeploymentWorkflow
     /**
      * A project whose account a failed prepare removed again has nothing left to keep:
      * it is rolled back as on the template path, so no project is left without an account.
+     * One refused because the host already held its name never had one, and the holder is not its to remove: only its
+     * records go.
      */
-    private function dispositionFor(DeployMechanics $mechanics): FailureDisposition
+    private function dispositionFor(DeployMechanics $mechanics, ?\Throwable $failure = null): FailureDisposition
     {
+        if ($failure instanceof NameHeldOnHostException) {
+            return new ForgetProject;
+        }
+
         return $mechanics->removedTheAccount() ? new RollBackProject : $this->disposition();
     }
 
@@ -164,7 +171,7 @@ final class DeploymentWorkflow
         $stage = $deployLogger?->currentStage();
         $deployLogger?->finishFailed($failure);
         $this->invokeBeforeRetention($beforeRetention, $deployLogger, $user->username);
-        $this->dispositionFor($mechanics)->afterFailure($user, $message);
+        $this->dispositionFor($mechanics, $e)->afterFailure($user, $message);
         throw ProblemException::deploy($failure->code, $message, $stage);
     }
 
@@ -514,8 +521,8 @@ final class DeploymentWorkflow
     }
 
     /**
-     * Like {@see rebuildFromSource()}, but the archive is deployed as it stands: ~/project, which normally holds it, is
-     * not wiped. A failure or a cancel closes the log before the settle, which needs the deploy lock the log holds.
+     * Like {@see rebuildFromSource()}, but deploys the archive as it stands: ~/project is not wiped. A failure or a
+     * cancel closes the log before the settle, which needs the deploy lock the log holds.
      *
      * @throws \InvalidArgumentException a refused archive, with nothing replaced (the caller answers 422 on zip_path)
      * @throws ProblemException a start failure
@@ -534,7 +541,9 @@ final class DeploymentWorkflow
             $this->startAndFinishSourceDeploy($deployLogger, $mechanics);
             $succeeded = true;
         } catch (\InvalidArgumentException $e) {
-            $deployLogger?->finishFailed(DeployRefusal::findingOf($e, DeployFailureExplainer::ARCHIVE_REFUSED));
+            $refusal = DeployRefusal::findingOf($e, DeployFailureExplainer::ARCHIVE_REFUSED);
+            $deployLogger?->finishFailed($refusal);
+            FailureRetention::retainAfterArchiveRefused($mechanics->user(), $refusal->message);
             throw $e;
         } catch (DeployCancelledException $e) {
             $deployLogger?->finish(DeployLogger::STATUS_CANCELLED, $e->getMessage());

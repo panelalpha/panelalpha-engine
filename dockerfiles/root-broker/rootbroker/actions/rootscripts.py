@@ -6,7 +6,7 @@ The image pipelines are not actions. Each of their root commands is a `lines` re
 import re
 
 from .. import paths, values
-from ..paths import ENTRY, ROOT_ITSELF
+from ..paths import ENTRY
 from ..refused import Refused
 from . import Action, Param, hostapi, hostruns, scripts
 from .builders import script
@@ -24,20 +24,9 @@ fi
 [ -d "$1" ] || mkdir -m "$2" -- "$1"
 chown -h "$3" -- "$1"'''
 
-COMPOSE_IMAGE_LINES = (
-    r'''for f in %s; do '''
-    r'''case "$f" in "$1/$2"/*) continue ;; esac; '''
-    r'''[ -f "$f" ] || continue; '''
-    r'''grep -hE '^[[:space:]]*image:[[:space:]]*[^[:space:]]' -- "$f"; '''
-    r'''done 2>/dev/null || true'''
-)
-
-COMPOSE_FILE_GLOB = r'''"$1"/*/project/'''
-
 
 # ImagePipelines
 
-FILE_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*')
 PUSH_LOCK = '/run/panelalpha/cache-registry.lock'
 DOCKER_STORAGE = 'docker'
 PUBLISH_IMAGE = 'ghcr.io/regclient/regctl:v0.11.7'
@@ -45,9 +34,6 @@ HOST_CACHE_REGISTRY = '127.0.0.1:5000'
 BUILD_CACHE_WORK = ('data', 'build-cache')
 BUILD_CACHE_RUN = re.compile(r'[0-9a-f]{12}')
 BUILD_CACHE_OUT = re.compile(r'out-[0-9a-f]{8}')
-
-
-file_name = values.matching(FILE_NAME, 'file name')
 
 
 def in_cache_registry(kind):
@@ -60,10 +46,6 @@ def in_cache_registry(kind):
 
 
 cache_registry_ref = in_cache_registry('cache registry reference')
-
-
-def compose_image_lines(homes, excluded, names):
-    return script(COMPOSE_IMAGE_LINES % ' '.join(COMPOSE_FILE_GLOB + name for name in names))(homes, excluded)
 
 
 def make_home_entry(context, entry, mode, owner):
@@ -101,10 +83,6 @@ ACTIONS = {
     'removeStartingWith': Action((Param(values.path, ENTRY, ('engine',), writes=True),), script(REMOVE_STARTING_WITH)),
     'isRealDirectory': Action((Param(values.path, ENTRY, ('homes',)),), script(scripts.REAL_DIRECTORY, 'bash')),
     'makeHomeEntry': Command(reads(values.path, values.octal_mode, values.owner_ids), make_home_entry),
-    'composeImageLines': Action(
-        (Param(values.path, ROOT_ITSELF, ('homes',)), Param(values.username), Param(file_name, many=True)),
-        compose_image_lines,
-    ),
     'publishBuildCache': hostapi.asking(
         reads(values.mount_path, cache_registry_ref), hostruns.run_container, publish_build_cache,
     ),
