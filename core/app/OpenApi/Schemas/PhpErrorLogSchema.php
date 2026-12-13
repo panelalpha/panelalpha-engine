@@ -12,6 +12,16 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'size', type: 'integer', example: 12345),
         new OA\Property(property: 'mtime', type: 'integer', nullable: true, example: 1760176801),
         new OA\Property(property: 'truncated', type: 'boolean', example: true),
+        new OA\Property(
+            property: 'rotated',
+            description: 'The rotations of the log that hold its older lines, newest first; empty for a dind project.',
+            type: 'array',
+            items: new OA\Items(properties: [
+                new OA\Property(property: 'file', type: 'string', example: 'php_error.log.1.gz'),
+                new OA\Property(property: 'size', type: 'integer', example: 912345),
+                new OA\Property(property: 'mtime', type: 'integer', example: 1760090401),
+            ], type: 'object'),
+        ),
     ],
     type: 'object',
 )]

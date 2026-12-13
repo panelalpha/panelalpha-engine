@@ -56,11 +56,37 @@ class Php
     {
         $contents = $this->encodeIniMap($settings);
         $stored = $this->storedCustomIniSettings($phpVersion);
-        PhpDirectiveValues::refuseUnknownNames($settings, $stored);
-        PhpDirectiveValues::refuseUnreadable($settings, $stored);
+        PhpDirectiveValues::refuseUnknownNames($settings, $stored, PhpDirectiveValues::namesOf($phpVersion));
+        PhpDirectiveValues::refuseUnreadable($settings, $stored, fn (): ?string => $this->project->model()->getMainDomain()?->getDocumentRoot(), $this->phpHome(...));
+        $this->refuseMissingScripts($settings, $stored);
         $this->applyPhpErrorLogConfig();
-        file_put_contents($this->customIniFilePath($phpVersion), $contents);
-        $this->restartPhpHandler($phpVersion);
+        $path = $this->customIniFilePath($phpVersion);
+        $previous = is_file($path) ? file_get_contents($path) : false;
+        file_put_contents($path, $contents);
+        try {
+            $this->restartPhpHandler($phpVersion);
+        } catch (\Throwable $e) {
+            $this->putCustomIniBack($phpVersion, $path, $previous);
+            throw $e;
+        }
+    }
+
+    /**
+     * A save whose restart failed must not leave the refused directive written for the next restart to put in force.
+     * The file goes back to what it was, and the handler is restarted on it where it still can be.
+     */
+    private function putCustomIniBack(string $phpVersion, string $path, string|false $previous): void
+    {
+        if ($previous === false) {
+            @unlink($path);
+        } else {
+            file_put_contents($path, $previous);
+        }
+        try {
+            $this->restartPhpHandler($phpVersion);
+        } catch (\Throwable $e) {
+            Log::warning("PHP {$phpVersion} settings of {$this->project->username()} were put back, but php-fpm could not be restarted on them: ".$e->getMessage());
+        }
     }
 
     /**
@@ -86,12 +112,14 @@ class Php
     }
 
     /**
-     * An empty map removes the file.
+     * The map is the whole set: a directive with an empty or null value is left out, as the per-version set drops one,
+     * and an empty map removes the file.
      *
-     * @param  array<string, string>  $settings
+     * @param  array<string, ?string>  $settings
      */
     public function replaceDomainDirectives(Domain $domain, array $settings): void
     {
+        $settings = array_filter($settings, static fn (?string $value): bool => $value !== null && $value !== '');
         $this->requirePhpHosting();
         $path = $this->domainDirectivesPath($domain);
         $system = $this->project->system();
@@ -106,12 +134,42 @@ class Php
         } else {
             $contents = $this->encodedDirectives($settings);
             $stored = $this->storedDomainDirectives($system, $path);
-            PhpDirectiveValues::refuseUnknownNames($settings, $stored);
-            PhpDirectiveValues::refuseUnreadable($settings, $stored);
+            PhpDirectiveValues::refuseUnknownNames($settings, $stored, PhpDirectiveValues::namesOf($domain->getPhpVersion()));
+            PhpDirectiveValues::refuseSystemOnly($settings, $stored);
+            PhpDirectiveValues::refuseUnreadable($settings, $stored, static fn (): string => $domain->getDocumentRoot(), $this->phpHome(...));
+            $this->refuseMissingScripts($settings, $stored);
             $this->installDirectivesFile($contents, $path);
         }
 
         $this->reloadDomainPhpHandler($domain);
+    }
+
+    private function phpHome(): string
+    {
+        return PhpDirectiveValues::phpHome($this->project->system()->webserver()->phpServingWebserver(), $this->project->username());
+    }
+
+    /**
+     * An auto_prepend_file or auto_append_file whose file is not there would stop every request of the site. Looked
+     * for as the account, which is who PHP runs as.
+     *
+     * @param  array<string, string>  $settings
+     * @param  array<string, string>  $stored
+     *
+     * @throws ValidationException
+     */
+    private function refuseMissingScripts(array $settings, array $stored): void
+    {
+        $errors = [];
+        foreach (PhpDirectiveValues::scriptsToFind($settings, $stored) as $directive => $path) {
+            if (! $this->project->fileManager()->isFile($path)) {
+                $errors['settings.'.$directive] = PhpDirectiveValues::missingScript($directive, $path);
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     /**
@@ -142,7 +200,7 @@ class Php
 
     /**
      * php-fpm reads the file again within user_ini.cache_ttl, which the pool and the version's default.ini set to 3 s;
-     * a handler that started before the pool carried it replaces its workers as before. lsphp restarts.
+     * a handler that started before the pool carried it replaces its workers. lsphp restarts.
      */
     private function reloadDomainPhpHandler(Domain $domain): void
     {

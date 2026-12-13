@@ -18,6 +18,11 @@ class DomainPhpVersionOpenApiTest extends TestCase
         $this->assertContains(404, $this->documentedStatuses('setPhpVersion', OA\Put::class));
     }
 
+    public function test_setting_the_version_documents_the_change_already_running_answer(): void
+    {
+        $this->assertContains(409, $this->documentedStatuses('setPhpVersion', OA\Put::class));
+    }
+
     public function test_reading_the_version_documents_the_unknown_domain_answer(): void
     {
         $this->assertContains(404, $this->documentedStatuses('getPhpVersion', OA\Get::class));

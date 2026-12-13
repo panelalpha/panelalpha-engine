@@ -59,8 +59,8 @@ final class DomainLogFiles
     }
 
     /**
-     * A path the API can open, or null. The account-owned php error log is opened as the account, confined
-     * to its directory, so a link the account plants is refused rather than followed with engine privileges.
+     * A path the API can open, or null. The account-owned php error log and its rotations are opened as the account,
+     * confined to their directory, so a link the account plants is refused rather than followed with engine privileges.
      */
     public function readablePath(string $filename, bool $allWebservers): ?string
     {
@@ -69,7 +69,7 @@ final class DomainLogFiles
             return null;
         }
 
-        if ($filename !== PhpErrorLog::FILE_NAME) {
+        if (! PhpErrorLog::isFileName($filename)) {
             return is_readable($path) ? $path : null;
         }
 

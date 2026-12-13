@@ -24,7 +24,8 @@ class DomainReplacePhpDirectivesRequest extends FormRequest
     {
         return [
             'settings' => 'array|present',
-            'settings.*' => 'string',
+            // An empty value arrives as null (ConvertEmptyStringsToNull); either one leaves that directive out.
+            'settings.*' => 'nullable|string',
         ];
     }
 }

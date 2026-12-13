@@ -3,15 +3,19 @@
 namespace Tests\Integration\Php;
 
 use App\Http\Middleware\Authenticate;
+use App\Lib\Domains\DomainPhpVersion;
 use App\Models\Domain;
 use App\Models\User;
 use App\System;
 use App\System\Privileged;
 use App\System\Project as ProjectAggregate;
+use App\System\Project\CustomIniLock;
+use App\System\Project\PhpDirectiveValues;
 use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\FpmStack;
 use App\System\Project\PhpHosting\Services\RunnerServiceManager;
 use App\System\Services\Webserver;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use ReflectionClass;
@@ -122,6 +126,31 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertFileDoesNotExist($this->userIni('a.example'));
         $again = $this->getJson('/api/domains/a.example/php-directives');
         $this->assertSame('{"data":{}}', $again->getContent());
+    }
+
+    /** The 422 for an unreadable auto_prepend_file tells the user to leave the value empty; that has to clear it. */
+    public function test_an_empty_or_null_value_clears_that_directive_and_keeps_the_others(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        file_put_contents(
+            $this->userIni('a.example'),
+            "memory_limit=256M\nauto_prepend_file=/var/www/a.example/public_html/x.php\nauto_append_file=/var/www/a.example/public_html/y.php\n"
+        );
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => '256M', 'auto_prepend_file' => '', 'auto_append_file' => null],
+        ])->assertNoContent();
+
+        $this->assertSame("memory_limit=256M\n", file_get_contents($this->userIni('a.example')));
+        $this->getJson('/api/domains/a.example/php-directives')
+            ->assertExactJson(['data' => ['memory_limit' => '256M']]);
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => ''],
+        ])->assertNoContent();
+        $this->assertFileDoesNotExist($this->userIni('a.example'));
     }
 
     public function test_invalid_ini_does_not_replace_the_file(): void
@@ -291,6 +320,39 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertSame(0, $this->restartCount('8.3'));
     }
 
+    /**
+     * A file left written after a failed restart would come into force at the next restart (a webserver switch
+     * rebuilding the account), although the save was refused.
+     */
+    public function test_an_account_directive_save_whose_restart_fails_puts_the_previous_file_back(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "display_errors=0\n");
+        $this->system->failing = $this->restartScript('8.2');
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['memory_limit' => '256M'],
+        ])->assertStatus(422);
+
+        $this->assertSame("display_errors=0\n", file_get_contents($this->accountIni('8.2')));
+    }
+
+    public function test_an_account_directive_save_while_the_php_webserver_is_switched_is_a_409_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "display_errors=0\n");
+        $this->system->switching = true;
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['memory_limit' => '256M'],
+        ])->assertStatus(409)->assertJsonPath('problems.0.code', 'webserver_switching');
+
+        $this->assertSame("display_errors=0\n", file_get_contents($this->accountIni('8.2')));
+        $this->assertSame(0, $this->restartCount('8.2'));
+    }
+
     public function test_empty_account_directives_clear_only_that_version_and_restart_it(): void
     {
         $this->account();
@@ -309,7 +371,7 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertSame(0, $this->restartCount('8.3'));
     }
 
-    /** One directive used to replace the whole set: `{}` cleared every directive the project had. */
+    /** One directive does not replace the whole set, and `{}` clears nothing. */
     public function test_account_directives_change_only_the_ones_named_and_null_removes_one(): void
     {
         $this->account();
@@ -331,6 +393,49 @@ class PhpDirectivesHttpTest extends TestCase
             'replace' => true,
         ])->assertNoContent();
         $this->assertSame("upload_max_filesize=64M\n", file_get_contents($this->accountIni('8.2')));
+    }
+
+    /**
+     * A change reads the set and writes it back, so each change waits for the one before it, and one that cannot get
+     * its turn is refused instead of overwriting it.
+     */
+    public function test_an_account_ini_change_while_another_is_being_written_is_refused_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "memory_limit=256M\n");
+        config(['php.custom_ini_lock_wait_seconds' => 0]);
+        $held = Cache::lock(CustomIniLock::key('alice'), 60);
+        $this->assertTrue($held->get());
+
+        try {
+            $response = $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+                'php_version' => '8.2',
+                'settings' => ['max_input_vars' => '4321'],
+            ]);
+        } finally {
+            $held->forceRelease();
+        }
+
+        $response->assertStatus(409)->assertJsonPath('problems.0.code', 'php_ini_busy');
+        $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
+        $this->assertSame(0, $this->restartCount('8.2'));
+    }
+
+    /** The lock is the project's, in any letter case, and a change gives it back when it is done. */
+    public function test_an_account_ini_change_releases_the_projects_lock(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', '');
+        $key = CustomIniLock::key('alice');
+        $this->assertSame($key, CustomIniLock::key('ALICE'));
+        $this->assertNotSame($key, CustomIniLock::key('bob'));
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', ['php_version' => '8.2', 'settings' => ['memory_limit' => '256M']])
+            ->assertNoContent();
+
+        $lock = Cache::lock($key, 60);
+        $this->assertTrue($lock->get(), 'the lock was not released');
+        $lock->forceRelease();
     }
 
     public function test_an_account_directive_name_php_does_not_know_is_a_422_unknown_field_and_writes_nothing(): void
@@ -358,6 +463,49 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertSame(0, $this->restartCount('8.2'));
     }
 
+    /**
+     * The names are checked against the PHP version written to, not the engine's own: fiber.stack_size
+     * came with PHP 8.1, and PHP 8.0 ignores it.
+     */
+    public function test_an_account_directive_name_is_checked_against_that_php_version(): void
+    {
+        file_put_contents($this->tmpRoot . '/engine/templates/user/default/project/php/versions-available', "8.3\n8.2\n8.0\n");
+        $this->account();
+        $this->writeAccountIni('8.0', '');
+        $this->writeAccountIni('8.2', '');
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.0',
+            'settings' => ['fiber.stack_size' => '1M'],
+        ])->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'settings.fiber.stack_size')
+            ->assertJsonPath('problems.0.code', 'unknown_field');
+        $this->assertSame('', file_get_contents($this->accountIni('8.0')));
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['fiber.stack_size' => '1M'],
+        ])->assertNoContent();
+        $this->assertSame("fiber.stack_size=1M\n", file_get_contents($this->accountIni('8.2')));
+    }
+
+    /** The refusal's example is the domain's document root as the project's PHP sees it, not the home's public_html. */
+    public function test_a_refused_included_file_names_the_domains_document_root(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $this->writeAccountIni('8.2', '');
+        $example = '/var/www/a.example/public_html/prepend.php';
+
+        $domain = $this->putJson('/api/domains/a.example/php-directives', ['settings' => ['auto_prepend_file' => 'prepend.php']]);
+        $domain->assertStatus(422);
+        $this->assertStringContainsString("({$example})", $domain->json('errors')['settings.auto_prepend_file'][0]);
+        $project = $this->putJson('/api/projects/alice/php/custom-ini-settings', ['php_version' => '8.2', 'settings' => ['auto_append_file' => 'append.php']]);
+        $project->assertStatus(422);
+        $this->assertStringContainsString("({$example})", $project->json('errors')['settings.auto_append_file'][0], 'the main domain\'s');
+    }
+
     /** A prepended file that is not there stops every request with a fatal error. */
     public function test_a_prepended_or_appended_file_must_be_inside_the_project(): void
     {
@@ -372,11 +520,68 @@ class PhpDirectivesHttpTest extends TestCase
         }
         $this->assertSame('', file_get_contents($this->accountIni('8.2')));
 
+        $this->accountScript('public_html/prepend.php');
         $this->putJson('/api/projects/alice/php/custom-ini-settings', [
             'php_version' => '8.2',
             'settings' => ['auto_prepend_file' => '/var/www/public_html/prepend.php', 'auto_append_file' => 'none'],
         ])->assertNoContent();
         $this->assertSame("auto_prepend_file=/var/www/public_html/prepend.php\nauto_append_file=none\n", file_get_contents($this->accountIni('8.2')));
+    }
+
+    /** Being inside the project is not enough: a file that is not there takes the whole site down. */
+    public function test_a_prepended_or_appended_file_that_is_not_there_is_refused_by_name(): void
+    {
+        $this->account();
+        $this->pinHome();
+        $this->writeAccountIni('8.2', "memory_limit=256M\n");
+
+        foreach (['auto_prepend_file', 'auto_append_file'] as $directive) {
+            $response = $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+                'php_version' => '8.2',
+                'settings' => [$directive => '/var/www/public_html/prepend.php'],
+            ])->assertStatus(422);
+            $this->assertSame(
+                [PhpDirectiveValues::missingScript($directive, '/var/www/public_html/prepend.php')],
+                $response->json('errors')["settings.{$directive}"] ?? null
+            );
+        }
+        $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
+        $this->assertSame(0, $this->restartCount('8.2'));
+    }
+
+    public function test_a_domain_s_prepended_file_must_be_there_too(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $this->pinHome();
+
+        $response = $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => '256M', 'auto_prepend_file' => '/var/www/a.example/public_html/prepend.php'],
+        ])->assertStatus(422);
+        $this->assertSame(
+            [PhpDirectiveValues::missingScript('auto_prepend_file', '/var/www/a.example/public_html/prepend.php')],
+            $response->json('errors')['settings.auto_prepend_file'] ?? null
+        );
+        $this->assertFileDoesNotExist($this->userIni('a.example'));
+
+        $this->accountScript('a.example/public_html/prepend.php');
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => '256M', 'auto_prepend_file' => '/var/www/a.example/public_html/prepend.php'],
+        ])->assertNoContent();
+        $this->assertSame("memory_limit=256M\nauto_prepend_file=/var/www/a.example/public_html/prepend.php\n", file_get_contents($this->userIni('a.example')));
+    }
+
+    /** A map read back and saved again with one change still saves, as for any other stored value. */
+    public function test_a_stored_prepend_whose_file_has_gone_does_not_block_another_change(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "auto_prepend_file=/var/www/public_html/prepend.php\n");
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['auto_prepend_file' => '/var/www/public_html/prepend.php', 'memory_limit' => '256M'],
+        ])->assertNoContent();
     }
 
     public function test_unknown_account_php_version_and_invalid_ini_do_not_write(): void
@@ -408,7 +613,7 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertSame('{"data":{}}', $response->getContent());
     }
 
-    /** php.ini reads Off as "", On as "1" and E_ALL as a number; what was written is what reads back. */
+    /** php.ini reads Off as "", On as "1" and E_ALL as a number; what is written is what reads back. */
     public function test_account_values_php_reads_as_something_else_are_written_and_read_as_given(): void
     {
         $this->account();
@@ -431,7 +636,8 @@ class PhpDirectivesHttpTest extends TestCase
         $this->account();
         $this->domain('a.example', '/a.example/public_html');
         $this->makeDocumentRoot('a.example');
-        $settings = self::valuesPhpNormalises();
+        // expose_php is read only from php.ini, so a domain file refuses it (see the system_only test).
+        $settings = array_diff_key(self::valuesPhpNormalises(), ['expose_php' => true]);
 
         $this->putJson('/api/domains/a.example/php-directives', ['settings' => $settings])->assertNoContent();
 
@@ -511,6 +717,61 @@ class PhpDirectivesHttpTest extends TestCase
             ->assertJsonCount(2, 'problems');
 
         $this->assertSame("memory_limit=256M\n", file_get_contents($path));
+    }
+
+    /** PHP reads a .user.ini holding disable_functions without a word and never applies it, so the save protected nothing. */
+    public function test_a_directive_php_takes_only_from_php_ini_is_a_422_system_only_on_a_domain_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+        file_put_contents($path, "memory_limit=256M\n");
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['disable_functions' => 'exec,system', 'memory_limit' => '512M', 'allow_url_fopen' => 'Off'],
+        ])->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'settings.disable_functions')
+            ->assertJsonPath('problems.0.code', 'system_only')
+            ->assertJsonPath('problems.1.field', 'settings.allow_url_fopen')
+            ->assertJsonCount(2, 'problems');
+        $this->assertSame("memory_limit=256M\n", file_get_contents($path));
+
+        // One already in the file as it is does not block another change; php.ini still takes it.
+        file_put_contents($path, "disable_functions=exec\n");
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['disable_functions' => 'exec', 'memory_limit' => '512M'],
+        ])->assertNoContent();
+        $this->assertSame("disable_functions=exec\nmemory_limit=512M\n", file_get_contents($path));
+        $this->writeAccountIni('8.2', '');
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['disable_functions' => 'exec,system'],
+        ])->assertNoContent();
+        $this->assertSame("disable_functions=exec,system\n", file_get_contents($this->accountIni('8.2')));
+    }
+
+    /** PHP's loose `==` takes "8" for "8.0" and "8.20" for "8.2", which names an lsphp that does not exist. */
+    public function test_a_version_that_only_compares_equal_to_an_installed_one_is_refused(): void
+    {
+        file_put_contents($this->tmpRoot . '/engine/templates/user/default/project/php/versions-available', "8.3\n8.2\n8.0\n");
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+
+        foreach (['8', '8.20', '8.3e0', '08.3'] as $version) {
+            $this->putJson('/api/domains/a.example/php-version', ['version' => $version])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('version');
+            $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+                'php_version' => $version,
+                'settings' => ['memory_limit' => '64M'],
+            ])->assertStatus(422)->assertJsonValidationErrors('php_version');
+        }
+
+        $this->assertNull(Domain::findByName('a.example')->getDetails()['php_version'] ?? null);
+        foreach (['8', '8.20', '8.3e0', '08.3'] as $version) {
+            $this->assertFileDoesNotExist($this->accountIni($version));
+        }
     }
 
     public function test_a_body_key_other_than_settings_is_a_422_unknown_field(): void
@@ -659,6 +920,23 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertNull(Domain::findByName('a.example')->getDetails()['php_version'] ?? null);
     }
 
+    /** GET reported 8.4 for a dind domain whose PUT is a 422; it answers what PUT would accept. */
+    public function test_a_dind_domain_reports_no_php_version_and_a_php_hosting_one_its_own(): void
+    {
+        $this->account('dind');
+        $this->domain('a.example', '/a.example/public_html', phpVersion: '8.4');
+
+        $this->getJson('/api/domains/a.example/php-version')->assertOk()->assertExactJson(['data' => null]);
+
+        $alice = User::findByUsername('alice');
+        $this->assertNotNull($alice);
+        $alice->setDetails(['template' => 'default']);
+        $alice->save();
+        $this->domain('b.example', '/b.example/public_html', phpVersion: '8.4');
+
+        $this->getJson('/api/domains/b.example/php-version')->assertOk()->assertExactJson(['data' => '8.4']);
+    }
+
     public function test_account_ini_on_a_dind_project_is_a_422_and_writes_nothing(): void
     {
         $this->account('dind');
@@ -674,6 +952,163 @@ class PhpDirectivesHttpTest extends TestCase
 
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
         $this->assertSame(0, $this->restartCount('8.2'));
+    }
+
+    /**
+     * Two version changes of one account sent together rewrote and restarted its handler services over each other and
+     * left the site with no PHP worker; the second is refused while the first runs, and changes nothing.
+     */
+    public function test_a_php_version_change_while_another_runs_for_the_account_is_a_409_and_changes_nothing(): void
+    {
+        $user = $this->account();
+        $this->domain('a.example', '/a.example/public_html', [], '8.3');
+        $this->makeDocumentRoot('a.example');
+
+        $running = Cache::lock(DomainPhpVersion::lockKey($user), DomainPhpVersion::LOCK_SECONDS);
+        $this->assertTrue($running->get());
+
+        try {
+            $this->putJson('/api/domains/a.example/php-version', ['version' => '8.2'])
+                ->assertStatus(409)
+                ->assertJsonPath('message', DomainPhpVersion::CONFLICT);
+        } finally {
+            $running->release();
+        }
+
+        $domain = Domain::query()->where('domain', 'a.example')->firstOrFail();
+        $this->assertSame('8.3', $domain->getDetails()['php_version'] ?? null);
+        $this->assertSame([], $this->journal(), 'nothing was run on the host');
+    }
+
+    /**
+     * A change whose php-fpm worker is killed mid-request never releases its lock, so a lock whose process is gone is
+     * taken over.
+     */
+    public function test_a_php_version_lock_whose_holder_died_is_taken_over_and_a_live_one_is_not(): void
+    {
+        $user = $this->account();
+        $this->assertTrue(Cache::lock(DomainPhpVersion::lockKey($user), DomainPhpVersion::LOCK_SECONDS, getmypid().':0')->get());
+
+        $taken = DomainPhpVersion::take($user);
+
+        $this->assertNotNull($taken);
+        $this->assertNull(DomainPhpVersion::take($user), 'a holder that still runs keeps it');
+        $taken->release();
+    }
+
+    /** The switch's rebuild would write over a version change made meanwhile. */
+    public function test_a_php_version_change_while_the_php_webserver_is_switched_is_a_409_and_changes_nothing(): void
+    {
+        $user = $this->account();
+        $this->domain('a.example', '/a.example/public_html', [], '8.3');
+        $this->makeDocumentRoot('a.example');
+        $this->system->switching = true;
+
+        $this->putJson('/api/domains/a.example/php-version', ['version' => '8.2'])
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', 'webserver_switching');
+
+        $domain = Domain::query()->where('domain', 'a.example')->firstOrFail();
+        $this->assertSame('8.3', $domain->getDetails()['php_version'] ?? null);
+        $this->assertSame([], $this->journal(), 'nothing was run on the host');
+        $lock = Cache::lock(DomainPhpVersion::lockKey($user), 1);
+        $this->assertTrue($lock->get(), 'and no lock is left behind');
+        $lock->release();
+    }
+
+    public function test_a_refused_php_version_change_takes_no_lock(): void
+    {
+        $user = $this->account();
+        $this->domain('a.example', '/a.example/public_html', [], '8.3');
+
+        $this->putJson('/api/domains/a.example/php-version', ['version' => '5.6'])->assertUnprocessable();
+
+        $lock = Cache::lock(DomainPhpVersion::lockKey($user), 1);
+        $this->assertTrue($lock->get());
+        $lock->release();
+    }
+
+    /**
+     * The web server hands PHP the site's files at /home/<user>/... (nginx here, as with LiteSpeed, OpenLiteSpeed and
+     * Apache), so open_basedir must hold that path: `/var/www` alone is refused, `/home/alice` passes.
+     */
+    public function test_a_domain_open_basedir_has_to_hold_the_document_root_as_the_web_server_hands_it_to_php(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+
+        $refused = $this->putJson('/api/domains/a.example/php-directives', ['settings' => ['open_basedir' => '/var/www']])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['settings.open_basedir']);
+        $this->assertStringContainsString('(/home/alice/a.example/public_html)', (string) ($refused->json('errors')['settings.open_basedir'][0] ?? ''));
+        $this->assertFileDoesNotExist($path);
+
+        $this->putJson('/api/domains/a.example/php-directives', ['settings' => ['open_basedir' => '/home/alice:/tmp']])
+            ->assertNoContent();
+        $this->assertSame("open_basedir=/home/alice:/tmp\n", file_get_contents($path));
+    }
+
+    /** Apache in the account's own container (nginx-proxy without a shared PHP server) serves the site from /var/www. */
+    public function test_open_basedir_behind_the_in_container_apache_holds_the_var_www_document_root(): void
+    {
+        $this->setCurrentWebserver('nginx-proxy');
+        $this->setCurrentPhpServer(null);
+        try {
+            $this->account();
+            $this->domain('a.example', '/a.example/public_html');
+            $this->makeDocumentRoot('a.example');
+
+            $this->putJson('/api/domains/a.example/php-directives', ['settings' => ['open_basedir' => '/home/alice']])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['settings.open_basedir']);
+            $this->putJson('/api/domains/a.example/php-directives', ['settings' => ['open_basedir' => '/var/www']])
+                ->assertNoContent();
+        } finally {
+            $this->setCurrentPhpServer(null);
+        }
+    }
+
+    /**
+     * PHP refuses the whole php.ini over such a value, taking every site of the account down, so the save refuses it.
+     */
+    public function test_an_account_value_over_4096_bytes_is_a_422_naming_the_directive_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "memory_limit=256M\n");
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['user_agent' => str_repeat('A', 4097)],
+        ])->assertStatus(422)->assertJsonValidationErrors([
+            'settings.user_agent' => 'user_agent: the value is 4097 bytes long; a PHP setting takes at most 4096 bytes.',
+        ]);
+
+        $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
+        $this->assertSame(0, $this->restartCount('8.2'));
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['user_agent' => str_repeat('A', 4096)],
+        ])->assertNoContent();
+    }
+
+    public function test_a_domain_value_over_4096_bytes_is_a_422_naming_the_directive_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+        file_put_contents($path, "memory_limit=256M\n");
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => '256M', 'user_agent' => str_repeat('é', 2049)],
+        ])->assertStatus(422)->assertJsonValidationErrors([
+            'settings.user_agent' => 'user_agent: the value is 4098 bytes long; a PHP setting takes at most 4096 bytes.',
+        ]);
+
+        $this->assertSame("memory_limit=256M\n", file_get_contents($path));
     }
 
     private function account(string $template = 'default'): User
@@ -727,6 +1162,23 @@ class PhpDirectivesHttpTest extends TestCase
         return $this->home() . '/' . $domain . '/public_html/.user.ini';
     }
 
+    private function accountScript(string $relative): void
+    {
+        $this->pinHome();
+        $path = $this->home() . '/' . $relative;
+        @mkdir(dirname($path), 0777, true);
+        file_put_contents($path, "<?php\n");
+    }
+
+    /** /var/www is the home the account names, /home/<user> unless it records another: here, the test's own. */
+    private function pinHome(): void
+    {
+        $user = User::findByUsername('alice');
+        $this->assertNotNull($user);
+        $user->setDetails([...$user->getDetails(), 'home_dir' => $this->home()]);
+        $user->save();
+    }
+
     private function home(): string
     {
         return $this->tmpRoot . '/home/alice';
@@ -765,11 +1217,16 @@ class PhpDirectivesHttpTest extends TestCase
 
     private function restartCount(string $version): int
     {
+        return $this->scriptCount($this->restartScript($version));
+    }
+
+    private function restartScript(string $version): string
+    {
         // The account has no services/, so it is on the runner.
-        return $this->scriptCount(FpmStack::restartScript(
+        return FpmStack::restartScript(
             new RunnerServiceManager(new PhpHosting(new ProjectAggregate(new System(), new User()))),
             $version
-        ));
+        );
     }
 
     private function scriptCount(string $script): int
@@ -801,8 +1258,19 @@ class PhpDirectivesHttpTest extends TestCase
             /** @var list<array<int, string>> */
             public array $processJournal = [];
 
+            /** Whether a PHP webserver switch is running. */
+            public bool $switching = false;
+
+            /** A script that fails when run, as a restart does while a switch rebuilds the account. */
+            public ?string $failing = null;
+
             public function __construct(private string $root)
             {
+            }
+
+            public function isChangeWebserverScriptRunning(): bool
+            {
+                return $this->switching;
             }
 
             public function engineDirPath(): string
@@ -849,21 +1317,26 @@ class PhpDirectivesHttpTest extends TestCase
                         unlink($path);
                     }
                 }
+                $values = LocalRoot::action($args) === 'account.isFile' ? LocalRoot::values($args) : [];
+                $exitCode = $values !== [] && ! is_file((string) end($values)) ? 1 : 0;
+                if ($this->failing !== null && in_array($this->failing, $args, true)) {
+                    $exitCode = 1;
+                }
 
-                return new class () extends Process {
-                    public function __construct()
+                return new class ($exitCode) extends Process {
+                    public function __construct(private int $exitCode)
                     {
                         parent::__construct(['true']);
                     }
 
                     public function getExitCode(): ?int
                     {
-                        return 0;
+                        return $this->exitCode;
                     }
 
                     public function isSuccessful(): bool
                     {
-                        return true;
+                        return $this->exitCode === 0;
                     }
 
                     public function getOutput(): string
@@ -878,6 +1351,12 @@ class PhpDirectivesHttpTest extends TestCase
                 };
             }
         };
+    }
+
+    private function setCurrentPhpServer(?string $phpServer): void
+    {
+        $property = (new ReflectionClass(Webserver::class))->getProperty('currentPhpServer');
+        $property->setValue(null, $phpServer);
     }
 
     private function setCurrentWebserver(?string $webserver): void

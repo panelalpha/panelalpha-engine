@@ -16,7 +16,7 @@ final class EnvironmentSetup
 
         $templateVars = $this->templateVars($project);
         $templatesDir = $system->projectFilesTemplateDirPath($project->userModel()->getTemplate());
-        $system->filesystem()->makeDirFromTemplate($projectDir, $templatesDir, $templateVars, null, null, ['crontabs/www-data']);
+        $system->filesystem()->makeDirFromTemplate($projectDir, $templatesDir, $templateVars, null, null, self::keptFiles($projectDir));
         $this->selectStackFiles($project, $stack, $projectDir);
 
         $stack->applySettings($project);
@@ -27,6 +27,25 @@ final class EnvironmentSetup
         (new PhpErrorLogConfig)->apply($project);
 
         $this->setupCrontabFile($project);
+    }
+
+    /**
+     * What a rebuild leaves as it is, relative to the project directory: the crontab, and each version's custom PHP
+     * INI the project's settings wrote. The template's custom.ini is empty, so copying it again would wipe them; a
+     * version with no file yet gets the template's.
+     *
+     * @return list<string>
+     */
+    public static function keptFiles(string $projectDir): array
+    {
+        $kept = ['crontabs/www-data'];
+        foreach (glob($projectDir.'/php/*/custom.ini') ?: [] as $path) {
+            if (is_file($path)) {
+                $kept[] = substr($path, strlen($projectDir) + 1);
+            }
+        }
+
+        return $kept;
     }
 
     public function applyRedisSettings(PhpHosting $project): void
@@ -63,7 +82,13 @@ else
 fi
 BASH;
 
-        return ['useradd.sh' => $passwdEntryScript];
+        $scripts = ['useradd.sh' => $passwdEntryScript];
+        $phpCli = (new PhpCli($project))->bootScript();
+        if ($phpCli !== null) {
+            $scripts[PhpCli::SCRIPT] = $phpCli;
+        }
+
+        return $scripts;
     }
 
     /**

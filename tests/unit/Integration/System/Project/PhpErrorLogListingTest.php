@@ -28,6 +28,26 @@ class PhpErrorLogListingTest extends TestCase
         $this->assertSame(filemtime($path), $entry['mtime']);
     }
 
+    /** The rotations logrotate keeps are offered beside the log, as the rotated access and error logs are. */
+    public function test_the_all_webservers_listing_offers_the_rotations_newest_first(): void
+    {
+        $system = $this->system();
+        $path = $this->logPath($system);
+        $this->writeOwnedLog($path, '');
+        touch($path, 1760200000);
+        foreach (['php_error.log.1.gz' => 1760100000, 'php_error.log.2.gz' => 1760000000, 'php_error.log.3' => 1759900000] as $name => $mtime) {
+            $this->writeOwnedLog(dirname($path) . '/' . $name, "x\n");
+            touch(dirname($path) . '/' . $name, $mtime);
+        }
+
+        $names = array_values(array_filter(
+            array_column($this->domain($system, self::accountUid())->listWebserverLogFiles(), 'file'),
+            static fn (string $name): bool => str_starts_with($name, 'php_error.log'),
+        ));
+
+        $this->assertSame(['php_error.log', 'php_error.log.1.gz', 'php_error.log.2.gz', 'php_error.log.3'], $names);
+    }
+
     public function test_the_per_webserver_listing_stays_webserver_only(): void
     {
         $system = $this->system();

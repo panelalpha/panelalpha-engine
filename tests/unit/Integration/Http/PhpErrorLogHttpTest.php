@@ -124,10 +124,26 @@ class PhpErrorLogHttpTest extends TestCase
                 'size' => filesize($this->logPath()),
                 'mtime' => filemtime($this->logPath()),
                 'truncated' => false,
+                'rotated' => [],
             ],
         ]);
         $this->assertSame(1, count($this->commands));
         $this->assertAccountTail(0, $this->logPath(), '201');
+    }
+
+    public function test_a_line_with_bytes_that_are_not_utf8_is_returned_instead_of_a_500(): void
+    {
+        $this->account();
+        $this->writeLog("caf\xE9 raw \x80\xFF end\nnext\n");
+
+        $response = $this->getJson('/api/projects/alice/php/error-log');
+
+        $response->assertOk();
+        $lines = $response->json('data.lines');
+        $this->assertCount(2, $lines);
+        $this->assertStringStartsWith('caf', $lines[0]);
+        $this->assertStringEndsWith(' end', $lines[0]);
+        $this->assertSame('next', $lines[1]);
     }
 
     public function test_lines_returns_only_the_last_ones_and_reports_truncation(): void
@@ -204,7 +220,7 @@ class PhpErrorLogHttpTest extends TestCase
         $this->getJson('/api/projects/alice/php/error-log')
             ->assertOk()
             ->assertExactJson([
-                'data' => ['lines' => [], 'file' => null, 'size' => 0, 'mtime' => null, 'truncated' => false],
+                'data' => ['lines' => [], 'file' => null, 'size' => 0, 'mtime' => null, 'truncated' => false, 'rotated' => []],
             ]);
         $this->assertSame([], $this->commands);
     }
@@ -219,7 +235,7 @@ class PhpErrorLogHttpTest extends TestCase
         $this->getJson('/api/projects/alice/php/error-log')
             ->assertOk()
             ->assertExactJson([
-                'data' => ['lines' => [], 'file' => null, 'size' => 0, 'mtime' => null, 'truncated' => false],
+                'data' => ['lines' => [], 'file' => null, 'size' => 0, 'mtime' => null, 'truncated' => false, 'rotated' => []],
             ]);
         $this->assertSame([], $this->commands);
     }
@@ -245,6 +261,69 @@ class PhpErrorLogHttpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.file', null);
         $this->assertSame([], $this->commands);
+    }
+
+    /**
+     * logrotate copies the log away at 10 MB and truncates it: the endpoint read only php_error.log, so after a
+     * rotation the whole history was out of reach and the answer looked like a project without errors.
+     */
+    public function test_a_rotated_log_names_the_rotations_that_hold_its_older_lines(): void
+    {
+        $this->account();
+        $this->writeLog('');
+        $first = $this->writeRotation('php_error.log.1.gz', gzencode("[10-Oct-2026 10:00:00 UTC] PHP Warning:  older\n"), 1760090400);
+        $second = $this->writeRotation('php_error.log.2.gz', gzencode("[09-Oct-2026 10:00:00 UTC] PHP Warning:  oldest\n"), 1760004000);
+
+        $response = $this->getJson('/api/projects/alice/php/error-log');
+
+        $response->assertOk();
+        $response->assertJsonPath('data.lines', []);
+        $response->assertJsonPath('data.file', 'php_error.log');
+        $response->assertJsonPath('data.rotated', [
+            ['file' => 'php_error.log.1.gz', 'size' => filesize($first), 'mtime' => 1760090400],
+            ['file' => 'php_error.log.2.gz', 'size' => filesize($second), 'mtime' => 1760004000],
+        ]);
+    }
+
+    /** The rotations are named even when the live log is missing, as it is until PHP writes again. */
+    public function test_the_rotations_are_named_when_the_live_log_is_missing(): void
+    {
+        $this->account();
+        $first = $this->writeRotation('php_error.log.1', "[10-Oct-2026 10:00:00 UTC] PHP Warning:  older\n", 1760090400);
+
+        $this->getJson('/api/projects/alice/php/error-log')
+            ->assertOk()
+            ->assertExactJson([
+                'data' => [
+                    'lines' => [],
+                    'file' => null,
+                    'size' => 0,
+                    'mtime' => null,
+                    'truncated' => false,
+                    'rotated' => [['file' => 'php_error.log.1', 'size' => filesize($first), 'mtime' => 1760090400]],
+                ],
+            ]);
+        $this->assertSame([], $this->commands);
+    }
+
+    /** A rotation the account planted as a link, or one it does not own, is not named. */
+    public function test_a_rotation_that_is_a_link_or_another_user_s_file_is_not_named(): void
+    {
+        $this->account();
+        $this->writeLog("now\n");
+        file_put_contents($this->root . '/outside-secret.txt', "root secret\n");
+        symlink($this->root . '/outside-secret.txt', dirname($this->logPath()) . '/php_error.log.1.gz');
+        $this->writeRotation('php_error.log.2.gz', gzencode("x\n"), 1760004000);
+        if (posix_getuid() === 0) {
+            chown(dirname($this->logPath()) . '/php_error.log.2.gz', self::accountUid() + 1);
+        }
+
+        $rotated = $this->getJson('/api/projects/alice/php/error-log')->assertOk()->json('data.rotated');
+
+        $this->assertNotContains('php_error.log.1.gz', array_column($rotated ?? [], 'file'));
+        if (posix_getuid() === 0) {
+            $this->assertNotContains('php_error.log.2.gz', array_column($rotated ?? [], 'file'));
+        }
     }
 
     public function test_a_line_count_outside_the_window_is_refused_before_anything_runs(): void
@@ -360,6 +439,16 @@ class PhpErrorLogHttpTest extends TestCase
     {
         file_put_contents($this->logPath(), $contents);
         self::ownByAccount($this->logPath());
+    }
+
+    private function writeRotation(string $name, string $contents, int $mtime): string
+    {
+        $path = dirname($this->logPath()) . '/' . $name;
+        file_put_contents($path, $contents);
+        touch($path, $mtime);
+        self::ownByAccount($path);
+
+        return $path;
     }
 
     /** The account-read request: the log's last lines, read as the account. */

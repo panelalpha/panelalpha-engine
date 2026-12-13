@@ -9,6 +9,7 @@ use App\Http\Requests\UserPhpUpdateCustomIniSettingsRequest;
 use App\Lib\Project\CustomIniSettings;
 use App\Lib\Project\LogTime;
 use App\Lib\Project\PhpErrorLog;
+use App\Lib\Project\ProjectCreator;
 use App\System as EngineSystem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
@@ -68,9 +69,14 @@ class PhpController extends Controller
             new OA\Response(response: 422, description: 'Not a PHP hosting project, or invalid settings', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
+    /**
+     * Not while the PHP webserver is switched: the switch rebuilds the account's PHP services, so the restart this save
+     * ends with failed, as a PHP version change does then.
+     */
     public function updateCustomIniSettings(string $username, UserPhpUpdateCustomIniSettingsRequest $request, EngineSystem $system): JsonResponse
     {
         $user = $this->projectOr404($username);
+        ProjectCreator::refuseWhileWebserverSwitches();
 
         /** @var array{php_version: string, settings: array<string, ?string>, replace?: bool} */
         $params = $request->validated();
@@ -85,7 +91,10 @@ class PhpController extends Controller
         description: 'PHP hosting projects read their own php_error.log, written by the PHP handlers into the project log '
             .'directory. A dind project returns its application service container output instead, with file null. '
             .'"since" drops classic lines whose timestamp is older. On classic hosting the log is project-wide, so '
-            .'"domain" only checks that the domain belongs to the project.',
+            .'"domain" only checks that the domain belongs to the project. Lines come from php_error.log alone: once '
+            .'it is rotated (at 10 MB, three rotations kept, compressed), its older lines are in the files "rotated" '
+            .'lists, newest first, which GET /projects/{username}/domains/{domain}/log-files/{file}?all_webservers=1 '
+            .'downloads as it downloads php_error.log.',
         security: [['bearerAuth' => []]],
         tags: ['PHP'],
         parameters: [
@@ -112,6 +121,7 @@ class PhpController extends Controller
             $params['domain'] ?? null,
         );
 
-        return new JsonResponse(['data' => $data]);
+        // A PHP warning often quotes latin-1 bytes: substitute them rather than fail the whole answer.
+        return new JsonResponse(['data' => $data], 200, [], JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 }

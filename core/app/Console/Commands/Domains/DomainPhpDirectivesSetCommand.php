@@ -40,7 +40,7 @@ class DomainPhpDirectivesSetCommand extends Command
     }
 
     /**
-     * @return array<string, string>|null
+     * @return array<string, ?string>|null
      */
     private function replacementMap(): ?array
     {
@@ -72,7 +72,7 @@ class DomainPhpDirectivesSetCommand extends Command
 
         $map = [];
         foreach ($decoded as $key => $value) {
-            if (! is_string($key) || ! is_string($value)) {
+            if (! is_string($key) || ! ($value === null || is_string($value))) {
                 $this->error('--settings values must be strings.');
 
                 return null;

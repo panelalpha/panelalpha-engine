@@ -16,6 +16,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Name('domain_php_version_get')]
 #[Description(<<<'MARKDOWN'
     Get PHP version for a domain
+
+    null for a dind project, whose app runs PHP from its own image: there is no version here to set.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

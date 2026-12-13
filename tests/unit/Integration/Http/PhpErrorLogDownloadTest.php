@@ -146,14 +146,63 @@ class PhpErrorLogDownloadTest extends TestCase
             ->assertStatus(404);
     }
 
+    /** After a rotation the history is in php_error.log.N.gz; it was neither listed nor downloadable. */
+    public function test_the_rotations_of_the_log_are_listed_and_served_through_the_account_stream(): void
+    {
+        $this->writeLog('');
+        $rotation = dirname($this->logPath()) . '/php_error.log.1.gz';
+        file_put_contents($rotation, gzencode("[10-Oct-2026 10:00:00 UTC] PHP Warning:  older\n"));
+        self::ownByAccount($rotation);
+
+        $listed = $this->getJson('/api/projects/alice/domains/a.example/log-files?all_webservers=1');
+        $listed->assertOk();
+        $entry = $this->entry($listed->json('data'), 'php_error.log.1.gz');
+        $this->assertNotNull($entry, 'php_error.log.1.gz is missing from the listing');
+        $this->assertSame(filesize($rotation), $entry['size']);
+
+        $logFiles = DomainLogFiles::find(User::findByUsername('alice'), 'a.example', app(System::class));
+        $this->assertNotNull($logFiles);
+        $this->assertSame('rootfile://' . $rotation, $logFiles->readablePath('php_error.log.1.gz', true));
+    }
+
+    public function test_a_symlinked_rotation_is_not_listed_and_does_not_download(): void
+    {
+        $this->writeLog("one\n");
+        file_put_contents($this->root . '/outside-secret.txt', "root secret\n");
+        symlink($this->root . '/outside-secret.txt', dirname($this->logPath()) . '/php_error.log.1.gz');
+
+        $listed = $this->getJson('/api/projects/alice/domains/a.example/log-files?all_webservers=1');
+        $listed->assertOk();
+        $this->assertNull($this->entry($listed->json('data'), 'php_error.log.1.gz'));
+
+        $this->getJson('/api/projects/alice/domains/a.example/log-files/php_error.log.1.gz?all_webservers=1')
+            ->assertStatus(404);
+    }
+
+    /** Only the names logrotate gives are offered, not whatever else the account leaves in the directory. */
+    public function test_another_file_in_the_log_directory_is_not_offered(): void
+    {
+        $this->writeLog("one\n");
+        foreach (['php_error.log.bak', 'notes.txt', 'php_error.log.9.gz'] as $name) {
+            file_put_contents(dirname($this->logPath()) . '/' . $name, "x\n");
+            self::ownByAccount(dirname($this->logPath()) . '/' . $name);
+        }
+
+        $listed = $this->getJson('/api/projects/alice/domains/a.example/log-files?all_webservers=1');
+        $listed->assertOk();
+        foreach (['php_error.log.bak', 'notes.txt', 'php_error.log.9.gz'] as $name) {
+            $this->assertNull($this->entry($listed->json('data'), $name), "{$name} is offered");
+        }
+    }
+
     /**
      * @param array<int, array<string, mixed>>|null $files
      * @return array<string, mixed>|null
      */
-    private function entry(?array $files): ?array
+    private function entry(?array $files, string $name = 'php_error.log'): ?array
     {
         foreach ($files ?? [] as $file) {
-            if (($file['file'] ?? null) === 'php_error.log') {
+            if (($file['file'] ?? null) === $name) {
                 return $file;
             }
         }

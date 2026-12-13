@@ -66,7 +66,7 @@ class PhpErrorLogConfigTest extends TestCase
 
         foreach (['8.3', '8.2'] as $version) {
             $ini = $this->accountFile($version, 'default.ini');
-            $this->assertSame(1, substr_count($ini, "\nsendmail_path = \"/usr/sbin/sendmail -t -i --read-envelope-from\"\n"), $version);
+            $this->assertSame(1, substr_count($ini, "\n".PhpErrorLogConfig::SENDMAIL_PATH_LINE."\n"), $version);
         }
     }
 

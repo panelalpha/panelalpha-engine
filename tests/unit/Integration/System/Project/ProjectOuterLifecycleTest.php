@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project;
 
+use App\Models\Domain;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Filesystem;
@@ -146,6 +147,31 @@ class ProjectOuterLifecycleTest extends TestCase
         $this->assertFalse(is_dir($this->homeRoot . '/alice'));
     }
 
+    /**
+     * Nothing runs inside a running account before its container goes: no app taken down, no prune, no wipe of
+     * its Docker store, no scan of the other accounts' compose files.
+     */
+    public function test_a_running_dind_account_goes_down_with_its_container_alone(): void
+    {
+        $system = $this->recordingSystem(template: 'dind', running: true);
+        $project = $system->project($this->dindModel('alice', $system));
+        $composePath = $project->composeFilePath();
+        file_put_contents($composePath, "services: {}\n");
+
+        $project->delete();
+
+        $actions = array_map(
+            static fn ($cmd): string => is_array($cmd) && LocalRoot::isRequest($cmd) ? (string) LocalRoot::action($cmd) : '',
+            $this->executed
+        );
+        $this->assertContains(Privileged::compose($composePath)->downWithVolumes(), $this->executed);
+        $this->assertSame([], array_values(array_filter(
+            $actions,
+            static fn (string $action): bool => str_starts_with($action, 'account-') || $action === 'scripts.composeImageLines'
+        )));
+        $this->assertFalse(is_dir($this->homeRoot . '/alice'));
+    }
+
     public function test_aggregate_exposes_outer_lifecycle_methods(): void
     {
         $system = $this->recordingSystem(template: 'dind');
@@ -268,6 +294,12 @@ class ProjectOuterLifecycleTest extends TestCase
                 return [];
             }
 
+            /** The account's CLI php follows the main domain's version; there is no database to ask. */
+            public function getMainDomain(): ?Domain
+            {
+                return null;
+            }
+
             public function save(array $options = []): bool
             {
                 return true;
@@ -315,7 +347,6 @@ class ProjectOuterLifecycleTest extends TestCase
 
             public function homesDirPath(): string
             {
-                // AccountTeardown's sibling-compose scan only accepts POSIX roots.
                 return '/tmp/' . basename($this->engineRoot) . '/home';
             }
 

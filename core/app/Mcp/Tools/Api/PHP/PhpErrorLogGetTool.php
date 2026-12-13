@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     Get the PHP error log of a project
 
-    PHP hosting projects read their own php_error.log, written by the PHP handlers into the project log directory. A dind project returns its application service container output instead, with file null. "since" drops classic lines whose timestamp is older. On classic hosting the log is project-wide, so "domain" only checks that the domain belongs to the project.
+    PHP hosting projects read their own php_error.log, written by the PHP handlers into the project log directory. A dind project returns its application service container output instead, with file null. "since" drops classic lines whose timestamp is older. On classic hosting the log is project-wide, so "domain" only checks that the domain belongs to the project. Lines come from php_error.log alone: once it is rotated (at 10 MB, three rotations kept, compressed), its older lines are in the files "rotated" lists, newest first, which GET /projects/{username}/domains/{domain}/log-files/{file}?all_webservers=1 downloads as it downloads php_error.log.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

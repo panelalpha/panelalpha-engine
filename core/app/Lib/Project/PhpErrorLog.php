@@ -21,6 +21,9 @@ final class PhpErrorLog
 {
     public const FILE_NAME = 'php_error.log';
 
+    /** What templates/config/logrotate/php.conf keeps: three rotations, compressed at once, so .1.gz is the newest. */
+    public const ROTATIONS = 3;
+
     private const TAIL_TIMEOUT = 60;
 
     private function __construct(
@@ -33,8 +36,41 @@ final class PhpErrorLog
         return new self($user, $system);
     }
 
+    /** The log or one of its rotations, which the download opens confined to the account as it opens the log. */
+    public static function isFileName(string $name): bool
+    {
+        return $name === self::FILE_NAME
+            || preg_match('/\A'.preg_quote(self::FILE_NAME, '/').'\.[1-9]\d*(?:\.gz)?\z/', $name) === 1;
+    }
+
     /**
-     * @return array{lines: list<string>, file: ?string, size: int, mtime: ?int, truncated: bool}
+     * The log and the rotations logrotate keeps beside it, each only when the account owns it alone: the log first,
+     * then the newest rotation. Listed by name rather than by reading the directory, so nothing else in it is offered.
+     *
+     * @return list<array{file: string, path: string, mtime: int, size: int}>
+     */
+    public static function files(string $dir, ?int $uid): array
+    {
+        $names = [self::FILE_NAME];
+        for ($rotation = 1; $rotation <= self::ROTATIONS; $rotation++) {
+            $names[] = self::FILE_NAME.'.'.$rotation;
+            $names[] = self::FILE_NAME.'.'.$rotation.'.gz';
+        }
+
+        $files = [];
+        foreach ($names as $name) {
+            $path = $dir.'/'.$name;
+            $stat = AccountFile::ownedRegular($path, $uid);
+            if ($stat !== null) {
+                $files[] = ['file' => $name, 'path' => $path, 'mtime' => (int) $stat['mtime'], 'size' => (int) $stat['size']];
+            }
+        }
+
+        return $files;
+    }
+
+    /**
+     * @return array{lines: list<string>, file: ?string, size: int, mtime: ?int, truncated: bool, rotated: list<array{file: string, size: int, mtime: int}>}
      */
     public function read(int $lines, ?string $since, ?string $domain): array
     {
@@ -50,7 +86,7 @@ final class PhpErrorLog
      * A dind app has no engine-written error log: its PHP errors are lines of
      * the application service's container output.
      *
-     * @return array{lines: list<string>, file: null, size: int, mtime: null, truncated: false}
+     * @return array{lines: list<string>, file: null, size: int, mtime: null, truncated: false, rotated: list<array{file: string, size: int, mtime: int}>}
      */
     private function readDind(Dind $project, int $lines, ?string $since): array
     {
@@ -65,7 +101,7 @@ final class PhpErrorLog
             $since === null ? null : LogTime::instant($since)->toRfc3339String(),
         );
 
-        return ['lines' => $this->split($logs), 'file' => null, 'size' => strlen($logs), 'mtime' => null, 'truncated' => false];
+        return ['lines' => $this->split($logs), 'file' => null, 'size' => strlen($logs), 'mtime' => null, 'truncated' => false, 'rotated' => []];
     }
 
     /**
@@ -92,7 +128,10 @@ final class PhpErrorLog
     }
 
     /**
-     * @return array{lines: list<string>, file: ?string, size: int, mtime: ?int, truncated: bool}
+     * Lines come from the live log only; once logrotate has moved them on, `rotated` says which files hold them, so an
+     * empty log after a rotation does not read as a project without errors.
+     *
+     * @return array{lines: list<string>, file: ?string, size: int, mtime: ?int, truncated: bool, rotated: list<array{file: string, size: int, mtime: int}>}
      */
     private function readFile(int $lines, ?string $since, ?string $domain): array
     {
@@ -100,18 +139,35 @@ final class PhpErrorLog
             $this->assertDomain($domain);
         }
 
-        $path = $this->system->projectDirPath($this->user->username).'/log/php/'.self::FILE_NAME;
+        $dir = $this->system->projectDirPath($this->user->username).'/log/php';
+        $rotated = $this->rotated($dir);
+        $path = $dir.'/'.self::FILE_NAME;
         $stat = AccountFile::ownedRegular($path, $this->user->getUid());
         if ($stat === null) {
-            return self::nothing();
+            return self::nothing($rotated);
         }
 
         $output = $this->tailAsAccount($path, $lines + 1);
         if ($output === null) {
-            return self::nothing();
+            return self::nothing($rotated);
         }
 
-        return $this->tailed($output, $lines, $since, $stat);
+        return $this->tailed($output, $lines, $since, $stat) + ['rotated' => $rotated];
+    }
+
+    /**
+     * @return list<array{file: string, size: int, mtime: int}>
+     */
+    private function rotated(string $dir): array
+    {
+        $rotated = [];
+        foreach (self::files($dir, $this->user->getUid()) as $file) {
+            if ($file['file'] !== self::FILE_NAME) {
+                $rotated[] = ['file' => $file['file'], 'size' => $file['size'], 'mtime' => $file['mtime']];
+            }
+        }
+
+        return $rotated;
     }
 
     /**
@@ -215,10 +271,11 @@ final class PhpErrorLog
     }
 
     /**
-     * @return array{lines: list<string>, file: null, size: 0, mtime: null, truncated: false}
+     * @param  list<array{file: string, size: int, mtime: int}>  $rotated
+     * @return array{lines: list<string>, file: null, size: 0, mtime: null, truncated: false, rotated: list<array{file: string, size: int, mtime: int}>}
      */
-    private static function nothing(): array
+    private static function nothing(array $rotated = []): array
     {
-        return ['lines' => [], 'file' => null, 'size' => 0, 'mtime' => null, 'truncated' => false];
+        return ['lines' => [], 'file' => null, 'size' => 0, 'mtime' => null, 'truncated' => false, 'rotated' => $rotated];
     }
 }

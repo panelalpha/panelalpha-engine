@@ -3,11 +3,14 @@
 namespace Tests\Integration\System\Project\PhpHosting;
 
 use App\Lib\Deploy\Dind\TenantNetwork;
+use App\Models\Domain;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\PhpHosting;
 use App\System\Services\Webserver;
+use Illuminate\Cache\CacheManager;
+use Illuminate\Config\Repository as ConfigRepository;
 use Illuminate\Container\Container;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Facade;
@@ -21,16 +24,27 @@ class PhpHostingRuntimeTest extends TestCase
 
     private mixed $previousFacadeApp = null;
 
+    private ?Container $previousContainer = null;
+
+    /**
+     * The template copy lists files through the File facade, and the crontab rewrite takes CrontabLock, which reads
+     * its wait from config and locks through the Cache facade; nothing else is booted.
+     */
     protected function setUp(): void
     {
         parent::setUp();
         $this->tmpRoot = sys_get_temp_dir() . '/pa-php-hosting-rt-' . bin2hex(random_bytes(4));
         $this->seedMinimalTemplate($this->tmpRoot);
         $this->setCurrentWebserver('nginx');
-        // The template copy lists files through the File facade; nothing else is booted.
         $this->previousFacadeApp = Facade::getFacadeApplication();
+        $this->previousContainer = Container::getInstance();
         $app = new Container();
         $app->instance('files', new Filesystem());
+        $app->instance('config', new ConfigRepository([
+            'cache' => ['default' => 'array', 'stores' => ['array' => ['driver' => 'array']]],
+        ]));
+        $app->instance('cache', new CacheManager($app));
+        Container::setInstance($app);
         Facade::clearResolvedInstances();
         Facade::setFacadeApplication($app);
     }
@@ -40,6 +54,7 @@ class PhpHostingRuntimeTest extends TestCase
         $this->setCurrentWebserver(null);
         Facade::clearResolvedInstances();
         Facade::setFacadeApplication($this->previousFacadeApp);
+        Container::setInstance($this->previousContainer);
         $this->removeTree($this->tmpRoot);
         parent::tearDown();
     }
@@ -165,7 +180,13 @@ class PhpHostingRuntimeTest extends TestCase
 
     private function userModel(string $username): ModelsUser
     {
-        $model = new ModelsUser();
+        // No domains yet, without asking a database that is not there: getMainDomain() queries it.
+        $model = new class extends ModelsUser {
+            public function getMainDomain(): ?Domain
+            {
+                return null;
+            }
+        };
         $model->username = $username;
         $model->setDetails([
             'template' => 'default',
@@ -174,7 +195,6 @@ class PhpHostingRuntimeTest extends TestCase
             'cpu_limit' => 1.0,
             'memory_limit' => 512,
         ]);
-        // No domains yet, without asking a database that is not there.
         $model->setRelation('domains', new \Illuminate\Database\Eloquent\Collection());
 
         return $model;
