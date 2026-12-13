@@ -3,6 +3,7 @@
 namespace App\System\Project\Dind;
 
 use App\Lib\Deploy\CacheManager\HostPrewarmPlan;
+use App\Lib\Limits\ResourceLimit;
 use App\System;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
@@ -25,7 +26,7 @@ final class StepDiskLimit
     {
         $minimum = HostDiskGuard::minimumFrom(config('deploy.host_min_free'));
         $limit = $project->userModel()->getDiskSpaceLimit();
-        if ($minimum === null && ($limit === null || $limit <= 0)) {
+        if ($minimum === null && ($limit === null || ResourceLimit::isUnlimited($limit))) {
             return null;
         }
 
@@ -76,7 +77,7 @@ final class StepDiskLimit
 
     private function limitExcess(): ?string
     {
-        if ($this->limitMb !== null && $this->limitMb > 0) {
+        if ($this->limitMb !== null && ! ResourceLimit::isUnlimited($this->limitMb)) {
             $used = $this->usedBytes();
             $limit = $this->limitMb * 1024 * 1024;
             if ($used !== null && $used > $limit) {

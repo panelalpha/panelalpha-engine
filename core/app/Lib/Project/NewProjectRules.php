@@ -8,13 +8,16 @@ use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\DomainPlan;
 use App\Lib\Host\HostMemory;
 use App\Lib\Host\ProjectMemory;
+use App\Lib\Limits\ResourceLimit;
 use App\Rules\AccountCpuLimit;
 use App\Rules\AccountMemoryLimit;
 use App\Rules\DomainName;
+use App\Rules\EnvVarKeys;
 use App\Rules\EnvVarKeysNotReserved;
 use App\Rules\EnvVarValues;
 use App\Rules\GitAccessToken;
 use App\Rules\GitRepositoryUrl;
+use App\Rules\LsphpWorkerCount;
 use App\Rules\ProjectName;
 use App\Rules\RedirectUrl;
 use App\Rules\UnlimitedOrAtLeastZero;
@@ -114,7 +117,7 @@ final class NewProjectRules
             'domain' => 'string|regex:'.DomainName::REGEX,
             'domain_redirect_url' => ['url', 'nullable', new RedirectUrl],
             'email' => 'email',
-            'disk_space_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
+            'disk_space_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, 'max:'.ResourceLimit::MAX_DISK_SPACE_MB],
             'memory_limit' => ['integer', new AccountMemoryLimit($memory, $container)],
             'cpu_limit' => ['numeric', 'nullable', new UnlimitedOrAtLeastZero, new AccountCpuLimit],
             'device_read_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
@@ -126,9 +129,9 @@ final class NewProjectRules
             'sftp_accounts_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'addon_domains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'subdomains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
-            'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
+            'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, 'max:'.ResourceLimit::MAX_INODES],
             'php_fpm_pool_settings' => 'string|nullable',
-            'lsphp_settings' => 'string|nullable',
+            'lsphp_settings' => ['string', 'nullable', new LsphpWorkerCount],
             'redis_config' => 'string|nullable',
             'dedicated_ipv4' => 'boolean|nullable',
             'dedicated_ipv6' => 'boolean|nullable',
@@ -273,7 +276,7 @@ final class NewProjectRules
     public static function envVarRules(): array
     {
         return [
-            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarKeysNotReserved, new EnvVarValues],
+            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarKeys, new EnvVarKeysNotReserved, new EnvVarValues],
             'env_vars.*' => 'string|nullable|max:8192',
         ];
     }

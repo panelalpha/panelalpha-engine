@@ -113,7 +113,7 @@ class UsageCommandsTest extends TestCase
 
     public function test_project_usage(): void
     {
-        $this->assertCommand(0, '{"storage":{"usage":42,"maximum":null},"logs":{"usage":0,"maximum":null},"docker":{"usage":null,"maximum":null},"bandwidth":{"usage":4000,"maximum":10485760},'
+        $this->assertCommand(0, '{"storage":{"usage":42,"maximum":null},"logs":{"usage":0,"maximum":null},"docker":{"usage":null,"maximum":null},"mysql_storage":{"usage":0,"maximum":null},"bandwidth":{"usage":4000,"maximum":10485760},'
             .'"addon_domains":{"usage":1,"maximum":null},"subdomains":{"usage":0,"maximum":null},'
             .'"ftp_accounts":{"usage":0,"maximum":null},"sftp_accounts":{"usage":0,"maximum":null},'
             .'"mysql_databases":{"usage":1,"maximum":null},"pgsql_databases":{"usage":0,"maximum":null}}', 'project:usage', ['project' => 'alice']);

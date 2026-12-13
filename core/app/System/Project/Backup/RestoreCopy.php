@@ -2,12 +2,14 @@
 
 namespace App\System\Project\Backup;
 
+use App\Lib\Limits\ResourceLimit;
 use App\Models\BackupItem;
 use App\System\Project as UserProject;
 use App\System\Services\Mysql\DatabaseCopier;
 use App\System\Services\Mysql\ImportAccount;
 use Closure;
 use Illuminate\Support\Collection;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -16,6 +18,9 @@ use Throwable;
  */
 final readonly class RestoreCopy
 {
+    /** The item types unpacked into the account's own disk. */
+    private const array UNPACKED_ON_DISK = ['files', 'volume', 'config'];
+
     /**
      * @param  (Closure(BackupItem, string): void)|null  $checkStaged  refuses an item downloaded to the path given, before it is used
      * @param  bool  $keepsAside  the files the restore replaced stay aside for its caller to put back or discard
@@ -52,6 +57,40 @@ final readonly class RestoreCopy
         }
         foreach ($items as $item) {
             ($this->checkStaged)($item, $stagedPaths[$item->id]);
+        }
+    }
+
+    /**
+     * Refuses a restore whose files and volumes unpack to more than the new project's disk limit, before any is
+     * written: root unpacks past the account's quota, leaving the account unable to write anything. Database dumps
+     * go to the database server and are not counted. A limit of 0 is a real zero; only UNLIMITED skips the check.
+     *
+     * @param  Collection<int, BackupItem>  $items
+     * @param  array<int, string>  $stagedPaths  item id => where it was downloaded
+     *
+     * @throws RuntimeException
+     */
+    public function assertFitsDiskLimit(Collection $items, array $stagedPaths): void
+    {
+        $limitMb = $this->target->model()->getDiskSpaceLimit();
+        if ($limitMb === null || ResourceLimit::isUnlimited($limitMb)) {
+            return;
+        }
+
+        $limitBytes = $limitMb * 1024 * 1024;
+        $unpacked = 0;
+        foreach ($items as $item) {
+            $path = $stagedPaths[$item->id] ?? null;
+            if ($path === null || ! in_array($item->details['type'] ?? null, self::UNPACKED_ON_DISK, true)) {
+                continue;
+            }
+            $unpacked += UnpackedSize::of($path, $limitBytes - $unpacked);
+            if ($unpacked > $limitBytes) {
+                throw new RuntimeException(
+                    "This backup's files unpack to more than the new project's disk limit of {$limitMb} MB, so nothing "
+                    .'was restored. Restore it into a project with a larger disk limit, or -1 for none.',
+                );
+            }
         }
     }
 

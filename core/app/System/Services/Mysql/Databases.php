@@ -27,9 +27,13 @@ class Databases
         $this->pdo->exec($query);
     }
 
+    /**
+     * A database that is already gone is no failure: two deletes of one database at once both pass the record check,
+     * and the second drop then finds nothing, which a plain DROP answers with an error (a 500 to the API caller).
+     */
     public function deleteDatabase(string $name): void
     {
-        $query = "DROP DATABASE `{$name}`";
+        $query = "DROP DATABASE IF EXISTS `{$name}`";
         $this->pdo->exec($query);
     }
 
@@ -86,6 +90,28 @@ class Databases
     private static function quoteIdentifier(string $identifier): string
     {
         return '`'.str_replace('`', '``', $identifier).'`';
+    }
+
+    /**
+     * What a project's databases take together, in one query: data and indexes as information_schema reports them.
+     *
+     * @param  list<string>  $names
+     */
+    public function totalSize(array $names): int
+    {
+        if ($names === []) {
+            return 0;
+        }
+
+        $conn = new Connection($this->pdo);
+        $placeholders = implode(', ', array_fill(0, count($names), '?'));
+        $row = $conn->selectOne(
+            "SELECT SUM(data_length + index_length) AS size FROM information_schema.tables WHERE table_schema IN ({$placeholders})",
+            $names,
+        );
+        $size = is_object($row) ? ($row->size ?? null) : null;
+
+        return is_numeric($size) ? (int) $size : 0;
     }
 
     public function getDatabaseSize(string $name): int

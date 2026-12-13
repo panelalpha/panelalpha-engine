@@ -4,40 +4,60 @@ namespace App\System\Project\Dind;
 
 use App\System\Privileged;
 use App\System\Project\Dind;
+use App\System\Project\PhpHosting;
 use RuntimeException;
 use Symfony\Component\Yaml\Yaml;
 
 /**
  * Puts a project's memory limit in its account's compose file and on the running container, nothing else:
- * re-rendering the template would move an older account onto today's image and mounts.
+ * re-rendering the template would move an older account onto today's image and mounts. A PHP hosting account is
+ * one container too (its `php` service), capped the same way.
  */
 final class AccountMemory
 {
-    private const SERVICE = 'dind';
+    public function __construct(private readonly Dind|PhpHosting $project) {}
 
-    public function __construct(private readonly Dind $project) {}
-
-    /** Swap equals memory on the running container, as the template sets it: no swap at all. */
+    /**
+     * Swap equals memory on the running container, as the template sets it: no swap at all. A limit Docker refuses
+     * puts the compose file and the stored limit back to what the container runs with: left at the refused one, they
+     * would fail every later start of the account.
+     */
     public function apply(): void
     {
         $mb = $this->project->userModel()->effectiveMemoryLimit();
-        $container = $this->writeCompose($mb);
+        $filesystem = $this->project->system()->filesystem();
+        $path = $this->project->composeFilePath();
+        $before = $filesystem->fileGetContents($path);
 
-        if ($this->project->isRunning()) {
-            $this->project->system()->exec(Privileged::docker()->limitMemory($container, $mb));
+        [$compose, $container] = self::withLimit($before, $mb, $this->service());
+        $filesystem->filePutContents($path, $compose);
+
+        if (! $this->project->isRunning()) {
+            return;
+        }
+        try {
+            $this->project->system()->exec(Privileged::docker()->limitMemory($container ?? $this->project->userModel()->username, $mb));
+        } catch (\Throwable $e) {
+            $filesystem->filePutContents($path, $before);
+            $this->restoreStoredLimit($before);
+
+            throw $e;
         }
     }
 
-    /** @return string the account's container name */
-    private function writeCompose(int $mb): string
+    private function restoreStoredLimit(string $composeYaml): void
     {
-        $filesystem = $this->project->system()->filesystem();
-        $path = $this->project->composeFilePath();
+        $compose = Yaml::parse($composeYaml);
+        $limit = is_array($compose) ? ($compose['services'][$this->service()]['mem_limit'] ?? null) : null;
+        if (! is_string($limit) || preg_match('/^(\d+)M$/', $limit, $mb) !== 1) {
+            return;
+        }
 
-        [$compose, $container] = self::withLimit($filesystem->fileGetContents($path), $mb);
-        $filesystem->filePutContents($path, $compose);
-
-        return $container ?? $this->project->userModel()->username;
+        $user = $this->project->userModel();
+        $user->setDetails(['memory_limit' => (int) $mb[1]]);
+        if ($user->exists) {
+            $user->save();
+        }
     }
 
     /**
@@ -45,17 +65,23 @@ final class AccountMemory
      *
      * @return array{0: string, 1: ?string}
      */
-    public static function withLimit(string $composeYaml, int $mb): array
+    public static function withLimit(string $composeYaml, int $mb, string $service = 'dind'): array
     {
         $compose = Yaml::parse($composeYaml);
-        if (! is_array($compose) || ! is_array($compose['services'][self::SERVICE] ?? null)) {
-            throw new RuntimeException("No '".self::SERVICE."' service in the account's compose file.");
+        if (! is_array($compose) || ! is_array($compose['services'][$service] ?? null)) {
+            throw new RuntimeException("No '{$service}' service in the account's compose file.");
         }
-        $compose['services'][self::SERVICE]['mem_limit'] = $mb.'M';
-        $compose['services'][self::SERVICE]['memswap_limit'] = $mb.'M';
+        $compose['services'][$service]['mem_limit'] = $mb.'M';
+        $compose['services'][$service]['memswap_limit'] = $mb.'M';
 
-        $name = $compose['services'][self::SERVICE]['container_name'] ?? null;
+        $name = $compose['services'][$service]['container_name'] ?? null;
 
         return [Yaml::dump($compose, 8, 2), is_string($name) && $name !== '' ? $name : null];
+    }
+
+    /** The account container's compose service. */
+    private function service(): string
+    {
+        return $this->project instanceof PhpHosting ? 'php' : 'dind';
     }
 }

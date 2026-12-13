@@ -11,11 +11,15 @@ use App\Lib\Limits\LimitSelection;
 use App\Lib\Limits\ResourceLimit;
 use App\Models\User;
 use App\System;
+use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
+use App\System\Project\PhpHosting;
+use App\System\Project\Runtime;
 use App\System\Projects;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Log;
 
 class SetLimits extends Command
 {
@@ -24,6 +28,9 @@ class SetLimits extends Command
 
     /** Older spellings still answer, so nothing scripted against them breaks. */
     protected $aliases = ['projects:set-limits', 'users:set-limits'];
+
+    /** The limits a disk quota enforces. */
+    private const QUOTA_LIMITS = ['disk_space_limit', 'inodes_limit'];
 
     protected $signature = '';
 
@@ -141,10 +148,14 @@ class SetLimits extends Command
         }
     }
 
-    /** @param array<User>|Collection<int, User> $users */
+    /**
+     * A limit leaves the "after rebuild" notice only when every account took it at once.
+     *
+     * @param  array<User>|Collection<int, User>  $users
+     */
     private function apply($users, LimitSelection $selection): int
     {
-        $appliedLive = 0;
+        $appliedEverywhere = null;
 
         foreach ($users as $user) {
             foreach ($selection->all() as $key => $value) {
@@ -152,29 +163,68 @@ class SetLimits extends Command
             }
             $user->save();
 
-            $runtime = $user->project(app(System::class))->runtime();
-            if ($runtime instanceof Dind) {
-                $this->applyLive($user, $runtime, $selection);
-                $appliedLive++;
-            }
+            $project = $user->project(app(System::class));
+            $applied = [...$this->applyQuota($user, $project, $selection), ...$this->applyLive($user, $project->runtime(), $selection)];
+            $appliedEverywhere = $appliedEverywhere === null ? $applied : array_values(array_intersect($appliedEverywhere, $applied));
         }
 
         $this->info('Limits have been updated.');
         // Only ask for a rebuild when one is still pending for some account;
         // with no accounts at all, none is.
-        $except = $appliedLive === count($users) ? ['memory_limit', 'cpu_limit'] : [];
-        if (count($users) > 0 && $selection->needsRebuild($except)) {
+        if (count($users) > 0 && $selection->needsRebuild($appliedEverywhere ?? [])) {
             $this->warn('Changes will take effect after rebuild');
         }
 
         return 0;
     }
 
-    private function applyLive(User $user, Dind $runtime, LimitSelection $selection): void
+    /**
+     * A rebuild of a running account does not set the quota again, so a changed disk or inode limit is applied here,
+     * as PUT /projects/{project} does.
+     *
+     * @return list<string> the keys now in force
+     */
+    private function applyQuota(User $user, ProjectAggregate $project, LimitSelection $selection): array
     {
+        $keys = array_values(array_filter(self::QUOTA_LIMITS, $selection->has(...)));
+        if ($keys === []) {
+            return [];
+        }
+
+        try {
+            $applied = $project->configureQuota();
+        } catch (\Throwable $e) {
+            Log::warning("Disk limit for project {$user->username} is NOT enforced: {$e->getMessage()}");
+            $applied = false;
+        }
+        if (! $applied) {
+            $this->warn("  {$user->username}: the disk limit is saved, but this server does not enforce it: setting the disk quota failed, and the engine log says why.");
+
+            return [];
+        }
+        $this->info("  {$user->username}: disk quota set.");
+
+        return $keys;
+    }
+
+    /**
+     * A PHP hosting project runs in an account container too, and takes a new memory or CPU limit live the same way.
+     * A CPU limit the running account cannot take yet was already explained to the operator, so it does not ask for a
+     * rebuild again.
+     *
+     * @return list<string> the keys now in force
+     */
+    private function applyLive(User $user, Runtime $runtime, LimitSelection $selection): array
+    {
+        if (! $runtime instanceof Dind && ! $runtime instanceof PhpHosting) {
+            return [];
+        }
+
+        $applied = [];
         if ($selection->has('memory_limit')) {
             $runtime->applyMemoryLimit();
             $this->info("  {$user->username}: memory limit applied to the running account.");
+            $applied[] = 'memory_limit';
         }
         if ($selection->has('cpu_limit')) {
             try {
@@ -183,6 +233,9 @@ class SetLimits extends Command
             } catch (CpuLimitDeferred $deferred) {
                 $this->warn("  {$user->username}: {$deferred->getMessage()}");
             }
+            $applied[] = 'cpu_limit';
         }
+
+        return $applied;
     }
 }

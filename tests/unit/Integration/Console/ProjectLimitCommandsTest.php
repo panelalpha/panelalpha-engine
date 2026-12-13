@@ -11,6 +11,7 @@ use App\System;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
+use App\System\Project\PhpHosting;
 use App\System\Project\Runtime;
 use Illuminate\Support\Facades\Artisan;
 use Mockery;
@@ -90,7 +91,7 @@ class ProjectLimitCommandsTest extends TestCase
 
     public function test_set_writes_every_selected_limit(): void
     {
-        $this->makeUser('alice');
+        $this->bindProject($this->makeUser('alice'));
 
         $this->artisan(
             'project:limit:set --project=alice --memory-limit=512 --cpu-limit=1.5'
@@ -123,7 +124,7 @@ class ProjectLimitCommandsTest extends TestCase
 
     public function test_minus_one_stores_unlimited_on_every_limit(): void
     {
-        $this->makeUser('alice', ['bandwidth_limit' => 50, 'disk_space_limit' => 1024, 'cpu_limit' => 2]);
+        $this->bindProject($this->makeUser('alice', ['bandwidth_limit' => 50, 'disk_space_limit' => 1024, 'cpu_limit' => 2]));
 
         $this->artisan('project:limit:set --project=alice --bandwidth-limit=-1 --disk-space-limit=-1 --cpu-limit=-1')
             ->expectsConfirmation('Do you wish to continue?', 'yes')
@@ -240,11 +241,12 @@ class ProjectLimitCommandsTest extends TestCase
         );
     }
 
+    /** A device limit is the one Docker cannot change on a running container: inodes are set at once, as quota. */
     public function test_a_baked_in_limit_warns_about_the_rebuild(): void
     {
-        $this->makeUser('alice');
+        $this->bindProject($this->makeUser('alice'));
 
-        $this->artisan('project:limit:set --project=alice --inodes-limit=900')
+        $this->artisan('project:limit:set --project=alice --device-read-bps=1048576')
             ->expectsConfirmation('Do you wish to continue?', 'yes')
             ->expectsOutputToContain('Changes will take effect after rebuild')
             ->assertExitCode(0);
@@ -410,18 +412,108 @@ class ProjectLimitCommandsTest extends TestCase
         $this->assertSame(-1.0, User::findByUsername('dock')->getCpuLimit());
     }
 
-    private function bindRuntime(User $user, Dind $runtime): void
+    /** A rebuild of a running account never set the quota again, so the console sets it as PUT /projects/{project} does. */
+    public function test_a_new_disk_or_inode_limit_sets_the_quota_at_once_and_asks_for_no_rebuild(): void
     {
-        $project = new class(new System, $user, $runtime) extends ProjectAggregate
+        $project = $this->bindProject($this->makeUser('alice', ['disk_space_limit' => 20, 'inodes_limit' => 500]));
+
+        $this->artisan('project:limit:set --project=alice --disk-space-limit=200 --inodes-limit=2000 --force')
+            ->expectsOutputToContain('alice: disk quota set.')
+            ->doesntExpectOutputToContain('Changes will take effect after rebuild')
+            ->assertExitCode(0);
+
+        $this->assertSame([[200, 2000]], $project->quotaCalls, 'one quota, with the new limits already stored');
+    }
+
+    public function test_a_quota_the_server_cannot_set_is_saved_and_says_so(): void
+    {
+        $project = $this->bindProject($this->makeUser('alice', ['disk_space_limit' => 20]), quota: false);
+
+        $this->artisan('project:limit:set --project=alice --disk-space-limit=200 --force')
+            ->expectsOutputToContain('alice: the disk limit is saved, but this server does not enforce it')
+            ->doesntExpectOutputToContain('alice: disk quota set.')
+            ->expectsOutputToContain('Changes will take effect after rebuild')
+            ->assertExitCode(0);
+
+        $this->assertCount(1, $project->quotaCalls);
+        $this->assertSame(200, $project->quotaCalls[0][0]);
+        $this->assertSame(200, User::findByUsername('alice')->getDiskSpaceLimit());
+    }
+
+    public function test_a_quota_that_throws_is_saved_and_says_so(): void
+    {
+        $this->bindProject($this->makeUser('alice'), quota: new \RuntimeException('quotacheck: no quota on /'));
+
+        $this->artisan('project:limit:set --project=alice --inodes-limit=900 --force')
+            ->expectsOutputToContain('alice: the disk limit is saved, but this server does not enforce it')
+            ->assertExitCode(0);
+
+        $this->assertSame(900, User::findByUsername('alice')->getInodesLimit());
+    }
+
+    /** A PHP hosting project runs in its own account container, which took a new memory limit only when recreated. */
+    public function test_a_php_hosting_projects_memory_limit_is_applied_at_once_and_asks_for_no_rebuild(): void
+    {
+        $user = $this->makeUser('alice', ['memory_limit' => 1024]);
+        /** @var PhpHosting&MockInterface $runtime */
+        $runtime = Mockery::mock(PhpHosting::class);
+        $runtime->shouldReceive('applyMemoryLimit')->once();
+        $this->bindRuntime($user, $runtime);
+
+        $this->artisan('project:limit:set --project=alice --memory-limit=256 --force')
+            ->expectsOutputToContain('alice: memory limit applied to the running account.')
+            ->doesntExpectOutputToContain('Changes will take effect after rebuild')
+            ->assertExitCode(0);
+
+        $this->assertSame(256, User::findByUsername('alice')->getMemoryLimit());
+    }
+
+    public function test_a_php_hosting_projects_cpu_limit_is_applied_at_once(): void
+    {
+        $user = $this->makeUser('alice');
+        /** @var PhpHosting&MockInterface $runtime */
+        $runtime = Mockery::mock(PhpHosting::class);
+        $runtime->shouldReceive('applyCpuLimit')->once();
+        $this->bindRuntime($user, $runtime);
+
+        $this->artisan('project:limit:set --project=alice --cpu-limit=0.5 --force')
+            ->expectsOutputToContain('alice: CPU limit applied to the account.')
+            ->doesntExpectOutputToContain('Changes will take effect after rebuild')
+            ->assertExitCode(0);
+    }
+
+    private function bindRuntime(User $user, Runtime $runtime): void
+    {
+        $this->bindProject($user, $runtime);
+    }
+
+    /** @return ProjectAggregate&object{quotaCalls: list<array{0: ?int, 1: ?int}>} */
+    private function bindProject(User $user, ?Runtime $runtime = null, bool|\Throwable $quota = true): ProjectAggregate
+    {
+        $project = new class(new System, $user, $runtime, $quota) extends ProjectAggregate
         {
-            public function __construct(System $system, User $model, private Runtime $fake)
+            /** @var list<array{0: ?int, 1: ?int}> the disk and inode limits stored when each quota was set */
+            public array $quotaCalls = [];
+
+            public function __construct(System $system, private User $user, private ?Runtime $fake, private bool|\Throwable $quota)
             {
-                parent::__construct($system, $model);
+                parent::__construct($system, $user);
             }
 
             public function runtime(): Runtime
             {
-                return $this->fake;
+                return $this->fake ?? parent::runtime();
+            }
+
+            public function configureQuota(): bool
+            {
+                $stored = User::findByUsername($this->user->username);
+                $this->quotaCalls[] = [$stored->getDiskSpaceLimit(), $stored->getInodesLimit()];
+                if ($this->quota instanceof \Throwable) {
+                    throw $this->quota;
+                }
+
+                return $this->quota;
             }
         };
         $this->app->instance(System::class, new class($project) extends System
@@ -433,5 +525,7 @@ class ProjectLimitCommandsTest extends TestCase
                 return $this->project;
             }
         });
+
+        return $project;
     }
 }

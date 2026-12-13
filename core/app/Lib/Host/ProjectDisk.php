@@ -10,19 +10,30 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Disk use of every project, read on the host one project at a time and stored so reading never waits on `du`:
- * its files (home without ~/docker), and ~/docker with the root-owned images, build cache and volumes. The latest
- * measurement is the project's usage; the last one of each hour is its history, beside its CPU and memory.
+ * Disk use of every project, read on the host one project at a time and stored so reading never waits on `du`: its
+ * files (home without ~/docker) and its Docker data (~/docker with images, build cache and volumes, plus its account
+ * container's writable layer, writable mounts and sysbox directories). Files a container writes are owned by host
+ * root, so the account's quota misses them; the panel's disk-limit warnings and suspension read this total instead.
+ * The latest measurement is the project's usage; the last one of each hour is its history.
  */
 class ProjectDisk
 {
+    /**
+     * One project's host run: a home walk, a ~/docker walk and the account container's own storage, each bounded
+     * by the broker on its own, so a project with many files costs its own row and not the next project's.
+     */
+    public const HOST_SECONDS = 900;
+
+    /** What the host script prints for a walk that did not finish in time. */
+    private const UNFINISHED = '?';
+
     /** @var callable(list<string>): string */
     private $runOnHost;
 
     /** @param (callable(list<string>): string)|null $runOnHost runs a host argv, returns stdout */
     public function __construct(?callable $runOnHost = null)
     {
-        $this->runOnHost = $runOnHost ?? fn (array $argv): string => (new System)->exec($argv);
+        $this->runOnHost = $runOnHost ?? fn (array $argv): string => (new System)->exec($argv, [], self::HOST_SECONDS);
     }
 
     /**
@@ -72,13 +83,18 @@ class ProjectDisk
     private function sampleOne(string $username, string $home, Carbon $at): int
     {
         try {
-            $bytes = self::parse(($this->runOnHost)(Privileged::host()->projectDisk([$username => $home])))[$username] ?? null;
+            $out = ($this->runOnHost)(Privileged::host()->projectDisk([$username => $home]));
         } catch (\Throwable $e) {
             Log::warning("Could not measure the disk use of {$username}: ".$e->getMessage());
 
             return 0;
         }
+        $bytes = self::parse($out)[$username] ?? null;
         if ($bytes === null) {
+            if (in_array($username, self::unfinished($out), true)) {
+                Log::warning("The disk use of {$username} was not measured in time; its last measurement stays.");
+            }
+
             return 0;
         }
         StoredProjectUsage::write(
@@ -122,13 +138,17 @@ class ProjectDisk
         ];
     }
 
-    /** @return array<string, array{files_bytes: ?int, docker_bytes: ?int}> */
+    /**
+     * A project with a walk that did not finish is left out: a part of its use stored as the whole would bring a
+     * project over its limit back under it.
+     *
+     * @return array<string, array{files_bytes: ?int, docker_bytes: ?int}>
+     */
     public static function parse(string $out): array
     {
         $read = [];
-        foreach (preg_split('/\R/', $out) ?: [] as $line) {
-            $f = explode("\t", $line);
-            if (($f[0] ?? '') !== 'D' || count($f) !== 4 || $f[1] === '') {
+        foreach (self::lines($out) as $f) {
+            if (in_array(self::UNFINISHED, $f, true)) {
                 continue;
             }
             $files = ctype_digit($f[2]) ? (int) $f[2] : null;
@@ -140,5 +160,32 @@ class ProjectDisk
         }
 
         return $read;
+    }
+
+    /** @return list<string> the projects a walk of which did not finish */
+    public static function unfinished(string $out): array
+    {
+        $names = [];
+        foreach (self::lines($out) as $f) {
+            if (in_array(self::UNFINISHED, $f, true)) {
+                $names[] = $f[1];
+            }
+        }
+
+        return $names;
+    }
+
+    /** @return list<list<string>> the fields of each `D` line: the project and its two figures */
+    private static function lines(string $out): array
+    {
+        $lines = [];
+        foreach (preg_split('/\R/', $out) ?: [] as $line) {
+            $f = explode("\t", $line);
+            if (($f[0] ?? '') === 'D' && count($f) === 4 && $f[1] !== '') {
+                $lines[] = $f;
+            }
+        }
+
+        return $lines;
     }
 }

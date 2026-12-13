@@ -53,6 +53,18 @@ class AccountMemoryTest extends TestCase
         $this->assertSame('1024M', Yaml::parse($yaml)['services']['dind']['mem_limit']);
     }
 
+    /** A PHP hosting account's container is its `php` service. */
+    public function test_a_php_hosting_account_is_capped_on_its_php_service(): void
+    {
+        $compose = "services:\n  php:\n    image: ghcr.io/panelalpha/engine-user-php-fpm-apache:v2.3.1\n    container_name: site\n    mem_limit: 20418M\n";
+
+        [$yaml, $container] = AccountMemory::withLimit($compose, 512, 'php');
+
+        $this->assertSame('site', $container);
+        $this->assertSame('512M', Yaml::parse($yaml)['services']['php']['mem_limit']);
+        $this->assertSame('512M', Yaml::parse($yaml)['services']['php']['memswap_limit']);
+    }
+
     public function test_a_file_without_the_account_service_is_refused(): void
     {
         $this->expectException(RuntimeException::class);

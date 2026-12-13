@@ -13,7 +13,7 @@ use Tests\Support\HostCommand;
 
 /**
  * With quota off on the host filesystem setquota fails, and its exit code
- * was ignored -- a project with a disk limit looked limited and was not.
+ * counts: a project with a disk limit must not look limited when it is not.
  */
 class ProjectConfigureQuotaTest extends TestCase
 {
@@ -98,6 +98,62 @@ class ProjectConfigureQuotaTest extends TestCase
 
         $this->assertTrue($applied);
         $this->assertSame(['setquota', '-u', 'alice', '0', '0', '0', '0', '/home'], $system->argv);
+    }
+
+    /**
+     * A limit of 0 is a real zero, stored and reported as a 0 MB cap; setquota reads 0 as no limit, so it was
+     * switched off. It gets the smallest limit setquota can carry instead.
+     */
+    public function test_a_zero_disk_limit_is_enforced_as_the_smallest_quota_not_as_none(): void
+    {
+        $system = $this->system(0, '');
+
+        $applied = $this->project($system, 0, null)->configureQuota();
+
+        $this->assertTrue($applied);
+        $this->assertSame(['setquota', '-u', 'alice', '1', '1', '0', '0', '/home'], $system->argv);
+    }
+
+    public function test_a_zero_inode_limit_is_enforced_as_the_smallest_quota_not_as_none(): void
+    {
+        $system = $this->system(0, '');
+
+        $this->project($system, null, 0)->configureQuota();
+
+        $this->assertSame(['setquota', '-u', 'alice', '0', '0', '1', '1', '/home'], $system->argv);
+    }
+
+    /** A zero cap is a cap: when setquota cannot apply it, the project is not quietly left without one. */
+    public function test_a_zero_disk_limit_setquota_refuses_is_reported_as_not_enforced(): void
+    {
+        $applied = $this->project($this->system(1, self::NO_QUOTA), 0, null)->configureQuota();
+
+        $this->assertFalse($applied);
+        $this->assertCount(1, $this->log->warnings);
+    }
+
+    /** The call then changes nothing: the account keeps its old quota, or the one a previous holder of its uid had. */
+    public function test_a_limit_setquota_cannot_parse_is_kept_as_its_refusal(): void
+    {
+        $overflow = 'setquota: Bad inode softlimit: 9223372036854775807: Integer overflow while parsing number.';
+        $project = $this->project($this->system(1, $overflow), 2000, PHP_INT_MAX);
+
+        $this->assertFalse($project->configureQuota());
+        $this->assertSame($overflow, $project->quotaRefusal());
+        $this->assertCount(1, $this->log->warnings);
+    }
+
+    /** Quota off on the filesystem refuses every limit alike: that stays a warning, not a refusal of the value. */
+    public function test_quota_off_is_not_a_refusal_of_the_limit(): void
+    {
+        $project = $this->project($this->system(1, self::NO_QUOTA), 10, null);
+
+        $this->assertFalse($project->configureQuota());
+        $this->assertNull($project->quotaRefusal());
+
+        $applied = $this->project($this->system(0, ''), 10, null);
+        $this->assertTrue($applied->configureQuota());
+        $this->assertNull($applied->quotaRefusal());
     }
 
     private function project(System $system, ?int $diskMb, ?int $inodes): Project

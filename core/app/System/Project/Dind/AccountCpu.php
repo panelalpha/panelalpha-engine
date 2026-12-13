@@ -6,19 +6,19 @@ use App\Exceptions\DockerErrorException;
 use App\Lib\Limits\ResourceLimit;
 use App\System\Privileged;
 use App\System\Project\Dind;
+use App\System\Project\PhpHosting;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Yaml\Yaml;
 
 /**
  * Puts a project's CPU limit in its account's compose file and on the running container, nothing else:
- * re-rendering the template would move an older account onto today's image and mounts.
+ * re-rendering the template would move an older account onto today's image and mounts. A PHP hosting account is
+ * one container too (its `php` service), capped the same way.
  */
 final class AccountCpu
 {
-    private const SERVICE = 'dind';
-
-    public function __construct(private readonly Dind $project) {}
+    public function __construct(private readonly Dind|PhpHosting $project) {}
 
     /**
      * No limit leaves `cpus` out of the compose file. Docker cannot take a running container's cap off, so a capped
@@ -53,7 +53,7 @@ final class AccountCpu
         $filesystem = $this->project->system()->filesystem();
         $path = $this->project->composeFilePath();
 
-        [$compose, $container] = self::withLimit($filesystem->fileGetContents($path), $cpus);
+        [$compose, $container] = self::withLimit($filesystem->fileGetContents($path), $cpus, $this->service());
         if ($compose !== null) {
             $filesystem->writeFileReplacingPath($path, $compose);
         }
@@ -66,24 +66,24 @@ final class AccountCpu
      *
      * @return array{0: ?string, 1: ?string}
      */
-    public static function withLimit(string $composeYaml, ?float $cpus): array
+    public static function withLimit(string $composeYaml, ?float $cpus, string $service = 'dind'): array
     {
         $compose = Yaml::parse($composeYaml);
-        if (! is_array($compose) || ! is_array($compose['services'][self::SERVICE] ?? null)) {
-            throw new RuntimeException("No '".self::SERVICE."' service in the account's compose file.");
+        if (! is_array($compose) || ! is_array($compose['services'][$service] ?? null)) {
+            throw new RuntimeException("No '{$service}' service in the account's compose file.");
         }
-        $name = $compose['services'][self::SERVICE]['container_name'] ?? null;
+        $name = $compose['services'][$service]['container_name'] ?? null;
         $container = is_string($name) && $name !== '' ? $name : null;
 
-        $current = $compose['services'][self::SERVICE]['cpus'] ?? null;
+        $current = $compose['services'][$service]['cpus'] ?? null;
         if ((is_numeric($current) ? (float) $current : null) === $cpus) {
             return [null, $container];
         }
 
         if ($cpus === null) {
-            unset($compose['services'][self::SERVICE]['cpus']);
+            unset($compose['services'][$service]['cpus']);
         } else {
-            $compose['services'][self::SERVICE]['cpus'] = $cpus;
+            $compose['services'][$service]['cpus'] = $cpus;
         }
 
         return [Yaml::dump($compose, 8, 2), $container];
@@ -122,5 +122,11 @@ final class AccountCpu
         }
 
         return $process;
+    }
+
+    /** The account container's compose service. */
+    private function service(): string
+    {
+        return $this->project instanceof PhpHosting ? 'php' : 'dind';
     }
 }

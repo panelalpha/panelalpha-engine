@@ -11,6 +11,19 @@ final class ResourceLimit
     /** "No limit", as a limit stores it and the API answers it; null means the limit was never set. */
     public const int UNLIMITED = -1;
 
+    /**
+     * The largest disk limit a quota can carry, in MB: setquota takes it in KiB and the kernel keeps it in bytes, a
+     * signed 64-bit number. A larger one cannot be put on the account, as its block count would not fit an int.
+     */
+    public const int MAX_DISK_SPACE_MB = PHP_INT_MAX >> 20;
+
+    /**
+     * The largest inode limit a quota is set with: setquota refuses 2^63-1 as an integer overflow and then changes
+     * nothing, not even the disk limit of the same call. 2^40 is carried, and the panel caps its plans at the same
+     * value.
+     */
+    public const int MAX_INODES = 1 << 40;
+
     private function __construct(
         /** Key inside User::$details. */
         public readonly string $key,
@@ -27,6 +40,8 @@ final class ResourceLimit
         public readonly bool $needsRebuild,
         /** True for memory_limit alone: every project has one, so it can be changed but not removed. */
         public readonly bool $alwaysApplies = false,
+        /** The largest value that can be enforced, or null when any is. */
+        public readonly ?int $max = null,
     ) {}
 
     /** @return list<self> */
@@ -35,7 +50,7 @@ final class ResourceLimit
         static $all = null;
 
         return $all ??= [
-            new self('disk_space_limit', 'disk-space-limit', 'LIMIT_IN_MB', ' MB', false, true, true),
+            new self('disk_space_limit', 'disk-space-limit', 'LIMIT_IN_MB', ' MB', false, true, true, max: self::MAX_DISK_SPACE_MB),
             new self('memory_limit', 'memory-limit', 'LIMIT_IN_MB', ' MB', false, false, true, true),
             new self('cpu_limit', 'cpu-limit', 'LIMIT_IN_CPUS', ' CPUs', true, false, true),
             new self('device_read_bps', 'device-read-bps', 'LIMIT_IN_BPS', ' bps', false, false, true),
@@ -47,7 +62,7 @@ final class ResourceLimit
             new self('sftp_accounts_limit', 'sftp-accounts-limit', 'LIMIT', '', false, false, false),
             new self('addon_domains_limit', 'addon-domains-limit', 'LIMIT', '', false, false, false),
             new self('subdomains_limit', 'subdomains-limit', 'LIMIT', '', false, false, false),
-            new self('inodes_limit', 'inodes-limit', 'LIMIT', '', false, false, true),
+            new self('inodes_limit', 'inodes-limit', 'LIMIT', '', false, false, true, max: self::MAX_INODES),
         ];
     }
 
@@ -141,6 +156,10 @@ final class ResourceLimit
 
         if ($value < 0 && $value !== (float) self::UNLIMITED) {
             return 'The '.$name.' must be '.self::UNLIMITED.' for unlimited, or 0 or more.';
+        }
+
+        if ($this->max !== null && $value > $this->max) {
+            return 'The '.$name.' may not be greater than '.$this->max.$this->unit.'.';
         }
 
         return null;

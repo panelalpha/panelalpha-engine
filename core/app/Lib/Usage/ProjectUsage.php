@@ -11,6 +11,7 @@ use App\Models\User;
 use App\System;
 use App\System\Project\Dind;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /** Resource usage and transfer for a project, shared by the API and the CLI. */
 class ProjectUsage
@@ -19,7 +20,7 @@ class ProjectUsage
 
     /**
      * Storage is the background measurement, `du` only before the first one; only a DinD account keeps its
-     * containers' logs inside its own home.
+     * containers' logs inside its own home. MySQL data is asked of the database server on each call.
      *
      * @return array<string, array{usage: mixed, maximum: mixed}>
      */
@@ -47,8 +48,32 @@ class ProjectUsage
                 'usage' => $disk['docker_bytes'] ?? null,
                 'maximum' => null,
             ],
+            'mysql_storage' => [
+                'usage' => self::mysqlBytes($user, $system),
+                'maximum' => null,
+            ],
             ...$this->transferAndCounts($user, $counters),
         ];
+    }
+
+    /**
+     * Database files live on the database server, outside the home and its quota, so neither storage nor docker counts
+     * them. Null when the database server could not say: the rest of the usage still answers.
+     */
+    private static function mysqlBytes(User $user, ?System $system): ?int
+    {
+        $names = array_values(array_filter(array_map(static fn ($db): string => (string) $db->database, $user->getMysqlDatabases())));
+        if ($names === []) {
+            return 0;
+        }
+
+        try {
+            return ($system ?? app(System::class))->mysql()->databases()->totalSize($names);
+        } catch (\Throwable $e) {
+            Log::warning("Could not read the size of the MySQL databases of {$user->username}: {$e->getMessage()}");
+
+            return null;
+        }
     }
 
     private static function counters(User $user): object

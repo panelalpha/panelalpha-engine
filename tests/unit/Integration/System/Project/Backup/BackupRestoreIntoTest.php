@@ -242,6 +242,68 @@ class BackupRestoreIntoTest extends TestCase
         $this->assertNull($backup->fresh()->restore_details);
     }
 
+    /**
+     * The backup records the gzip size of its home, far less than the home takes unpacked. Root would unpack it past
+     * the new account's quota, after which the account cannot even rewrite wp-config.php; the restore must stop
+     * before any file or database is written.
+     */
+    public function test_a_copy_whose_files_unpack_past_the_new_projects_disk_limit_is_refused_before_anything_is_written(): void
+    {
+        $source = $this->makeUser('alice', 'default');
+        $target = $this->makeUser('bob', 'default', diskLimitMb: 1);
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($source, $storage, ['alice_wp'], filesContents: str_repeat('a', 3 * 1024 * 1024));
+        $files = $backup->items->first(fn ($item) => ($item->details['type'] ?? null) === 'files');
+        $this->assertLessThan(1024 * 1024, $files->size_bytes, 'the recorded gzip size fits the limit');
+        $system = $this->recordingSystem();
+
+        $copy = $this->copy($source, $target, $backup, $storage, $system);
+        $copy->restoreInto($this->project($target, $system));
+
+        $target->refresh();
+        $this->assertSame('failed', $target->asyncStatus()['restore']);
+        $this->assertStringContainsString('disk limit of 1 MB', (string) $target->getDetails()['error']);
+        $this->assertSame([], array_values(array_filter(
+            $copy->calls,
+            static fn (string $call): bool => str_starts_with($call, 'extractHomeArchive')
+                || str_starts_with($call, 'swapHome')
+                || str_starts_with($call, 'restoreDatabase'),
+        )));
+    }
+
+    /** A disk limit of 0 is a real zero cap, as on the quota, not "no limit": files that unpack to anything exceed it. */
+    public function test_a_copy_into_a_project_whose_disk_limit_is_zero_is_refused_before_anything_is_written(): void
+    {
+        $source = $this->makeUser('alice', 'default');
+        $target = $this->makeUser('bob', 'default', diskLimitMb: 0);
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($source, $storage, ['alice_wp'], filesContents: str_repeat('a', 64 * 1024));
+        $system = $this->recordingSystem();
+
+        $copy = $this->copy($source, $target, $backup, $storage, $system);
+        $copy->restoreInto($this->project($target, $system));
+
+        $target->refresh();
+        $this->assertSame('failed', $target->asyncStatus()['restore']);
+        $this->assertStringContainsString('disk limit of 0 MB', (string) $target->getDetails()['error']);
+        $this->assertNotContains("swapHome:.restore-{$backup->id}:.pre-restore-{$backup->id}", $copy->calls);
+    }
+
+    public function test_a_copy_whose_files_unpack_within_the_new_projects_disk_limit_is_restored(): void
+    {
+        $source = $this->makeUser('alice', 'default');
+        $target = $this->makeUser('bob', 'default', diskLimitMb: 4);
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($source, $storage, ['alice_wp'], filesContents: str_repeat('a', 3 * 1024 * 1024));
+        $system = $this->recordingSystem();
+
+        $copy = $this->copy($source, $target, $backup, $storage, $system);
+        $copy->restoreInto($this->project($target, $system));
+
+        $this->assertSame('running', $target->fresh()->asyncStatus()['restore']);
+        $this->assertContains("swapHome:.restore-{$backup->id}:.pre-restore-{$backup->id}", $copy->calls);
+    }
+
     private function copy(
         User $source,
         User $target,
@@ -259,10 +321,12 @@ class BackupRestoreIntoTest extends TestCase
     }
 
     /** @param list<string> $databases */
-    private function completedBackup(User $source, FakeStorage $storage, array $databases = ['alice_app']): BackupRecord
+    private function completedBackup(User $source, FakeStorage $storage, array $databases = ['alice_app'], ?string $filesContents = null): BackupRecord
     {
         $record = BackupRecord::prepare($source, $this->makeContainer(), 'artisan');
-        (new BackupDouble($this->project($source, $this->recordingSystem()), $record, $storage, databases: $databases))->run();
+        $backup = new BackupDouble($this->project($source, $this->recordingSystem()), $record, $storage, databases: $databases);
+        $backup->filesContents = $filesContents;
+        $backup->run();
 
         return $record->fresh(['items']);
     }
@@ -278,7 +342,7 @@ class BackupRestoreIntoTest extends TestCase
     }
 
     /** A PHP hosting account is made without a Linux user, so handing its home over runs nothing here. */
-    private function makeUser(string $username, string $template = 'dind'): User
+    private function makeUser(string $username, string $template = 'dind', ?int $diskLimitMb = null): User
     {
         $user = new User();
         $user->username = $username;
@@ -287,7 +351,8 @@ class BackupRestoreIntoTest extends TestCase
         $user->name = $username;
         $user->status = 'active';
         $user->details = ['template' => $template, 'mysql_prefix' => $username.'_']
-            + ($template === 'dind' ? ['UID' => 1000, 'GID' => 1000] : []);
+            + ($template === 'dind' ? ['UID' => 1000, 'GID' => 1000] : [])
+            + ($diskLimitMb !== null ? ['disk_space_limit' => $diskLimitMb] : []);
         $user->save();
 
         return $user;

@@ -2,11 +2,19 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\MasksControlCharactersInDates;
 use App\Rules\DateRangeSpan;
 use Illuminate\Foundation\Http\FormRequest;
 
 class VisitorsRangeRequest extends FormRequest
 {
+    use MasksControlCharactersInDates;
+
+    protected function prepareForValidation(): void
+    {
+        $this->maskControlCharactersInDates();
+    }
+
     public function authorize(): bool
     {
         return true;

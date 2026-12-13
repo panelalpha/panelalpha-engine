@@ -28,7 +28,12 @@ use OpenApi\Attributes as OA;
         new OA\Property(
             property: 'docker',
             ref: '#/components/schemas/UsageQuota',
-            description: 'Bytes the project\'s own Docker keeps in ~/docker: images, build cache, containers and volumes, its databases\' data included. Not part of storage.usage. Null before the first measurement or without Docker data; maximum is null.',
+            description: 'Bytes of the project\'s Docker data: what its own Docker keeps in ~/docker (images, build cache, containers and volumes, its databases\' data included) and what its account container keeps outside its home (its writable layer and writable mounts). Not part of storage.usage. Null before the first measurement or without Docker data; maximum is null.',
+        ),
+        new OA\Property(
+            property: 'mysql_storage',
+            ref: '#/components/schemas/UsageQuota',
+            description: 'Bytes the project\'s MySQL databases hold (data and indexes, as information_schema reports them), read on each call. They live on the database server, so they are part of neither storage.usage, docker nor the disk quota. 0 without databases, null when the database server could not be asked; maximum is null.',
         ),
         new OA\Property(
             property: 'bandwidth',

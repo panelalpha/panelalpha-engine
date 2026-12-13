@@ -10,6 +10,8 @@ use App\System\Project;
 use App\System\Project\Dind;
 use App\System\Project\FileManager;
 use App\System\Project\Runtime;
+use App\System\Services\Mysql;
+use App\System\Services\Mysql\Databases;
 use Illuminate\Support\Facades\DB;
 use Mockery;
 use Mockery\MockInterface;
@@ -52,12 +54,13 @@ class ProjectUsageSummaryTest extends TestCase
         $this->files->shouldReceive('containerLogBytes')->once()->andReturn(4096);
 
         $summary = $this->usage(['shop-0.example.test', 'shop-1.example.test', 'shop-sub-0.example.test'], 123456)
-            ->summary($user, $this->system($user, Mockery::mock(Dind::class)));
+            ->summary($user, $this->system($user, Mockery::mock(Dind::class), mysql: ['shop_db0', 'shop_db1'], mysqlBytes: 24 * 1048576));
 
         $this->assertSame([
             'storage' => ['usage' => 6, 'maximum' => 2048],
             'logs' => ['usage' => 4096, 'maximum' => null],
             'docker' => ['usage' => 999, 'maximum' => null],
+            'mysql_storage' => ['usage' => 24 * 1048576, 'maximum' => null],
             'bandwidth' => ['usage' => 123456, 'maximum' => 10 * 1024 * 1024],
             'addon_domains' => ['usage' => 2, 'maximum' => 5],
             'subdomains' => ['usage' => 1, 'maximum' => -1],
@@ -80,6 +83,7 @@ class ProjectUsageSummaryTest extends TestCase
             'storage' => ['usage' => 77, 'maximum' => null],
             'logs' => ['usage' => 0, 'maximum' => null],
             'docker' => ['usage' => null, 'maximum' => null],
+            'mysql_storage' => ['usage' => 0, 'maximum' => null],
             'bandwidth' => ['usage' => 0, 'maximum' => -1],
             'addon_domains' => ['usage' => 0, 'maximum' => null],
             'subdomains' => ['usage' => 0, 'maximum' => null],
@@ -105,6 +109,35 @@ class ProjectUsageSummaryTest extends TestCase
         $this->assertSame(['usage' => 5, 'maximum' => null], $summary['docker']);
     }
 
+    /** A project at its disk quota could keep any amount in MySQL while its usage showed no change. */
+    public function test_mysql_data_is_reported_beside_the_files(): void
+    {
+        $user = $this->makeUser('shop', ['disk_space_limit' => 100]);
+        $this->rows($user, addon: 0, sub: 0, ftp: 0, sftp: 0, mysql: 1);
+        $this->files->shouldReceive('diskUsage')->once()->andReturn(100);
+        $this->files->shouldNotReceive('containerLogBytes');
+
+        $summary = $this->usage([], 0)
+            ->summary($user, $this->system($user, Mockery::mock(Runtime::class), mysql: ['shop_db0'], mysqlBytes: 23 * 1048576));
+
+        $this->assertSame(['usage' => 23 * 1048576, 'maximum' => null], $summary['mysql_storage']);
+        $this->assertSame(['usage' => 100, 'maximum' => 100], $summary['storage']);
+    }
+
+    public function test_a_database_server_that_cannot_answer_leaves_the_rest_of_the_usage(): void
+    {
+        $user = $this->makeUser('shop');
+        $this->rows($user, addon: 0, sub: 0, ftp: 0, sftp: 0, mysql: 1);
+        $this->files->shouldReceive('diskUsage')->once()->andReturn(3);
+
+        $summary = $this->usage([], 0)
+            ->summary($user, $this->system($user, Mockery::mock(Runtime::class), mysql: ['shop_db0'], mysqlBytes: new \PDOException('SQLSTATE[HY000] [2002] Connection refused')));
+
+        $this->assertSame(['usage' => null, 'maximum' => null], $summary['mysql_storage']);
+        $this->assertSame(['usage' => 3, 'maximum' => null], $summary['storage']);
+        $this->assertSame(['usage' => 1, 'maximum' => null], $summary['mysql_databases']);
+    }
+
     /** @param list<string> $domains */
     private function usage(array $domains, int $bytes): ProjectUsage
     {
@@ -120,7 +153,8 @@ class ProjectUsageSummaryTest extends TestCase
         return new ProjectUsage($statistics);
     }
 
-    private function system(User $user, Runtime $runtime): System
+    /** @param ?list<string> $mysql the databases the server is asked about; null when it must not be asked */
+    private function system(User $user, Runtime $runtime, ?array $mysql = null, int|\Throwable $mysqlBytes = 0): System
     {
         $project = Mockery::mock(Project::class);
         $project->shouldReceive('runtime')->andReturn($runtime);
@@ -128,6 +162,18 @@ class ProjectUsageSummaryTest extends TestCase
 
         $system = Mockery::mock(System::class);
         $system->shouldReceive('project')->once()->with($user)->andReturn($project);
+        if ($mysql === null) {
+            $system->shouldNotReceive('mysql');
+
+            return $system;
+        }
+
+        $databases = Mockery::mock(Databases::class);
+        $size = $databases->shouldReceive('totalSize')->once()->with($mysql);
+        $mysqlBytes instanceof \Throwable ? $size->andThrow($mysqlBytes) : $size->andReturn($mysqlBytes);
+        $service = Mockery::mock(Mysql::class);
+        $service->shouldReceive('databases')->andReturn($databases);
+        $system->shouldReceive('mysql')->andReturn($service);
 
         return $system;
     }

@@ -69,7 +69,7 @@ class LimitRulesTest extends TestCase
         $this->assertTrue($this->passes($ruleSet, 'cpu_limit', -1.0));
     }
 
-    /** Docker refuses a container more CPUs than the host has, or less than 0.01: the limit was stored all the same. */
+    /** Docker refuses a container more CPUs than the host has, or less than 0.01, so the limit is refused too. */
     #[DataProvider('everyRuleSet')]
     public function test_a_cpu_limit_docker_cannot_apply_is_refused(string $ruleSet): void
     {
@@ -100,6 +100,45 @@ class LimitRulesTest extends TestCase
         ], $rule->problem());
     }
 
+    /** `integer` takes JSON true as 1, so a disk limit of true must not become a 1 MB quota. */
+    #[DataProvider('everyRuleSet')]
+    public function test_true_or_false_is_not_a_limit(string $ruleSet): void
+    {
+        foreach (ResourceLimit::keys() as $key) {
+            foreach ([true, false] as $value) {
+                $this->assertFalse($this->passes($ruleSet, $key, $value), "{$ruleSet} {$key} took ".var_export($value, true));
+            }
+        }
+        $rules = $this->rules($ruleSet);
+        $this->assertSame(
+            ['The disk space limit must be a number, not true or false: -1 for unlimited, or 0 or more.'],
+            Validator::make(['disk_space_limit' => true], ['disk_space_limit' => $rules['disk_space_limit']])->errors()->get('disk_space_limit'),
+        );
+        $this->assertSame(
+            ['The memory limit must be a number of MB, not true or false.'],
+            Validator::make(['memory_limit' => true], ['memory_limit' => $rules['memory_limit']])->errors()->get('memory_limit'),
+        );
+    }
+
+    /** A size whose block count does not fit an int (999999999999999999 MB) is refused, not reported as set. */
+    #[DataProvider('everyRuleSet')]
+    public function test_a_disk_limit_no_quota_can_carry_is_refused(string $ruleSet): void
+    {
+        $this->assertTrue($this->passes($ruleSet, 'disk_space_limit', ResourceLimit::MAX_DISK_SPACE_MB));
+        $this->assertFalse($this->passes($ruleSet, 'disk_space_limit', ResourceLimit::MAX_DISK_SPACE_MB + 1));
+        $this->assertFalse($this->passes($ruleSet, 'disk_space_limit', 999999999999999999));
+    }
+
+    /** setquota refuses 2^63-1 inodes as an integer overflow and then sets nothing, not even the disk limit of the call. */
+    #[DataProvider('everyRuleSet')]
+    public function test_an_inode_limit_setquota_cannot_parse_is_refused(string $ruleSet): void
+    {
+        $this->assertSame(1099511627776, ResourceLimit::MAX_INODES);
+        $this->assertTrue($this->passes($ruleSet, 'inodes_limit', ResourceLimit::MAX_INODES));
+        $this->assertFalse($this->passes($ruleSet, 'inodes_limit', ResourceLimit::MAX_INODES + 1));
+        $this->assertFalse($this->passes($ruleSet, 'inodes_limit', PHP_INT_MAX));
+    }
+
     #[DataProvider('everyRuleSet')]
     public function test_null_still_means_not_set(string $ruleSet): void
     {
@@ -116,7 +155,7 @@ class LimitRulesTest extends TestCase
         $this->assertTrue($this->passes($ruleSet, 'memory_limit', 512));
     }
 
-    /** Docker refuses a container less than 6 MB: the create was accepted and failed when the account started. */
+    /** Docker refuses a container less than 6 MB, so the create refuses it before the account starts. */
     #[DataProvider('everyRuleSet')]
     public function test_memory_below_dockers_minimum_is_refused_with_one_message(string $ruleSet): void
     {

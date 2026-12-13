@@ -15,6 +15,7 @@ use App\System;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
+use App\System\Project\PhpHosting;
 use App\System\Project\Runtime;
 use Mockery;
 use Mockery\MockInterface;
@@ -38,7 +39,7 @@ class ProjectUpdateTest extends TestCase
 
     public function test_limits_settings_and_email_are_written_and_the_rest_left_alone(): void
     {
-        $this->makeUser('alice', ['template' => 'wordpress', 'inodes_limit' => 5000, 'bandwidth_limit' => 7]);
+        $this->bindProject($this->makeUser('alice', ['template' => 'wordpress', 'inodes_limit' => 5000, 'bandwidth_limit' => 7]));
 
         $this->putJson('/api/projects/alice', [
             'email' => 'ops@example.test',
@@ -177,7 +178,6 @@ class ProjectUpdateTest extends TestCase
         MainDomainRename::replacement($domain, 'new.test');
     }
 
-    /** The unique users.domain used to refuse it with a 500, after the vhosts had been rewritten. */
     public function test_another_projects_domain_is_refused_with_422_before_anything_changes(): void
     {
         $this->makeMainDomain($this->makeUser('alice', ['template' => 'wordpress'], 'old.test'), 'old.test');
@@ -378,6 +378,23 @@ class ProjectUpdateTest extends TestCase
         $this->assertSame(2.0, User::findByUsernameOrFail('dock')->getCpuLimit());
     }
 
+    /** A PHP hosting account is a container as well: the limits must reach it, not only the project's record. */
+    public function test_a_php_hosting_projects_memory_and_cpu_limits_are_put_on_its_account_at_once(): void
+    {
+        $user = $this->makeUser('site', ['template' => 'wordpress', 'memory_limit' => 2048]);
+        /** @var PhpHosting&MockInterface $runtime */
+        $runtime = Mockery::mock(PhpHosting::class);
+        $runtime->shouldReceive('applyMemoryLimit')->once();
+        $runtime->shouldReceive('applyCpuLimit')->once();
+        $this->bindProject($user, $runtime);
+
+        $this->putJson('/api/projects/site', ['memory_limit' => 512, 'cpu_limit' => 0.5])
+            ->assertOk()
+            ->assertJsonMissingPath('warnings');
+
+        $this->assertSame(512, User::findByUsernameOrFail('site')->getMemoryLimit());
+    }
+
     /** Not an error page and not a silent success: the limit is stored, and the answer says when it applies. */
     public function test_a_cpu_limit_the_running_account_cannot_take_is_stored_with_a_warning(): void
     {
@@ -398,18 +415,157 @@ class ProjectUpdateTest extends TestCase
         $this->assertNull(User::findByUsernameOrFail('dock')->getCpuLimit());
     }
 
+    /** 200 and read back as set, while the running container never took them and nothing said a rebuild applies them. */
+    public function test_device_limits_and_pool_settings_are_stored_with_a_warning_that_a_rebuild_applies_them(): void
+    {
+        $user = $this->makeUser('site', ['template' => 'wordpress', 'memory_limit' => 2048]);
+        /** @var PhpHosting&MockInterface $runtime */
+        $runtime = Mockery::mock(PhpHosting::class);
+        $this->bindProject($user, $runtime);
+
+        $this->putJson('/api/projects/site', ['device_read_bps' => 1048576, 'php_fpm_pool_settings' => 'pm.max_children = 8'])
+            ->assertOk()
+            ->assertJsonPath('warnings', [
+                'The disk read and write limits are saved, but the running account keeps its current ones until its '
+                    .'container is next recreated: rebuild the project to apply them.',
+                'The php-fpm pool settings are saved, but php-fpm keeps its current pool until the project is next '
+                    .'rebuilt: rebuild the project to apply them.',
+            ]);
+
+        $this->assertSame(1048576, User::findByUsernameOrFail('site')->getDetails()['device_read_bps'] ?? null);
+    }
+
+    public function test_pool_and_lsphp_settings_that_name_no_setting_are_refused_and_not_stored(): void
+    {
+        $this->makeUser('alice', ['template' => 'wordpress', 'php_fpm_pool_settings' => 'pm.max_children = 5']);
+
+        foreach (['[[[[not ini', "pm.max_children = 4\nfoo bar = 1", 'listen = /tmp/other.sock', 'pm.max_children=4'] as $bad) {
+            $this->putJson('/api/projects/alice', ['php_fpm_pool_settings' => $bad])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('php_fpm_pool_settings');
+        }
+        $this->putJson('/api/projects/alice', ['lsphp_settings' => 'PHP_LSAPI_CHILDREN=<35>'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('lsphp_settings');
+
+        $this->assertSame('pm.max_children = 5', User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
+    }
+
+    public function test_pool_settings_in_their_format_are_stored(): void
+    {
+        $this->bindProject($this->makeUser('alice', ['template' => 'wordpress']));
+        $pool = "pm = dynamic\npm.max_children = 7\nphp_admin_value[memory_limit] = 256M\n# kept for later";
+
+        $this->putJson('/api/projects/alice', ['php_fpm_pool_settings' => $pool])->assertOk();
+
+        $this->assertSame($pool, User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
+    }
+
+    /** The API said 800 MB while the host kept the 300 MB quota the project was created with. */
+    public function test_a_new_disk_or_inode_limit_sets_the_quota_at_once(): void
+    {
+        $project = $this->bindProject($this->makeUser('alice', ['template' => 'wordpress', 'disk_space_limit' => 300]));
+
+        $this->putJson('/api/projects/alice', ['disk_space_limit' => 800])->assertOk()->assertJsonMissingPath('warnings');
+        $this->putJson('/api/projects/alice', ['inodes_limit' => 9000])->assertOk();
+        $this->putJson('/api/projects/alice', ['subdomains_limit' => 3])->assertOk();
+
+        $this->assertSame([800, 800], $project->quotaCalls, 'one quota per disk or inode change, none for another limit');
+        $this->assertSame(800, User::findByUsernameOrFail('alice')->getDiskSpaceLimit());
+    }
+
+    public function test_a_quota_the_server_cannot_set_is_saved_with_a_warning(): void
+    {
+        $failed = $this->bindProject($this->makeUser('alice', ['template' => 'wordpress']), quota: false);
+
+        $this->putJson('/api/projects/alice', ['disk_space_limit' => 800])
+            ->assertOk()
+            ->assertJsonPath('warnings', ['The disk limit is saved, but this server does not enforce it: setting the disk quota failed, and the engine log says why.']);
+        $this->assertSame(800, User::findByUsernameOrFail('alice')->getDiskSpaceLimit());
+
+        $this->bindProject(User::findByUsernameOrFail('alice'), quota: new \RuntimeException('quotacheck: no quota on /'));
+        $this->putJson('/api/projects/alice', ['disk_space_limit' => 900])->assertOk()->assertJsonCount(1, 'warnings');
+        $this->assertSame([800], $failed->quotaCalls);
+    }
+
+    public function test_an_inode_limit_setquota_cannot_parse_is_refused_and_not_stored(): void
+    {
+        $project = $this->bindProject($this->makeUser('alice', ['template' => 'wordpress', 'inodes_limit' => 5000]));
+
+        $this->putJson('/api/projects/alice', ['inodes_limit' => 9223372036854775807])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'inodes_limit');
+
+        $this->assertSame(5000, User::findByUsernameOrFail('alice')->getInodesLimit());
+        $this->assertSame([], $project->quotaCalls);
+
+        $this->putJson('/api/projects/alice', ['inodes_limit' => 1099511627776])->assertOk();
+        $this->assertSame(1099511627776, User::findByUsernameOrFail('alice')->getInodesLimit());
+    }
+
+    /**
+     * A quota setquota refuses changes nothing on the account, so the save fails and the stored limits stay the ones
+     * the account runs with.
+     */
+    public function test_limits_setquota_refuses_fail_the_request_and_are_put_back(): void
+    {
+        $refusal = 'setquota: Cannot set quota for user alice from kernel on /dev/sda1: Numerical result out of range';
+        $project = $this->bindProject(
+            $this->makeUser('alice', ['template' => 'wordpress', 'disk_space_limit' => 300, 'inodes_limit' => 5000]),
+            quota: false,
+            refusal: $refusal,
+        );
+
+        $this->putJson('/api/projects/alice', ['disk_space_limit' => 800, 'inodes_limit' => 900000, 'email' => 'ops@example.test'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['disk_space_limit', 'inodes_limit'])
+            ->assertJsonPath('errors.inodes_limit.0', 'The disk and inode limits were not changed: setquota refused them ('
+                .$refusal.'), so the account keeps its previous quota. The rest of the request was applied.');
+
+        $user = User::findByUsernameOrFail('alice');
+        $this->assertSame(300, $user->getDiskSpaceLimit());
+        $this->assertSame(5000, $user->getInodesLimit());
+        $this->assertSame('ops@example.test', $user->email);
+        $this->assertSame([800], $project->quotaCalls);
+    }
+
     private function bindRuntime(User $user, Dind $runtime): void
     {
-        $project = new class(new System, $user, $runtime) extends ProjectAggregate
+        $this->bindProject($user, $runtime);
+    }
+
+    /** @return ProjectAggregate&object{quotaCalls: list<?int>} */
+    private function bindProject(User $user, ?Runtime $runtime = null, bool|\Throwable $quota = true, ?string $refusal = null): ProjectAggregate
+    {
+        $project = new class(new System, $user, $runtime, $quota, $refusal) extends ProjectAggregate
         {
-            public function __construct(System $system, User $model, private Runtime $fake)
+            /** @var list<?int> the disk limit each quota was set with */
+            public array $quotaCalls = [];
+
+            public function __construct(System $system, private User $user, private ?Runtime $fake, private bool|\Throwable $quota, private ?string $refusal)
             {
-                parent::__construct($system, $model);
+                parent::__construct($system, $user);
+            }
+
+            public function quotaRefusal(): ?string
+            {
+                return $this->refusal;
             }
 
             public function runtime(): Runtime
             {
-                return $this->fake;
+                return $this->fake ?? parent::runtime();
+            }
+
+            public function configureQuota(): bool
+            {
+                // The controller saved the limit before it set the quota; this double holds the model as it was bound.
+                $this->quotaCalls[] = User::findByUsernameOrFail($this->user->username)->getDiskSpaceLimit();
+                if ($this->quota instanceof \Throwable) {
+                    throw $this->quota;
+                }
+
+                return $this->quota;
             }
         };
         $this->app->instance(System::class, new class($project) extends System
@@ -421,5 +577,7 @@ class ProjectUpdateTest extends TestCase
                 return $this->project;
             }
         });
+
+        return $project;
     }
 }

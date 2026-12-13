@@ -54,6 +54,15 @@ class StepDiskLimitTest extends TestCase
         $this->assertSame([], array_values(array_filter($host->asked, static fn (string $c): bool => str_starts_with($c, 'du '))));
     }
 
+    /** A disk limit of 0 is a real zero cap (-1 is "no limit"), so a project that holds anything is over it. */
+    public function test_a_zero_disk_limit_is_a_cap_and_not_no_limit(): void
+    {
+        $limit = new StepDiskLimit($this->host(['/var/lib/docker' => 30 * 1024, '/home' => 30 * 1024], 100), 3 * self::GB, '/home/acme', 0);
+
+        $this->assertNotNull($limit->reason());
+        $this->assertStringContainsString('disk limit', (string) $limit->reason());
+    }
+
     public function test_unreadable_disks_carry_on(): void
     {
         $this->assertNull((new StepDiskLimit($this->host([], null), 3 * self::GB, '/home/acme', 2000))->reason());

@@ -186,6 +186,26 @@ class ResourceLimitTest extends TestCase
         );
     }
 
+    public function test_a_disk_limit_no_quota_can_carry_is_refused(): void
+    {
+        $disk = ResourceLimit::byKey('disk_space_limit');
+
+        $this->assertNull($disk->rejectionReason((string) ResourceLimit::MAX_DISK_SPACE_MB));
+        $this->assertSame(
+            'The disk space limit may not be greater than '.ResourceLimit::MAX_DISK_SPACE_MB.' MB.',
+            $disk->rejectionReason('999999999999999999')
+        );
+        $this->assertIsInt(ResourceLimit::MAX_DISK_SPACE_MB * 1024 * 1024);
+    }
+
+    public function test_an_inode_limit_setquota_cannot_parse_is_refused(): void
+    {
+        $inodes = ResourceLimit::byKey('inodes_limit');
+
+        $this->assertNull($inodes->rejectionReason('1099511627776'));
+        $this->assertSame('The inodes limit may not be greater than 1099511627776.', $inodes->rejectionReason('9223372036854775807'));
+    }
+
     public function test_normalize_keeps_a_real_value(): void
     {
         $this->assertSame(2048, ResourceLimit::byKey('memory_limit')->normalize('2048'));

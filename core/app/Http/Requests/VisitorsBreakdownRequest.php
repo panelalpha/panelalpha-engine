@@ -2,11 +2,14 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\MasksControlCharactersInDates;
 use App\Rules\DateRangeSpan;
 use Illuminate\Foundation\Http\FormRequest;
 
 class VisitorsBreakdownRequest extends FormRequest
 {
+    use MasksControlCharactersInDates;
+
     public const DIMENSIONS = [
         'pages',
         'countries',
@@ -28,6 +31,7 @@ class VisitorsBreakdownRequest extends FormRequest
         $this->merge([
             'dimension' => $this->route('dimension'),
         ]);
+        $this->maskControlCharactersInDates();
     }
 
     /**
