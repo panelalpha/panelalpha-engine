@@ -72,9 +72,9 @@ class SslCertInstallTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'domain' => $schema->string()->required(),
-            'cert' => $schema->string()->description('PEM-encoded certificate')->required(),
-            'key' => $schema->string()->description('PEM-encoded private key, or a `vault:<key>` from vault_secret_create (type `key`) holding it')->required(),
-            'ca' => $schema->string()->description('PEM-encoded CA bundle'),
+            'cert' => $schema->string()->max(65536)->description('PEM-encoded certificate')->required(),
+            'key' => $schema->string()->max(65536)->description('PEM-encoded private key, or a `vault:<key>` from vault_secret_create (type `key`) holding it')->required(),
+            'ca' => $schema->string()->max(65536)->description('PEM-encoded CA bundle'),
         ];
     }
 }

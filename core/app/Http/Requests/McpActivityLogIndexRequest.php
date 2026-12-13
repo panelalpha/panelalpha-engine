@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\PageNumber;
 use Illuminate\Foundation\Http\FormRequest;
 
 /** The filters of GET /mcp-activity-logs; a filter sent empty keeps everything. */
@@ -22,7 +23,7 @@ class McpActivityLogIndexRequest extends FormRequest
             'token_ids.*' => 'integer|min:1',
             'token_name' => 'nullable|string|max:255',
             'project' => 'nullable|string|max:255',
-            'page' => 'nullable|integer|min:1',
+            'page' => PageNumber::rules(),
         ];
     }
 

@@ -1,6 +1,9 @@
 <?php
 
+use App\OpenApi\Processors\DocumentCommonRefusals;
+use App\OpenApi\Processors\DocumentEnforcedLimits;
 use L5Swagger\Generator;
+use OpenApi\Processors\AugmentMediaType;
 use OpenApi\scan;
 
 return [
@@ -147,6 +150,8 @@ return [
              */
             'processors' => [
                 // new \App\SwaggerProcessors\SchemaQueryParameter(),
+                ['class' => DocumentCommonRefusals::class, 'after' => AugmentMediaType::class],
+                ['class' => DocumentEnforcedLimits::class, 'after' => AugmentMediaType::class],
             ],
 
             /**

@@ -219,11 +219,7 @@ test.describe('Exim configuration', () => {
 
 test.describe('Exim test email', () => {
   test('a test email to a well-formed address is accepted', async ({ api }) => {
-    const response = await api.sendEximTestEmail({
-      email: `test-${Date.now()}@example.test`,
-      subject: 'Test email from engine API',
-      body: 'This is a test email sent via the engine API test suite.',
-    });
+    const response = await api.sendEximTestEmail({ email: `test-${Date.now()}@example.test` });
     expectOneOf(response.status, APPLIED);
   });
 

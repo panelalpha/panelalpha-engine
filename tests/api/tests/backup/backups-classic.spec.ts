@@ -80,9 +80,13 @@ test.describe('classic project backups', () => {
     }
   });
 
-  test('a classic project can select only databases or only files', async ({ api }) => {
+  test('a classic project can select only databases or only files', async ({
+    api,
+    mysqlFactory,
+  }) => {
     const user = await shared.get();
     const name = `pa-api-${rand('cs')}`;
+    const database = await mysqlFactory.createDatabase(user.username, rand('cs'));
     const store = await api.createBackupContainer({
       name,
       driver: 'local',
@@ -103,6 +107,7 @@ test.describe('classic project backups', () => {
       await expectBackupPhaseCompleted(api, user.username, finished, 'backup');
       const types = (finished.items ?? []).map((item) => item.details?.type);
       expect(types.at(-1), 'the manifest comes last').toBe('manifest');
+      expect(types, 'the database is backed up').toContain('database');
       expect(
         types.slice(0, -1).every((type) => type === 'database'),
         'files:false keeps only database items beside the manifest'
@@ -119,6 +124,7 @@ test.describe('classic project backups', () => {
       );
     } finally {
       await api.deleteBackupContainerSafe(store.data.id);
+      await mysqlFactory.deleteDatabase(user.username, database);
     }
   });
 

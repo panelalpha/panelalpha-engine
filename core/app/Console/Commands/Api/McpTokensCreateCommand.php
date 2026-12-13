@@ -34,6 +34,11 @@ class McpTokensCreateCommand extends Command
 
             return 1;
         }
+        if (($refusal = $this->nameRefusal($name)) !== null) {
+            $this->error($refusal);
+
+            return 1;
+        }
 
         $client = $this->option('client');
         if ($client !== null && ! is_string($client)) {

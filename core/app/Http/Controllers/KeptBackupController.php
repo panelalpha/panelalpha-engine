@@ -6,6 +6,7 @@ use App\Http\Requests\KeptBackupRestoreIntoRequest;
 use App\Http\Resources\KeptBackupCollection;
 use App\Http\Resources\KeptBackupResource;
 use App\Http\Resources\UserResource;
+use App\Lib\Backup\BackupUse;
 use App\Lib\Backup\KeptBackupDeletion;
 use App\Lib\Project\ProjectRestore;
 use App\Lib\Project\Restore\KeptBackupSource;
@@ -33,7 +34,7 @@ class KeptBackupController extends Controller
         tags: ['Backups'],
         x: ['mcp-description' => 'Lists the backups kept when projects were deleted with keep_backups, newest delete first; project_username narrows them to one deleted project\'s name. A project created later under that name does not own them. Each says when it expires (expires_at) and, in `encryption`, which backup key its manifest is sealed with: null for plain, {cipher, key_fingerprint, readable}, or {"recorded": false} when it was written before the engine recorded that (unknown, not plain). Refused 403 for a project-scoped token.'],
         parameters: [
-            new OA\Parameter(name: 'project_username', in: 'query', required: false, schema: new OA\Schema(type: 'string'),
+            new OA\Parameter(name: 'project_username', in: 'query', required: false, schema: new OA\Schema(maxLength: 255, type: 'string'),
                 description: 'Only the backups of the deleted project of this name.'),
         ],
         responses: [
@@ -103,13 +104,30 @@ class KeptBackupController extends Controller
             )),
             new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Not a kept backup', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: '`backup_container_read_only`: the backup is in a read-only store, so it stays', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: '`backup_container_read_only`: the backup is in a read-only store, so it stays. `backup_restoring`: a restore of it into a new project is queued or running. `backup_deleting`: a delete of it is already queued or running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function destroy(string $id): JsonResponse
     {
         $backup = $this->keptOr404($id);
-        $task = KeptBackupDeletion::queue($backup);
+        // Checked and queued under the backup's lock: five deletes sent together queued five jobs.
+        $task = BackupUse::locked($backup->id, function () use ($id): Task {
+            $backup = $this->keptOr404($id);
+            if (BackupUse::isRestoredInto($backup)) {
+                abort(new JsonResponse([
+                    'message' => 'This backup is being restored into a new project. Delete it after the restore has finished.',
+                    'code' => BackupUse::RESTORING,
+                ], 409));
+            }
+            if (BackupUse::isBeingDeleted($backup)) {
+                abort(new JsonResponse([
+                    'message' => 'This backup is already being deleted.',
+                    'code' => BackupUse::DELETING,
+                ], 409));
+            }
+
+            return KeptBackupDeletion::queue($backup);
+        });
 
         return (new KeptBackupResource($backup->fresh(['container', 'items'])))
             ->additional(['task_id' => $task->id])
@@ -179,7 +197,7 @@ class KeptBackupController extends Controller
             new OA\Response(response: 202, description: 'Restore accepted; the new project is in the body', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Not a kept backup', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'The backup\'s record of the project cannot be read, a container backup holds no ~/.panelalpha because it was taken before backups held it, or a database or database user the new project would get already exists', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The backup\'s record of the project cannot be read, a container backup holds no ~/.panelalpha because it was taken before backups held it, a database or database user the new project would get already exists, or a delete of the backup is queued or running (`backup_deleting`)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `restore_into_database_unsupported` or `restore_into_pgsql_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

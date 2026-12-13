@@ -91,6 +91,8 @@ class AppUserController extends Controller
                 properties: [new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/AppUser'))],
             )),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Not a container project (template dind)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'The application has no app management, or the call into it failed; `errors.app` says which', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function index(string $username): JsonResponse
@@ -297,6 +299,9 @@ class AppUserController extends Controller
             new OA\Response(response: 200, description: 'App info', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
+            new OA\Response(response: 403, description: 'Not a container project (template dind)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'The application has no app management, or the call into it failed; `errors.app` says which', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function info(string $username): JsonResponse
@@ -314,6 +319,9 @@ class AppUserController extends Controller
             new OA\Response(response: 200, description: 'List of roles', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'array', items: new OA\Items(type: 'string'))],
             )),
+            new OA\Response(response: 403, description: 'Not a container project (template dind)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'The application has no app management, or the call into it failed; `errors.app` says which', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function roles(string $username): JsonResponse

@@ -209,6 +209,27 @@ class SettingsTest extends TestCase
         (new Settings($this->projectFor($user)))->set(Settings::KEY_OUTPUT_DIRECTORY, 'dist/../../etc');
     }
 
+    /** A value the deploy path reads back is bounded. */
+    public function test_an_overlong_output_directory_or_registry_host_is_refused_and_stores_nothing(): void
+    {
+        $user = $this->userWithToken(null);
+        $user->expects($this->never())->method('setDetails');
+        $settings = new Settings($this->projectFor($user));
+        $overlong = [
+            Settings::KEY_OUTPUT_DIRECTORY => str_repeat('a', 10000),
+            Settings::KEY_REGISTRY_AUTH => str_repeat('a', 10000).'.example.com acme tok',
+        ];
+
+        foreach ($overlong as $key => $value) {
+            try {
+                $settings->set($key, $value);
+                $this->fail("{$key} took a 10 000-character value");
+            } catch (InvalidArgumentException $e) {
+                $this->assertStringContainsString('takes at most', $e->getMessage(), $key);
+            }
+        }
+    }
+
     public function test_a_path_already_kept_stays_first_so_it_keeps_its_volume(): void
     {
         // `/app/storage-logs` folds onto `/app/storage/logs`'s legacy volume

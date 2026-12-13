@@ -126,7 +126,9 @@ export const SUPPORTED_APPS: readonly SupportedApp[] = [
 
   // Laravel
   app(8, 'Firefly III', 'https://github.com/firefly-iii/firefly-iii', 'laravel', /Firefly III/),
-  app(19, 'Koel', 'https://github.com/koel/koel', 'laravel', /<title[^>]*>\s*Koel/),
+  // master's lockfile aliases vite to vite-plus-core 1.3.0 under vite-plus 1.5.1, which the engine
+  // refuses to build; v10.0.0 resolves both to 1.3.0.
+  app(19, 'Koel', 'https://github.com/koel/koel', 'laravel', /<title[^>]*>\s*Koel/, 'v10.0.0'),
   app(339, 'Cachet', 'https://github.com/cachethq/cachet', 'laravel', /<title[^>]*>\s*Cachet/),
   app(
     1520,

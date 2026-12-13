@@ -23,6 +23,4 @@ export interface EximConfig {
 export interface EximTestEmailRequest {
   email: string;
   config?: Partial<EximConfig>;
-  subject?: string;
-  body?: string;
 }

@@ -71,7 +71,7 @@ class TaskListTool extends ApiTool
             'since' => $schema->string(),
             'scope' => $schema->string()->description('One of: mine, all.'),
             'per_page' => $schema->integer()->min(1)->max(200),
-            'page' => $schema->integer()->min(1),
+            'page' => $schema->integer()->min(1)->max(1000000000),
         ];
     }
 }

@@ -41,6 +41,8 @@ class LimitConcurrentRequestsTest extends TestCase
             $this->fail('A request over the limit must be refused.');
         } catch (ThrottleRequestsException $e) {
             $this->assertSame(429, $e->getStatusCode());
+            // A refused caller is told when to try again.
+            $this->assertSame((string) LimitConcurrentRequests::RETRY_AFTER_SECONDS, $e->getHeaders()['Retry-After'] ?? null);
         }
         $this->assertFalse($ran);
     }

@@ -73,7 +73,7 @@ class PgsqlUserRenameTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'dbuser' => $schema->string()->required(),
-            'new_dbuser' => $schema->string()->description('Example: newname. Sent to the API as `name`.')->required(),
+            'new_dbuser' => $schema->string()->max(63)->description('Example: newname. Sent to the API as `name`.')->required(),
         ];
     }
 }

@@ -87,6 +87,15 @@ class EnsureProjectNotProtectedTest extends TestCase
         $this->assertFalse($this->nextCalled, 'the middleware let the request through');
     }
 
+    /** The username column is case-insensitive: another spelling names the same project and its main domain. */
+    public function test_the_main_domain_is_refused_under_another_spelling_of_the_project(): void
+    {
+        $response = $this->dispatched('DELETE', 'api/projects/{username}/domains/{domain}', ['username' => 'ALICE', 'domain' => 'alice.example.test']);
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertFalse($this->nextCalled, 'the middleware let the request through');
+    }
+
     public function test_a_tool_call_is_refused_too(): void
     {
         $request = $this->request('DELETE', 'api/projects/{username}', ['username' => 'alice']);

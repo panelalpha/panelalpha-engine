@@ -83,7 +83,7 @@ class RequestVault
             self::fail($field, "Vault entry {$ref} could not be decrypted (APP_KEY rotated?). Create a new one.");
         }
 
-        $entry->forceFill(['use_count' => $entry->use_count + 1, 'last_used_at' => now()])->save();
+        $entry->increment('use_count', 1, ['last_used_at' => now()]);
 
         return $secret;
     }

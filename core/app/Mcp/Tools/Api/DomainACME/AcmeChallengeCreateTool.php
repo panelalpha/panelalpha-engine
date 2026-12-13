@@ -57,8 +57,8 @@ class AcmeChallengeCreateTool extends ApiTool
     {
         return [
             'domain' => $schema->string()->required(),
-            'token' => $schema->string()->required(),
-            'content' => $schema->string()->required(),
+            'token' => $schema->string()->max(255)->required(),
+            'content' => $schema->string()->max(512)->required(),
         ];
     }
 }

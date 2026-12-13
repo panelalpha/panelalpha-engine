@@ -48,8 +48,8 @@ class SystemBuildCacheBuildTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'repository' => $schema->string()->description('A public https clone URL. Example: https://github.com/TwiN/gatus.')->required(),
-            'branch' => $schema->string()->description('The branch projects deploy; the default branch when omitted. Example: master.'),
+            'repository' => $schema->string()->max(2048)->description('A public https clone URL. Example: https://github.com/TwiN/gatus.')->required(),
+            'branch' => $schema->string()->max(255)->description('The branch projects deploy; the default branch when omitted. Example: master.'),
         ];
     }
 }

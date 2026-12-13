@@ -334,8 +334,8 @@ class FirewallController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['address'],
             properties: [
-                new OA\Property(property: 'address', type: 'string', example: '203.0.113.7', description: 'IPv4/IPv6 address or CIDR, no wider than /8 (IPv4) or /16 (IPv6).'),
-                new OA\Property(property: 'comment', type: 'string', nullable: true, example: 'office', description: 'Why it is trusted. Trusting an address again without one keeps the comment it has.'),
+                new OA\Property(property: 'address', maxLength: 64, type: 'string', example: '203.0.113.7', description: 'IPv4/IPv6 address or CIDR, no wider than /8 (IPv4) or /16 (IPv6).'),
+                new OA\Property(property: 'comment', maxLength: 255, type: 'string', nullable: true, example: 'office', description: 'Why it is trusted. Trusting an address again without one keeps the comment it has.'),
             ],
         )),
         responses: [

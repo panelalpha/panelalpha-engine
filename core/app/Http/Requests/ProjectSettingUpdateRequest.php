@@ -18,6 +18,13 @@ class ProjectSettingUpdateRequest extends FormRequest
         }
     }
 
+    /**
+     * Longest value a setting takes, in characters. The longest real one is a
+     * `registry-auth` with several registries (a JSON key file per line is
+     * about 2.5 KB); a longer body is refused before any setting reads it.
+     */
+    public const int MAX_VALUE = 16384;
+
     public function authorize(): bool
     {
         return true;
@@ -29,7 +36,7 @@ class ProjectSettingUpdateRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'value' => ['required', 'string'],
+            'value' => ['required', 'string', 'max:'.self::MAX_VALUE],
         ];
     }
 }

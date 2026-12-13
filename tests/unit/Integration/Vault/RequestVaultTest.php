@@ -40,6 +40,29 @@ class RequestVaultTest extends VaultTestCase
         $this->assertSame(3, $entry->use_count);
     }
 
+    /** Parallel uses lost increments, each writing back the count it had read plus one. */
+    public function test_a_use_counted_by_another_request_meanwhile_is_kept(): void
+    {
+        [$entry] = $this->globalEntry(SecretVaultEntry::TYPE_GIT_TOKEN, 'ghp_shared');
+        $this->requestWith(['git_token' => $entry->reference()]);
+        $other = true;
+        SecretVaultEntry::retrieved(function (SecretVaultEntry $read) use (&$other): void {
+            if ($other) {
+                $other = false;
+                SecretVaultEntry::query()->whereKey($read->id)->increment('use_count');
+            }
+        });
+
+        try {
+            RequestVault::get('git_token', 'shop');
+        } finally {
+            SecretVaultEntry::flushEventListeners();
+        }
+
+        $this->assertSame(2, $entry->refresh()->use_count);
+        $this->assertNotNull($entry->last_used_at);
+    }
+
     public function test_a_project_entry_is_assigned_on_first_read_and_refused_to_others(): void
     {
         [$entry] = $this->projectEntry(SecretVaultEntry::TYPE_GIT_TOKEN, 'ghp_mine');

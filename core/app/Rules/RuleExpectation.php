@@ -209,12 +209,17 @@ final class RuleExpectation
         };
     }
 
-    /** @param list<mixed> $fieldRules */
+    /**
+     * `int` is Laravel's own spelling of `integer`: read as a string, a bad FTP quota in MB was said to need "at least 0
+     * characters".
+     *
+     * @param  list<mixed>  $fieldRules
+     */
     private static function kind(array $fieldRules): string
     {
         foreach ($fieldRules as $r) {
             $name = is_string($r) ? strtolower(explode(':', $r, 2)[0]) : '';
-            if (in_array($name, ['integer', 'numeric', 'decimal'], true)) {
+            if (in_array($name, ['integer', 'int', 'numeric', 'decimal'], true)) {
                 return 'number';
             }
             if (in_array($name, ['array', 'list'], true)) {

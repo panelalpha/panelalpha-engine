@@ -2,11 +2,14 @@
 
 namespace App\Console\Commands\Concerns;
 
+use App\Auth\OperatorTokens;
+use App\Rules\TokenName;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Validator;
 
 /**
- * The `--expires` option, shared by the two commands that mint tokens.
+ * The `--expires` option and the name rule, shared by the two commands that mint tokens.
  *
  * Sanctum's guard always honoured `expires_at`; nothing ever passed one, so
  * every token on every engine is immortal. This is the opt-in.
@@ -42,6 +45,13 @@ trait MintsTokens
             return false;
         }
 
+        $tooLong = OperatorTokens::tooLong($m[1], $m[2]);
+        if ($tooLong !== null) {
+            $this->error($tooLong);
+
+            return false;
+        }
+
         return Carbon::now()->add(match (strtolower($m[2])) {
             's' => 'seconds',
             'm' => 'minutes',
@@ -49,6 +59,14 @@ trait MintsTokens
             'w' => 'weeks',
             default => 'days',
         }, $amount);
+    }
+
+    /** Why the API would refuse $name for a token, or null: the console stores no name the API refuses. */
+    protected function nameRefusal(string $name): ?string
+    {
+        $validator = Validator::make(['name' => $name], ['name' => TokenName::rules()]);
+
+        return $validator->fails() ? $validator->errors()->first('name') : null;
     }
 
     /** How long the token lasts, for the line that says it was created. */

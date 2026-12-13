@@ -70,7 +70,7 @@ class PgsqlUserChangePasswordTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'dbuser' => $schema->string()->required(),
-            'password' => $schema->string()->description('Example: NewSecureP@ss1.')->required(),
+            'password' => $schema->string()->max(255)->description('Example: NewSecureP@ss1.')->required(),
         ];
     }
 }

@@ -60,6 +60,7 @@ class RuleExpectationDescribeTest extends TestCase
         yield 'digits' => ['digits', ['4'], [], ['expected' => 'exactly 4 digits']];
         yield 'digits_between' => ['digits_between', ['2', '6'], [], ['expected' => 'between 2 and 6 digits']];
         yield 'min of a number' => ['min', ['1'], ['numeric'], ['expected' => 'a number at least 1']];
+        yield 'min of an int, as Laravel also spells integer' => ['min', ['0'], ['nullable', 'int', 'min:0'], ['expected' => 'a number at least 0']];
         yield 'max of a list' => ['max', ['3'], ['array'], ['expected' => 'at most 3 items']];
         yield 'min of one item' => ['min', ['1'], ['array'], ['expected' => 'at least 1 item']];
         yield 'min of one character' => ['min', ['1'], ['string'], ['expected' => 'at least 1 character']];

@@ -46,6 +46,7 @@ class FileMkdirTool extends ApiTool
     {
         return [
             'path',
+            'name',
             'parents',
         ];
     }
@@ -57,6 +58,7 @@ class FileMkdirTool extends ApiTool
     {
         return [
             'name' => 'username',
+            'folder_name' => 'name',
         ];
     }
 
@@ -68,6 +70,7 @@ class FileMkdirTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'path' => $schema->string()->description('Example: /example.com/public_html/newdir.')->required(),
+            'folder_name' => $schema->string()->max(255)->description('Optional: a single folder name to make inside path; no `/`, `\\`, `.` or `..`. Example: assets. Sent to the API as `name`.'),
             'parents' => $schema->boolean(),
         ];
     }

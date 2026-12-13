@@ -67,6 +67,24 @@ class TokenCommandsTest extends TestCase
         $this->assertSame(0, Admin::rootAccount()->tokens()->count());
     }
 
+    /** The console refuses a name the API refuses: over 255 characters, or with a line break. */
+    public function test_create_refuses_a_name_the_api_refuses(): void
+    {
+        $this->artisan('api:token:create', ['name' => str_repeat('a', 256)])
+            ->expectsOutputToContain('255')
+            ->assertExitCode(1);
+        $this->artisan('api:token:create', ['name' => "billing\nscripts"])
+            ->expectsOutput('The name must be one line, without a tab, a line break or another control character.')
+            ->assertExitCode(1);
+        $this->artisan('mcp:token:create', ['name' => "desk\tlaptop", '--no-register' => true])
+            ->expectsOutput('The name must be one line, without a tab, a line break or another control character.')
+            ->assertExitCode(1);
+        $this->assertSame(0, Admin::rootAccount()->tokens()->count());
+
+        $this->artisan('api:token:create', ['name' => str_repeat('a', 255), '--short' => true])->assertExitCode(0);
+        $this->assertSame(255, strlen((string) Admin::rootAccount()->tokens()->sole()->name));
+    }
+
     public function test_create_reads_every_unit_and_refuses_an_unreadable_expiry(): void
     {
         foreach (['30s' => '2026-03-01 12:00:30', '5m' => '2026-03-01 12:05:00', '12h' => '2026-03-02 00:00:00', '3d' => '2026-03-04 12:00:00'] as $given => $expected) {
@@ -80,6 +98,9 @@ class TokenCommandsTest extends TestCase
             ->assertExitCode(1);
         $this->artisan('api:token:create zero --expires=0d')
             ->expectsOutput('--expires has to be at least 1.')
+            ->assertExitCode(1);
+        $this->artisan('api:token:create huge --expires=999999999d')
+            ->expectsOutput('That is longer than a token can last: it has to expire by 2038-01-19. Leave it empty for a token that does not expire.')
             ->assertExitCode(1);
         $this->artisan('api:token:create never')
             ->expectsOutput('Api token created (never expires).')

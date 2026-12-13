@@ -50,7 +50,7 @@ class SystemMailFailureListTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'since' => $schema->string()->description('Only failures logged at or after this: an ISO 8601 date and time (2026-12-06T21:00:00Z) or Unix seconds. The last 7 days when omitted.'),
+            'since' => $schema->string()->max(64)->description('Only failures logged at or after this: an ISO 8601 date and time (2026-12-06T21:00:00Z) or Unix seconds. The last 7 days when omitted.'),
             'limit' => $schema->integer()->min(1)->max(1000)->description('The most failures to return, newest first.'),
         ];
     }

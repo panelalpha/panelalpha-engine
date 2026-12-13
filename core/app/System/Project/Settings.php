@@ -8,9 +8,11 @@ use App\Lib\Apis\Cloudflare\CloudflareException;
 use App\Lib\Deploy\Dind\RegistryAuth;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Workload\Workload;
+use App\Lib\Domains\DomainPlan;
 use App\Lib\Project\WorkloadChange;
 use App\Models\Tunnel;
 use App\Models\User;
+use App\System;
 use App\System\Project as UserProject;
 
 class Settings
@@ -44,6 +46,28 @@ class Settings
     /** `web` or `worker`: what the project runs as. Setting it redeploys the project, whose routes follow. */
     public const string KEY_WORKLOAD = WorkloadChange::FIELD;
 
+    /**
+     * Domains the project may send mail from beyond its own, subdomains included, comma-separated. The operator's: a
+     * project-scoped token reads it and cannot change it.
+     */
+    public const string KEY_MAIL_SENDER_DOMAINS_EXTRA = 'mail.sender_domains_extra';
+
+    /**
+     * `on`: the project may send mail from any domain, except the server's own sending name and a system project's
+     * domains. The operator's, like {@see KEY_MAIL_SENDER_DOMAINS_EXTRA}.
+     */
+    public const string KEY_MAIL_ANY_SENDER = 'mail.any_sender';
+
+    /** @var list<string> */
+    public const array MAIL_KEYS = [
+        self::KEY_MAIL_SENDER_DOMAINS_EXTRA,
+        self::KEY_MAIL_ANY_SENDER,
+    ];
+
+    public const string DETAIL_MAIL_SENDER_DOMAINS_EXTRA = 'mail_sender_domains_extra';
+
+    public const string DETAIL_MAIL_ANY_SENDER = 'mail_any_sender';
+
     /** @var list<string> */
     public const array OPERATOR_KEYS = [
         self::KEY_PROTECTED,
@@ -60,6 +84,8 @@ class Settings
         self::KEY_PROTECTED,
         self::KEY_SYSTEM,
         self::KEY_WORKLOAD,
+        self::KEY_MAIL_SENDER_DOMAINS_EXTRA,
+        self::KEY_MAIL_ANY_SENDER,
     ];
 
     /** @var list<string> */
@@ -70,6 +96,9 @@ class Settings
 
     /** A relative folder of plain names. */
     private const string OUTPUT_DIRECTORY = '~\A[A-Za-z0-9_@.+-]+(?:/[A-Za-z0-9_@.+-]+)*\z~';
+
+    /** Longest output-directory, in characters: a folder inside the application, far below any filesystem's limit. */
+    public const int OUTPUT_DIRECTORY_MAX = 255;
 
     /** @var array<string, string> */
     private const array SERVE_MESSAGES = [
@@ -163,6 +192,8 @@ class Settings
             self::KEY_PROTECTED => $this->setProtected($projectUser, $value),
             self::KEY_SYSTEM => $this->setSystem($projectUser, $value),
             self::KEY_WORKLOAD => $this->setWorkload($projectUser, $value),
+            self::KEY_MAIL_SENDER_DOMAINS_EXTRA => $this->setMailSenderDomainsExtra($projectUser, $value),
+            self::KEY_MAIL_ANY_SENDER => $this->setMailAnySender($projectUser, $value),
             default => throw new \InvalidArgumentException("No setter for '{$key}'."),
         };
     }
@@ -202,6 +233,13 @@ class Settings
             return;
         }
 
+        if ($key === self::KEY_MAIL_SENDER_DOMAINS_EXTRA || $key === self::KEY_MAIL_ANY_SENDER) {
+            $this->forgetDetail($projectUser, $key === self::KEY_MAIL_ANY_SENDER ? self::DETAIL_MAIL_ANY_SENDER : self::DETAIL_MAIL_SENDER_DOMAINS_EXTRA);
+            self::refreshMailSenders();
+
+            return;
+        }
+
         if ($key === self::KEY_WORKLOAD) {
             throw new \InvalidArgumentException('workload cannot be unset: set it to '.implode(' or ', Workload::VALUES).'.');
         }
@@ -237,6 +275,91 @@ class Settings
         $projectUser->save();
 
         return ['message' => 'Registry logins saved for: '.implode(', ', $auth->hosts()).'.'];
+    }
+
+    /**
+     * @return array{message: string}
+     */
+    private function setMailSenderDomainsExtra(User $projectUser, string $value): array
+    {
+        $domains = self::mailSenderDomains($value);
+        $projectUser->setDetails([self::DETAIL_MAIL_SENDER_DOMAINS_EXTRA => $domains]);
+        $projectUser->save();
+        self::refreshMailSenders();
+
+        return ['message' => "Project '{$projectUser->username}' may also send mail from: ".implode(', ', $domains).', subdomains included.'];
+    }
+
+    /**
+     * @return array{message: string}
+     */
+    private function setMailAnySender(User $projectUser, string $value): array
+    {
+        $on = match (strtolower(trim($value))) {
+            'on', 'true', '1', 'yes' => true,
+            'off', 'false', '0', 'no' => false,
+            default => throw new \InvalidArgumentException("mail.any_sender takes on or off, not '".self::quoted($value)."'."),
+        };
+        if ($on) {
+            $projectUser->setDetails([self::DETAIL_MAIL_ANY_SENDER => true]);
+            $projectUser->save();
+        } else {
+            $this->forgetDetail($projectUser, self::DETAIL_MAIL_ANY_SENDER);
+        }
+        self::refreshMailSenders();
+
+        return ['message' => $on
+            ? "Project '{$projectUser->username}' may send mail from any domain, never the server's own sending name or a system project's domain."
+            : "Project '{$projectUser->username}' sends mail only from its own domains and its additional sender domains."];
+    }
+
+    /**
+     * Domain names, lowercased, each once: no address, no wildcard (subdomains are always included) and no name under
+     * PanelAlpha's shared zones, which many unrelated servers send from.
+     *
+     * @return list<string>
+     */
+    public static function mailSenderDomains(string $value): array
+    {
+        $domains = [];
+        foreach (preg_split('/[\s,]+/', $value) ?: [] as $domain) {
+            $domain = rtrim(strtolower(trim($domain)), '.');
+            if ($domain === '') {
+                continue;
+            }
+            if (filter_var(trim($domain, '[]'), FILTER_VALIDATE_IP) !== false
+                || preg_match('/\A(?=.{1,253}\z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\z/', $domain) !== 1) {
+                throw new \InvalidArgumentException("mail.sender_domains_extra: '".self::quoted($domain)."' is not a domain name (e.g. example.com; its subdomains are included).");
+            }
+            if (DomainPlan::isSharedZone($domain)) {
+                throw new \InvalidArgumentException("mail.sender_domains_extra: '{$domain}' is under a shared PanelAlpha domain, which no project may send from.");
+            }
+            $domains[$domain] = $domain;
+        }
+        if ($domains === []) {
+            throw new \InvalidArgumentException('mail.sender_domains_extra needs at least one domain, e.g. example.com,example.org; unset it to clear the list.');
+        }
+
+        return array_values($domains);
+    }
+
+    /** @return list<string> */
+    public static function mailSenderDomainsExtraOf(User $projectUser): array
+    {
+        $stored = $projectUser->getDetails()[self::DETAIL_MAIL_SENDER_DOMAINS_EXTRA] ?? [];
+
+        return is_array($stored) ? array_values(array_filter($stored, 'is_string')) : [];
+    }
+
+    public static function mailAnySenderOf(User $projectUser): bool
+    {
+        return ($projectUser->getDetails()[self::DETAIL_MAIL_ANY_SENDER] ?? false) === true;
+    }
+
+    /** The relay reads the sender map per message, so the change applies to the next one and nothing restarts. */
+    private static function refreshMailSenders(): void
+    {
+        app(System::class)->exim()->refreshSenderMap();
     }
 
     /**
@@ -292,7 +415,7 @@ class Settings
     {
         $serve = strtolower(trim($value));
         if (! in_array($serve, ServeOverride::VALUES, true)) {
-            throw new \InvalidArgumentException("serve takes static, spa or server, not '{$value}'.");
+            throw new \InvalidArgumentException("serve takes static, spa or server, not '".self::quoted($value)."'.");
         }
         $projectUser->setDetails([ServeOverride::KEY => $serve]);
         $projectUser->save();
@@ -306,8 +429,11 @@ class Settings
     private function setOutputDirectory(User $projectUser, string $value): array
     {
         $folder = trim(trim($value), '/');
+        if (mb_strlen($folder) > self::OUTPUT_DIRECTORY_MAX) {
+            throw new \InvalidArgumentException('output-directory takes at most '.self::OUTPUT_DIRECTORY_MAX.' characters; this one has '.mb_strlen($folder).'.');
+        }
         if (preg_match(self::OUTPUT_DIRECTORY, $folder) !== 1 || in_array('..', explode('/', $folder), true)) {
-            throw new \InvalidArgumentException("output-directory: '{$value}' is not a folder inside the application (e.g. dist or build/client).");
+            throw new \InvalidArgumentException("output-directory: '".self::quoted($value)."' is not a folder inside the application (e.g. dist or build/client).");
         }
         $projectUser->setDetails([ServeOverride::OUTPUT_KEY => $folder]);
         $projectUser->save();
@@ -376,6 +502,19 @@ class Settings
         return array_values($paths);
     }
 
+    /** Longest part of a refused value a message quotes back. */
+    public const int QUOTE_MAX = 80;
+
+    /**
+     * A refused value as an error message quotes it: cut to {@see self::QUOTE_MAX}
+     * characters, so a long value is not sent back in full (the API repeats the
+     * message in `message`, `errors` and `problems`).
+     */
+    public static function quoted(string $value): string
+    {
+        return mb_strlen($value) > self::QUOTE_MAX ? mb_substr($value, 0, self::QUOTE_MAX).'…' : $value;
+    }
+
     /** Collapses repeated and trailing slashes; refuses a relative path, `/`, odd characters and `.`/`..` segments. */
     private static function normalizePersistPath(string $path): string
     {
@@ -384,7 +523,7 @@ class Settings
             || preg_match('#^(/[A-Za-z0-9._@+-]+)+$#', $normal) !== 1
             || preg_match('#/\.\.?(/|$)#', $normal) === 1) {
             throw new \InvalidArgumentException(
-                "persist-paths: '{$path}' is not an absolute path inside the container (e.g. /app/storage)."
+                "persist-paths: '".self::quoted($path)."' is not an absolute path inside the container (e.g. /app/storage)."
             );
         }
 
@@ -445,6 +584,16 @@ class Settings
 
         if ($key === self::KEY_WORKLOAD) {
             return $this->project->model()->getWorkloadSetting();
+        }
+
+        if ($key === self::KEY_MAIL_SENDER_DOMAINS_EXTRA) {
+            $domains = self::mailSenderDomainsExtraOf($this->project->model());
+
+            return $domains === [] ? null : implode(',', $domains);
+        }
+
+        if ($key === self::KEY_MAIL_ANY_SENDER) {
+            return self::mailAnySenderOf($this->project->model()) ? 'on' : null;
         }
 
         return null;

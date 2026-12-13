@@ -75,8 +75,8 @@ class WpThemeInstallTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'slug' => $schema->string()->description('wordpress.org slug. Not with `url` or `file`. Example: twentytwentyfour.'),
-            'url' => $schema->string()->description('HTTPS URL of a theme ZIP, at most 256 MB. Not with `slug` or `file`. Example: https://panel.example.com/packages/my-theme.zip.'),
-            'file' => $schema->string()->description('Theme ZIP in the project home, absolute or relative to it, at most 256 MB; removed after the install. Not with `slug` or `url`. Example: my-theme.zip.'),
+            'url' => $schema->string()->max(2048)->description('HTTPS URL of a theme ZIP, at most 256 MB. Not with `slug` or `file`. Example: https://panel.example.com/packages/my-theme.zip.'),
+            'file' => $schema->string()->max(4096)->description('Theme ZIP in the project home, absolute or relative to it, at most 256 MB; removed after the install. Not with `slug` or `url`. Example: my-theme.zip.'),
             'force' => $schema->boolean()->description('Reinstall over an existing copy.'),
             'path' => $schema->string()->description('WordPress directory. On PHP hosting it is inside the project home, read as the file manager reads a path: absolute, or relative to the home. Omitted: the main domain document root, or, on a project running in its own containers, the install the engine finds there. On such a project it is the directory as the container sees it, absolute or relative to its working directory.'),
             'service' => $schema->string()->description('Compose service whose container runs WordPress, on a project running in its own containers. Omitted: the first container with both PHP and WordPress.'),

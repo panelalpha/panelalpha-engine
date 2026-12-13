@@ -104,6 +104,29 @@ class ProxyRuleUpstreamHttpTest extends TestCase
         $this->assertSame(8081, ProxyRule::query()->sole()->upstream_port);
     }
 
+    /**
+     * Nulls for the NOT NULL columns were an UPDATE the database refused, a 500. The document marks
+     * them nullable: a null keeps the rule's value, and a write that changes nothing does not reload the webserver.
+     */
+    public function test_an_update_with_nulls_keeps_the_rule_and_reloads_nothing(): void
+    {
+        $this->postJson('/api/proxy-rules', $this->rule('alice'))->assertCreated();
+        $rule = ProxyRule::query()->sole();
+        $rebuilds = $this->webserverCalls['rebuild'];
+
+        $this->putJson("/api/proxy-rules/{$rule->id}", ['upstream_host' => null, 'upstream_port' => null,
+            'upstream_protocol' => null, 'enabled' => null, 'metadata' => null])->assertOk();
+        $this->putJson("/api/proxy-rules/{$rule->id}", [])->assertOk();
+
+        $fresh = $rule->fresh();
+        $this->assertSame(['alice', 3306, true], [$fresh->upstream_host, $fresh->upstream_port, $fresh->enabled]);
+        $this->assertSame($rebuilds, $this->webserverCalls['rebuild']);
+
+        $this->putJson("/api/proxy-rules/{$rule->id}", ['upstream_port' => 3307, 'enabled' => null])->assertOk();
+        $this->assertSame([3307, true], [$rule->fresh()->upstream_port, $rule->fresh()->enabled]);
+        $this->assertSame($rebuilds + 1, $this->webserverCalls['rebuild']);
+    }
+
     /** One stored before the check can be switched off or fixed, and nothing else. */
     public function test_a_rule_stored_before_the_check_is_fixed_or_switched_off(): void
     {

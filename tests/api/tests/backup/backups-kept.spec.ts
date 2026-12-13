@@ -18,12 +18,14 @@ test.describe('backups kept from a deleted project', () => {
   test('the engine says it keeps backups on delete, and for how long', async ({ api }) => {
     const info = await api.get('system/info');
     await expectStatus(info, 200, 'system/info');
-    expect(JSON.stringify(await info.json()), 'the feature flag').toContain('backup_keep_on_delete');
+    expect(JSON.stringify(await info.json()), 'the feature flag').toContain(
+      'backup_keep_on_delete'
+    );
 
     const settings = await api.get('system/backup-settings');
     await expectStatus(settings, 200, 'system/backup-settings');
-    const days = ((await settings.json()) as { data: { deleted_project_backup_days?: unknown } }).data
-      .deleted_project_backup_days;
+    const days = ((await settings.json()) as { data: { deleted_project_backup_days?: unknown } })
+      .data.deleted_project_backup_days;
     expect(typeof days, 'deleted_project_backup_days is a number of days').toBe('number');
   });
 
@@ -49,16 +51,20 @@ test.describe('backups kept from a deleted project', () => {
 
       const deleted = await api.deleteUserKeepingBackupsRaw(user.username);
       await expectStatus(deleted, 200, JSON.stringify(deleted.body));
-      expect((deleted.body as { kept_backup_ids: number[] }).kept_backup_ids, 'the answer names it').toEqual([
-        created.data.id,
-      ]);
+      expect(
+        (deleted.body as { kept_backup_ids: number[] }).kept_backup_ids,
+        'the answer names it'
+      ).toEqual([created.data.id]);
       await expectStatus(await api.getUserRaw(user.username), 404, 'the project is gone');
 
-      await test.step('it is listed under the deleted project\'s name', async () => {
+      await test.step("it is listed under the deleted project's name", async () => {
         const listed = await api.listKeptBackupsRaw(user.username);
         await expectStatus(listed, 200, JSON.stringify(listed.body));
         const rows = (listed.body as { data: KeptBackupRecord[] }).data;
-        expect(rows.map((row) => row.id), 'only that project\'s').toEqual([created.data.id]);
+        expect(
+          rows.map((row) => row.id),
+          "only that project's"
+        ).toEqual([created.data.id]);
         expect(rows[0]?.project_username).toBe(user.username);
         expect(rows[0]?.project_kind).toBe('php_hosting');
         expect(rows[0]?.project_deleted_at, 'when the project was deleted').toBeTruthy();
@@ -66,7 +72,9 @@ test.describe('backups kept from a deleted project', () => {
 
         const shown = await api.getKeptBackupRaw(created.data.id);
         await expectStatus(shown, 200, JSON.stringify(shown.body));
-        expect((shown.body as { data: KeptBackupRecord }).data.size_bytes).toBe(finished.size_bytes);
+        expect((shown.body as { data: KeptBackupRecord }).data.size_bytes).toBe(
+          finished.size_bytes
+        );
       });
 
       await test.step('deleting it is a task, and then it is gone', async () => {
@@ -74,11 +82,14 @@ test.describe('backups kept from a deleted project', () => {
         await expectStatus(removal, 202, JSON.stringify(removal.body));
         expect(typeof (removal.body as { task_id?: unknown }).task_id, 'the task').toBe('number');
 
-        await waitForCondition(async () => (await api.getKeptBackupRaw(created.data.id)).status === 404, {
-          timeout: Timeouts.deploy,
-          interval: 2_000,
-          message: `Kept backup ${created.data.id} was not deleted`,
-        });
+        await waitForCondition(
+          async () => (await api.getKeptBackupRaw(created.data.id)).status === 404,
+          {
+            timeout: Timeouts.deploy,
+            interval: 2_000,
+            message: `Kept backup ${created.data.id} was not deleted`,
+          }
+        );
         const listed = await api.listKeptBackupsRaw(user.username);
         expect((listed.body as { data: KeptBackupRecord[] }).data).toEqual([]);
       });
@@ -106,7 +117,11 @@ test.describe('backups kept from a deleted project', () => {
     let keptId: number | undefined;
 
     try {
-      await api.putFileContents(user.username, `${getDomainBasePath(user.domain)}/kept.txt`, marker);
+      await api.putFileContents(
+        user.username,
+        `${getDomainBasePath(user.domain)}/kept.txt`,
+        marker
+      );
       const database = (await api.createMySqlDatabase(user.username, rand('db'))).data.database;
       const created = await api.createProjectBackup(user.username, {
         container: String(store.data.id),
@@ -123,7 +138,10 @@ test.describe('backups kept from a deleted project', () => {
         domain: newDomain,
       });
       await expectStatus(accepted, 202, JSON.stringify(accepted.body));
-      const body = accepted.body as { data: { username: string; status: string }; task_id?: unknown };
+      const body = accepted.body as {
+        data: { username: string; status: string };
+        task_id?: unknown;
+      };
       expect(body.data.username, 'the new project').toBe(newUsername);
       expect(typeof body.task_id, 'the task').toBe('number');
 
@@ -131,11 +149,16 @@ test.describe('backups kept from a deleted project', () => {
       await waitForCondition(
         async () => {
           const project = await api.getUserRaw(newUsername);
-          restore = (project.body as { data?: { details?: { async_status?: { restore?: string } } } })
-            .data?.details?.async_status?.restore;
+          restore = (
+            project.body as { data?: { details?: { async_status?: { restore?: string } } } }
+          ).data?.details?.async_status?.restore;
           return restore === 'completed' || restore === 'failed';
         },
-        { timeout: Timeouts.deploy * 2, interval: 3_000, message: `${newUsername} did not finish restoring` }
+        {
+          timeout: Timeouts.deploy * 2,
+          interval: 3_000,
+          message: `${newUsername} did not finish restoring`,
+        }
       );
       expect(restore, JSON.stringify((await api.getUserRaw(newUsername)).body)).toBe('completed');
 

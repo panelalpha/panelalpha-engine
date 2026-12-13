@@ -21,10 +21,15 @@ class DockerErrorException extends Exception
 
     /**
      * What a failed command's output stands for, whichever runner ran it: this when docker answered with an error
-     * or the container is not up, a plain failure of the command otherwise.
+     * or the container is not up, {@see AccountGoneException} when the broker found no account to run it as, a plain
+     * failure of the command otherwise.
      */
     public static function orPlainFailure(string $output): Exception
     {
+        if (AccountGoneException::means($output)) {
+            return new AccountGoneException($output);
+        }
+
         return self::isDockers($output) ? new self($output) : new Exception($output);
     }
 

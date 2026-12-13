@@ -31,6 +31,11 @@ class ApiTokensCreateCommand extends Command
 
             return 1;
         }
+        if (($refusal = $this->nameRefusal($name)) !== null) {
+            $this->error($refusal);
+
+            return 1;
+        }
         $expiry = $this->expiry();
 
         if ($expiry === false) {

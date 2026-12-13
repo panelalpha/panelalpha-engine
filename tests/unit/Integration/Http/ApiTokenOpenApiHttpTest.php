@@ -55,7 +55,7 @@ class ApiTokenOpenApiHttpTest extends TestCase
     {
         $this->get('/api/api-tokens/openapi')->assertStatus(200);
 
-        $cached = $this->dir.'/cache/engine-2.4.0.json';
+        $cached = (new EngineApiDocument)->path();
         $this->assertFileExists($cached);
         File::put($cached, '{"openapi":"3.0.0","paths":{"/cached":{}}}');
 
@@ -65,14 +65,61 @@ class ApiTokenOpenApiHttpTest extends TestCase
 
     public function test_an_update_generates_it_again(): void
     {
-        File::put($this->dir.'/cache/engine-2.3.9.json', '{"openapi":"3.0.0","paths":{"/old":{}}}');
         config(['system.version' => '2.3.9']);
+        File::put((new EngineApiDocument)->path(), '{"openapi":"3.0.0","paths":{"/old":{}}}');
         $this->get('/api/api-tokens/openapi')->assertStatus(200)->assertJsonPath('paths./old', []);
 
         config(['system.version' => '2.4.0']);
         $this->get('/api/api-tokens/openapi')->assertStatus(200)->assertJsonStructure(['paths' => ['/projects']]);
 
-        $this->assertSame([$this->dir.'/cache/engine-2.4.0.json'], File::glob($this->dir.'/cache/engine-*.json'));
+        $this->assertSame([(new EngineApiDocument)->path()], File::glob($this->dir.'/cache/engine-*.json'));
+    }
+
+    /**
+     * Every build of a release carries the same version, and the document's storage survives an update: an updated
+     * engine answered the document of the code it had replaced, without a limit the new code documents.
+     */
+    public function test_an_update_within_the_same_version_generates_it_again(): void
+    {
+        $code = $this->dir.'/code';
+        File::makeDirectory($code);
+        File::put($code.'/Release.php', '<?php');
+        touch($code.'/Release.php', time() - 3600);
+        config(['l5-swagger.documentations.default.paths.annotations' => [base_path('app'), $code]]);
+
+        $replaced = (new EngineApiDocument)->path();
+        File::put($replaced, '{"openapi":"3.0.0","paths":{"/old":{}}}');
+        $this->get('/api/api-tokens/openapi')->assertStatus(200)->assertJsonPath('paths./old', []);
+
+        File::put($code.'/Release.php', '<?php // the next build of the same version');
+        clearstatcache();
+
+        $this->get('/api/api-tokens/openapi')->assertStatus(200)->assertJsonMissingPath('paths./old')->assertJsonStructure(['paths' => ['/projects']]);
+        $this->assertNotSame($replaced, (new EngineApiDocument)->path());
+        $this->assertFileDoesNotExist($replaced);
+    }
+
+    /**
+     * Under php-fpm's 30 s limit the generation was stopped before it stored anything, so every call hung
+     * 30 s. It lifts the time limit and finishes even when the caller has gone.
+     */
+    public function test_a_generation_outlasts_the_requests_time_limit_and_its_caller(): void
+    {
+        $limit = (int) ini_get('max_execution_time');
+        $abort = ignore_user_abort();
+        try {
+            set_time_limit(600);
+            ignore_user_abort(false);
+
+            $this->get('/api/api-tokens/openapi')->assertStatus(200);
+
+            $this->assertSame('0', ini_get('max_execution_time'));
+            $this->assertSame(1, ignore_user_abort());
+            $this->assertFileExists((new EngineApiDocument)->path());
+        } finally {
+            set_time_limit($limit);
+            ignore_user_abort((bool) $abort);
+        }
     }
 
     public function test_a_failed_generation_answers_500_and_stores_nothing(): void
@@ -101,7 +148,7 @@ class ApiTokenOpenApiHttpTest extends TestCase
     {
         config(['system.version' => '2.5.0-rc.1']);
 
-        $this->assertSame($this->dir.'/cache/engine-2.5.0-rc.1.json', (new EngineApiDocument)->path());
+        $this->assertMatchesRegularExpression('#^'.preg_quote($this->dir.'/cache/engine-2.5.0-rc.1-', '#').'[0-9a-f]{12}\.json$#', (new EngineApiDocument)->path());
     }
 
     public function test_it_is_documented_and_not_an_mcp_tool(): void

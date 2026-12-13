@@ -55,8 +55,8 @@ class SystemEngineCertRequestTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'domain' => $schema->string()->description('The name to certify; default: the cert_domain setting.'),
-            'email' => $schema->string()->description('ACME account email; default: the cert_email setting.'),
+            'domain' => $schema->string()->max(253)->description('The name to certify; default: the cert_domain setting. Required when that setting is empty.'),
+            'email' => $schema->string()->max(255)->description('ACME account email; default: the cert_email setting.'),
             'ip' => $schema->string()->description('The public address, when detection gets it wrong.'),
             'staging' => $schema->boolean()->description('Let\'s Encrypt staging: untrusted, spends no rate limit.'),
             'force_renewal' => $schema->boolean(),

@@ -193,7 +193,7 @@ class SecretVaultController extends Controller
         security: [['bearerAuth' => []]],
         tags: ['Secret Vault'],
         parameters: [
-            new OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'string'), description: 'Only entries of this type.'),
+            new OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(maxLength: 64, type: 'string'), description: 'Only entries of this type.'),
             new OA\Parameter(name: 'scope', in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['project', 'global']), description: 'Only entries of this scope.'),
         ],
         responses: [

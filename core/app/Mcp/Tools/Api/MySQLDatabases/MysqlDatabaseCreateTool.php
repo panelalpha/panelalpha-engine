@@ -67,7 +67,7 @@ class MysqlDatabaseCreateTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'dbname' => $schema->string()->description('Example: wp. Sent to the API as `name`.')->required(),
+            'dbname' => $schema->string()->max(64)->description('Example: wp. Sent to the API as `name`.')->required(),
         ];
     }
 }

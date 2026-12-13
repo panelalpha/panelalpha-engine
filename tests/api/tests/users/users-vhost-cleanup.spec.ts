@@ -134,8 +134,9 @@ test.describe('home directory cleanup on user deletion', () => {
     const root = await engineRoot(hostExec!);
     test.skip(!root, 'The engine root could not be read from the core container on the host.');
 
-    // Deleted on the last line rather than by the factory: the assertion is
-    // about what the delete leaves behind, so it has to own the delete.
+    // Deleted by this test rather than when it ends: the assertion is about what
+    // the delete leaves behind, so it has to own the delete. Through the factory,
+    // so the worker's sweep knows it is gone and does not report it as left over.
     const user = await userFactory.createSimpleUser({ autoCleanup: false });
 
     // `home_dir` is the path inside the container (`/home/<name>`); on the host
@@ -153,7 +154,7 @@ test.describe('home directory cleanup on user deletion', () => {
     });
 
     await test.step('delete the project', async () => {
-      await api.deleteUser(user.username);
+      await userFactory.deleteUser(user.username);
     });
 
     await test.step('check the directory is gone', async () => {

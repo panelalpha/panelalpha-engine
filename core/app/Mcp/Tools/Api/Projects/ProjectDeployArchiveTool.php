@@ -72,10 +72,10 @@ class ProjectDeployArchiveTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'zip_path' => $schema->string()->description('Example: /project/app.zip.')->required(),
+            'zip_path' => $schema->string()->max(4096)->description('Example: /project/app.zip.')->required(),
             'mode' => $schema->string()->description('replace (default): ~/project becomes the archive, files it does not carry are removed. overwrite: its files are written over the ones there, nothing is removed. One of: replace, overwrite.'),
             'env_vars' => $schema->object()->description('KEY=value changes merged onto the project\'s; an empty value removes a key, null clears them all.')->nullable(),
-            'recipe' => $schema->string()->description('Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again. Example: php.'),
+            'recipe' => $schema->string()->max(64)->description('Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again. Example: php.'),
             'stages' => $schema->object()->description('Replace a stage\'s commands for this deploy only: {stage: [{id, run, ...}]} for precheck, prepare, build, install, upgrade, start; [] skips a stage.'),
         ];
     }

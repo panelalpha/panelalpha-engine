@@ -50,7 +50,7 @@ class VaultSecretListTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'type' => $schema->string()->description('Only entries of this type.'),
+            'type' => $schema->string()->max(64)->description('Only entries of this type.'),
             'scope' => $schema->string()->description('Only entries of this scope. One of: project, global.'),
         ];
     }

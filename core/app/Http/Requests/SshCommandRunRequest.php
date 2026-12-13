@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Rules\NoNulByte;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -23,8 +24,8 @@ class SshCommandRunRequest extends FormRequest
         return [
             // A whole command line, not argv: it reaches bash intact so pipes
             // and redirection work, which is the point of shell access.
-            'command' => 'required|string|max:65535',
-            'cwd' => 'nullable|string|max:4096',
+            'command' => ['required', 'string', 'max:65535', new NoNulByte],
+            'cwd' => ['nullable', 'string', 'max:4096', new NoNulByte],
             // Bounded so a caller cannot pin a worker on a command that never
             // returns; the request is synchronous.
             'timeout' => 'nullable|integer|min:1|max:'.self::MAX_TIMEOUT,

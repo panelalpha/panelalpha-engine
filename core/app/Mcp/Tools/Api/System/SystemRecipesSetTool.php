@@ -52,8 +52,8 @@ class SystemRecipesSetTool extends ApiTool
     {
         return [
             'download' => $schema->boolean()->description('Whether recipes are downloaded at all.'),
-            'source' => $schema->string()->description('The recipes repository, an http(s) Git URL without credentials. Example: https://github.com/panelalpha/panelalpha-engine-recipes.'),
-            'branch' => $schema->string()->description('The branch to follow. Example: master.'),
+            'source' => $schema->string()->max(500)->description('The recipes repository, an http(s) Git URL without credentials. Example: https://github.com/panelalpha/panelalpha-engine-recipes.'),
+            'branch' => $schema->string()->max(200)->description('The branch to follow. Example: master.'),
         ];
     }
 }

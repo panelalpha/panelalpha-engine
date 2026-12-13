@@ -22,6 +22,9 @@ use OpenApi\Attributes as OA;
 
         A body sent as JSON that does not parse is refused with 400 and `code:
         invalid_json` before the call does anything.
+        A body sent as a type the API does not read (anything but JSON, a form or
+        multipart, or no `Content-Type` at all) is refused with 415 and `code:
+        unsupported_media_type`, rather than read as a body that sent nothing.
 
         Note that `mysql/users`, `pgsql/users` and `app/users` are *not* the
         renamed resource: they are MySQL accounts, PostgreSQL accounts and
@@ -134,7 +137,7 @@ use OpenApi\Attributes as OA;
         ),
         new OA\Property(
             property: 'code',
-            description: '`project_protected`, `deploy_busy`, `deploy_busy_task`, `project_busy` or `project_busy_task`.',
+            description: '`project_protected`, `project_suspended`, `deploy_busy`, `deploy_busy_task`, `project_busy` or `project_busy_task`.',
             type: 'string',
             nullable: true,
             example: 'project_protected',

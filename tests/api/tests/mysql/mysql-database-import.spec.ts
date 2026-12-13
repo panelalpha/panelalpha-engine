@@ -1,6 +1,7 @@
 import { expect, test } from '@/fixtures/test-options';
 import { CleanupSteps } from '@/helpers/cleanup-step';
 import { expectStatus } from '@/helpers/expect-status';
+import { getDomainBasePath } from '@/helpers/file-path-helpers';
 import { runSitesDbSql } from '@/helpers/host-exec';
 import { rand } from '@/helpers/random';
 import { skipUnless } from '@/helpers/test-helpers';
@@ -21,6 +22,8 @@ const DUMP = [
  * POST /projects/{username}/mysql/databases/{dbname}/import answers 202 with a
  * task that loads a SQL file from the project home into the database, as the
  * project's own SSO MySQL account, so nothing the dump creates runs as root.
+ * The dump goes under the site folder: the home itself is root-owned, so the
+ * account cannot make a folder directly in it, and such an upload is refused.
  */
 test.describe('MySQL database import', () => {
   test('a dump in the home is imported and its trigger runs as the project', async ({
@@ -31,11 +34,17 @@ test.describe('MySQL database import', () => {
   }, testInfo) => {
     skipUnless(hostExec, HOST_EXEC_SKIP);
     const database = await mysqlFactory.createDatabase(setupUser.username, rand('im'));
-    const directory = rand('import');
+    const directory = `${getDomainBasePath(setupUser.domain)}/${rand('import')}`;
     const cleanup = new CleanupSteps(testInfo);
 
     try {
-      await api.uploadFileFromBuffer(setupUser.username, directory, 'dump.sql', Buffer.from(DUMP));
+      const upload = await api.uploadFileFromBuffer(
+        setupUser.username,
+        directory,
+        'dump.sql',
+        Buffer.from(DUMP)
+      );
+      await expectStatus(upload, 200, 'the dump is uploaded');
 
       const task = await api.importMySqlDatabase(
         setupUser.username,

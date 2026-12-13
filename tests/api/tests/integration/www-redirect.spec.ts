@@ -1,24 +1,16 @@
 import { expect, test } from '@/fixtures/test-options';
-import { CleanupSteps } from '@/helpers/cleanup-step';
 import { wwwAliasWouldAnswer } from '@/config/site-domain';
-import { expectOneOf } from '@/helpers/expect-one-of';
-import { delay, waitForCondition } from '@/helpers/retry';
-import {
-  getWebserverInfo,
-  getWebserverPropagationDelay,
-  httpScheme,
-} from '@/helpers/webserver-helpers';
-import { ensureWwwConfigInWpConfig, registerWpConfigSecrets } from '@/helpers/wp-config-helpers';
+import { waitForCondition } from '@/helpers/retry';
+import { httpScheme } from '@/helpers/webserver-helpers';
 import { expectStatus } from '@/helpers/expect-status';
 
-const WP_CONFIG_PROPAGATION_MS = 3_000;
-
 /**
- * Serving a site at `www.` and redirecting the apex to it.
+ * Serving a site at `www.`, and the redirect from the apex to it.
  *
- * Only the nginx-proxy stack wires the apex-to-www redirect in its vhost, so the
- * redirect tests skip elsewhere. The engine adds a www alias only when the
- * name's zone would actually answer for it — not under panelalpha.online.
+ * The engine adds a www alias only when the name's zone would actually answer
+ * for it — not under panelalpha.online. An alias is served by the domain's own
+ * vhost, so a redirect from the apex to its www alias would redirect every www
+ * request again; the engine refuses it.
  */
 test.describe('www hostname', () => {
   test.beforeEach(({ setupUser }) => {
@@ -72,108 +64,46 @@ test.describe('www hostname', () => {
 });
 
 test.describe('apex to www redirect', () => {
-  test('every apex path redirects to www', async ({
+  test('a redirect from the apex to its own www alias is refused, as it would loop', async ({
     api,
-    anonymousRequest,
+    authedRequest,
     settings,
     setupUser,
   }) => {
     test.skip(
       !wwwAliasWouldAnswer(setupUser.domain),
-      'www is not registered under panelalpha.online; the proxy serves only the exact label.'
+      'www is not registered under panelalpha.online, so it is not an alias of the domain.'
     );
-    const { slug } = await getWebserverInfo(api);
-    test.skip(
-      slug !== 'nginx-proxy',
-      `The apex-to-www vhost redirect is wired for nginx-proxy only; this engine runs ${slug}.`
-    );
-
-    const scheme = httpScheme(settings.apiBaseUrl);
     const wwwDomain = `www.${setupUser.domain}`;
-    const wpConfigPath = `${setupUser.wpPath}/wp-config.php`;
-    const originalWpConfig = registerWpConfigSecrets(
-      await api.getFileContent(setupUser.username, wpConfigPath)
-    );
-    const originalDocumentRoot = `/${setupUser.domain}/public_html`;
 
-    const cleanup = new CleanupSteps();
-    try {
-      await test.step('point wp-config at the www host', async () => {
-        const changed = await ensureWwwConfigInWpConfig(
-          api,
-          setupUser.username,
-          setupUser.wpPath,
-          wwwDomain
-        );
-        if (changed) {
-          await delay(WP_CONFIG_PROPAGATION_MS);
-        }
-
-        const wpConfig = registerWpConfigSecrets(
-          await api.getFileContent(setupUser.username, wpConfigPath)
-        );
-        expect(wpConfig, 'WP_HOME does not point at the www host').toMatch(
-          /define\s*\(\s*['"]WP_HOME['"]\s*,\s*['"][^'"]*www\.[^'"]*['"]/
-        );
-        expect(wpConfig, 'WP_SITEURL does not point at the www host').toMatch(
-          /define\s*\(\s*['"]WP_SITEURL['"]\s*,\s*['"][^'"]*www\.[^'"]*['"]/
-        );
-      });
-
-      await test.step('turn the apex redirect on', async () => {
-        await api.updateDomain(setupUser.username, setupUser.domain, {
-          document_root: originalDocumentRoot,
+    const response = await authedRequest.put(
+      `projects/${setupUser.username}/domains/${setupUser.domain}`,
+      {
+        data: {
+          document_root: `/${setupUser.domain}/public_html`,
           redirect_enabled: true,
-          redirect_url: `${scheme}://${wwwDomain}/`,
+          redirect_url: `${httpScheme(settings.apiBaseUrl)}://${wwwDomain}/`,
           force_https_redirect: false,
-        });
-        await delay(getWebserverPropagationDelay(slug));
-      });
-
-      const paths = [
-        ['the home page', '/'],
-        ['wp-admin', '/wp-admin/'],
-        ['a URL with a query string', '/?test=query'],
-      ] as const;
-
-      for (const [label, path] of paths) {
-        await test.step(`${label} redirects to www`, async () => {
-          const url = `${scheme}://${setupUser.domain}${path}`;
-          const response = await anonymousRequest.get(url, {
-            ignoreHTTPSErrors: true,
-            maxRedirects: 0,
-          });
-          const location = response.headers().location;
-
-          expectOneOf(response.status(), [301, 302, 307, 308], `${url} did not redirect`);
-          expect(location, `${url} redirected without a Location header`).toBeTruthy();
-          expect(location, `${url} redirected to ${location}`).toContain('www.');
-          expect(location, `${url} redirected away from ${setupUser.domain}`).toContain(
-            setupUser.domain
-          );
-        });
+        },
       }
-    } catch (error) {
-      cleanup.bodyFailed(error);
-      throw error;
-    } finally {
-      await cleanup.run('turn the apex redirect off', () =>
-        api.updateDomain(setupUser.username, setupUser.domain, {
-          document_root: originalDocumentRoot,
-          redirect_enabled: false,
-          force_https_redirect: false,
-        })
-      );
-      await cleanup.run(
-        'restore wp-config.php on the shared setup user',
-        () => api.putFileContents(setupUser.username, wpConfigPath, originalWpConfig),
-        {
-          verify: async () =>
-            (await api.getFileContent(setupUser.username, wpConfigPath)) === originalWpConfig,
-          describe: () => `${wpConfigPath} still points WordPress at ${wwwDomain}`,
-        }
-      );
-      await cleanup.finish();
+    );
+
+    if (response.status() === 200) {
+      await api.updateDomain(setupUser.username, setupUser.domain, {
+        document_root: `/${setupUser.domain}/public_html`,
+        redirect_enabled: false,
+        force_https_redirect: false,
+      });
     }
+
+    await expectStatus(response, 422, `a redirect to ${wwwDomain} was accepted`);
+    const body = (await response.json()) as {
+      errors?: Record<string, string[]>;
+      problems?: { field?: string; code?: string }[];
+    };
+    expect(body.errors, 'the refusal names redirect_url').toHaveProperty('redirect_url');
+    expect(body.problems?.[0]?.code, 'the refusal has its stable code').toBe(
+      'redirect_url_invalid'
+    );
   });
 });

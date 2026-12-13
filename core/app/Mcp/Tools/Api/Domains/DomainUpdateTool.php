@@ -79,9 +79,9 @@ class DomainUpdateTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'domain' => $schema->string()->required(),
-            'document_root' => $schema->string(),
+            'document_root' => $schema->string()->max(4096),
             'redirect_enabled' => $schema->boolean(),
-            'redirect_url' => $schema->string(),
+            'redirect_url' => $schema->string()->max(2048),
             'force_https_redirect' => $schema->boolean(),
             'aliases' => $schema->array(),
             'main' => $schema->boolean()->description('Make this domain the project\'s main one'),

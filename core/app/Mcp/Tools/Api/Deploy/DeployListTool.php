@@ -72,7 +72,7 @@ class DeployListTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'per_page' => $schema->integer()->min(1)->max(200)->description('With per_page or page the answer is one page, newest first, with `meta` and `links` as other lists have, and only that page\'s logs are read. Without either, every kept deploy.'),
-            'page' => $schema->integer()->min(1),
+            'page' => $schema->integer()->min(1)->max(1000000000),
         ];
     }
 }

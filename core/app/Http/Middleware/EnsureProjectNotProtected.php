@@ -169,7 +169,7 @@ class EnsureProjectNotProtected
 
         return $domain !== null
             && $domain->type === 'main'
-            && $domain->user?->username === (string) $request->route('username');
+            && strcasecmp((string) $domain->user?->username, (string) $request->route('username')) === 0;
     }
 
     private function refuse(string $username): JsonResponse

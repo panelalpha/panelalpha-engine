@@ -96,7 +96,11 @@ test.describe('PostgreSQL routes while PostgreSQL is off', () => {
           expect.objectContaining({ field: 'pgsql', code: PGSQL_NOT_ENABLED })
         );
         expect(body.problems?.[0]?.hints).toContainEqual(
-          expect.objectContaining({ type: 'cli', action: 'enable_pgsql', command: 'pae pgsql:enable' })
+          expect.objectContaining({
+            type: 'cli',
+            action: 'enable_pgsql',
+            command: 'pae pgsql:enable',
+          })
         );
       });
     }

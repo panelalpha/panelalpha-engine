@@ -22,11 +22,32 @@ class ApiErrorsAreJsonTest extends TestCase
         $this->assertStringContainsString('POST', $response->json('message'));
     }
 
+    public function test_an_unknown_api_path_is_404_whatever_the_method(): void
+    {
+        foreach ([['PUT', '/api/domains//php-directives'], ['POST', '/api/no-such-route'], ['DELETE', '/api/projects/shop/no-such-thing']] as [$method, $uri]) {
+            $response = $this->call($method, $uri);
+
+            $response->assertNotFound();
+            $this->assertStringContainsString('application/json', (string) $response->headers->get('Content-Type'));
+            $this->assertSame('Not Found', $response->json('message'), "{$method} {$uri}");
+        }
+    }
+
     public function test_an_unknown_api_path_without_a_token_stays_json(): void
     {
         $response = $this->call('GET', '/api/no-such-route');
 
         $response->assertUnauthorized();
         $this->assertStringContainsString('application/json', (string) $response->headers->get('Content-Type'));
+    }
+
+    /** The fallback answered a bare JSON string `"Not Found"`, unlike every other 404. */
+    public function test_an_unknown_api_path_is_a_404_with_a_message(): void
+    {
+        $this->withoutMiddleware();
+
+        foreach (['/api/no-such-route', '/api/wordpress/migrations/abc'] as $path) {
+            $this->getJson($path)->assertNotFound()->assertExactJson(['message' => 'Not Found']);
+        }
     }
 }

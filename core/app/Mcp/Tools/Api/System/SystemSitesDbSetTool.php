@@ -51,9 +51,9 @@ class SystemSitesDbSetTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'innodb_buffer_pool_size' => $schema->string()->description('At least 8M; default 32M. Example: 64M.'),
-            'key_buffer_size' => $schema->string()->description('At least 1M; default 8M. Example: 8M.'),
-            'aria_pagecache_buffer_size' => $schema->string()->description('At least 1M; default 8M. Example: 8M.'),
+            'innodb_buffer_pool_size' => $schema->string()->max(16)->description('At least 8M; default 32M. Example: 64M.'),
+            'key_buffer_size' => $schema->string()->max(16)->description('At least 1M; default 8M. Example: 8M.'),
+            'aria_pagecache_buffer_size' => $schema->string()->max(16)->description('At least 1M; default 8M. Example: 8M.'),
         ];
     }
 }

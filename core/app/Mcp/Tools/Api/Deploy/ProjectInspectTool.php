@@ -70,7 +70,7 @@ class ProjectInspectTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'subdirectory' => $schema->string()->description('Directory under the account home. Default: project.'),
+            'subdirectory' => $schema->string()->max(512)->description('Directory under the account home. Default: project.'),
         ];
     }
 }

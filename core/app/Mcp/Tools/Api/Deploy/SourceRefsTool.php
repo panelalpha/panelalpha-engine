@@ -51,8 +51,8 @@ class SourceRefsTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'repository' => $schema->string()->description('Repository URL. The scheme may be left out; the host is not guessed for owner/repo shorthand. Example: https://github.com/owner/repo.git.')->required(),
-            'git_token' => $schema->string()->description('Access token for a private HTTPS repository. A `vault:<key>` of a global vault entry is accepted in place of the literal token; a project entry is accepted while no project owns it, and listing does not assign it. Omitted, the remote is read anonymously.'),
+            'repository' => $schema->string()->max(2048)->description('Repository URL. The scheme may be left out; the host is not guessed for owner/repo shorthand. Example: https://github.com/owner/repo.git.')->required(),
+            'git_token' => $schema->string()->max(2048)->description('Access token for a private HTTPS repository. A `vault:<key>` of a global vault entry is accepted in place of the literal token; a project entry is accepted while no project owns it, and listing does not assign it. Omitted, the remote is read anonymously.'),
             'limit' => $schema->integer()->min(1)->max(1000)->description('Most branches and, separately, most tags to return. Default 200.'),
         ];
     }

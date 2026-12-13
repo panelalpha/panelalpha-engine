@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     List and check the mail DNS records of a domain
 
-    The SPF, DKIM, DMARC and MX records mail sent from this domain through this host needs. With a relay sender domain set, mail is sent as that domain, and the records are its. With check=1 each record is looked up and gets a status: ok, missing, wrong or unknown. The engine does not sign mail; DKIM comes from a relay, whose selector dkim_selector checks.
+    The SPF, DKIM, DMARC and MX records mail sent from this domain through this host needs. With check=1 each record is looked up and gets a status: ok, missing, wrong or unknown. The engine does not sign mail; DKIM comes from a relay, whose selector dkim_selector checks.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]
@@ -74,7 +74,7 @@ class DomainMailDnsGetTool extends ApiTool
             'name' => $schema->string()->required(),
             'domain' => $schema->string()->required(),
             'check' => $schema->boolean()->description('Look the records up in DNS.'),
-            'dkim_selector' => $schema->string()->description('The DKIM selector the relay signs with, to check its key.'),
+            'dkim_selector' => $schema->string()->max(63)->description('The DKIM selector the relay signs with, to check its key.'),
         ];
     }
 }

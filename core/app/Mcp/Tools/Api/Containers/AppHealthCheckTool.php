@@ -71,8 +71,8 @@ class AppHealthCheckTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'timeout' => $schema->integer(),
-            'attempts' => $schema->integer(),
+            'timeout' => $schema->integer()->max(30),
+            'attempts' => $schema->integer()->max(10),
         ];
     }
 }

@@ -58,8 +58,8 @@ class AppHealthController extends Controller
         tags: ['Containers'],
         parameters: [
             new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
-            new OA\Parameter(name: 'timeout', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 5)),
-            new OA\Parameter(name: 'attempts', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 3)),
+            new OA\Parameter(name: 'timeout', in: 'query', required: false, schema: new OA\Schema(maximum: 30, type: 'integer', default: 5)),
+            new OA\Parameter(name: 'attempts', in: 'query', required: false, schema: new OA\Schema(maximum: 10, type: 'integer', default: 3)),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Health report', content: new OA\JsonContent(
@@ -90,7 +90,7 @@ class AppHealthController extends Controller
                             new OA\Property(property: 'group', type: 'string', description: '`_baseline`, or the runtime the check belongs to.'),
                             new OA\Property(property: 'status', type: 'string', enum: ['pass', 'fail', 'skipped']),
                             new OA\Property(property: 'severity', type: 'string', enum: ['error', 'warning', 'info']),
-                            new OA\Property(property: 'title', type: 'string', description: 'What is wrong, in one sentence.'),
+                            new OA\Property(property: 'title', type: 'string', nullable: true, description: 'What is wrong, in one sentence; null on a check that passed, or that its own guard skipped.'),
                             new OA\Property(property: 'detail', type: 'string', nullable: true, description: 'Why, read from the project, on a failure; on a check the manifest skips, its stated reason.'),
                             new OA\Property(property: 'fix', type: 'string', nullable: true),
                             new OA\Property(property: 'evidence', type: 'object', nullable: true),

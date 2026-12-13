@@ -17,6 +17,9 @@ final class RegistryAuth
 
     private const DOCKER_HUB_ALIASES = ['docker.io', 'index.docker.io', 'registry-1.docker.io', 'registry.hub.docker.com'];
 
+    /** A DNS name's 253 characters, a ":" and a five-digit port. */
+    public const HOST_MAX = 259;
+
     /** @param list<array{host: string, username: string, token: string}> $entries */
     private function __construct(private readonly array $entries) {}
 
@@ -42,6 +45,11 @@ final class RegistryAuth
             if ($host === null) {
                 throw new \InvalidArgumentException(
                     "registry-auth line {$number}: '{$fields[0]}' is not a registry host (e.g. ghcr.io, registry.example.com:5000)."
+                );
+            }
+            if (strlen($host) > self::HOST_MAX) {
+                throw new \InvalidArgumentException(
+                    "registry-auth line {$number}: a registry host takes at most ".self::HOST_MAX.' characters; this one has '.strlen($host).'.'
                 );
             }
             if (isset($entries[$host])) {

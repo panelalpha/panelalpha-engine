@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\PageNumber;
 use Illuminate\Foundation\Http\FormRequest;
 
 /** GET /projects/{username}/deploys: paged only when the client names a page or its size. */
@@ -23,7 +24,7 @@ class DeployHistoryListRequest extends FormRequest
     {
         return [
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PER_PAGE],
-            'page' => ['sometimes', 'integer', 'min:1'],
+            'page' => PageNumber::rules(),
         ];
     }
 

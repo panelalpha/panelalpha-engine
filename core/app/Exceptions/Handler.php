@@ -2,7 +2,9 @@
 
 namespace App\Exceptions;
 
+use App\Http\Responses\PathSafeJsonResponse;
 use App\Http\Responses\Refusal;
+use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Findings\Hints\FindingPresenter;
 use App\Models\User;
 use App\Rules\RuleExpectation;
@@ -17,6 +19,7 @@ use Psr\Log\LogLevel;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
 
@@ -54,6 +57,8 @@ class Handler extends ExceptionHandler
         'secret',
     ];
 
+    public const NUL_BYTE = 'nul_byte';
+
     /**
      * Register the exception handling callbacks for the application.
      *
@@ -65,11 +70,46 @@ class Handler extends ExceptionHandler
         // route matched: a wrong method (405) or a refusal before it was answered
         // with Laravel's HTML error page. Every /api answer is JSON, whatever the
         // client sent.
-        $this->shouldRenderJsonWhen(static fn (Request $request): bool => $request->is('api', 'api/*') || $request->expectsJson());
+        $this->shouldRenderJsonWhen(static fn (Request $request): bool => $request->is('api', 'api/*', 'mcp', 'mcp/*') || $request->expectsJson());
         $this->map(ModelNotFoundException::class, fn (ModelNotFoundException $e) => self::modelNotFound($e));
         $this->renderConflictsAs409();
         $this->renderable(fn (DockerErrorException $e) => self::dockerError($e));
+        $this->renderable(fn (MethodNotAllowedHttpException $e, Request $request) => self::unknownApiPath($request));
         $this->renderable(fn (MysqlUserRefusedException $e, Request $request) => $this->convertValidationExceptionToResponse($e->asProblem(), $request));
+        $this->renderable(fn (\ValueError $e, Request $request) => self::nulByte($e, $request));
+    }
+
+    /**
+     * A NUL byte a request's rules let through reaches PHP's C-string functions (escapeshellarg(), bcrypt, a path), which
+     * throw ValueError, a 500 for the caller's own input. Each field is refused by name where it is validated;
+     * this keeps any it was missed on a 422.
+     */
+    private static function nulByte(\ValueError $e, Request $request): ?JsonResponse
+    {
+        if (preg_match('/null (?:byte|character)/i', $e->getMessage()) !== 1) {
+            return null;
+        }
+
+        return Refusal::json(422, 'body', self::NUL_BYTE, 'A value in this request contains a NUL byte, which it cannot hold.', self::project($request));
+    }
+
+    /**
+     * A path only the GET fallback matches is not found, whatever the method: the router offers the fallback's GET as
+     * the method allowed, so `PUT /api/domains//php-directives` answered 405 naming GET and HEAD. A path a
+     * real route serves with another method stays 405.
+     */
+    private static function unknownApiPath(Request $request): ?JsonResponse
+    {
+        if (! $request->is('api', 'api/*')) {
+            return null;
+        }
+        foreach (app('router')->getRoutes()->getRoutes() as $route) {
+            if (! $route->isFallback && $route->matches($request, false)) {
+                return null;
+            }
+        }
+
+        return new JsonResponse(['message' => 'Not Found'], 404);
     }
 
     /**
@@ -104,6 +144,33 @@ class Handler extends ExceptionHandler
             ['code' => TunnelHostnameUnavailableException::CODE]
         ));
         $this->renderable(fn (BackupContainerReadOnlyException $e, $request) => self::readOnlyContainer($e, $request));
+        $this->renderable(fn (WebserverConfigRejectedException $e, $request) => Refusal::json(
+            409, 'webserver', WebserverConfigRejectedException::CODE, $e->getMessage(), self::project($request)
+        ));
+        $this->renderable(fn (AccountGoneException $e, Request $request) => self::accountGone($request));
+    }
+
+    /**
+     * A command the broker refused because a delete had already removed the project's account: answered as the delete
+     * leaves the project, 409 while it runs and 404 once the project is gone, not as a 500 a client retries. Any other
+     * project without its account is left to the default answer.
+     */
+    private static function accountGone(Request $request): ?JsonResponse
+    {
+        $project = self::project($request);
+        if ($project === null) {
+            return null;
+        }
+        if (DeployLock::heldBy($project) === DeployLock::HOLDER_DELETE) {
+            $deleting = ProjectBusyException::deleting($project);
+
+            return self::busy($deleting->getMessage(), $deleting->problem(), $request);
+        }
+        if (! User::query()->where('username', $project)->exists()) {
+            return new JsonResponse(['message' => 'Project not found'], 404);
+        }
+
+        return null;
     }
 
     /** A write or delete a read-only backup store refused, as a 409 naming the store. */
@@ -178,6 +245,7 @@ class Handler extends ExceptionHandler
             $e instanceof BackupContainerReadOnlyException,
             $e instanceof DeployAlreadyRunningException,
             $e instanceof DockerErrorException,
+            $e instanceof WebserverConfigRejectedException,
             $e instanceof GitException => [$e->getMessage()],
             default => null,
         };
@@ -204,12 +272,17 @@ class Handler extends ExceptionHandler
      * A ProblemException brings its own problems; any other failure gets one per
      * message with what was expected.
      *
+     * A message may name a file the request sent, and a file name need not be UTF-8: those bytes read as U+FFFD
+     * instead of failing the encoding with a 500 (the body is the parent's).
+     *
      * @return JsonResponse
      */
     protected function invalidJson($request, ValidationException $exception)
     {
-        /** @var JsonResponse $response */
-        $response = parent::invalidJson($request, $exception);
+        $response = new PathSafeJsonResponse([
+            'message' => $exception->getMessage(),
+            'errors' => $exception->errors(),
+        ], $exception->status);
 
         $problems = $exception instanceof ProblemException && $exception->problems !== []
             ? $exception->problems

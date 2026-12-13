@@ -70,8 +70,8 @@ class TemplateCreateTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'container' => $schema->string()->description('The backup container\'s id or name. Example: 1.')->required(),
-            'template' => $schema->string()->description('The template\'s name in that store. Example: wp-shop. Sent to the API as `name`.')->required(),
+            'container' => $schema->string()->max(255)->description('The backup container\'s id or name. Example: 1.')->required(),
+            'template' => $schema->string()->max(64)->description('The template\'s name in that store. Example: wp-shop. Sent to the API as `name`.')->required(),
         ];
     }
 }

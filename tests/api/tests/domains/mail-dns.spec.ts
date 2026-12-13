@@ -56,9 +56,12 @@ test.describe('mail DNS records', () => {
       const response = await authedRequest.get(`${base}?dkim_selector=S1`);
       await expectStatus(response, 200, 'GET mail-dns with a selector');
       const { data } = (await response.json()) as { data: MailDns };
-      expect(data.records.find((record) => record.type === 'dkim')!.host).toBe(
-        `s1._domainkey.${expected.sending_domain}`
-      );
+      const dkim = data.records.find((record) => record.type === 'dkim')!;
+      if (data.relay === 'direct') {
+        expect(dkim.host, 'nothing signs mail sent directly').toBeNull();
+      } else {
+        expect(dkim.host).toBe(`s1._domainkey.${expected.sending_domain}`);
+      }
     });
 
     await test.step('check looks every record up', async () => {

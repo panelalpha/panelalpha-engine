@@ -50,7 +50,7 @@ class SystemOverlaySetTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'html' => $schema->string()->description('The HTML written into every HTML page.')->required(),
+            'html' => $schema->string()->max(16384)->description('The HTML written into every HTML page.')->required(),
             'position' => $schema->string()->description('Defaults to body_end. One of: body_end, head_end.'),
         ];
     }

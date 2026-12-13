@@ -58,9 +58,14 @@ final class SystemProjects
         return $this->token === null ? [] : User::systemUsernames();
     }
 
+    /**
+     * Whether this caller may not reach the project by this name. Usernames are stored case-insensitively, so
+     * `PANEL` names the project `panel` and is hidden with it.
+     */
     public function hides(?string $username): bool
     {
-        return $username !== null && in_array($username, $this->hidden(), true);
+        return $username !== null
+            && in_array(strtolower($username), array_map(strtolower(...), $this->hidden()), true);
     }
 
     /**

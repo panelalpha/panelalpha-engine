@@ -69,7 +69,7 @@ class PgsqlDatabaseCreateTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'dbname' => $schema->string()->description('Example: app. Sent to the API as `name`.')->required(),
+            'dbname' => $schema->string()->max(57)->description('Example: app. Sent to the API as `name`.')->required(),
         ];
     }
 }

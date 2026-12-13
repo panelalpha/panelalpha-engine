@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\PageNumber;
 use App\Models\Task;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Carbon;
@@ -38,7 +39,7 @@ class TaskListRequest extends FormRequest
             'since' => ['sometimes', 'date'],
             'scope' => ['sometimes', Rule::in([self::SCOPE_MINE, self::SCOPE_ALL])],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:200'],
-            'page' => ['sometimes', 'integer', 'min:1'],
+            'page' => PageNumber::rules(),
         ];
     }
 

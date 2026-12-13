@@ -73,7 +73,7 @@ class PgsqlDatabaseRenameTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'dbname' => $schema->string()->required(),
-            'new_dbname' => $schema->string()->description('Example: newname. Sent to the API as `name`.')->required(),
+            'new_dbname' => $schema->string()->max(57)->description('Example: newname. Sent to the API as `name`.')->required(),
         ];
     }
 }

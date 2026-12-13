@@ -10,33 +10,17 @@ use Illuminate\Http\Request;
 use OpenApi\Attributes as OA;
 
 /**
- * File a bug about a deployed application.
+ * File a bug about a deployed application: the failures the engine cannot see itself, such as a deploy that
+ * succeeds into a blank page or an app serving the engine's own placeholder.
  *
- * The counterpart to the install events telemetry already sends. Those are
- * measured: the engine watched a deploy happen and wrote down what it saw.
- * This one is told, and that is the whole point — the failures worth reporting
- * by hand are precisely the ones no instrumentation catches, because the engine
- * believes it did the right thing. A deploy that "succeeds" into a blank page,
- * an app serving the engine's own placeholder, a site whose front page went
- * missing while every other route works: none of them produce a failed deploy
- * report, and every one of them is one sentence for whoever is looking at it.
+ * A report is always about one project. The engine attaches what it detects the application to be
+ * (`project_inspect`), what it is doing now (`app_health_check`), what its last deploy decided and the tail of
+ * that deploy's log, measured when the report is filed. The reporter adds what went wrong and what they
+ * expected.
  *
- * **A report is always about one project.** That is what turns it from a
- * complaint into a reproduction: the engine goes and looks, and attaches what
- * it detects the application to be (`project_inspect`), what it is doing right
- * now (`app_health_check`), what its last deploy decided, and the tail of that
- * deploy's log. The reporter supplies what only they know — what went wrong and
- * what they expected — and the engine supplies the evidence, measured at the
- * moment the report is filed rather than remembered.
- *
- * Everything downstream is shared with the install events — the same spool, the
- * same `telemetry:ship` run, the same batch to the same monitoring host — so an install
- * that already reports deploys needs no new configuration, no new port and no
- * new credential to file a bug. Reports leave as `support.bug_report`.
- *
- * Telemetry being switched off is an error here, not a silent local write.
- * Nothing on the box would ever ship the report, and answering 201 to a person
- * who then waits for a reply that cannot come is worse than telling them no.
+ * Reports share the install events' spool, `telemetry:ship` run and monitoring host, so they need no new
+ * configuration; they leave as `support.bug_report`. With telemetry off the request is refused, since nothing
+ * would ever ship the report.
  */
 class BugReportController extends Controller
 {
@@ -74,7 +58,7 @@ class BugReportController extends Controller
             required: ['project', 'title', 'description'],
             properties: [
                 new OA\Property(
-                    property: 'title',
+                    property: 'title', maxLength: 200,
                     type: 'string',
                     description: 'One-line headline. Reports are grouped across installs by this '
                         .'plus `area`, so write the symptom rather than the incident: numbers, '
@@ -82,7 +66,7 @@ class BugReportController extends Controller
                     example: 'Next.js deploys succeed but the site answers 502'
                 ),
                 new OA\Property(
-                    property: 'description',
+                    property: 'description', maxLength: 8000,
                     type: 'string',
                     description: 'What happened, what was expected, and how to reproduce it. '
                         .'Redacted, and capped at 8000 bytes.',
@@ -91,7 +75,7 @@ class BugReportController extends Controller
                         .'Debian 12, sysbox-runc'
                 ),
                 new OA\Property(
-                    property: 'severity',
+                    property: 'severity', maxLength: 32,
                     type: 'string',
                     enum: BugReport::SEVERITIES,
                     default: BugReport::DEFAULT_SEVERITY,
@@ -99,7 +83,7 @@ class BugReportController extends Controller
                         .BugReport::DEFAULT_SEVERITY.'".'
                 ),
                 new OA\Property(
-                    property: 'area',
+                    property: 'area', maxLength: 32,
                     type: 'string',
                     description: 'Which part of the engine, as a slug. An open set — the listed '
                         .'values are the ones worth suggesting, not the ones allowed, and '
@@ -108,7 +92,7 @@ class BugReportController extends Controller
                     enum: BugReport::AREAS
                 ),
                 new OA\Property(
-                    property: 'project',
+                    property: 'project', maxLength: 64,
                     type: 'string',
                     description: 'The application this report is about. Required — a bug report '
                         .'carries that project\'s inspection, health probe, last deploy and log '
@@ -117,7 +101,7 @@ class BugReportController extends Controller
                     example: 'shop'
                 ),
                 new OA\Property(
-                    property: 'contact',
+                    property: 'contact', maxLength: 190,
                     type: 'string',
                     description: 'An address support can answer on. Optional, sent unredacted, and '
                         .'the only personal data in the report — supply it only with the '
@@ -246,15 +230,9 @@ class BugReportController extends Controller
     }
 
     /**
-     * What each refusal is, in HTTP.
-     *
-     * The distinction that matters to a caller is whether trying again could
-     * ever work. `no-project` is a name that does not exist here — 404, the
-     * same answer every other route gives for it. `disabled` is a decision
-     * somebody made on this install and no retry changes it — 409.
-     * `not-ready` and `failed` are a monitoring host that has not been configured, a
-     * machine that could not fingerprint itself, or a full disk: all of them
-     * are "not now", so 503 and an honest sentence.
+     * What each refusal is in HTTP, by whether a retry could ever work: `no-project` is 404, `disabled` is a
+     * decision made on this install (409), and `not-ready` and `failed` (no monitoring host configured, no
+     * fingerprint, a full disk) are "not now" (503).
      */
     private static function statusFor(string $status): int
     {

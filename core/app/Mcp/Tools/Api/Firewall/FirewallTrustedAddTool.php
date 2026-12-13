@@ -48,8 +48,8 @@ class FirewallTrustedAddTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'address' => $schema->string()->description('IPv4/IPv6 address or CIDR, no wider than /8 (IPv4) or /16 (IPv6). Example: 203.0.113.7.')->required(),
-            'comment' => $schema->string()->description('Why it is trusted. Trusting an address again without one keeps the comment it has. Example: office.'),
+            'address' => $schema->string()->max(64)->description('IPv4/IPv6 address or CIDR, no wider than /8 (IPv4) or /16 (IPv6). Example: 203.0.113.7.')->required(),
+            'comment' => $schema->string()->max(255)->description('Why it is trusted. Trusting an address again without one keeps the comment it has. Example: office.'),
         ];
     }
 }

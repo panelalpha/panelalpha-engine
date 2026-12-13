@@ -6,6 +6,7 @@ use App\Http\Middleware\Authenticate;
 use App\Http\Middleware\CoverageMiddleware;
 use App\Http\Middleware\EncryptCookies;
 use App\Http\Middleware\EnsureProjectNotProtected;
+use App\Http\Middleware\EnsureProjectNotSuspended;
 use App\Http\Middleware\EnsureSwaggerEnabled;
 use App\Http\Middleware\EnsureSystemProjectHidden;
 use App\Http\Middleware\EnsureTokenMayUseApi;
@@ -88,6 +89,7 @@ class Kernel extends HttpKernel
             EnsureTokenMayUseApi::class,
             EnsureSystemProjectHidden::class,
             EnsureProjectNotProtected::class,
+            EnsureProjectNotSuspended::class,
             CoverageMiddleware::class,
             PrivateFileResponses::class,
         ],

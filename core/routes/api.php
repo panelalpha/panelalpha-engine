@@ -66,6 +66,7 @@ use App\Http\Controllers\User\Pgsql\UserController as PgsqlUserController;
 use App\Http\Controllers\User\PgsqlController;
 use App\Http\Controllers\User\PhpController as UserPhpController;
 use App\Http\Controllers\User\ProjectIpAccessController;
+use App\Http\Controllers\User\ProjectMaintenanceController;
 use App\Http\Controllers\User\ProjectMetricsController;
 use App\Http\Controllers\User\ProjectOverlayController;
 use App\Http\Controllers\User\ProjectPasswordController;
@@ -96,7 +97,12 @@ use App\Http\Controllers\WordpressMigrationController;
 use App\Http\Middleware\EnsurePgsqlEnabled;
 use App\Http\Middleware\LimitConcurrentRequests;
 use App\Http\Middleware\PmaSso;
+use App\Http\Middleware\RefuseWhileProjectBusy;
+use App\Http\RouteId;
+use App\Lib\Ssl\SslCheck;
+use App\Lib\Ssl\TlsHandshake;
 use App\Rules\WpCliArgument;
+use App\System\Project\PhpHosting\PhpRuntime;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceProbe;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -108,7 +114,7 @@ Route::get('/', function () {
 });
 
 Route::fallback(function () {
-    return new JsonResponse('Not Found', 404);
+    return new JsonResponse(['message' => 'Not Found'], 404);
 });
 
 Route::get('/test-connection', function (Request $request) {
@@ -141,18 +147,18 @@ Route::delete('/tokens/current', [TokenController::class, 'destroy']);
 Route::get('/mcp-tokens', [McpTokenController::class, 'index']);
 Route::post('/mcp-tokens', [McpTokenController::class, 'store']);
 Route::get('/mcp-tokens/commands', [McpTokenController::class, 'commands']);
-Route::put('/mcp-tokens/{id}/revoke', [McpTokenController::class, 'revoke']);
-Route::put('/mcp-tokens/{id}/projects', [McpTokenController::class, 'updateProjects']);
-Route::put('/mcp-tokens/{id}/commands', [McpTokenController::class, 'updateCommands']);
-Route::delete('/mcp-tokens/{id}', [McpTokenController::class, 'destroy']);
+Route::put('/mcp-tokens/{id}/revoke', [McpTokenController::class, 'revoke'])->where('id', RouteId::PATTERN);
+Route::put('/mcp-tokens/{id}/projects', [McpTokenController::class, 'updateProjects'])->where('id', RouteId::PATTERN);
+Route::put('/mcp-tokens/{id}/commands', [McpTokenController::class, 'updateCommands'])->where('id', RouteId::PATTERN);
+Route::delete('/mcp-tokens/{id}', [McpTokenController::class, 'destroy'])->where('id', RouteId::PATTERN);
 
 Route::get('/api-tokens', [ApiTokenController::class, 'index']);
 Route::post('/api-tokens', [ApiTokenController::class, 'store']);
 Route::get('/api-tokens/operations', [ApiTokenController::class, 'operations']);
 Route::get('/api-tokens/openapi', [ApiTokenController::class, 'openapi']);
-Route::put('/api-tokens/{id}/routes', [ApiTokenController::class, 'updateRoutes'])->whereNumber('id');
-Route::put('/api-tokens/{id}/revoke', [ApiTokenController::class, 'revoke'])->whereNumber('id');
-Route::delete('/api-tokens/{id}', [ApiTokenController::class, 'destroy'])->whereNumber('id');
+Route::put('/api-tokens/{id}/routes', [ApiTokenController::class, 'updateRoutes'])->where('id', RouteId::PATTERN);
+Route::put('/api-tokens/{id}/revoke', [ApiTokenController::class, 'revoke'])->where('id', RouteId::PATTERN);
+Route::delete('/api-tokens/{id}', [ApiTokenController::class, 'destroy'])->where('id', RouteId::PATTERN);
 
 Route::get('/mcp-activity-logs', [McpActivityLogController::class, 'index']);
 Route::post('/mcp-activity-logs', [McpActivityLogController::class, 'store']);
@@ -178,27 +184,27 @@ Route::get('/vault/secrets/{ref}', [SecretVaultController::class, 'show']);
 Route::delete('/vault/secrets/{ref}', [SecretVaultController::class, 'destroy']);
 
 Route::get('/tasks', [TaskController::class, 'index']);
-Route::get('/tasks/{id}', [TaskController::class, 'show']);
-Route::get('/tasks/{id}/logs', [TaskController::class, 'logs']);
-Route::get('/tasks/{id}/logs/stream', [TaskController::class, 'streamLogs']);
-Route::post('/tasks/{id}/cancel', [TaskController::class, 'cancel']);
+Route::get('/tasks/{id}', [TaskController::class, 'show'])->where('id', RouteId::PATTERN);
+Route::get('/tasks/{id}/logs', [TaskController::class, 'logs'])->where('id', RouteId::PATTERN);
+Route::get('/tasks/{id}/logs/stream', [TaskController::class, 'streamLogs'])->where('id', RouteId::PATTERN);
+Route::post('/tasks/{id}/cancel', [TaskController::class, 'cancel'])->where('id', RouteId::PATTERN);
 
 Route::post('/wordpress/migrations', [WordpressMigrationController::class, 'store']);
 // Each test holds a PHP-FPM worker until the source answers or its deadline
 // passes; two at once leaves the rest of the pool to the REST API and MCP.
 Route::post('/wordpress/migrations/test', [WordpressMigrationController::class, 'test'])
     ->middleware(LimitConcurrentRequests::using('wordpress-migration-test', 2, 2 * SourceProbe::DEADLINE_SECONDS));
-Route::get('/wordpress/migrations/{id}', [WordpressMigrationController::class, 'show'])->whereNumber('id');
-Route::post('/wordpress/migrations/{id}/resume', [WordpressMigrationController::class, 'resume'])->whereNumber('id');
-Route::post('/wordpress/migrations/{id}/cancel', [WordpressMigrationController::class, 'cancel'])->whereNumber('id');
-Route::delete('/wordpress/migrations/{id}', [WordpressMigrationController::class, 'destroy'])->whereNumber('id');
+Route::get('/wordpress/migrations/{id}', [WordpressMigrationController::class, 'show'])->where('id', RouteId::PATTERN);
+Route::post('/wordpress/migrations/{id}/resume', [WordpressMigrationController::class, 'resume'])->where('id', RouteId::PATTERN);
+Route::post('/wordpress/migrations/{id}/cancel', [WordpressMigrationController::class, 'cancel'])->where('id', RouteId::PATTERN);
+Route::delete('/wordpress/migrations/{id}', [WordpressMigrationController::class, 'destroy'])->where('id', RouteId::PATTERN);
 
 /*
  * Project routes.
  *
- * A "project" is what this API used to call a "user": one hosting account with
- * its own container, domains, databases and files. The resource is now spelled
- * /projects, but /users is still served. Both prefixes are registered from the
+ * A "project" (legacy name "user") is one hosting account with its own
+ * container, domains, databases and files, served under /projects and the
+ * legacy /users. Both prefixes are registered from the
  * one closure below, so the canonical name and the legacy alias cannot drift
  * apart -- adding a route here adds it to both.
  *
@@ -227,6 +233,8 @@ $projectRoutes = function (): void {
     Route::put('/{username}', [UserController::class, 'update']);
     Route::put('/{username}/suspend', [UserController::class, 'suspend']);
     Route::put('/{username}/unsuspend', [UserController::class, 'unsuspend']);
+    Route::put('/{username}/file-logins/disable', [UserController::class, 'disableFileLogins']);
+    Route::put('/{username}/file-logins/enable', [UserController::class, 'enableFileLogins']);
     Route::put('/{username}/password', [ProjectPasswordController::class, 'update']);
     Route::delete('/{username}/password', [ProjectPasswordController::class, 'destroy']);
     Route::get('/{username}/ip-access', [ProjectIpAccessController::class, 'index']);
@@ -235,6 +243,9 @@ $projectRoutes = function (): void {
     Route::get('/{username}/overlay', [ProjectOverlayController::class, 'show']);
     Route::put('/{username}/overlay', [ProjectOverlayController::class, 'update']);
     Route::delete('/{username}/overlay', [ProjectOverlayController::class, 'destroy']);
+    Route::get('/{username}/maintenance', [ProjectMaintenanceController::class, 'show']);
+    Route::put('/{username}/maintenance', [ProjectMaintenanceController::class, 'update']);
+    Route::delete('/{username}/maintenance', [ProjectMaintenanceController::class, 'destroy']);
     Route::delete('/{username}', [UserController::class, 'destroy']);
 
     Route::get('/{username}/env-vars', [EnvVarsController::class, 'index']);
@@ -251,7 +262,10 @@ $projectRoutes = function (): void {
     Route::get('/{username}/domains/installed-ssl-certs', [UserDomainController::class, 'indexInstalledSslCerts']);
     Route::get('/{username}/domains/{domain}', [UserDomainController::class, 'show']);
     Route::get('/{username}/domains/{domain}/installed-ssl-cert', [UserDomainController::class, 'installedSslCert']);
-    Route::get('/{username}/domains/{domain}/ssl-check', [UserDomainController::class, 'sslCheck']);
+    // Each check holds a PHP-FPM worker for up to two TLS handshakes to an address the caller chose; unlimited, one
+    // client's burst of them queued every other API and MCP call behind it.
+    Route::get('/{username}/domains/{domain}/ssl-check', [UserDomainController::class, 'sslCheck'])
+        ->middleware(LimitConcurrentRequests::using('ssl-check', SslCheck::CONCURRENT_CHECKS, 4 * TlsHandshake::TIMEOUT_SECONDS));
     Route::get('/{username}/domains/{domain}/mail-dns', [UserDomainController::class, 'mailDns']);
     Route::post('/{username}/domains', [UserDomainController::class, 'store']);
     Route::put('/{username}/domains/{domain}', [UserDomainController::class, 'update']);
@@ -313,6 +327,7 @@ $projectRoutes = function (): void {
     Route::delete('/{username}/mysql/databases/{dbname}', [DatabaseController::class, 'destroy']);
     Route::put('/{username}/mysql/databases/{dbname}/rename', [DatabaseController::class, 'rename']);
     Route::post('/{username}/mysql/databases/{dbname}/import', [DatabaseController::class, 'import']);
+    Route::post('/{username}/mysql/databases/{dbname}/export', [DatabaseController::class, 'export']);
 
     Route::get('/{username}/mysql/users', [MysqlUserController::class, 'index']);
     Route::get('/{username}/mysql/users/{dbuser}', [MysqlUserController::class, 'show']);
@@ -390,39 +405,44 @@ $projectRoutes = function (): void {
     Route::post('/{username}/git/deploy-hook/rotate', [DeployHookController::class, 'rotate']);
     Route::delete('/{username}/git/deploy-hook', [DeployHookController::class, 'destroy']);
 
-    Route::post('/{username}/wp/command', [WpCliController::class, 'run']);
+    // A WP-CLI run holds a PHP-FPM worker for as long as the command takes, up to its timeout: without a cap, one
+    // project's commands would queue every other client's API and MCP calls behind them.
+    $wpCliSlot = LimitConcurrentRequests::perProject('wp-cli', 2, PhpRuntime::WP_CLI_SECONDS + 60);
+
+    Route::post('/{username}/wp/command', [WpCliController::class, 'run'])->middleware([RefuseWhileProjectBusy::class, $wpCliSlot]);
 
     // Deprecated spelling of the line above, kept while the panel still calls
     // it. Deliberately undocumented: an alias in the OpenAPI document would
     // generate a second MCP tool for the one operation, and clients would have
     // two names for one answer.
-    Route::post('/{username}/wp-cli/command', [WpCliController::class, 'run']);
+    Route::post('/{username}/wp-cli/command', [WpCliController::class, 'run'])->middleware([RefuseWhileProjectBusy::class, $wpCliSlot]);
 
+    // {user} has no constraint here: its FormRequests refuse a login starting
+    // with '-' with the same 422 as the create, where a route would answer 404.
     Route::where([
         'plugin' => WpCliArgument::SLUG,
         'theme' => WpCliArgument::SLUG,
-        'user' => WpCliArgument::LOGIN,
         'uuid' => WpCliArgument::UUID,
         'constant' => WpCliArgument::CONSTANT,
         'option' => WpCliArgument::OPTION_NAME,
-    ])->group(function () {
+    ])->middleware(RefuseWhileProjectBusy::class)->group(function () use ($wpCliSlot) {
         Route::get('/{username}/wp/plugins/search', [WpPluginController::class, 'search']);
         Route::get('/{username}/wp/plugins', [WpPluginController::class, 'index']);
         Route::get('/{username}/wp/plugins/{plugin}', [WpPluginController::class, 'show']);
         Route::get('/{username}/wp/plugins/{plugin}/installed', [WpPluginController::class, 'installed']);
-        Route::post('/{username}/wp/plugins/install', [WpPluginController::class, 'install']);
+        Route::post('/{username}/wp/plugins/install', [WpPluginController::class, 'install'])->middleware($wpCliSlot);
         Route::post('/{username}/wp/plugins/{plugin}/activate', [WpPluginController::class, 'activate']);
         Route::post('/{username}/wp/plugins/{plugin}/deactivate', [WpPluginController::class, 'deactivate']);
-        Route::post('/{username}/wp/plugins/{plugin}/update', [WpPluginController::class, 'update']);
+        Route::post('/{username}/wp/plugins/{plugin}/update', [WpPluginController::class, 'update'])->middleware($wpCliSlot);
         Route::delete('/{username}/wp/plugins/{plugin}', [WpPluginController::class, 'destroy']);
 
         Route::get('/{username}/wp/themes/search', [WpThemeController::class, 'search']);
         Route::get('/{username}/wp/themes', [WpThemeController::class, 'index']);
         Route::get('/{username}/wp/themes/{theme}', [WpThemeController::class, 'show']);
         Route::get('/{username}/wp/themes/{theme}/installed', [WpThemeController::class, 'installed']);
-        Route::post('/{username}/wp/themes/install', [WpThemeController::class, 'install']);
+        Route::post('/{username}/wp/themes/install', [WpThemeController::class, 'install'])->middleware($wpCliSlot);
         Route::post('/{username}/wp/themes/{theme}/activate', [WpThemeController::class, 'activate']);
-        Route::post('/{username}/wp/themes/{theme}/update', [WpThemeController::class, 'update']);
+        Route::post('/{username}/wp/themes/{theme}/update', [WpThemeController::class, 'update'])->middleware($wpCliSlot);
         Route::delete('/{username}/wp/themes/{theme}', [WpThemeController::class, 'destroy']);
 
         Route::get('/{username}/wp/users', [WpUserController::class, 'index']);
@@ -439,9 +459,9 @@ $projectRoutes = function (): void {
 
         Route::get('/{username}/wp/core', [WpCoreController::class, 'status']);
         Route::get('/{username}/wp/core/updates', [WpCoreController::class, 'updates']);
-        Route::post('/{username}/wp/core/download', [WpCoreController::class, 'download']);
-        Route::post('/{username}/wp/core/install', [WpCoreController::class, 'install']);
-        Route::post('/{username}/wp/core/update', [WpCoreController::class, 'update']);
+        Route::post('/{username}/wp/core/download', [WpCoreController::class, 'download'])->middleware($wpCliSlot);
+        Route::post('/{username}/wp/core/install', [WpCoreController::class, 'install'])->middleware($wpCliSlot);
+        Route::post('/{username}/wp/core/update', [WpCoreController::class, 'update'])->middleware($wpCliSlot);
 
         Route::get('/{username}/wp/maintenance', [WpMaintenanceController::class, 'show']);
         Route::put('/{username}/wp/maintenance', [WpMaintenanceController::class, 'update']);
@@ -460,10 +480,10 @@ $projectRoutes = function (): void {
         Route::get('/{username}/wp/options/{option}', [WpOptionController::class, 'show']);
         Route::put('/{username}/wp/options/{option}', [WpOptionController::class, 'update']);
 
-        Route::post('/{username}/wp/search-replace', [WpSearchReplaceController::class, 'run']);
-        Route::put('/{username}/wp/language', [WpLanguageController::class, 'update']);
-        Route::post('/{username}/wp/database/export', [WpDatabaseController::class, 'export']);
-        Route::post('/{username}/wp/database/import', [WpDatabaseController::class, 'import']);
+        Route::post('/{username}/wp/search-replace', [WpSearchReplaceController::class, 'run'])->middleware($wpCliSlot);
+        Route::put('/{username}/wp/language', [WpLanguageController::class, 'update'])->middleware($wpCliSlot);
+        Route::post('/{username}/wp/database/export', [WpDatabaseController::class, 'export'])->middleware($wpCliSlot);
+        Route::post('/{username}/wp/database/import', [WpDatabaseController::class, 'import'])->middleware($wpCliSlot);
     });
 
     Route::post('/{username}/ssh/command', [SshController::class, 'run']);
@@ -557,10 +577,10 @@ Route::put('/mysql/phpmyadmin-sso-token', [MysqlController::class, 'usePhpmyadmi
     ->middleware([PmaSso::class, 'throttle:phpmyadmin-sso-token']);
 
 Route::get('/proxy-rules', [ProxyRuleController::class, 'index']);
-Route::get('/proxy-rules/{id}', [ProxyRuleController::class, 'show']);
+Route::get('/proxy-rules/{id}', [ProxyRuleController::class, 'show'])->where('id', RouteId::PATTERN);
 Route::post('/proxy-rules', [ProxyRuleController::class, 'store']);
-Route::put('/proxy-rules/{id}', [ProxyRuleController::class, 'update']);
-Route::delete('/proxy-rules/{id}', [ProxyRuleController::class, 'destroy']);
+Route::put('/proxy-rules/{id}', [ProxyRuleController::class, 'update'])->where('id', RouteId::PATTERN);
+Route::delete('/proxy-rules/{id}', [ProxyRuleController::class, 'destroy'])->where('id', RouteId::PATTERN);
 
 // Reads an application without deploying it: a repository URL, a directory on
 // this server, or an existing project's files.
@@ -598,10 +618,10 @@ Route::get('/system/egress', [SystemEgressController::class, 'index']);
 Route::delete('/system/egress/{owner}', [SystemEgressController::class, 'destroy']);
 Route::get('/system/images', [SystemImageController::class, 'index']);
 Route::post('/system/images', [SystemImageController::class, 'store']);
-Route::get('/system/images/{id}', [SystemImageController::class, 'show'])->whereNumber('id');
-Route::put('/system/images/{id}', [SystemImageController::class, 'update'])->whereNumber('id');
-Route::post('/system/images/{id}/refresh', [SystemImageController::class, 'refresh'])->whereNumber('id');
-Route::delete('/system/images/{id}', [SystemImageController::class, 'destroy'])->whereNumber('id');
+Route::get('/system/images/{id}', [SystemImageController::class, 'show'])->where('id', RouteId::PATTERN);
+Route::put('/system/images/{id}', [SystemImageController::class, 'update'])->where('id', RouteId::PATTERN);
+Route::post('/system/images/{id}/refresh', [SystemImageController::class, 'refresh'])->where('id', RouteId::PATTERN);
+Route::delete('/system/images/{id}', [SystemImageController::class, 'destroy'])->where('id', RouteId::PATTERN);
 Route::get('/system/build-caches', [SystemBuildCacheController::class, 'index']);
 Route::post('/system/build-caches', [SystemBuildCacheController::class, 'store']);
 Route::delete('/system/build-caches', [SystemBuildCacheController::class, 'destroy']);
@@ -646,7 +666,7 @@ Route::put('/system/telemetry', [SystemTelemetryController::class, 'update']);
 
 Route::get('/system/ipv4-nat-maps', [SystemController::class, 'listIpv4NatMaps']);
 Route::put('/system/ipv4-nat-maps', [SystemController::class, 'upsertIpv4NatMap']);
-Route::delete('/system/ipv4-nat-maps/{id}', [SystemController::class, 'deleteIpv4NatMap']);
+Route::delete('/system/ipv4-nat-maps/{id}', [SystemController::class, 'deleteIpv4NatMap'])->where('id', RouteId::PATTERN);
 Route::post('/system/ipv4-nat-maps/rebuild', [SystemController::class, 'rebuildIpv4NatMaps']);
 
 Route::get('/firewall/status', [FirewallController::class, 'status']);
@@ -671,7 +691,7 @@ Route::get('/metrics/history', [ServerMetricsController::class, 'history']);
 
 Route::get('/ip/subnets', [IpController::class, 'listSubnets']);
 Route::post('/ip/subnets', [IpController::class, 'addSubnet']);
-Route::delete('/ip/subnets/{id}', [IpController::class, 'deleteSubnet']);
+Route::delete('/ip/subnets/{id}', [IpController::class, 'deleteSubnet'])->where('id', RouteId::PATTERN);
 Route::get('/ip/assigned', [IpController::class, 'listAssignedIps']);
 Route::post('/ip/assign', [IpController::class, 'assignIpAddress']);
 Route::post('/ip/unassign', [IpController::class, 'unassignIpAddress']);

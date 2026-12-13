@@ -49,7 +49,7 @@ class KeptBackupListTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'project_username' => $schema->string()->description('Only the backups of the deleted project of this name.'),
+            'project_username' => $schema->string()->max(255)->description('Only the backups of the deleted project of this name.'),
         ];
     }
 }

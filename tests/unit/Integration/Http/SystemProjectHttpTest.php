@@ -164,6 +164,25 @@ class SystemProjectHttpTest extends TestCase
         $this->assertSame($missing, $this->getJson("/api/projects/{$system->username}")->assertStatus(404)->getContent());
     }
 
+    /** Usernames are stored case-insensitively, so every spelling of the name reaches the same project. */
+    public function test_another_token_finds_a_system_project_missing_in_any_letter_case(): void
+    {
+        $system = $this->systemProject();
+        $system->email = null;
+        $system->save();
+        $this->actingAsToken(self::OTHER_TOKEN_ID);
+
+        $missing = $this->getJson('/api/projects/no-such-project')->assertStatus(404)->getContent();
+
+        foreach ([strtoupper($system->username), ucfirst($system->username)] as $spelling) {
+            $this->assertSame($missing, $this->getJson("/api/projects/{$spelling}")->assertStatus(404)->getContent());
+            $this->getJson("/api/projects/{$spelling}/files/list?path=/")->assertStatus(404);
+            $this->putJson("/api/projects/{$spelling}", ['email' => 'x@example.test'])->assertStatus(404);
+        }
+
+        $this->assertNull($system->refresh()->email);
+    }
+
     public function test_another_token_cannot_delete_a_system_project(): void
     {
         $system = $this->systemProject();

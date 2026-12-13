@@ -55,9 +55,9 @@ class SystemSslConfigSetTool extends ApiTool
     {
         return [
             'issuer' => $schema->string()->description('One of: self_signed, acme.'),
-            'sites_base_domain' => $schema->string()->description('The domain new projects are named under. Empty clears it. A wildcard zone the fleet shares is accepted and reported as shared_zone: certificates there spend an allowance every engine on it draws on.'),
-            'acme_directory_url' => $schema->string()->description('Any RFC 8555 directory URL. \'staging\' and \'live\' are shorthands for Let\'s Encrypt\'s. Empty restores the default.'),
-            'acme_email' => $schema->string()->description('ACME account contact; empty clears it.'),
+            'sites_base_domain' => $schema->string()->max(253)->description('The domain new projects are named under. Empty clears it. A wildcard zone the fleet shares is accepted and reported as shared_zone: certificates there spend an allowance every engine on it draws on.'),
+            'acme_directory_url' => $schema->string()->max(2048)->description('Any RFC 8555 directory URL. \'staging\' and \'live\' are shorthands for Let\'s Encrypt\'s. Empty restores the default.'),
+            'acme_email' => $schema->string()->max(255)->description('ACME account contact; empty clears it.'),
             'shared_zone_issuance' => $schema->boolean()->description('Whether to obtain certificates for names on a wildcard zone the whole fleet shares (panelalpha.direct, nip.io, sslip.io). Off by default: those are one registered domain each for every engine, and Let\'s Encrypt counts 50 new certificates per registered domain per week across all of them. On, a project on the default name gets a real certificate like any other; off, it keeps the self-signed one and the reason is logged. Domains a customer owns are never affected either way.'),
             'auto_issuance' => $schema->boolean()->description('Whether a project domain still on the engine\'s self-signed certificate is given a Let\'s Encrypt one once its DNS points here, checked every five minutes with a growing wait per name. On by default; the shared-zone rule above still applies.'),
         ];

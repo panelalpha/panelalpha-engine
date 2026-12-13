@@ -68,8 +68,8 @@ class MysqlUserCreateTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'dbuser' => $schema->string()->description('Example: dbuser1. Sent to the API as `name`.')->required(),
-            'password' => $schema->string()->description('Example: SecureP@ss1.')->required(),
+            'dbuser' => $schema->string()->max(32)->description('Example: dbuser1. Sent to the API as `name`.')->required(),
+            'password' => $schema->string()->max(255)->description('Example: SecureP@ss1.')->required(),
         ];
     }
 }

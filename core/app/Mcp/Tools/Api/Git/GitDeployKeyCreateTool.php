@@ -68,7 +68,7 @@ class GitDeployKeyCreateTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'host' => $schema->string()->description('Optional. A git host other than github.com, gitlab.com or bitbucket.org to pin, with an optional :port.'),
+            'host' => $schema->string()->max(260)->description('Optional. A git host other than github.com, gitlab.com or bitbucket.org to pin, with an optional :port.'),
         ];
     }
 }
