@@ -62,17 +62,20 @@ final class SiteCopy
             $options->get('siteurl')['value'],
             $options->get('blog_public')['value'],
             $this->hosts(($this->wordPress)($source, $sourceInstall->dir)),
+            (string) $target->domain,
         );
     }
 
     /**
-     * After a pushed database the target answers on its own addresses again. A multisite cannot boot until its own host
-     * and the pushed network tables agree, so those are rewritten first; a push of some tables rewrites only those.
+     * After a pushed database the target answers on its own addresses again, on the domain it has now (the target as
+     * read after the copy). A multisite cannot boot until its own host and the pushed network tables agree, so those
+     * are rewritten first; a push of some tables rewrites only those.
      *
      * @param  list<array{database: string, name: string}>|null  $tables
      */
     public function afterPushedDatabase(User $target, KeptSite $kept, ?array $tables = null): void
     {
+        $kept = $kept->onDomain((string) $target->domain);
         $wordPress = ($this->wordPress)($target, $kept->install->dir);
         $this->pointMultisiteTablesAtTarget($wordPress, $kept);
         HostRewrite::ofPushedTables($wordPress, $tables)->run($kept->sourceHosts, $kept->host());

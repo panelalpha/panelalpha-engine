@@ -14,6 +14,14 @@ final class CopyAttempt
 {
     public ?DatabaseCopyResult $databaseResult = null;
 
+    /**
+     * The source's table checksums read just before its MySQL databases were copied, which the copy records for the
+     * pair once it finished ({@see TableBaseline}); null when nothing is recorded.
+     *
+     * @var ?list<array{database: string, name: string, checksum: string}>
+     */
+    public ?array $sourceChecksums = null;
+
     /** @var list<string> */
     public array $volumeWarnings = [];
 

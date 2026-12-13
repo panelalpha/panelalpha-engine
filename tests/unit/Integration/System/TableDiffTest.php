@@ -4,6 +4,7 @@ namespace Tests\Integration\System;
 
 use App\Models\User;
 use App\System\Services\Mysql;
+use App\System\Services\Mysql\TableBaseline;
 use App\System\Services\Mysql\TableDiff;
 use App\System\Services\Mysql\Tables;
 use PDO;
@@ -70,6 +71,132 @@ class TableDiffTest extends TestCase
         );
 
         $this->assertSame([], $diff['tables_structure_diff']);
+    }
+
+    /**
+     * A WordPress copy writes the staging's own address into `wp_options`, so the two raw checksums differ
+     * on a copy nobody has touched. Without the record of the copy the table is listed forever.
+     */
+    public function test_a_table_both_sides_still_hold_as_the_copy_left_it_is_not_a_data_diff(): void
+    {
+        [$live, $staging, $tables] = $this->copiedPair();
+
+        $diff = (new TableDiff($this->mysqlReturning($tables)))->between($live, $staging);
+
+        $this->assertSame([], $diff['tables_structure_diff']);
+        $this->assertSame([], $diff['tables_data_diff']);
+    }
+
+    public function test_the_record_of_a_copy_answers_a_push_either_way(): void
+    {
+        [$live, $staging, $tables] = $this->copiedPair();
+
+        $diff = (new TableDiff($this->mysqlReturning($tables)))->between($staging, $live);
+
+        $this->assertSame([], $diff['tables_data_diff']);
+    }
+
+    public function test_a_write_to_the_source_since_the_copy_is_a_data_diff(): void
+    {
+        [$live, $staging, $tables] = $this->copiedPair();
+        $tables->checksums['bob_wp.wp_options'] = '3';
+
+        $diff = (new TableDiff($this->mysqlReturning($tables)))->between($staging, $live);
+
+        $this->assertSame([['database' => 'bob_wp', 'name' => 'wp_options']], $diff['tables_data_diff']);
+    }
+
+    public function test_a_write_to_the_target_since_the_copy_is_a_data_diff(): void
+    {
+        [$live, $staging, $tables] = $this->copiedPair();
+        $tables->checksums['alice_wp.wp_options'] = '3';
+
+        $diff = (new TableDiff($this->mysqlReturning($tables)))->between($staging, $live);
+
+        $this->assertSame([['database' => 'bob_wp', 'name' => 'wp_options']], $diff['tables_data_diff']);
+    }
+
+    public function test_a_push_of_the_changed_table_clears_it_again(): void
+    {
+        [$live, $staging, $tables] = $this->copiedPair();
+        $tables->checksums['bob_wp.wp_options'] = '3';
+        $baseline = new TableBaseline($tables);
+        $pushed = $baseline->read($staging, [['database' => 'bob_wp', 'name' => 'wp_options']]);
+        $tables->checksums['alice_wp.wp_options'] = '4';
+        $baseline->record($staging, $live, $pushed, replace: false);
+
+        $diff = (new TableDiff($this->mysqlReturning($tables)))->between($staging, $live->refresh());
+
+        $this->assertSame([], $diff['tables_data_diff']);
+    }
+
+    public function test_two_projects_that_are_not_a_staging_pair_record_nothing(): void
+    {
+        $alice = $this->userWithDatabase('alice', 'alice_wp');
+        $bob = $this->userWithDatabase('bob', 'bob_wp');
+        $tables = $this->checksumsDouble(['alice_wp.wp_options' => '1', 'bob_wp.wp_options' => '2']);
+        $baseline = new TableBaseline($tables);
+        $baseline->record($alice, $bob, $baseline->read($alice), replace: true);
+
+        $diff = (new TableDiff($this->mysqlReturning($tables)))->between($alice, $bob->refresh());
+
+        $this->assertSame([['database' => 'alice_wp', 'name' => 'wp_options']], $diff['tables_data_diff']);
+    }
+
+    /**
+     * Live `alice` and her staging `bob`, just copied: the copy rewrote the address in `bob_wp.wp_options`, so its
+     * checksum is 2 against the live 1, and the copy recorded both.
+     *
+     * @return array{User, User, Tables} the Tables double is {@see checksumsDouble()}, whose checksums a test may change
+     */
+    private function copiedPair(): array
+    {
+        $live = $this->userWithDatabase('alice', 'alice_wp');
+        $staging = $this->userWithDatabase('bob', 'bob_wp');
+        $staging->staging = $live->id;
+        $staging->save();
+
+        $tables = $this->checksumsDouble(['alice_wp.wp_options' => '1']);
+        $baseline = new TableBaseline($tables);
+        $read = $baseline->read($live);
+        $tables->checksums['bob_wp.wp_options'] = '2';
+        $baseline->record($live, $staging, $read, replace: true);
+
+        return [$live->refresh(), $staging->refresh(), $tables];
+    }
+
+    /**
+     * One `wp_options` table in each database, with the same definition on both sides and the checksums given,
+     * which a test may change.
+     *
+     * @param array<string, string> $checksums `database.table` => checksum
+     */
+    private function checksumsDouble(array $checksums): Tables
+    {
+        return new class ($checksums) extends Tables {
+            /**
+             * @param array<string, string> $checksums
+             */
+            public function __construct(public array $checksums)
+            {
+                parent::__construct(new PDO('sqlite::memory:'));
+            }
+
+            public function names(string $database): array
+            {
+                return ['wp_options'];
+            }
+
+            public function createStatement(string $database, string $table): ?string
+            {
+                return 'CREATE A';
+            }
+
+            public function checksum(string $database, string $table): ?string
+            {
+                return $this->checksums[$database.'.'.$table] ?? null;
+            }
+        };
     }
 
     private function userWithDatabase(string $name, string $database): User

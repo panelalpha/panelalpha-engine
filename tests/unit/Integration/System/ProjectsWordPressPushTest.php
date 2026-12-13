@@ -220,6 +220,61 @@ class ProjectsWordPressPushTest extends TestCase
         }
     }
 
+    /**
+     * A main domain rename keeps the site's directory, so the source's domain no longer names it: the pushed site still
+     * lands in the target's site directory, where the target's wp-config.php is put back.
+     */
+    public function test_a_push_from_a_project_whose_main_domain_was_renamed_lands_in_the_targets_site_directory(): void
+    {
+        $this->renamedPair(liveDomain: 'renamed.example', liveEntry: 'shop.example', stagingDomain: 'staging.shop.test', stagingEntry: 'staging.shop.test');
+
+        $this->projects($this->wordPressSites())->pushToApp('live', 'stg');
+
+        $this->assertContains(Privileged::files()->rename("{$this->root}/stg/.incoming/shop.example", "{$this->root}/stg/.incoming/staging.shop.test"), $this->commands);
+        $config = '/staging.shop.test/public_html/wp-config.php';
+        $this->assertContains(Privileged::account()->copyReplacingAsAccount(2003, 2004, "{$this->root}/stg/.pre-push{$config}", "{$this->root}/stg{$config}"), $this->commands);
+    }
+
+    /** The same when the target was renamed: its site directory keeps its old name, which the pushed site takes. */
+    public function test_a_push_into_a_project_whose_main_domain_was_renamed_lands_in_its_site_directory(): void
+    {
+        $this->renamedPair(liveDomain: 'shop.example', liveEntry: 'shop.example', stagingDomain: 'renamed-staging.test', stagingEntry: 'staging.shop.test');
+
+        $this->projects($this->wordPressSites())->pushToApp('live', 'stg');
+
+        $this->assertContains(Privileged::files()->rename("{$this->root}/stg/.incoming/shop.example", "{$this->root}/stg/.incoming/staging.shop.test"), $this->commands);
+        $this->assertNotContains(Privileged::files()->rename("{$this->root}/stg/.incoming/shop.example", "{$this->root}/stg/.incoming/renamed-staging.test"), $this->commands);
+    }
+
+    /** A live WordPress and its staging copy, each served from ~/<entry>/public_html, each domain possibly renamed since. */
+    private function renamedPair(string $liveDomain, string $liveEntry, string $stagingDomain, string $stagingEntry): void
+    {
+        $live = $this->makeUser('live', ['UID' => 2001, 'GID' => 2002, 'mysql_prefix' => 'live_'], $liveDomain);
+        $main = $this->makeMainDomain($live, $liveDomain);
+        $main->setDocumentRoot("/{$liveEntry}/public_html");
+        $main->save();
+        $stg = $this->makeUser('stg', ['UID' => 2003, 'GID' => 2004, 'mysql_prefix' => 'stg_'], $stagingDomain);
+        $main = $this->makeMainDomain($stg, $stagingDomain);
+        $main->setDocumentRoot("/{$stagingEntry}/public_html");
+        $main->save();
+        $stg->staging = $live->id;
+        $stg->save();
+        foreach (["live/{$liveEntry}", "stg/{$stagingEntry}", "stg/.incoming/{$liveEntry}"] as $site) {
+            mkdir("{$this->root}/{$site}/public_html", 0777, true);
+        }
+        $this->writeWordPress("{$this->root}/live/{$liveEntry}/public_html");
+        $this->writeWordPress("{$this->root}/stg/{$stagingEntry}/public_html");
+    }
+
+    /** @return array<string, FakeWordPressSite> */
+    private function wordPressSites(): array
+    {
+        return [
+            'live' => new FakeWordPressSite([], ['home' => 'https://live.test', 'siteurl' => 'https://live.test', 'blog_public' => '1'], home: "{$this->root}/live"),
+            'stg' => new FakeWordPressSite([], ['home' => 'https://stg.test', 'siteurl' => 'https://stg.test', 'blog_public' => '0'], home: "{$this->root}/stg"),
+        ];
+    }
+
     private function stagingPair(bool $withWordPress, ?string $template = null): void
     {
         $live = $this->makeUser('live', ['UID' => 2001, 'GID' => 2002, 'mysql_prefix' => 'live_', 'template' => $template], 'shop.example');
@@ -393,6 +448,10 @@ class ProjectsWordPressPushTest extends TestCase
                 $this->commands[] = $argv;
                 $plain = is_array($cmd) && LocalRoot::isRequest($argv) ? LocalRoot::plain($argv) : $argv;
                 $path = (string) end($plain);
+                [$from, $to] = array_pad(array_slice($plain, -2), 2, '');
+                if (is_array($cmd) && str_starts_with((string) $from, $this->root.'/') && str_starts_with((string) $to, $this->root.'/') && $argv ===Privileged::files()->rename((string) $from, (string) $to) && is_dir((string) $from)) {
+                    rename((string) $from, (string) $to);
+                }
                 $code = match (array_slice($plain, 0, 2)) {
                     ['test', '-d'] => is_dir($path) ? 0 : 1,
                     ['test', '-e'] => file_exists($path) ? 0 : 1,

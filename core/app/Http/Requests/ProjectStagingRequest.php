@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Exceptions\ProblemException;
 use App\Http\Requests\Concerns\LowercasesInput;
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Models\User;
 use App\Rules\DomainName;
 use App\System;
@@ -11,9 +12,13 @@ use App\System\Projects;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
+/**
+ * An unknown field is refused, as the clone refuses it: dropped, a misspelt `copy_databases: false` copied the databases.
+ */
 class ProjectStagingRequest extends FormRequest
 {
     use LowercasesInput;
+    use RefusesUnknownFields;
 
     public function authorize(): bool
     {
@@ -22,6 +27,7 @@ class ProjectStagingRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $this->refuseUnknownFields();
         $this->lowercaseInput('domain', 'new_username');
     }
 

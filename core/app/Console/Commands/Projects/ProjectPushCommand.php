@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Projects;
 
 use App\Exceptions\ProjectBusyException;
+use App\Lib\Project\ProjectRebuild;
 use App\Models\User;
 use App\System;
 use App\System\Projects;
@@ -37,14 +38,17 @@ class ProjectPushCommand extends Command
 
         try {
             Projects::assertCanPush($from, $to);
-            Projects::assertPushIdle($from, $to);
+            // Checked and flagged under both projects' locks, so a push the API accepts at the same time is refused.
+            app(ProjectRebuild::class)->whileBothIdle($from, $to, static function () use ($from, $to): void {
+                Projects::assertPushIdle($from->refresh(), $to->refresh());
 
-            $to->mergeAsyncStatus([
-                'push' => 'running',
-                'source' => 'artisan',
-            ]);
-            $to->setDetails(['error' => null]);
-            $to->save();
+                $to->mergeAsyncStatus([
+                    'push' => 'running',
+                    'source' => 'artisan',
+                ]);
+                $to->setDetails(['error' => null]);
+                $to->save();
+            });
 
             (new System)->projects()->pushToApp($fromUsername, $toUsername);
 

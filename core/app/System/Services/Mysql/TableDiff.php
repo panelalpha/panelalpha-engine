@@ -7,7 +7,10 @@ use App\System\Services\Mysql;
 
 /**
  * Which tables of a source project differ from its paired target: structure by
- * `SHOW CREATE TABLE`, data by `CHECKSUM TABLE`.
+ * `SHOW CREATE TABLE`, data by `CHECKSUM TABLE`. A table whose two checksums are
+ * still those the last copy or push between the pair recorded ({@see TableBaseline})
+ * holds the same data: a WordPress copy writes the target's own address into it,
+ * so its raw checksums never match.
  */
 class TableDiff
 {
@@ -33,6 +36,7 @@ class TableDiff
         $targetPrefix = $target->getMysqlPrefix();
         $structure = [];
         $data = [];
+        $recorded = TableBaseline::recorded($source, $target);
 
         foreach ($source->mysqlDatabases as $row) {
             $from = $row->database;
@@ -40,7 +44,7 @@ class TableDiff
             $targetNames = $tables->names($to);
 
             foreach ($tables->names($from) as $name) {
-                $difference = $this->tableDifference($tables, $from, $to, $name, $targetNames);
+                $difference = $this->tableDifference($tables, $from, $to, $name, $targetNames, $recorded);
                 if ($difference['structure']) {
                     $structure[] = ['database' => $from, 'name' => $name];
                 }
@@ -61,6 +65,7 @@ class TableDiff
      * data is not compared, because there is nothing to compare against.
      *
      * @param  list<string>  $targetNames
+     * @param  array<string, array<string, string>>  $recorded  {@see TableBaseline::recorded()}
      * @return array{structure: bool, data: bool}
      */
     private function tableDifference(
@@ -69,14 +74,19 @@ class TableDiff
         string $to,
         string $name,
         array $targetNames,
+        array $recorded,
     ): array {
         if (! in_array($name, $targetNames, true)) {
             return ['structure' => true, 'data' => false];
         }
 
+        $fromChecksum = $tables->checksum($from, $name);
+        $toChecksum = $tables->checksum($to, $name);
+
         return [
             'structure' => $this->definition($tables, $from, $name) !== $this->definition($tables, $to, $name),
-            'data' => $tables->checksum($from, $name) !== $tables->checksum($to, $name),
+            'data' => $fromChecksum !== $toChecksum
+                && ! TableBaseline::alike($recorded, $from, $to, $name, $fromChecksum, $toChecksum),
         ];
     }
 

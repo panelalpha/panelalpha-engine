@@ -15,12 +15,14 @@ use App\Lib\Domains\CopyDomain;
 use App\Lib\Helper;
 use App\Lib\Host\ProjectMemory;
 use App\Lib\Project\ProjectNameRefusal;
+use App\Lib\Project\ProjectRebuild;
 use App\Models\Task;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
 use App\System;
 use App\System\Projects;
 use App\System\Services\Mysql\TableDiff;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
@@ -122,25 +124,41 @@ class StagingController extends Controller
 
         Projects::assertDatabaseNamesFit($source, $newUsername.'_');
 
-        $dest = $source->makePendingStaging($newUsername, $destDomain);
+        // Checked again and started under the source's lock: of two staging copies sent at once only one is made.
+        [$dest, $task] = $this->startStagingWhileIdle($source, function () use ($source, $newUsername, $destDomain, $copyDatabases): array {
+            try {
+                $dest = $source->makePendingStaging($newUsername, $destDomain);
+            } catch (UniqueConstraintViolationException $e) {
+                // Two creates for one source at once can both pass the has-staging check; the second
+                // insert hits the unique `users.staging` and gets the same 422 as a create sent after
+                // the first one's staging exists.
+                $problems = Projects::createProblems($source);
+                if ($problems === []) {
+                    throw $e;
+                }
+                throw ProblemException::of($problems);
+            }
 
-        // The destination account is deleted on a failed copy (see
-        // CreateStaging::failed()), so this task is the only record of the
-        // failure that survives -- without it, project_get 404s and there
-        // is nothing left anywhere to explain why.
-        $task = Task::start(
-            jobType: CreateStaging::class,
-            queue: 'default',
-            username: $dest->username,
-            details: [
-                'source' => $source->username,
-                'dest' => $dest->username,
-                'domain' => $dest->domain,
-                'action' => 'staging',
-                'copy_databases' => $copyDatabases,
-            ],
-        );
-        CreateStaging::dispatch($dest->username, (int) $dest->getKey(), $copyDatabases)->attachTask($task);
+            // The destination account is deleted on a failed copy (see
+            // CreateStaging::failed()), so this task is the only record of the
+            // failure that survives -- without it, project_get 404s and there
+            // is nothing left anywhere to explain why.
+            $task = Task::start(
+                jobType: CreateStaging::class,
+                queue: 'default',
+                username: $dest->username,
+                details: [
+                    'source' => $source->username,
+                    'dest' => $dest->username,
+                    'domain' => $dest->domain,
+                    'action' => 'staging',
+                    'copy_databases' => $copyDatabases,
+                ],
+            );
+            CreateStaging::dispatch($dest->username, (int) $dest->getKey(), $copyDatabases)->attachTask($task);
+
+            return [$dest, $task];
+        });
 
         return (new UserResource($dest->loadMissing(['liveUser', 'stagingUser'])))
             ->additional(['task_id' => $task->id])
@@ -222,34 +240,40 @@ class StagingController extends Controller
 
         try {
             Projects::assertPushIdle($from, $to);
+            // Checked again and started under both projects' locks: of two pushes sent at once only one is queued.
+            $task = app(ProjectRebuild::class)->whileBothIdle($from, $to, function () use ($from, $to, $files, $databases, $tables): Task {
+                Projects::assertPushIdle($from->refresh(), $to->refresh());
+
+                $to->mergeAsyncStatus([
+                    'push' => 'running',
+                    'source' => 'api',
+                ]);
+                $to->setDetails(['error' => null]);
+                $to->save();
+
+                $task = Task::start(
+                    jobType: PushState::class,
+                    queue: 'default',
+                    username: $to->username,
+                    details: [
+                        'action' => 'push',
+                        'source' => $from->username,
+                        'target' => $to->username,
+                        'files' => $files,
+                        'databases' => $databases,
+                        'tables' => $tables,
+                    ],
+                );
+                PushState::dispatch($from->username, $to->username, $files, $databases, $tables)->attachTask($task);
+
+                return $task;
+            });
         } catch (\RuntimeException $e) {
             if ($e->getCode() === 409) {
                 abort(new JsonResponse(['message' => $e->getMessage()], 409));
             }
             throw $e;
         }
-
-        $to->mergeAsyncStatus([
-            'push' => 'running',
-            'source' => 'api',
-        ]);
-        $to->setDetails(['error' => null]);
-        $to->save();
-
-        $task = Task::start(
-            jobType: PushState::class,
-            queue: 'default',
-            username: $to->username,
-            details: [
-                'action' => 'push',
-                'source' => $from->username,
-                'target' => $to->username,
-                'files' => $files,
-                'databases' => $databases,
-                'tables' => $tables,
-            ],
-        );
-        PushState::dispatch($from->username, $to->username, $files, $databases, $tables)->attachTask($task);
 
         return (new UserResource($to->loadMissing(['liveUser', 'stagingUser'])))
             ->additional(['task_id' => $task->id])
@@ -263,10 +287,10 @@ class StagingController extends Controller
             .'source database onto the target prefix. Structure is `SHOW CREATE TABLE`; data is '
             .'`CHECKSUM TABLE`. Only classic projects have copied databases, so a DinD or git project is '
             .'refused. Read-only: nothing is copied. The names are the source project\'s, ready to send '
-            .'back as the `tables` of a push. Between WordPress sites a push writes the target\'s own address '
-            .'into the tables it copies, so a table that holds the site\'s address, such as `wp_options`, '
-            .'`wp_posts` or `wp_users`, keeps differing in data after it was pushed: that difference is the '
-            .'address, not a push still owed.',
+            .'back as the `tables` of a push. Between WordPress sites a copy or push writes the target\'s own '
+            .'address into the tables it copies, so their checksums never match; a table is not listed while both '
+            .'its checksums are still those the last staging copy or push between the pair left. A write to it on '
+            .'either side since then lists it again.',
         summary: 'List the database tables that differ between a project and its push target',
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
@@ -294,5 +318,33 @@ class StagingController extends Controller
         $diff = (new TableDiff(app(System::class)->mysql()))->between($from, $to);
 
         return new PushDiffResource($diff);
+    }
+
+    /**
+     * $start under the source's queue lock, once the source is still idle and still has no staging: the checks before
+     * it answer early without the lock, and a staging copy sent beside this one has made its row by now.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $start
+     * @return T
+     */
+    private function startStagingWhileIdle(User $source, callable $start): mixed
+    {
+        try {
+            return app(ProjectRebuild::class)->whileIdle($source, function () use ($source, $start): mixed {
+                Projects::assertIdle($source->refresh());
+                if ($source->stagingUser()->exists()) {
+                    throw ProblemException::one('project', 'project_has_staging', 'Project already has a staging.');
+                }
+
+                return $start();
+            });
+        } catch (\RuntimeException $e) {
+            if ($e->getCode() === 409) {
+                abort(new JsonResponse(['message' => $e->getMessage()], 409));
+            }
+            throw $e;
+        }
     }
 }

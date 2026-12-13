@@ -117,6 +117,45 @@ class SiteCopyTest extends TestCase
         $this->assertSame('/home/live/wp-config.php', $kept->install->configPath);
     }
 
+    public function test_a_target_renamed_during_the_push_answers_on_its_new_domain(): void
+    {
+        $live = $this->liveSite();
+        $staging = new FakeWordPressSite([], [
+            'home' => 'https://staging.shop.test',
+            'siteurl' => 'https://staging.shop.test/wp',
+            'blog_public' => '0',
+            'about' => 'Visit https://staging.shop.test/about',
+        ]);
+        $siteCopy = $this->siteCopy(['live' => $live, 'stg' => $staging]);
+        $kept = $siteCopy->beforePush($this->user('stg', 'staging.shop.test'), $this->user('live', 'shop.example'), new Install('/home/live', '/home/live/wp-config.php'), new Install('/home/stg', '/home/stg/wp-config.php'));
+        $live->options = $staging->options;
+
+        $siteCopy->afterPushedDatabase($this->user('live', 'shop.renamed'), $kept);
+
+        $this->assertSame([
+            'home' => 'https://www.shop.renamed',
+            'siteurl' => 'https://www.shop.renamed/wp',
+            'blog_public' => '1',
+            'about' => 'Visit https://www.shop.renamed/about',
+        ], $live->options);
+    }
+
+    public function test_a_renamed_target_keeps_a_host_of_its_own_choosing(): void
+    {
+        $live = $this->liveSite();
+        $live->options['home'] = 'https://brand.example';
+        $live->options['siteurl'] = 'https://brand.example';
+        $staging = new FakeWordPressSite([], ['home' => 'https://staging.shop.test', 'siteurl' => 'https://staging.shop.test', 'blog_public' => '0']);
+        $siteCopy = $this->siteCopy(['live' => $live, 'stg' => $staging]);
+        $kept = $siteCopy->beforePush($this->user('stg', 'staging.shop.test'), $this->user('live', 'shop.example'), new Install('/home/live', '/home/live/wp-config.php'), new Install('/home/stg', '/home/stg/wp-config.php'));
+        $live->options = $staging->options;
+
+        $siteCopy->afterPushedDatabase($this->user('live', 'shop.renamed'), $kept);
+
+        $this->assertSame('https://brand.example', $live->options['home']);
+        $this->assertSame('https://brand.example', $live->options['siteurl']);
+    }
+
     public function test_a_copy_rewrites_only_addresses_on_the_source_host_then_flushes_the_cache(): void
     {
         $copy = $this->liveSite();

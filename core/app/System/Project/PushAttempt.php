@@ -42,6 +42,14 @@ final class PushAttempt
 
     public ?TableReplacement $tableReplacement = null;
 
+    /**
+     * The source's table checksums read just before its MySQL databases were copied, which the push records for the
+     * pair once it committed ({@see TableBaseline}); null when nothing is recorded.
+     *
+     * @var ?list<array{database: string, name: string, checksum: string}>
+     */
+    public ?array $sourceChecksums = null;
+
     public ?HeldImage $heldImage = null;
 
     /** Whether the push staged volume data in the target's home, which a rollback puts back or drops. */

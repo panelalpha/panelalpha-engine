@@ -46,6 +46,7 @@ use App\System\Services\Mysql\AccountMap;
 use App\System\Services\Mysql\DatabaseCopier;
 use App\System\Services\Mysql\DatabaseCopyResult;
 use App\System\Services\Mysql\ImportAccount;
+use App\System\Services\Mysql\TableBaseline;
 use App\System\Services\Mysql\TableReplacement;
 use App\System\Services\Mysql\Tables;
 use App\System\Services\Pgsql\ProjectDatabaseCopier;
@@ -60,6 +61,12 @@ class Projects
 
     /** The WordPress drop-ins a cache plugin writes into wp-content, which can name the paths of the site it was set up on. */
     private const array CACHE_DROP_INS = ['object-cache.php', 'advanced-cache.php'];
+
+    /** What the webserver writes into a domain's directory by itself once the domain's vhost is live. */
+    private const array WEBSERVER_CACHE_ENTRIES = ['.lscache'];
+
+    /** A cache the webserver writes again right after it was removed is unlikely twice, let alone five times. */
+    private const int CACHE_MOVE_ATTEMPTS = 5;
 
     public function __construct(
         protected EngineSystem $system,
@@ -115,7 +122,7 @@ class Projects
             $this->copyPushDatabases($push);
             if ($files) {
                 $log('Copying the files');
-                $this->stagePushedFiles($push);
+                $this->stagePushedFiles($push, intoTargetSite: true);
                 $log('Swapping the pushed files in');
                 $this->swapInPushedFiles($push);
             }
@@ -544,6 +551,7 @@ class Projects
 
     private function pushClassicDatabases(PushAttempt $push): DatabaseCopyResult
     {
+        $push->sourceChecksums = $this->readTableBaseline($push->from, $push->replacesTables() ? (array) $push->tables : null);
         if (! $push->replacesTables()) {
             return $this->pushDatabases($push->from, $push->to, $push->rollbackDir, $push->rollbacks, $push->createdDatabases);
         }
@@ -554,8 +562,11 @@ class Projects
         return $push->tableReplacement->result;
     }
 
-    /** The source's home and volumes copied into the target's .incoming, with the target's own values kept. */
-    private function stagePushedFiles(PushAttempt $push): void
+    /**
+     * The source's home and volumes copied into the target's .incoming, with the target's own values kept. A push into
+     * a site ($intoTargetSite) stages the source's site directory under the name of the target's own.
+     */
+    private function stagePushedFiles(PushAttempt $push, bool $intoTargetSite = false): void
     {
         $this->runPushProcess(
             Privileged::files()->makeDirectories($push->incomingDir),
@@ -571,15 +582,21 @@ class Projects
             );
         }
         $push->toProject->handStagedHomeToAccount($push->incomingDir);
+        $stagedEntry = null;
         if ($push->isDindDest) {
             $this->keepTargetRunFileValues($push->from, $push->to, $push->toProject, $push->incomingDir, $push->provisioned);
+        } elseif ($intoTargetSite && $sourceEntry !== null && ($targetEntry = self::sameSiteEntry($push->from, $push->to)) !== null) {
+            if ($targetEntry !== $sourceEntry) {
+                $this->moveAccountDirectory(rtrim($push->incomingDir, '/').'/'.$sourceEntry, rtrim($push->incomingDir, '/').'/'.$targetEntry);
+            }
+            $stagedEntry = $targetEntry;
         } else {
             $this->rebaseIncomingDocumentRoot($push->from, $push->to, $push->incomingDir);
         }
         if ($sourceEntry !== null) {
-            $staged = self::rebasedDocumentRoot('/'.$sourceEntry.'/', (string) $push->from->domain, (string) $push->to->domain);
+            $stagedEntry ??= trim(self::rebasedDocumentRoot('/'.$sourceEntry.'/', (string) $push->from->domain, (string) $push->to->domain), '/');
             $push->siteEntries = array_values(array_unique(array_filter(
-                [trim($staged, '/'), OtherDomainRoots::siteEntry($push->to)],
+                [$stagedEntry, OtherDomainRoots::siteEntry($push->to)],
                 static fn (?string $entry): bool => $entry !== null && $entry !== '',
             )));
         }
@@ -645,8 +662,9 @@ class Projects
     private function startPushedTarget(PushAttempt $push): void
     {
         if ($push->keptSite !== null && $push->databases) {
+            // Read again: the domain may have changed while the files and databases were copied.
             $this->siteCopy()->afterPushedDatabase(
-                $push->to,
+                $push->to->fresh() ?? $push->to,
                 $push->keptSite,
                 self::tablesOnTarget($push->tableReplacement, $push->tables),
             );
@@ -717,6 +735,7 @@ class Projects
         if ($push->files && $push->isDindDest) {
             $push->toProject->adoptCopiedEnvVars($push->from);
         }
+        $this->recordTableBaseline($push->from, $push->to, $push->sourceChecksums, replace: ! $push->replacesTables());
         $this->markPushCompleted($push->to);
 
         return $result;
@@ -1159,6 +1178,24 @@ class Projects
         return $fromProject->anonymousVolumeWarnings();
     }
 
+    /**
+     * The home entry of the target's site when both main sites sit at the same path inside their own entry
+     * (~/<entry>/public_html): the source's site directory goes there. The entries are read from the document roots, not
+     * the domains: a main domain rename keeps the directory, so a renamed project's domain names neither entry, and a
+     * site staged under it would leave the target's document root (and its wp-config.php) without a directory.
+     */
+    private static function sameSiteEntry(ModelsUser $from, ModelsUser $to): ?string
+    {
+        $sourceEntry = OtherDomainRoots::siteEntry($from);
+        $targetEntry = OtherDomainRoots::siteEntry($to);
+        if ($sourceEntry === null || $targetEntry === null) {
+            return null;
+        }
+        $below = static fn (ModelsUser $user, string $entry): string => substr(trim(self::sourceDocumentRoot($user), '/'), strlen($entry));
+
+        return $below($from, $sourceEntry) === $below($to, $targetEntry) ? $targetEntry : null;
+    }
+
     private function rebaseIncomingDocumentRoot(ModelsUser $from, ModelsUser $to, string $incomingDir): void
     {
         if (! str_starts_with(self::sourceDocumentRoot($from), "/{$from->domain}/")) {
@@ -1191,7 +1228,7 @@ class Projects
 
         if ($rebased !== $sourceRoot) {
             $home = rtrim($destProject->homeDirPath(), '/');
-            $this->moveAccountDirectory($home.'/'.$sourceDomain, $home.'/'.$dest->domain);
+            $this->moveAccountDirectoryOverWebserverCache($home.'/'.$sourceDomain, $home.'/'.$dest->domain);
             $destProject->fixPermissions();
         }
 
@@ -1233,6 +1270,45 @@ class Projects
         }
 
         $this->runPushProcess(Privileged::files()->rename($from, $to), "Failed to move '{$from}' to '{$to}'");
+    }
+
+    /**
+     * {@see moveAccountDirectory()} to the directory of a domain whose vhost is already live. The webserver creates
+     * that directory's cache (LiteSpeed's .lscache, owned by nobody) whenever it likes, so it could appear between
+     * the check and the move, which then failed with "Directory not empty" and left a restore half done. A destination
+     * that holds nothing but that cache is removed and the move tried again; one with anything else is still refused.
+     */
+    public function moveAccountDirectoryOverWebserverCache(string $from, string $to): void
+    {
+        for ($attempt = 1; ; $attempt++) {
+            if ($this->holdsOnlyWebserverCache($to)) {
+                $this->runPushProcess(Privileged::files()->removeTree($to), "Failed to remove the webserver cache at '{$to}'");
+            }
+            try {
+                $this->moveAccountDirectory($from, $to);
+
+                return;
+            } catch (\RuntimeException $e) {
+                if ($attempt >= self::CACHE_MOVE_ATTEMPTS || ! $this->holdsOnlyWebserverCache($to)) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    /** A real directory, not a link, whose entries are all the webserver's own cache; an empty one counts too. */
+    private function holdsOnlyWebserverCache(string $path): bool
+    {
+        if ($this->pathIsSymlinkAsRoot($path) || ! $this->pathIsDirectoryAsRoot($path)) {
+            return false;
+        }
+        $list = $this->system->runProcess(Privileged::files()->listAllNames($path));
+        if (! $list->isSuccessful()) {
+            return false;
+        }
+        $names = array_filter(array_map('trim', preg_split('/\R/', $list->getOutput()) ?: []), static fn (string $name): bool => $name !== '');
+
+        return array_diff($names, self::WEBSERVER_CACHE_ENTRIES) === [];
     }
 
     public static function isDind(ModelsUser $user): bool
@@ -1372,6 +1448,43 @@ class Projects
     private function databaseCopier(): DatabaseCopier
     {
         return new DatabaseCopier($this->system->mysql());
+    }
+
+    /**
+     * The source's checksums before a copy or push of its MySQL tables; null when they cannot be read, so the diff
+     * compares the raw checksums for this pair.
+     *
+     * @param  list<array{database: string, name: string}>|null  $selection
+     * @return ?list<array{database: string, name: string, checksum: string}>
+     */
+    private function readTableBaseline(ModelsUser $source, ?array $selection): ?array
+    {
+        try {
+            return (new TableBaseline($this->system->mysql()->tables()))->read($source, $selection);
+        } catch (\Throwable $e) {
+            Log::warning("Could not read the table checksums of '{$source->username}' before its copy", ['exception' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Once the copy or push is done, what a later diff takes for alike. A failure here only costs the diff its
+     * record: the copy itself is complete.
+     *
+     * @param  ?list<array{database: string, name: string, checksum: string}>  $sourceChecksums
+     */
+    private function recordTableBaseline(ModelsUser $source, ModelsUser $target, ?array $sourceChecksums, bool $replace): void
+    {
+        if ($sourceChecksums === null) {
+            return;
+        }
+
+        try {
+            (new TableBaseline($this->system->mysql()->tables()))->record($source, $target, $sourceChecksums, $replace);
+        } catch (\Throwable $e) {
+            Log::warning("Could not record the table checksums of '{$source->username}' and '{$target->username}'", ['exception' => $e->getMessage()]);
+        }
     }
 
     private function pgsqlCopier(): ProjectDatabaseCopier
@@ -1657,6 +1770,9 @@ class Projects
 
         $this->rebaseDocumentRoot($copy->destProject, $copy->source, $copy->dest, $domainModel);
         if ($copy->copyDatabases) {
+            if ($copy->asStaging) {
+                $copy->sourceChecksums = $this->readTableBaseline($copy->source, null);
+            }
             $copy->databaseResult = $this->databaseCopier()->copyProjectDatabases(
                 $copy->source,
                 $copy->dest,
@@ -1795,6 +1911,7 @@ class Projects
 
     private function markCopySucceeded(CopyAttempt $copy): void
     {
+        $this->recordTableBaseline($copy->source, $copy->dest, $copy->sourceChecksums, replace: true);
         $copy->dest->markDeploySucceeded();
         $copy->dest->setDetails(['error' => null]);
         if ($copy->asStaging) {

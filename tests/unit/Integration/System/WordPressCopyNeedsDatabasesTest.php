@@ -41,6 +41,24 @@ class WordPressCopyNeedsDatabasesTest extends TestCase
         $this->assertSame(0, User::query()->where('username', 'alicestg')->count());
     }
 
+    /** Dropped, a misspelt `copy_databases: false` copied the databases; the clone already refused the same body. */
+    public function test_staging_with_an_unknown_field_is_refused_before_creation(): void
+    {
+        $source = $this->classicSource();
+        $this->app->instance(System::class, $this->host(wordPress: true));
+
+        $response = $this->postJson("/api/projects/{$source->username}/staging", [
+            'new_username' => 'alicestg',
+            'domain' => 'alicestg.example.test',
+            'copy_databse' => false,
+        ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('problems.0.field', 'copy_databse');
+        $response->assertJsonPath('problems.0.code', 'unknown_field');
+        $this->assertSame(0, User::query()->where('username', 'alicestg')->count());
+    }
+
     public function test_staging_of_a_subdirectory_wordpress_without_databases_is_422_before_creation(): void
     {
         $source = $this->classicSource();
