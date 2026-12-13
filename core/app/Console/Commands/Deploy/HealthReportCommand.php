@@ -3,27 +3,21 @@
 namespace App\Console\Commands\Deploy;
 
 use App\Console\Kernel;
+use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Health\CheckRunner;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Models\User;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AppHealth;
+use App\System\Project\MaintenanceMode;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Ask every deployed application whether it is still serving itself, and
- * report the ones that are not.
+ * Probe every deployed application and report the ones that stopped serving after their deploy (a lost
+ * database, a lapsed certificate, a deleted index page). Runs every six hours from {@see Kernel}.
  *
- * A deploy report only describes the moment an install finished; this sweep is
- * what notices a site that stopped working afterwards (a lost database, a lapsed
- * certificate, a deleted index page).
- *
- * Runs every six hours from {@see Kernel}: the probe is a
- * `docker exec` per account and none of these failures is minute-sensitive.
- *
- * Sends nothing when telemetry is off, because such an install has said it does
- * not report; `--local` still runs the sweep and records the verdicts on the accounts.
+ * Sends nothing when telemetry is off; `--local` still runs the sweep and records the verdicts on the accounts.
  */
 class HealthReportCommand extends Command
 {
@@ -104,6 +98,40 @@ class HealthReportCommand extends Command
     }
 
     /**
+     * Whether a finding is news to send. A stack without a container whose last deploy never built one is that
+     * deploy's failure, which its own report already named; one that lost its container since is news. The
+     * sweep lists both.
+     *
+     * @param  array<string, mixed>  $details  the account's details as the probe recorded them
+     * @param  array<string, mixed>|null  $latest  the account's latest deploy (its latest.json), null when it has none
+     */
+    public static function worthReporting(array $details, ?array $latest): bool
+    {
+        $failed = array_column(AppHealth::failedChecks($details), 'id');
+        if (! in_array(AppHealth::CHECK_APP_NO_CONTAINER, $failed, true)) {
+            return true;
+        }
+
+        return in_array($latest['status'] ?? null, [DeployLogger::STATUS_SUCCESS, DeployLogger::STATUS_PARTIAL], true);
+    }
+
+    /**
+     * The account's latest deploy, or null when it has none or it cannot be read.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function latestDeploy(User $user): ?array
+    {
+        try {
+            return DeployLogger::readLatestFor($user->username);
+        } catch (\Throwable $e) {
+            Log::debug("Health sweep could not read the latest deploy of {$user->username}: ".$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
      * Probe every project up to --limit and report the ones not serving themselves.
      *
      * @param  iterable<User>  $projects
@@ -117,6 +145,10 @@ class HealthReportCommand extends Command
         foreach ($projects as $user) {
             if ($limit > 0 && $sweep['swept'] >= $limit) {
                 break;
+            }
+
+            if (MaintenanceMode::isEnabled($user)) {
+                continue;
             }
 
             $project = $this->projectFor($user);
@@ -134,8 +166,12 @@ class HealthReportCommand extends Command
             $sweep['degraded']++;
             $sweep['projects'][] = $row;
 
-            if (! $local) {
-                Telemetry::captureHealth($user->username, $this->currentDetails($user));
+            if ($local) {
+                continue;
+            }
+            $details = $this->currentDetails($user);
+            if (self::worthReporting($details, $this->latestDeploy($user))) {
+                Telemetry::captureHealth($user->username, $details);
                 $sweep['reported']++;
             }
         }

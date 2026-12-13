@@ -45,7 +45,7 @@ Every visit to a site on the engine passes through up to three layers. Each has 
 nginx-proxy is the only thing listening on ports 80 and 443. Whatever PHP webserver you choose, it does the following for every site:
 
 - **Encryption:** it ends TLS, using the site's own certificate, and gets certificates from Let's Encrypt.
-- **Protection:** ModSecurity (the OWASP rules), site passwords and the page a suspended project shows all live here.
+- **Protection:** ModSecurity (the OWASP rules), site passwords, the page a suspended project shows and the maintenance page all live here.
 - **Logs:** it writes the access logs that visitor statistics are made from.
 - **Direct routing:** Docker projects, projects deployed from git and the panel go straight from here to their own container. A PHP webserver never touches them.
 
@@ -91,7 +91,7 @@ What changes:
 - **Your webserver holds 80 and 443** and serves each PHP site itself: the files in `/home/<project>`, PHP in the project's container, as the `php_webserver` of the same name would behind nginx-proxy. That is why choosing an edge server sets `php_webserver` to it, and why `webserver.sh --php-webserver` refuses while it is set: there is no separate PHP webserver to choose.
 - **Docker projects and the panel** are routed by nginx-proxy, which now runs as the `sites-proxy` container on `127.0.0.1:8099`, plain HTTP. For each Docker project, and for the bare server address, your webserver writes one generic vhost: it ends TLS with that site's certificate and forwards everything, WebSocket upgrades on any path included, to `127.0.0.1:8099`, keeping the `Host` and adding `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port`. nginx-proxy trusts those headers from loopback only.
 - **Everything else nginx-proxy listens on stays its own:** the Admin Area on `:8443`, the extra HTTPS ports projects use, and raw TCP/UDP proxy rules. Your webserver does not take those.
-- **Site passwords, suspension pages and ModSecurity** for Docker projects stay at nginx-proxy, where they already are. PHP sites get them from your webserver, as before.
+- **Site passwords, suspension pages and ModSecurity** for Docker projects stay at nginx-proxy, where they already are. PHP sites get them from your webserver, as before. Maintenance mode is nginx-proxy's alone, so at the edge it is for Docker projects only.
 - **Certificates** are the same files either way: an edge server reads the certificates the engine already holds for each site, and answers the Let's Encrypt HTTP-01 challenge on port 80 from the engine's challenge store.
 
 The choice that nginx-proxy's routing is the tested one still holds for anything your webserver cannot do. Choose `nginx-proxy` again to go back, and your webserver becomes the shared `php_webserver` behind it, so a switch changes no site's files or PHP.

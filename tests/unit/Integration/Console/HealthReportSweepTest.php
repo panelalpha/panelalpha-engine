@@ -35,7 +35,7 @@ class HealthReportSweepTest extends TestCase
         DB::reconnect('sqlite');
         DB::setDefaultConnection('sqlite');
         foreach (['2014_10_12_000000_create_users_table.php', '2025_09_29_121922_add_status_to_users_table.php'] as $migration) {
-            (require base_path('database/migrations/' . $migration))->up();
+            (require base_path('database/migrations/'.$migration))->up();
         }
     }
 
@@ -150,10 +150,9 @@ class HealthReportSweepTest extends TestCase
     /** The real probe on an account whose every docker command answers that its container is not running. */
     private function healthOf(User $user): AppHealth
     {
-        $host = new class () extends System {
-            public function __construct()
-            {
-            }
+        $host = new class extends System
+        {
+            public function __construct() {}
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
@@ -173,13 +172,14 @@ class HealthReportSweepTest extends TestCase
         };
         $dind = Mockery::mock(Dind::class);
         $dind->shouldReceive('username')->andReturn($user->username);
-        $dind->shouldReceive('composeFilePath')->andReturn('/opt/panelalpha/shared-hosting/users/' . $user->username . '/docker-compose.yml');
-        $dind->shouldReceive('homeDirPath')->andReturn('/home/' . $user->username);
+        $dind->shouldReceive('composeFilePath')->andReturn('/opt/panelalpha/shared-hosting/users/'.$user->username.'/docker-compose.yml');
+        $dind->shouldReceive('homeDirPath')->andReturn('/home/'.$user->username);
         $dind->shouldReceive('userModel')->andReturn($user);
         $dind->shouldReceive('system')->andReturn($host);
         $dind->shouldReceive('shell')->andReturnUsing(fn (): ShellOperations => new ShellOperations($dind));
 
-        return new class ($dind) extends AppHealth {
+        return new class($dind) extends AppHealth
+        {
             public function ports(): array
             {
                 return [8000];
@@ -200,6 +200,33 @@ class HealthReportSweepTest extends TestCase
         Artisan::call('project:health:report', ['project' => 'stoppedapp', '--local' => true]);
 
         $this->assertStringContainsString('Swept 0 project(s)', Artisan::output());
+    }
+
+    public function test_a_project_in_maintenance_is_not_probed(): void
+    {
+        User::create([
+            'username' => 'maintapp',
+            'domain' => 'maintapp.example.test',
+            'details' => ['template' => 'dind', 'maintenance_enabled' => true],
+        ]);
+
+        Artisan::call('project:health:report', ['project' => 'maintapp', '--local' => true]);
+
+        $this->assertStringContainsString('Swept 0 project(s)', Artisan::output());
+    }
+
+    public function test_only_the_project_in_maintenance_is_left_out_of_the_sweep(): void
+    {
+        User::create([
+            'username' => 'maintapp',
+            'domain' => 'maintapp.example.test',
+            'details' => ['template' => 'dind', 'maintenance_enabled' => true],
+        ]);
+        User::create(['username' => 'liveapp', 'domain' => 'liveapp.example.test', 'details' => ['template' => 'dind']]);
+
+        Artisan::call('project:health:report', ['--local' => true, '--timeout' => 1, '--attempts' => 1]);
+
+        $this->assertStringContainsString('Swept 1 project(s)', Artisan::output());
     }
 
     public function test_starting_the_app_again_clears_the_flag(): void

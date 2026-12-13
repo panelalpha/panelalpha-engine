@@ -19,6 +19,7 @@ class ActivityLogRedactionTest extends TestCase
     /** Names with a credential word in them that hold none. */
     private const NOT_CREDENTIALS = [
         'clear_secrets' => 'a flag that removes the stored ones',
+        'bypass_ips' => 'addresses let past the maintenance page',
     ];
 
     public function test_it_redacts_credentials_at_the_top_level(): void
