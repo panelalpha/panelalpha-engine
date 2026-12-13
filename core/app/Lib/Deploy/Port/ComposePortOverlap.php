@@ -1,0 +1,167 @@
+<?php
+
+namespace App\Lib\Deploy\Port;
+
+/**
+ * Two services of one compose file publishing the same host port: Docker starts the first, refuses the second with
+ * "port is already allocated", and the deploy fails with half the new stack running and the service that serves the
+ * site never created. Found in the run file before `up`, so nothing is started.
+ *
+ * Only what is certain is reported: a port given by a variable (whose default the environment may replace), a loopback
+ * binding (which {@see PortMapping} reads as publishing nothing), a bare container port (an ephemeral host port) or a
+ * service that does not run beside the others is skipped, and two bindings overlap only on the same protocol and the
+ * same host address or a wildcard one.
+ */
+final class ComposePortOverlap
+{
+    /** A range wider than this is read as no binding: the check is a backstop, not a port allocator. */
+    private const MAX_RANGE = 65535;
+
+    /**
+     * The first host port two services both publish, or null.
+     *
+     * @param  array<array-key, mixed>  $compose  a decoded run file
+     * @return ?array{port: int, protocol: string, services: array{0: string, 1: string}}
+     */
+    public static function first(array $compose): ?array
+    {
+        $services = is_array($compose['services'] ?? null) ? $compose['services'] : [];
+        $seen = [];
+        $finished = self::finishedBeforeOthersStart($services);
+        foreach ($services as $name => $service) {
+            if (! is_array($service) || ! is_array($service['ports'] ?? null)
+                || ! self::isStarted($service) || in_array((string) $name, $finished, true)) {
+                continue;
+            }
+            $own = [];
+            foreach ($service['ports'] as $entry) {
+                foreach (self::bindings($entry) as $binding) {
+                    foreach ($seen as $other) {
+                        if ($other['service'] !== (string) $name && self::overlap($binding, $other)) {
+                            return [
+                                'port' => max($binding['from'], $other['from']),
+                                'protocol' => $binding['protocol'],
+                                'services' => [$other['service'], (string) $name],
+                            ];
+                        }
+                    }
+                    $own[] = $binding + ['service' => (string) $name];
+                }
+            }
+            $seen = [...$seen, ...$own];
+        }
+
+        return null;
+    }
+
+    /**
+     * A service with `profiles:` (a CPU and a GPU variant of one server) or scaled to none is not started by `up`.
+     *
+     * @param  array<array-key, mixed>  $service
+     */
+    private static function isStarted(array $service): bool
+    {
+        $deploy = is_array($service['deploy'] ?? null) ? $service['deploy'] : [];
+
+        return ($service['profiles'] ?? []) === []
+            && ! in_array($service['scale'] ?? $deploy['replicas'] ?? 1, [0, '0'], true);
+    }
+
+    /**
+     * The services another one waits to see completed, such as a migration that shares the app's `ports:` through a
+     * YAML anchor: each has given its port back by then.
+     *
+     * @param  array<array-key, mixed>  $services
+     * @return list<string>
+     */
+    private static function finishedBeforeOthersStart(array $services): array
+    {
+        $finished = [];
+        foreach ($services as $service) {
+            $dependencies = is_array($service) && is_array($service['depends_on'] ?? null) ? $service['depends_on'] : [];
+            foreach ($dependencies as $name => $dependency) {
+                if (is_array($dependency) && ($dependency['condition'] ?? null) === 'service_completed_successfully') {
+                    $finished[] = (string) $name;
+                }
+            }
+        }
+
+        return $finished;
+    }
+
+    /** The refusal's sentence. */
+    public static function sentence(int $port, string $first, string $second): string
+    {
+        return "The compose file publishes host port {$port} in both the '{$first}' and the '{$second}' service, "
+            .'and only one of them can hold it. Publish each host port from one service only, then deploy again.';
+    }
+
+    /**
+     * @param  array{from: int, to: int, host: string, protocol: string}  $a
+     * @param  array{from: int, to: int, host: string, protocol: string}  $b
+     */
+    private static function overlap(array $a, array $b): bool
+    {
+        return $a['protocol'] === $b['protocol']
+            && ($a['host'] === '' || $b['host'] === '' || $a['host'] === $b['host'])
+            && $a['from'] <= $b['to'] && $b['from'] <= $a['to'];
+    }
+
+    /**
+     * The host ports one `ports:` entry publishes; none when they cannot be known for sure.
+     *
+     * @return list<array{from: int, to: int, host: string, protocol: string}>
+     */
+    private static function bindings(mixed $entry): array
+    {
+        if (is_array($entry)) {
+            $published = $entry['published'] ?? null;
+            $host = is_string($entry['host_ip'] ?? null) ? $entry['host_ip'] : '';
+            $protocol = is_string($entry['protocol'] ?? null) ? $entry['protocol'] : 'tcp';
+
+            return is_int($published) || is_string($published)
+                ? self::binding((string) $published, $host, $protocol)
+                : [];
+        }
+        // A variable's default is only what Compose uses when the project's environment does not set it.
+        if (! is_string($entry) || str_contains($entry, '$')) {
+            return [];
+        }
+
+        $fields = PortMapping::splitFields(trim($entry));
+        if (count($fields) < 2) {
+            return [];
+        }
+        $container = (string) array_pop($fields);
+        $protocol = str_contains($container, '/') ? substr($container, strrpos($container, '/') + 1) : 'tcp';
+        $published = (string) array_pop($fields);
+        $host = $fields === [] ? '' : (string) array_pop($fields);
+
+        return self::binding($published, $host, $protocol);
+    }
+
+    /** @return list<array{from: int, to: int, host: string, protocol: string}> */
+    private static function binding(string $published, string $host, string $protocol): array
+    {
+        $published = trim($published);
+        $host = trim($host, "[] \t");
+        if ($published === '' || str_contains($published, '$') || str_contains($host, '$') || PortMapping::isLoopbackHost($host)) {
+            return [];
+        }
+        if (preg_match('/^(\d+)(?:-(\d+))?$/', $published, $m) !== 1) {
+            return [];
+        }
+        $from = (int) $m[1];
+        $to = isset($m[2]) ? (int) $m[2] : $from;
+        if ($from < 1 || $to < $from || $to - $from > self::MAX_RANGE) {
+            return [];
+        }
+
+        return [[
+            'from' => $from,
+            'to' => $to,
+            'host' => in_array($host, ['0.0.0.0', '::'], true) ? '' : $host,
+            'protocol' => strtolower(trim($protocol)) ?: 'tcp',
+        ]];
+    }
+}

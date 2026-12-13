@@ -12,6 +12,9 @@ final class PortMapping
     /** @var list<string> */
     private const LOOPBACK_HOSTS = ['127.0.0.1', '::1', 'localhost'];
 
+    /** The highest TCP/UDP port: Docker refuses a mapping past it, so it is no port to route to. */
+    private const MAX_PORT = 65535;
+
     /** `${VAR:?err}` or `${VAR?err}`: a variable Compose refuses to start without. */
     private const REQUIRED_VARIABLE = '\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}';
 
@@ -31,7 +34,7 @@ final class PortMapping
     public static function parse($mapping): ?self
     {
         if (is_int($mapping)) {
-            return $mapping > 0 ? new self($mapping, null, false) : null;
+            return self::inRange($mapping) ? new self($mapping, null, false) : null;
         }
         if (is_array($mapping)) {
             return self::fromLongSyntax($mapping);
@@ -69,7 +72,7 @@ final class PortMapping
             return null;
         }
         $target = self::scalarPort($mapping['target'] ?? null);
-        if ($target <= 0) {
+        if (! self::inRange($target)) {
             return null;
         }
         $published = $mapping['published'] ?? null;
@@ -81,7 +84,7 @@ final class PortMapping
         }
         $hostPort = self::scalarPort($published);
 
-        return $hostPort > 0 ? new self($hostPort, $target) : null;
+        return self::inRange($hostPort) ? new self($hostPort, $target) : null;
     }
 
     /** A port given as int or string, env defaults resolved; a range reads as its first port. */
@@ -111,8 +114,17 @@ final class PortMapping
             array_shift($parts);
         }
         $hostPort = self::portOf((string) array_shift($parts));
+        if ($containerPort !== 0 && ! self::inRange($containerPort)) {
+            return null;
+        }
 
-        return $hostPort > 0 ? new self($hostPort, $containerPort ?: null, ! $containerOnly) : null;
+        return self::inRange($hostPort) ? new self($hostPort, $containerPort ?: null, ! $containerOnly) : null;
+    }
+
+    /** 1-65535: `0:80`, `-1:80` and `65536:80` publish nothing Docker starts. */
+    private static function inRange(int $port): bool
+    {
+        return $port > 0 && $port <= self::MAX_PORT;
     }
 
     /**

@@ -114,6 +114,40 @@ class NestedComposeTest extends TestCase
         $this->assertSame('./docker/base.yml', $untagged['extends']['file']);
     }
 
+    /**
+     * Compass Calendar's self-host/compose.yaml binds `${COMPASS_CONFIG_FILE:-./compass.yaml}`: left as written,
+     * the default would point at a missing file at the root, which Docker creates as a directory (EISDIR). Only the
+     * default moves; a value the variable is given is the project's own.
+     */
+    public function test_a_relative_default_of_a_bind_source_moves_with_the_file(): void
+    {
+        $rebased = NestedCompose::rebase([
+            'services' => [
+                'backend' => [
+                    'volumes' => [
+                        '${COMPASS_CONFIG_FILE:-./compass.yaml}:/app/compass.yaml:ro',
+                        '${APP_SRC-..}:/var/www/html',
+                        '${DATA_DIR:-/srv/data}:/data',
+                        '${DATA_DIR}:/data',
+                        '${LOGS:-logs}:/logs',
+                        '${A:-${B:-./x}}:/x',
+                        ['type' => 'bind', 'source' => '${NGINX_CONF:-./nginx.conf}', 'target' => '/etc/nginx/nginx.conf'],
+                    ],
+                ],
+            ],
+        ], 'self-host');
+
+        $this->assertSame([
+            '${COMPASS_CONFIG_FILE:-./self-host/compass.yaml}:/app/compass.yaml:ro',
+            '${APP_SRC-.}:/var/www/html',
+            '${DATA_DIR:-/srv/data}:/data',
+            '${DATA_DIR}:/data',
+            '${LOGS:-logs}:/logs',
+            '${A:-${B:-./x}}:/x',
+            ['type' => 'bind', 'source' => '${NGINX_CONF:-./self-host/nginx.conf}', 'target' => '/etc/nginx/nginx.conf'],
+        ], $rebased['services']['backend']['volumes']);
+    }
+
     public function test_a_root_file_has_no_nested_directory(): void
     {
         $this->assertNull(NestedCompose::relativeDir('/home/a/project/docker-compose.yml', '/home/a/project'));

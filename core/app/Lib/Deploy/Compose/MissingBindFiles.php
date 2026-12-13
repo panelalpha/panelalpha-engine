@@ -4,14 +4,13 @@ namespace App\Lib\Deploy\Compose;
 
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
+use App\Lib\Deploy\Port\PortMapping;
 
 /**
  * Files a compose service binds from the checkout that the repository leaves out and ships an example of beside it
  * (`config.yaml` with `config.example.yaml`). Docker would create a directory in the missing file's place, and the
  * mount over the image's file then fails with "not a directory". A file bind with no such example is refused before
  * `up` instead ({@see of()}), so the deploy names the file to add rather than the mount dockerd refused.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class MissingBindFiles
 {
@@ -136,7 +135,7 @@ final class MissingBindFiles
     private static function bindSource(mixed $volume): ?string
     {
         if (is_string($volume)) {
-            $parts = explode(':', trim($volume));
+            $parts = PortMapping::splitFields(trim($volume));
 
             return count($parts) >= 2 ? $parts[0] : null;
         }
@@ -148,7 +147,7 @@ final class MissingBindFiles
 
     /**
      * @param  array<string, mixed>  $compose  the run file, whose relative paths are relative to $projectDir
-     * @param  (\Closure(string): bool)|null  $exists  whether a host path exists, for tests
+     * @param  (\Closure(string): bool)|null  $exists  whether anything (a file or a directory) is at a host path, for tests
      * @return list<array{source: string, target: string}> one per missing file bind, sorted by source
      */
     public static function of(array $compose, string $projectDir, ?\Closure $exists = null): array
@@ -235,11 +234,21 @@ final class MissingBindFiles
         if (self::isEngineArtifact($relative)) {
             return null;
         }
-        if (! ComposeFileInspector::mountsSingleFile($source, $target)) {
+        if (! ComposeFileInspector::mountsSingleFile(self::unlessDirectoryName($source), self::unlessDirectoryName($target))) {
             return null;
         }
 
         return [$relative, $target];
+    }
+
+    /**
+     * `conf.d`, `docker-entrypoint-initdb.d`: a `.d` name is a directory by convention, not a file extension, so
+     * it says nothing about a file on that side of the bind (empty string), and Compose creating it is the deploy
+     * working.
+     */
+    private static function unlessDirectoryName(string $path): string
+    {
+        return preg_match('#\.d/*$#i', $path) === 1 ? '' : $path;
     }
 
     /**

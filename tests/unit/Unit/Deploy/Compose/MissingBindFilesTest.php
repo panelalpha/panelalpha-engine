@@ -48,6 +48,17 @@ class MissingBindFilesTest extends TestCase
         $this->assertSame([self::DIR.'/caddy/Caddyfile' => self::DIR.'/caddy/Caddyfile.example'], $found);
     }
 
+    /** A source that is a variable's default reads as two fields, not three, so the default's example is found. */
+    public function test_a_missing_default_of_an_interpolated_bind_is_created_from_its_example(): void
+    {
+        $found = $this->examples(
+            ['services' => ['backend' => ['volumes' => ['${COMPASS_CONFIG_FILE:-./self-host/compass.yaml}:/app/compass.yaml:ro']]]],
+            ['self-host/compass.example.yaml']
+        );
+
+        $this->assertSame([self::DIR.'/self-host/compass.yaml' => self::DIR.'/self-host/compass.example.yaml'], $found);
+    }
+
     public function test_a_file_the_repository_has_is_left_alone(): void
     {
         $this->assertSame([], $this->examples(
@@ -135,6 +146,29 @@ class MissingBindFilesTest extends TestCase
         ]), '/home/u/project', static fn (string $path): bool => false);
 
         $this->assertSame([['source' => '.env.local', 'target' => '/app/.env.local']], $missing);
+    }
+
+    /**
+     * `./data/nginx:/etc/nginx/conf.d` (github.com/wmnnd/nginx-certbot) and `./init:/docker-entrypoint-initdb.d`:
+     * a `.d` target is a directory by convention, so neither a missing nor a present source is a file to add.
+     */
+    public function test_a_dot_d_target_is_a_directory_not_a_file(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'nginx' => ['volumes' => ['./data/nginx:/etc/nginx/conf.d', './sites:/etc/nginx/sites.d/']],
+            'db' => ['volumes' => [['type' => 'bind', 'source' => './init', 'target' => '/docker-entrypoint-initdb.d']]],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([], $missing);
+    }
+
+    public function test_a_file_bound_into_a_dot_d_directory_is_still_a_file(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'nginx' => ['volumes' => ['./nginx/app.conf:/etc/nginx/conf.d/default.conf:ro']],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([['source' => 'nginx/app.conf', 'target' => '/etc/nginx/conf.d/default.conf']], $missing);
     }
 
     public function test_a_directory_target_keeps_its_trailing_slash_and_is_not_a_file(): void

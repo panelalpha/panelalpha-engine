@@ -115,6 +115,16 @@ final class ServiceHardener
      */
     private const PIDS_LIMIT = 1024;
 
+    /**
+     * The longest a stop waits for a service before it is killed. A grace period kept as given (`1h`) on a service that
+     * ignores SIGTERM held every stop, restart, down and backup past the engine's 600 s limit, and the app kept running.
+     */
+    public const MAX_STOP_GRACE_SECONDS = 30;
+
+    private const GO_DURATION = '/^(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+$/';
+
+    private const GO_DURATION_UNIT_SECONDS = ['ns' => 1e-9, 'us' => 1e-6, 'µs' => 1e-6, 'ms' => 1e-3, 's' => 1, 'm' => 60, 'h' => 3600];
+
     /** At most 30 MB of log per container; the account's daemon defaults to the same. */
     public const LOG_OPTIONS = ['max-size' => '10m', 'max-file' => '3'];
 
@@ -167,8 +177,47 @@ final class ServiceHardener
         $service = MysqlPingOverTcp::apply($service);
 
         $service = self::withProcessLimits($name, $service, $systemProject);
+        $service = self::withBoundedStopGrace($service);
 
         return self::isDatabase($name, $service) ? $service : self::withThreadPoolsSizedToCpus($service);
+    }
+
+    /**
+     * A grace period above {@see MAX_STOP_GRACE_SECONDS}, or one the engine cannot read (interpolated, malformed), is
+     * replaced by the bound; a shorter one is kept.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    public static function withBoundedStopGrace(array $service): array
+    {
+        if (! array_key_exists('stop_grace_period', $service)) {
+            return $service;
+        }
+        $seconds = self::durationSeconds($service['stop_grace_period']);
+        if ($seconds === null || $seconds > self::MAX_STOP_GRACE_SECONDS) {
+            $service['stop_grace_period'] = self::MAX_STOP_GRACE_SECONDS.'s';
+        }
+
+        return $service;
+    }
+
+    /** A Go duration (`1m30s`, `500ms`) or a whole number of seconds, in seconds; null when it is neither. */
+    private static function durationSeconds(mixed $value): ?float
+    {
+        if (is_int($value)) {
+            return $value >= 0 ? (float) $value : null;
+        }
+        if (! is_string($value) || preg_match(self::GO_DURATION, trim($value)) !== 1) {
+            return null;
+        }
+        preg_match_all('/(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)/', trim($value), $parts, PREG_SET_ORDER);
+        $seconds = 0.0;
+        foreach ($parts as [, $amount, $unit]) {
+            $seconds += (float) $amount * self::GO_DURATION_UNIT_SECONDS[$unit];
+        }
+
+        return $seconds;
     }
 
     /**
@@ -272,8 +321,7 @@ final class ServiceHardener
      * `pg_isready` without a host asks the Unix socket, where the image runs its init scripts on a temporary
      * server that listens on no TCP port: the check passes, a `service_healthy` dependant starts, and its first
      * connection over the network is refused while that server stops and the real one starts. Under the
-     * database's CPU cap the init takes seconds (GeoPulse: healthy 2 s before port 5432 opened, the backend
-     * refused on 4 of 6 fresh starts). Asking `localhost` waits for the server the dependants will reach.
+     * database's CPU cap the init takes seconds. Asking `localhost` waits for the server the dependants will reach.
      *
      * @param  array<string, mixed>  $service
      * @return array<string, mixed>
@@ -655,7 +703,86 @@ final class ServiceHardener
             unset($service['network_mode']);
         }
 
+        $service = self::withoutForbiddenEnvFiles($service, $env, $accountUser, $projectDir);
+
         return self::withoutForbiddenMounts($service, $env, $accountUser, $projectDir);
+    }
+
+    /**
+     * Compose reads every `env_file:` as the account and puts each of its lines into the service's environment, so a
+     * file outside the project (`/etc/passwd`) would be read into the app. The same sources a bind may name
+     * ({@see MountSourcePolicy}); a removed entry is reported by {@see forbiddenEnvFiles()}.
+     *
+     * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env
+     * @return array<string, mixed>
+     */
+    private static function withoutForbiddenEnvFiles(array $service, array $env, ?string $accountUser, ?string $projectDir): array
+    {
+        if (! array_key_exists('env_file', $service)) {
+            return $service;
+        }
+        $entries = self::envFileEntries($service['env_file']);
+        $kept = array_values(array_filter(
+            $entries,
+            static fn (mixed $entry): bool => ! self::isForbiddenEnvFile($entry, $env, $accountUser, $projectDir)
+        ));
+        if (count($kept) === count($entries)) {
+            return $service;
+        }
+
+        return self::withListOrWithout($service, 'env_file', $kept);
+    }
+
+    /**
+     * The service's `env_file:` paths {@see withoutEscapes()} removes, as written.
+     *
+     * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env
+     * @return list<string>
+     */
+    public static function forbiddenEnvFiles(array $service, array $env = [], ?string $accountUser = null, ?string $projectDir = null): array
+    {
+        $forbidden = [];
+        foreach (self::envFileEntries($service['env_file'] ?? null) as $entry) {
+            if (self::isForbiddenEnvFile($entry, $env, $accountUser, $projectDir)) {
+                $forbidden[] = (string) self::envFilePath($entry);
+            }
+        }
+
+        return $forbidden;
+    }
+
+    /**
+     * `env_file: path`, a list of paths, or of `{path, required}` maps.
+     *
+     * @return list<mixed>
+     */
+    private static function envFileEntries(mixed $value): array
+    {
+        $value = self::untagged($value);
+        if ($value === null) {
+            return [];
+        }
+
+        return is_array($value) && array_is_list($value) ? $value : [$value];
+    }
+
+    private static function envFilePath(mixed $entry): ?string
+    {
+        $entry = self::untagged($entry);
+        $path = is_array($entry) ? ($entry['path'] ?? null) : $entry;
+
+        return is_string($path) ? $path : null;
+    }
+
+    /** @param  array<string, list<?string>|string>  $env */
+    private static function isForbiddenEnvFile(mixed $entry, array $env, ?string $accountUser, ?string $projectDir): bool
+    {
+        $path = self::envFilePath($entry);
+
+        return $path !== null && trim($path) !== ''
+            && MountSourcePolicy::isForbiddenSourceIn(MountSourcePolicy::asPath($path), $env, $accountUser, $projectDir);
     }
 
     /**
@@ -1278,9 +1405,9 @@ final class ServiceHardener
                 return $service;
             }
 
-            // The image asks for a heap this container cannot hold (ToolJet's image
-            // ships `--max-old-space-size=4096` under a 1536m limit), so V8 grows
-            // until the cgroup OOM-kills the process mid-boot. Lowered, not appended:
+            // The image asks for a heap this container cannot hold (`--max-old-space-size=4096`
+            // under a 1536m limit), so V8 grows until the cgroup OOM-kills the process
+            // mid-boot. Lowered, not appended:
             // the last --max-old-space-size wins in node.
             $service['environment'] = ServiceEnvironment::withDefaults(
                 $service['environment'] ?? [],

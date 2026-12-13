@@ -21,15 +21,13 @@ use Tests\Support\StagedRename;
 use Tests\Integration\System\Project\SuccessfulProcess;
 
 /**
- * The compose-strategy headline promise (ADR-0001, ticket 04): the client's
- * own `docker-compose.yml` is read and never written back to, and the file
- * the account actually runs is a hardened copy at the run-file name
- * ({@see EngineArtifacts::RUN_COMPOSE}).
+ * The compose strategy's promise: the client's own `docker-compose.yml` is
+ * read and never written back to, and the file the account actually runs is a
+ * hardened copy at the run-file name ({@see EngineArtifacts::RUN_COMPOSE}).
  *
  * Driven through the real {@see UserComposeStrategy}, over a stubbed
- * {@see System} that answers a fixed file map and captures every
- * write the same way the staged-temp-file-then-`files.copy`-then-rename
- * ({@see StagedRename}) write actually happens (mirroring {@see \Tests\Integration\Deploy\Dind\HostCompilePhpPlatformPinTest}).
+ * {@see System} that answers a fixed file map and captures every staged
+ * ({@see StagedRename}) write.
  */
 class UserComposeStrategyTest extends TestCase
 {
@@ -202,7 +200,7 @@ class UserComposeStrategyTest extends TestCase
         // The client's own file was only ever read, never written to.
         $this->assertArrayNotHasKey($clientPath, $this->copiedTo, "the client's own compose file must never be written to");
 
-        // The run file -- a name the client cannot own (ADR-0001) -- got the
+        // The run file -- a name the client cannot own -- got the
         // hardened result.
         $this->assertArrayHasKey($runPath, $this->copiedTo, 'the hardened run file was never written');
         $hardened = Yaml::parse($this->copiedTo[$runPath]);
@@ -301,6 +299,22 @@ class UserComposeStrategyTest extends TestCase
 
         $run = Yaml::parse($this->copiedTo[self::PROJECT_DIR . '/' . EngineArtifacts::RUN_COMPOSE]);
         $this->assertSame(['.env', '../.panelalpha/acme/app.env'], $run['services']['app']['env_file']);
+    }
+
+    /** kubeflow/hub: Compose refused the file, "depends on undefined service". */
+    public function test_a_dependency_behind_a_profile_starts_with_the_app(): void
+    {
+        $clientPath = self::PROJECT_DIR . '/docker-compose.yml';
+        $system = $this->stubbedSystem([$clientPath => "services:\n"
+            . "  hub:\n    image: hub/server\n    ports:\n      - \"8080:8080\"\n    depends_on:\n      - \${DB_TYPE:-mysql}\n"
+            . "  mysql:\n    image: mysql:8.3\n    profiles: [mysql]\n"
+            . "  postgres:\n    image: postgres:16\n    profiles: [postgres]\n"]);
+
+        (new UserComposeStrategy($this->stubbedDind($system, $clientPath)))->refreshRunFile(self::PROJECT_DIR, '1001:1001');
+
+        $run = Yaml::parse($this->copiedTo[self::PROJECT_DIR . '/' . EngineArtifacts::RUN_COMPOSE]);
+        $this->assertArrayNotHasKey('profiles', $run['services']['mysql']);
+        $this->assertSame(['postgres'], $run['services']['postgres']['profiles']);
     }
 
     /** deemix: `${DEEMIX_CONFIG_PATH}:/config` with nothing setting it, and compose rejected `:/config`. */
@@ -421,8 +435,8 @@ class UserComposeStrategyTest extends TestCase
 
     /**
      * Damselfly: a recipe replaces the compose file, and the repository's
-     * Visual Studio override names a service (damselfly.web) that no longer
-     * exists. An override the recipe wrote itself is still layered.
+     * Visual Studio override names a service (damselfly.web) that does not
+     * exist there. An override the recipe wrote itself is still layered.
      */
     public function test_a_replacing_app_config_compose_drops_the_repositorys_own_override_only(): void
     {

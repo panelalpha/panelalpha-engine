@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Compose;
 
+use App\Lib\Deploy\Port\PortMapping;
 use Symfony\Component\Yaml\Tag\TaggedValue;
 
 /**
@@ -185,24 +186,53 @@ final class NestedCompose
         return $extends;
     }
 
-    /** Only a bind whose source starts with `.` is relative; anything else means the same from anywhere. */
+    /**
+     * Only a bind whose source starts with `.` is relative, also as a variable's default
+     * (`${CONFIG:-./config.yaml}`); anything else means the same from anywhere.
+     */
     private static function rebaseVolume(mixed $volume, string $relativeDir): mixed
     {
         if (is_string($volume)) {
-            $parts = explode(':', $volume, 2);
-            if (count($parts) === 2 && str_starts_with($parts[0], '.')) {
-                return self::path($parts[0], $relativeDir).':'.$parts[1];
+            $fields = PortMapping::splitFields($volume);
+            if (count($fields) >= 2 && self::isRelativeBind($fields[0])) {
+                return self::bindSource($fields[0], $relativeDir).substr($volume, strlen($fields[0]));
             }
 
             return $volume;
         }
-        if (is_array($volume) && is_string($volume['source'] ?? null) && str_starts_with($volume['source'], '.')
+        if (is_array($volume) && is_string($volume['source'] ?? null) && self::isRelativeBind($volume['source'])
             && strtolower((string) ($volume['type'] ?? 'bind')) === 'bind'
         ) {
-            $volume['source'] = self::path($volume['source'], $relativeDir);
+            $volume['source'] = self::bindSource($volume['source'], $relativeDir);
         }
 
         return $volume;
+    }
+
+    private static function isRelativeBind(string $source): bool
+    {
+        return str_starts_with(self::defaulted($source)[1] ?? $source, '.');
+    }
+
+    /** A bind source from the root; in `${NAME:-default}` only the default moves, what the variable is set to stays. */
+    private static function bindSource(string $source, string $relativeDir): string
+    {
+        $defaulted = self::defaulted($source);
+
+        return $defaulted === null
+            ? self::path($source, $relativeDir)
+            : $defaulted[0].self::path($defaulted[1], $relativeDir).'}';
+    }
+
+    /**
+     * `${NAME:-default}` or `${NAME-default}` and nothing else, its default free of variables: the part up to the
+     * default and the default; null for any other value.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function defaulted(string $source): ?array
+    {
+        return preg_match('/^(\$\{[A-Za-z_][A-Za-z0-9_]*:?-)([^${}]*)\}$/', trim($source), $m) === 1 ? [$m[1], $m[2]] : null;
     }
 
     /** $path as written in the nested file, `./`-relative from the root; absolute paths, URLs and interpolations stay. */

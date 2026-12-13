@@ -75,6 +75,9 @@ class ComposeHarden
                 foreach (ServiceHardener::forbiddenMounts($service, $env, $accountUser, $projectDir) as $mount) {
                     $removed[] = "{$name}: volume {$mount}";
                 }
+                foreach (ServiceHardener::forbiddenEnvFiles($service, $env, $accountUser, $projectDir) as $file) {
+                    $removed[] = "{$name}: env_file {$file}";
+                }
                 $compose['services'][$name] = ServiceHardener::harden((string) $name, $service, $accountMemoryMb, $keepLoopback, $env, $accountUser, $projectDir, $imageEnvironment, $systemProject);
             }
         }
