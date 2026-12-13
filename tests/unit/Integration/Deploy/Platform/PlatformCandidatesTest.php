@@ -313,6 +313,21 @@ class PlatformCandidatesTest extends TestCase
     }
 
     /**
+     * docker/getting-started: a Dockerfile that builds the repository's MkDocs site. When its build failed, the MkDocs
+     * recipe built the docs and served them in place of the application. Only another of the repository's own build
+     * definitions may follow a Dockerfile.
+     */
+    public function test_a_dockerfile_is_followed_by_no_generated_recipe(): void
+    {
+        $this->writeFile('Dockerfile', "FROM python:3.12-alpine\nWORKDIR /app\nCOPY requirements.txt .\nRUN pip install -r requirements.txt\nCOPY . .\nRUN mkdocs build\n\nFROM nginx:alpine\nCOPY --from=0 /app/site /usr/share/nginx/html\n");
+        $this->writeFile('mkdocs.yml', "site_name: Getting started\n");
+        $this->writeFile('docs/index.md', "# Getting started\n");
+        $this->writeFile('requirements.txt', "mkdocs==1.2.3\nmkdocs-material==7.1.10\n");
+
+        $this->assertSame(['dockerfile'], PlatformCandidates::fallbackOrder(ProjectContext::at($this->tmpDir, null)));
+    }
+
+    /**
      * A compose file that starts its app with a datastore is the whole deployment: a recipe below it would run the app
      * alone, so a failed start of the compose file is the deploy's result.
      */

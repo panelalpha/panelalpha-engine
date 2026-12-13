@@ -5,8 +5,8 @@ namespace App\Lib\Deploy\CacheManager;
 use App\Lib\Deploy\Platform\Runtime\RustBuildTools;
 
 /**
- * The Rust build image plus the apt packages build scripts need ({@see RustBuildTools}), built once per
- * package set on the host for the host compile only; the tag fingerprints the Dockerfile.
+ * The Rust build image plus the apt packages and rustup components builds need ({@see RustBuildTools}), built
+ * once per set on the host for the host compile only; the tag fingerprints the Dockerfile.
  */
 final class RustBuildToolsImage
 {
@@ -14,10 +14,13 @@ final class RustBuildToolsImage
 
     public const REPOSITORY = 'panelalpha/build-rust';
 
-    /** @param list<string> $packages */
-    public static function tag(string $image, array $packages): ?string
+    /**
+     * @param  list<string>  $packages
+     * @param  list<string>  $components
+     */
+    public static function tag(string $image, array $packages, array $components = []): ?string
     {
-        $dockerfile = self::dockerfile($image, $packages);
+        $dockerfile = self::dockerfile($image, $packages, $components);
         if ($dockerfile === null) {
             return null;
         }
@@ -26,19 +29,23 @@ final class RustBuildToolsImage
     }
 
     /**
-     * Null for an unsafe image reference, no packages, or a package name apt
-     * would not accept.
+     * Null for an unsafe image reference, nothing to add, a package name apt would not accept or a component
+     * rustup would not.
      *
      * @param  list<string>  $packages
+     * @param  list<string>  $components
      */
-    public static function dockerfile(string $image, array $packages): ?string
+    public static function dockerfile(string $image, array $packages, array $components = []): ?string
     {
-        return BuildToolsImage::dockerfile($image, $packages);
+        return BuildToolsImage::dockerfile($image, $packages, $components);
     }
 
-    /** @param list<string> $packages */
-    public static function recipe(string $image, array $packages): ?BuildToolsRecipe
+    /**
+     * @param  list<string>  $packages
+     * @param  list<string>  $components
+     */
+    public static function recipe(string $image, array $packages, array $components = []): ?BuildToolsRecipe
     {
-        return BuildToolsImage::recipe($image, $packages);
+        return BuildToolsImage::recipe($image, $packages, $components);
     }
 }

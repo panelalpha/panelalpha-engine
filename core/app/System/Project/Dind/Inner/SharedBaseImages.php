@@ -310,20 +310,21 @@ class SharedBaseImages
     }
 
     /**
-     * $image with the apt packages a Rust build script needs ({@see RustBuildToolsImage}), built on demand on
-     * the host only; null means compile in $image itself.
+     * $image with the apt packages and rustup components a Rust build needs ({@see RustBuildToolsImage}), built
+     * on demand on the host only; null means compile in $image itself.
      *
      * @param  list<string>  $packages
+     * @param  list<string>  $components
      */
-    public function ensureRustBuild(string $image, array $packages): ?string
+    public function ensureRustBuild(string $image, array $packages, array $components = []): ?string
     {
-        $tag = RustBuildToolsImage::tag($image, $packages);
-        $recipe = RustBuildToolsImage::recipe($image, $packages);
+        $tag = RustBuildToolsImage::tag($image, $packages, $components);
+        $recipe = RustBuildToolsImage::recipe($image, $packages, $components);
         if ($tag === null || $recipe === null) {
             return null;
         }
         $host = $this->inner->host();
-        $host->logInfo('The Rust build needs '.implode(', ', $packages)."; building in {$tag}");
+        $host->logInfo('The Rust build needs '.implode(', ', [...$packages, ...$components])."; building in {$tag}");
         if ($this->hostHasImage($tag)) {
             return $tag;
         }

@@ -39,6 +39,9 @@ final class DeployVerdict
     public const DOTNET_SERVES_NOTHING = ' Its .NET projects are desktop apps, libraries, tests or console programs; '
         .'none serves HTTP, so no strategy can run it, `railpack` included.';
 
+    public const DOTNET_SAMPLE_ONLY = ' Its only .NET projects are samples, examples or demos (%s), not the application, '
+        .'so no strategy runs one, `railpack` included.';
+
     public const DOTNET_FRAMEWORK_UNRESOLVED = ' Its .NET projects that could serve HTTP, such as %s, name their target '
         .'framework only through an MSBuild property (`%s`) the repository\'s own build sets, so they are passed over: '
         .'no SDK can be chosen for them. The rest are desktop apps, libraries, tests or console programs, so no strategy '
@@ -93,10 +96,16 @@ final class DeployVerdict
     private static function dotnetServingNothing(ProjectContext $context): string
     {
         $unresolved = DotnetRuntime::unresolvedFrameworkProject($context->projectDir);
+        if ($unresolved !== null) {
+            return sprintf(self::DOTNET_FRAMEWORK_UNRESOLVED, $unresolved['file'], $unresolved['framework']);
+        }
 
-        return $unresolved === null
+        // A repository whose only .NET project is a sample: say so, rather than "libraries and tests".
+        $sample = DotnetRuntime::sampleProject($context->projectDir);
+
+        return $sample === null
             ? self::DOTNET_SERVES_NOTHING
-            : sprintf(self::DOTNET_FRAMEWORK_UNRESOLVED, $unresolved['file'], $unresolved['framework']);
+            : sprintf(self::DOTNET_SAMPLE_ONLY, $sample);
     }
 
     private static function packageWithoutStartScript(ProjectContext $context): bool

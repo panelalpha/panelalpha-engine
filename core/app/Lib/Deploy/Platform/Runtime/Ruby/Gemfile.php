@@ -28,12 +28,27 @@ final class Gemfile
     }
 
     /**
-     * Whether Gemfile.lock resolves the gem, directly or not (Diaspora's idn-ruby): a spec line at four spaces,
+     * Whether Gemfile.lock resolves the gem, directly or not: a spec line at four spaces,
      * not a dependency line at six.
      */
     public function locks(string $gem): bool
     {
         return preg_match('/^ {4}'.preg_quote($gem, '/').' \(/m', $this->lock) === 1;
+    }
+
+    /**
+     * The highest version Gemfile.lock resolves the gem to, platform suffix dropped: `libv8-node (24.12.0.1-x86_64-linux)`
+     * is 24.12.0.1. Null when the lockfile does not resolve it.
+     */
+    public function lockedVersion(string $gem): ?string
+    {
+        if (preg_match_all('/^ {4}'.preg_quote($gem, '/').' \((\d+(?:\.\d+)*)[^)]*\)/m', $this->lock, $m) < 1) {
+            return null;
+        }
+        $versions = $m[1];
+        usort($versions, 'version_compare');
+
+        return end($versions);
     }
 
     public function requires(string $gem): bool

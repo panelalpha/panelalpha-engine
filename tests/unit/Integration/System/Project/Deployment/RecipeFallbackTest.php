@@ -303,6 +303,28 @@ class RecipeFallbackTest extends TestCase
         $this->assertSame(1, $result['exit_code']);
     }
 
+    /**
+     * The repository's own Dockerfile failed to build, and the next recipe that claimed the checkout (PHP here, MkDocs
+     * for docker/getting-started) deployed a different application in its place, with the project left active. The
+     * build's failure is the deploy's, as any other failed build is: nothing else is tried or remembered.
+     */
+    public function test_a_failed_dockerfile_build_fails_the_deploy_instead_of_falling_back_to_another_recipe(): void
+    {
+        file_put_contents($this->dir . '/Dockerfile', "FROM python:3.12-slim\nWORKDIR /app\nCOPY . .\nRUN pip install -r requirements.txt\nCMD [\"python\", \"app.py\"]\n");
+        $this->model->setDetails(['deploy_platform' => 'dockerfile']);
+        $error = "ModuleNotFoundError: No module named 'cgi'\n"
+            . 'failed to solve: process "/bin/sh -c pip install -r requirements.txt" did not complete successfully: exit code: 1';
+        $this->expectCleanup()->expects($this->never())->method('abortRunningDeploy');
+
+        $result = $this->fallback()->start($this->starts([$this->failed($error), $this->ok()]), $this->prepare());
+
+        $this->assertSame([null], $this->started, 'no other recipe is tried');
+        $this->assertSame(0, $this->prepared);
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertSame($error, $result['stderr'], 'the build error is what the deploy reports');
+        $this->assertNull($this->model->getDetails()[RecipeFallback::DETAIL_RECIPE] ?? null, 'no other recipe is remembered');
+    }
+
     /** A compose app with its database that fails to start is not run without the database by its Dockerfile. */
     public function test_a_failed_compose_file_with_a_datastore_is_not_replaced_by_its_dockerfile(): void
     {

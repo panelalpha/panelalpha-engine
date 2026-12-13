@@ -20,7 +20,7 @@ final class DotnetRuntime implements Runtime
     /** `dotnet publish` output directory, relative to the project. */
     public const PUBLISH_DIR = 'out';
 
-    /** An MSBuild `<Exec>` running a JS tool, e.g. Memtly.Core's `npm ci` target. */
+    /** An MSBuild `<Exec>` running a JS tool, such as an `npm ci` target. */
     private const NODE_EXEC = '/<Exec\b[^>]*\bCommand\s*=\s*"\s*(?:npm|npx|yarn|pnpm|node)\b/i';
 
     public static function defaultImage(): string
@@ -58,7 +58,7 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * The SDK global.json pins: `sdk.version`, else the `tools.dotnet` an Arcade build (dotnet/maui) installs instead.
+     * The SDK global.json pins: `sdk.version`, else the `tools.dotnet` an Arcade build installs instead.
      *
      * @param  array<mixed>  $global
      */
@@ -145,7 +145,7 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * The existing projects the root solutions list (BootstrapAdmin's web project is four folders down).
+     * The existing projects the root solutions list, at any depth.
      *
      * @param  list<string>  $found
      * @return list<string>
@@ -193,8 +193,7 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * A C++-only solution (Seafile's holds just a .vcxproj) is not .NET and
-     * cannot be published.
+     * A C++-only solution (just a .vcxproj) is not .NET and cannot be published.
      */
     private static function solutionIsManaged(string $path): bool
     {
@@ -220,7 +219,7 @@ final class DotnetRuntime implements Runtime
 
     /**
      * The one project to publish: a web SDK project, else an Exe that serves HTTP; a solution fails `NETSDK1194`.
-     * Tests, libraries (Sonarr.SignalR) and Windows-only projects are skipped; null when nothing is an app.
+     * Tests, libraries and Windows-only projects are skipped; null when nothing is an app.
      */
     public static function entryProject(string $projectDir): ?string
     {
@@ -238,7 +237,7 @@ final class DotnetRuntime implements Runtime
 
     /**
      * A project that could serve HTTP but names its target framework only through an MSBuild property the repository's
-     * own build sets (dotnet/maui's sample servers), with that framework as written; null when none was passed over.
+     * own build sets, with that framework as written; null when none was passed over.
      *
      * @return array{file: string, framework: string}|null
      */
@@ -252,6 +251,22 @@ final class DotnetRuntime implements Runtime
         preg_match('/<TargetFrameworks?>\s*([^<]*?)\s*<\/TargetFrameworks?>/i', is_string($contents) ? $contents : '', $m);
 
         return ['file' => $file, 'framework' => $m[1] ?? ''];
+    }
+
+    /**
+     * The first project passed over for being a sample, example or demo, when the repository has one; null otherwise.
+     *
+     * Reports the reason a repository with nothing but samples is not claimed, which is not "libraries and tests".
+     */
+    public static function sampleProject(string $projectDir): ?string
+    {
+        foreach (self::findProjectFiles($projectDir) as $relative) {
+            if (preg_match('/\.(cs|fs|vb)proj$/', $relative) && self::looksLikeSample($relative)) {
+                return $relative;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -270,7 +285,10 @@ final class DotnetRuntime implements Runtime
         $unresolvedExecutable = null;
 
         foreach (self::findProjectFiles($projectDir) as $relative) {
-            if (! preg_match('/\.(cs|fs|vb)proj$/', $relative) || self::looksLikeTests($relative)) {
+            if (! preg_match('/\.(cs|fs|vb)proj$/', $relative)
+                || self::looksLikeTests($relative)
+                || self::looksLikeSample($relative)
+            ) {
                 continue;
             }
             $contents = AccountHomeRead::contents(rtrim($projectDir, '/').'/'.$relative);
@@ -336,7 +354,7 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * Whether a project, or one it references (Prowlarr.Console via Prowlarr.Host), hosts a web server:
+     * Whether a project, or one it references, hosts a web server:
      * the web SDK, ASP.NET Core, another HTTP server package, or `HttpListener` in its sources.
      *
      * @param  array<string, true>  $seen
@@ -373,7 +391,7 @@ final class DotnetRuntime implements Runtime
     private const HTTP_SERVER_PACKAGES = '/<PackageReference\s+Include\s*=\s*"[^"]*'
         .'(?:AspNetCore|Kestrel|EmbedIO|Nancy|ServiceStack|Suave|Giraffe|Saturn|WatsonWebserver|Owin)[^"]*"/i';
 
-    /** VpnHood's browser UI is Microsoft.NET.Sdk.WebAssembly, which publishes a page and serves nothing. */
+    /** Not Microsoft.NET.Sdk.WebAssembly, which publishes a page and serves nothing. */
     private static function usesWebSdk(string $contents): bool
     {
         return preg_match('/Microsoft\.NET\.Sdk\.Web(?![\w.])/i', $contents) === 1;
@@ -440,8 +458,23 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * A BenchmarkDotNet harness is an Exe but never the app: Kavita.Benchmark
-     * sorted before Kavita.Server and was published instead.
+     * Top-level folders a repository keeps its samples, examples and demos in; their projects are not the application.
+     * Top level only, and the folder's whole name: deeper sample folders and projects named `Sample.*` can be what a
+     * repository serves.
+     */
+    private const SAMPLE_DIRECTORIES = ['samples', 'examples', 'demos', 'playgrounds', 'fixtures'];
+
+    /** `samples/dotnet-agent/dotnet-agent.csproj`: a sample, never the app. */
+    private static function looksLikeSample(string $relative): bool
+    {
+        $segments = explode('/', ltrim($relative, '/'));
+
+        return count($segments) > 1
+            && in_array(strtolower($segments[0]), self::SAMPLE_DIRECTORIES, true);
+    }
+
+    /**
+     * A BenchmarkDotNet harness is an Exe but never the app, even when it sorts before the server project.
      */
     private static function looksLikeBenchmark(string $relative, string $contents): bool
     {
@@ -451,7 +484,7 @@ final class DotnetRuntime implements Runtime
 
     /**
      * The highest `netX.Y` any project's `<TargetFramework(s)>` names; the SDK building it builds the rest.
-     * Other text does not count: Emby's HintPath `sqlite3.net45.1.1.11` read as sdk:45.1.
+     * Other text does not count: a HintPath such as `sqlite3.net45.1.1.11` is not a framework.
      */
     public static function targetFramework(string $projectDir): ?string
     {
@@ -580,8 +613,7 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * `X.Y` of every `netX.Y` (or `netX.Y-<platform>`) a project file's
-     * `<TargetFramework>` / `<TargetFrameworks>` names.
+     * `X.Y` of every `netX.Y` (or `netX.Y-<platform>`) a project file's `<TargetFramework(s)>` names.
      *
      * @return list<string>
      */
@@ -658,11 +690,8 @@ final class DotnetRuntime implements Runtime
 
     /**
      * Lets the image's SDK build when global.json pins one it does not have, or '' when nothing is pinned.
-     *
-     * The pin chooses the image (`sdk:10.0`), but MCR ships only the newest feature band under that tag (10.0.404) and
-     * publishes no image for an older band, so `10.0.114` with `rollForward: disable` or `latestPatch` stops the build
-     * with exit 155 (CalcpadCE, NodePilot). Only when `dotnet --version` cannot resolve the pin is the version dropped
-     * from the build's copy of global.json; the rest of it (msbuild-sdks, allowPrerelease) stays.
+     * MCR ships only the newest feature band under a `sdk:X.Y` tag, so an older pinned band stops the build (exit 155);
+     * only then is the version dropped from the build's copy of global.json, the rest of it stays.
      */
     private static function pinFallback(string $projectDir): string
     {
@@ -692,7 +721,7 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * Keeps NuGet audit (NU1900-NU1904) a warning under TreatWarningsAsErrors (Flink failed on NU1903).
+     * Keeps NuGet audit (NU1900-NU1904) a warning under TreatWarningsAsErrors.
      * Appended from a targets file: `-p:WarningsNotAsErrors=` would replace the project's own list.
      */
     private const AUDIT_TARGETS = '<Project><PropertyGroup><WarningsNotAsErrors>'
@@ -703,7 +732,7 @@ final class DotnetRuntime implements Runtime
 
     /**
      * The nearest solution's directory above a project ('.' for the root), or null outside any solution.
-     * Publishing one project leaves `$(SolutionDir)` unset, and Prowlarr's props need it to find stylecop.json.
+     * Publishing one project leaves `$(SolutionDir)` unset, which a project's props may need.
      */
     public static function solutionDir(string $projectDir, string $project): ?string
     {
@@ -778,7 +807,7 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * A project naming no framework builds for the one its Directory.Build.props sets (BootstrapAdmin's web project).
+     * A project naming no framework builds for the one its Directory.Build.props sets.
      *
      * @return list<string>
      */
@@ -799,13 +828,13 @@ final class DotnetRuntime implements Runtime
             : null;
     }
 
-    /** A WinForms, WPF or Avalonia window (PotatoNV), which has no port to answer on. */
+    /** A WinForms, WPF or Avalonia window, which has no port to answer on. */
     private static function isDesktopApp(string $contents): bool
     {
         return preg_match('/<OutputType>\s*WinExe\s*<\/OutputType>/i', $contents) === 1;
     }
 
-    /** Radarr.csproj targets net8.0-windows: a WinForms tray app, not a server. */
+    /** A project targeting only `netX.Y-windows` is a desktop app, not a server. */
     private static function targetsOnlyWindows(string $contents): bool
     {
         if (preg_match('/<TargetFrameworks?>\s*([^<]+?)\s*<\/TargetFrameworks?>/i', $contents, $m) !== 1) {
@@ -821,8 +850,8 @@ final class DotnetRuntime implements Runtime
     }
 
     /**
-     * dotnet/maui's sample servers target `$(_MauiDotNetTfm)`: a framework named only through a property the
-     * repository's own build sets is a framework repository's sample, for which no SDK can be chosen.
+     * A framework named only through a property the repository's own build sets (`$(_MauiDotNetTfm)`): no SDK
+     * can be chosen for it.
      */
     private static function targetsOnlyAProperty(string $contents): bool
     {

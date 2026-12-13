@@ -2,24 +2,28 @@
 
 namespace App\Lib\Deploy\CacheManager;
 
-use App\System\Privileged;
+use App\Lib\Deploy\Template\Template;
+use App\System\Privileged\Arguments;
 
-/** {@see BuildToolsImage} as the broker's `build-tools` recipe. */
+/** The Dockerfile of {@see BuildToolsImage}. */
 final class BuildToolsRecipe implements HostImageRecipe
 {
-    /** @param  list<string>  $packages  sorted, each once */
+    /**
+     * @param  list<string>  $packages  sorted, each once
+     * @param  list<string>  $components  sorted, each once
+     */
     public function __construct(
         public readonly string $image,
         public readonly array $packages,
+        public readonly array $components = [],
     ) {}
 
     public function dockerfile(): string
     {
-        return RecipeFiles::template('build-tools.stub')->render(['image' => $this->image, 'packages' => implode(' ', $this->packages)]);
-    }
-
-    public function buildLine(string $tag, bool $pull): string
-    {
-        return Privileged::dockerLines()->buildToolsImage($tag, $pull, $this->image, $this->packages);
+        return Template::named('dockerfile/build-tools')->render([
+            'image' => $this->image,
+            'packages' => implode(' ', array_map(Arguments::aptPackage(...), $this->packages)),
+            'components' => implode(' ', array_map(Arguments::rustupComponent(...), $this->components)),
+        ]);
     }
 }

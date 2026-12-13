@@ -101,7 +101,6 @@ OUT;
         );
     }
 
-    /** Fictiverse/Redream, a WinForms app, whose build step gives no reason beyond its exit code. */
     /** Haven-Ombre binds ./config.yaml, which the repository ships only as config.example.yaml. */
     public function test_names_the_bound_file_the_repository_leaves_out(): void
     {
@@ -117,6 +116,7 @@ OUT;
         $this->assertStringContainsString('the repository has no `config.yaml`', $explained);
     }
 
+    /** Fictiverse/Redream, a WinForms app, whose build step gives no reason beyond its exit code. */
     public function test_explains_a_windows_only_dotnet_project(): void
     {
         $output = <<<'OUT'
@@ -195,7 +195,7 @@ OUT;
         $this->assertStringNotContainsString('Check that it is public', $interrupted['message'] ?? '');
     }
 
-    /** GO!'s verified app Curatorr (github.com/MickyGX/curatorr), 2026-12-03 20:38 UTC: GitHub reset the TLS connection. */
+    /** Curatorr (github.com/MickyGX/curatorr): GitHub reset the TLS connection. */
     public function test_a_connection_reset_is_the_network_not_the_repository(): void
     {
         $output = "Cloning into '/home/pvcpophvoy9sl1y/project'...\n"
@@ -206,6 +206,33 @@ OUT;
         $this->assertSame('repo-connection-cut', $match['rule'] ?? null);
         $this->assertStringContainsString('not the repository', $match['message'] ?? '');
         $this->assertStringNotContainsString('Check that it is public', $match['message'] ?? '');
+    }
+
+    /**
+     * github.com/git-fixtures/tags, branch tree-tag and blob-tag: the tag
+     * points at a tree or a blob, and git crashes right after saying so.
+     */
+    #[DataProvider('refNotCommitProvider')]
+    public function test_a_tag_on_a_tree_or_a_blob_is_explained(string $kind, string $object): void
+    {
+        $output = "Cloning into '/home/acct/.project-next-0b79dd91ff9b'...\n"
+            . "error: object {$object} is a {$kind}, not a commit\n"
+            . 'Segmentation fault (core dumped)';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('repo-ref-not-commit', $match['rule'] ?? null);
+        $this->assertStringContainsString("points at a git {$kind}, not at a commit", $match['message'] ?? '');
+        $this->assertStringContainsString('Deploy a branch, or a tag that points at a commit', $match['message'] ?? '');
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function refNotCommitProvider(): array
+    {
+        return [
+            'tree tag' => ['tree', '70846e9a10ef7b41064b40f07713d5b8b9a8fc73'],
+            'blob tag' => ['blob', 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'],
+        ];
     }
 
     #[DataProvider('failureProvider')]
@@ -371,13 +398,8 @@ OUT;
     }
 
     /**
-     * The decoy must not win.
-     *
-     * A Maven host compile runs the `maven:` image's own entrypoint as the
-     * account, and that entrypoint's `mkdir -p /root/.m2/repository` fails and
-     * prints to *stderr* before Maven runs. The deploy runner quotes the first
-     * line of stderr, so this is what the stored failure read for twelve Java
-     * apps -- while the real cause was a Maven goal three screens later.
+     * The `maven:` image's entrypoint runs as the account, and its `mkdir -p /root/.m2/repository` fails on stderr before
+     * Maven runs; the real cause is the Maven goal further down.
      */
     public function test_a_maven_entrypoint_denial_does_not_mask_the_real_cause(): void
     {
@@ -394,14 +416,8 @@ OUT;
     }
 
     /**
-     * npm prints its own error object on any failed script, and one of its
-     * fields is `killed`. A bare `\bKilled\b` matched the *false* value, so the
-     * deploy was filed as out of memory and the customer was sent after a
-     * bigger plan.
-     *
-     * espocrm is the case: this is its real output, and the build had died in
-     * `phantomjs-prebuilt`'s `node install.js`, which has nothing to do with
-     * memory. `signal: null` sits beside it for the same reason.
+     * npm prints its own error object on any failed script, with a `killed` field and `signal: null`; `false` there is not
+     * a kill. espocrm's real output: the build died in `phantomjs-prebuilt`'s `node install.js`.
      */
     public function test_npms_own_error_object_is_not_a_kill(): void
     {
@@ -591,9 +607,9 @@ OUT;
     }
 
     /**
-     * rauthy: the project's own crate's build script panicked on a missing
-     * data file, and the panic says what to run. It was reported as a
-     * dependency that "compiles or links a C library", without that line.
+     * rauthy: the project's own crate's build script panics on a missing
+     * data file, and the panic says what to run; it is not a dependency that
+     * "compiles or links a C library".
      */
     public function test_a_panicking_build_script_is_quoted_and_the_project_crate_named(): void
     {
@@ -702,6 +718,54 @@ OUT;
         $this->assertStringNotContainsString('its build script failed', $match['message']);
     }
 
+    /**
+     * qobine: `glib-sys` 0.22 probes `glib-2.0 >= 2.88` and the image has 2.74.6. pkgconf refuses the version, then
+     * pkg-config-rs still says "was not found", so "the image does not carry it" sent the user to install what is there.
+     */
+    public function test_a_pkg_config_probe_refusing_an_older_library_names_the_version_the_image_carries(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `glib-sys v0.22.9`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/glib-sys/6d442d071b9a0e2f/out/build_script_build` (exit status: 1)
+        --- stdout
+        cargo:warning=
+        pkg-config exited with status code 1
+        > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags glib-2.0 'glib-2.0 >= 2.88'
+        pkg-config output:
+        Package dependency requirement 'glib-2.0 >= 2.88' could not be satisfied.
+        Package 'glib-2.0' has version '2.74.6', required version is '>= 2.88'
+        The system library `glib-2.0` required by crate `glib-sys` was not found.
+        The file `glib-2.0.pc` needs to be installed and the PKG_CONFIG_PATH environment variable must contain its parent directory.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `glib-sys` needs the system library `glib-2.0` 2.88 or newer', $match['message']);
+        $this->assertStringContainsString('the Rust build image carries glib-2.0 2.74.6', $match['message']);
+        $this->assertStringContainsString('cannot upgrade it', $match['message']);
+        $this->assertStringNotContainsString('does not carry it', $match['message']);
+    }
+
+    /** freedesktop pkg-config words the same refusal `Requested '<lib> >= <floor>' but version of <Name> is <version>`. */
+    public function test_the_freedesktop_pkg_config_wording_of_a_too_old_library_is_read_too(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `glib-sys v0.22.9`
+          --- stderr
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags glib-2.0 'glib-2.0 >= 2.88'
+          Requested 'glib-2.0 >= 2.88' but version of GLib is 2.74.6
+          The system library `glib-2.0` required by crate `glib-sys` was not found.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('the Rust build image carries glib-2.0 2.74.6', $match['message']);
+    }
+
     /** The older pkg-config-rs wording, and a probe that names no floor. */
     public function test_a_pkg_config_probe_without_a_floor_still_names_the_library(): void
     {
@@ -777,6 +841,41 @@ OUT;
 
         $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
         $this->assertStringContainsString('The Rust dependency `libudev-sys` needs the system library `libudev` with', $match['message']);
+    }
+
+    /**
+     * A crate that links a system library the image lacks (`pcap` without libpcap-dev) fails at rustc's link step, and
+     * cargo still ends with "could not compile": the sentence blamed the project's code. GNU ld and lld word it apart.
+     */
+    public function test_a_system_library_the_linker_cannot_find_is_not_reported_as_code_that_does_not_compile(): void
+    {
+        foreach ([
+            '= note: /usr/bin/ld: cannot find -lpcap: No such file or directory',
+            '= note: rust-lld: error: unable to find library -lpcap',
+        ] as $linker) {
+            $output = "#9 13.99 error: linking with `cc` failed: exit status: 1\n"
+                ."#9 13.99   |\n"
+                ."#9 13.99   = note: LC_ALL=\"C\" \"cc\" \"-m64\" \"-Wl,-Bdynamic\" \"-lpcap\" \"-lgcc_s\"\n"
+                ."#9 13.99   {$linker}\n"
+                ."#9 13.99           collect2: error: ld returned 1 exit status\n"
+                ."#9 14.00 error: could not compile `h37rust` (bin \"h37rust\") due to 1 previous error\n";
+
+            $match = DeployFailureExplainer::match($output);
+
+            $this->assertSame('rust-link-system-library', $match['rule'] ?? null, $linker);
+            $this->assertStringContainsString('cannot link the system library `pcap` (`-lpcap`)', $match['message']);
+            $this->assertStringNotContainsString('does not compile', $match['message']);
+        }
+    }
+
+    /** Bake's refusal of a build path outside the project named a CLI flag the user cannot pass. */
+    public function test_a_compose_build_outside_the_project_is_named_in_the_users_terms(): void
+    {
+        $match = DeployFailureExplainer::match('additional privileges requested: pass "--allow=fs.read=.." to grant requested privileges');
+
+        $this->assertSame('compose-build-outside-project', $match['rule'] ?? null);
+        $this->assertStringContainsString('points at `..`', $match['message']);
+        $this->assertStringNotContainsString('--allow', $match['message']);
     }
 
     /** A pkg-config failure outside a Rust build script keeps the generic headers sentence. */
@@ -888,9 +987,8 @@ OUT;
     }
 
     /**
-     * What npm 11 really prints under engine-strict (Expensify/App, Monitoring f8412dab): the ranges are JSON on
-     * `notsup` lines, with `bun` first, so the old `required: { node: ... }` form never matched and the deploy was
-     * reported as a bare build-step failure.
+     * What npm 11 prints under engine-strict (Expensify/App): the ranges are JSON on `notsup` lines, with `bun`
+     * first, not the `required: { node: ... }` form.
      */
     public function test_explains_npm_engine_strict_refusal_of_an_exact_pin(): void
     {
@@ -935,7 +1033,7 @@ OUT;
     }
 
     /**
-     * CodeverDotDev/codever (Monitoring 9fc18354): the committed package-lock.json resolves its tarballs from a private
+     * CodeverDotDev/codever: the committed package-lock.json resolves its tarballs from a private
      * Azure Artifacts feed, so the anonymous `npm ci` gets E401, which npm words as an invalid token.
      */
     public function test_explains_an_npm_install_refused_by_a_private_registry(): void
@@ -1007,9 +1105,8 @@ OUT;
     }
 
     /**
-     * github.com/23blocks-OS/ai-maestro: its Containerfile builds on node:20.19.2 while package.json asks for
-     * ">=22", and yarn 1 refuses before installing anything. This fell through to the last-resort
-     * "A build step failed (exit code 1)", which does not say the fix is the repository's own FROM line.
+     * github.com/23blocks-OS/ai-maestro: its Containerfile builds on node:20.19.2 while package.json asks for ">=22", and
+     * yarn 1 refuses before installing anything. The fix is the repository's own FROM line.
      */
     public function test_explains_a_yarn_node_engine_refusal_in_a_repository_containerfile(): void
     {
@@ -1142,12 +1239,49 @@ OUT;
     }
 
     /**
-     * Pelican Panel's compose builds `FROM localhost:5000/base-php`, a
-     * registry that exists only inside its own CI. Huginn asked for
-     * `ruby:3.4.0-slim-bookworm`, a patch tag Docker Hub has pruned. Neither
-     * says "manifest unknown", so both fell through every rule to the generic
-     * fallback and were reported as `app_did_not_start` -- sending the reader
-     * to container logs for a container that was never built.
+     * github.com/letterpad/letterpad (compose, Engine 2.3.x): its Dockerfile installs with yarn 1 while package.json
+     * asks for `eslint-config-custom` as `workspace:*`, a protocol only Bun, pnpm and Yarn Berry read. The deploy
+     * ended as "A build step failed (exit code 1)", which does not say the repository's own install line is the cause.
+     */
+    public function test_a_yarn_1_install_of_a_workspace_protocol_range_is_explained(): void
+    {
+        $output = <<<'OUT'
+#11 [builder  5/14] RUN yarn install --ignore-engines
+#11 0.819 yarn install v1.22.19
+#11 0.841 info No lockfile found.
+#11 0.867 [1/4] Resolving packages...
+#11 2.500 error Couldn't find any versions for "eslint-config-custom" that matches "workspace:*"
+#11 2.600 info Visit https://yarnpkg.com/en/docs/cli/install for documentation about this command.
+#11 ERROR: process "/bin/sh -c yarn install --ignore-engines" did not complete successfully: exit code: 1
+------
+Dockerfile:8
+--------------------
+   7 |     ENV CYPRESS_INSTALL_BINARY 0
+   8 | >>> RUN yarn install --ignore-engines
+OUT;
+
+        $this->assertSame(
+            ['rule' => 'yarn-1-workspace-protocol', 'message' => 'A build step installs with Yarn 1, which treats '
+                .'`workspace:` as a version to fetch from the npm registry, so `eslint-config-custom` cannot be resolved '
+                .'— that range is the protocol Bun, pnpm and Yarn Berry use to link a package from the same repository. '
+                .'Install with the package manager the project pins (its `packageManager` field and lockfile, e.g. '
+                .'`bun install` with its bun.lockb), or with the Dockerfile the repository ships for that.'],
+            DeployFailureExplainer::match($output)
+        );
+    }
+
+    /** Yarn 1 reporting an ordinary version that is not published is not the workspace protocol. */
+    public function test_a_yarn_1_install_of_a_plain_missing_version_is_not_the_workspace_protocol(): void
+    {
+        $output = "yarn install v1.22.19\nerror Couldn't find any versions for \"left-pad\" that matches \"^99.0.0\"\n";
+
+        $this->assertNotSame('yarn-1-workspace-protocol', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /**
+     * Pelican Panel's compose builds `FROM localhost:5000/base-php`, a registry that exists only inside its own CI; Huginn
+     * asks for `ruby:3.4.0-slim-bookworm`, a patch tag Docker Hub has pruned. Neither says "manifest unknown", and neither
+     * is `app_did_not_start`: the container was never built.
      */
     public function test_an_unreachable_registry_is_a_base_image_problem(): void
     {
@@ -1167,10 +1301,8 @@ OUT;
     }
 
     /**
-     * alphagov/whitehall builds `FROM ghcr.io/alphagov/govuk-ruby-base:4.0`, which that repository publishes for
-     * linux/arm64 only (4.0.1 adds amd64). BuildKit words it `no match for platform in manifest: not found`, whose
-     * `not found` read as "its registry says it does not exist" -- telling the reader to hunt for a tag that is
-     * there and to look for a removal that never happened.
+     * `FROM ghcr.io/alphagov/govuk-ruby-base:4.0` is published for linux/arm64 only; BuildKit's
+     * `no match for platform in manifest: not found` is an architecture mismatch, not a missing tag.
      */
     public function test_an_image_published_for_another_architecture_is_not_a_missing_one(): void
     {
@@ -1344,10 +1476,9 @@ OUT;
     }
 
     /**
-     * Leon's install died on `better-sqlite3` and Supabase's on `node-pty`,
-     * both with 4KB of gyp output and no rule to match it -- so the slug fell
-     * through to app_did_not_start, which sends the reader to container logs
-     * for a container that was never built.
+     * Leon's install fails on `better-sqlite3` and Supabase's on `node-pty`,
+     * both with 4KB of gyp output; it is not app_did_not_start, since no
+     * container was built.
      */
     public function test_a_missing_python_for_node_gyp_is_explained(): void
     {
@@ -1712,6 +1843,32 @@ OUT;
         $this->assertStringStartsWith('The repository did not finish cloning within 10 minutes', $match['message']);
     }
 
+    /** An upload unzip cannot read, as an empty empty.zip was refused; the quoted zipinfo text is claimed by no later rule. */
+    public function test_an_archive_its_listing_tool_cannot_read_is_named_as_such(): void
+    {
+        $output = 'Could not read empty.zip: the file is empty, damaged or not a .zip archive. Create the .zip archive again and upload it. '
+            . 'unzip said: [empty.zip] End-of-central-directory signature not found. Either this file is not a zipfile, or it '
+            . 'constitutes one disk of a multi-part archive. zipinfo: cannot find zipfile directory in one of empty.zip or empty.zip.zip, '
+            . 'and cannot find empty.zip.ZIP, period.';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('archive-unreadable', $match['rule'] ?? null);
+        $this->assertStringStartsWith('The uploaded archive empty.zip could not be read: the file is empty, damaged or not a .zip archive, so nothing was unpacked.', $match['message']);
+        $this->assertSame('archive-unreadable', DeployFailureExplainer::match(
+            'Deploy failed: Could not read site.tar.gz: the file is empty, damaged or not a .tar.gz archive. Create the .tar.gz archive again and upload it.'
+        )['rule'] ?? null);
+    }
+
+    /** A build that merely prints the sentence is not the refusal: only a line the engine's error starts is claimed. */
+    public function test_a_build_line_quoting_the_unreadable_archive_sentence_is_not_the_refusal(): void
+    {
+        $output = "#9 1.267 Could not read app.zip: the file is empty, damaged or not a .zip archive.\n"
+            . 'failed to solve: process "/bin/sh -c unzip app.zip" did not complete successfully: exit code: 9';
+
+        $this->assertNotSame('archive-unreadable', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
     public function test_a_build_that_ran_out_of_time_is_named_as_such(): void
     {
         $output = "The process \"'sudo' 'docker' 'compose' '-f' '/opt/panelalpha/shared-hosting/users/rp1/docker-compose.yml' "
@@ -1731,6 +1888,29 @@ OUT;
 
         $this->assertSame('step-timed-out', $match['rule'] ?? null);
         $this->assertSame('A deploy step did not finish within 5 minutes and was stopped. The full output is in the deploy log.', $match['message']);
+    }
+
+    /** The refusal of an upload with no file in it, as the deploy log ends with it; telemetry files it under its own rule. */
+    public function test_an_empty_archive_is_named_as_such(): void
+    {
+        $output = "Copying the project archive my site.zip into the stage directory\n"
+            . "Deploy failed: The archive my site.zip holds no files, so there is nothing to deploy. Upload a .zip or .tar.gz of the project's files and deploy again.";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('archive-empty', $match['rule'] ?? null);
+        $this->assertSame(
+            "The uploaded archive my site.zip holds no files: it is empty or has only folders in it, so nothing was unpacked and there is nothing to deploy. Upload a .zip or .tar.gz of the project's files and deploy again.",
+            $match['message'] ?? null
+        );
+    }
+
+    /** Anchored to the start of the line, as the engine's own error starts it: a build quoting the sentence is not this failure. */
+    public function test_a_build_quoting_the_empty_archive_sentence_is_not_an_empty_archive(): void
+    {
+        $match = DeployFailureExplainer::match('#7 0.42 echo "The archive site.zip holds no files, so there is nothing to deploy."');
+
+        $this->assertNotSame('archive-empty', $match['rule'] ?? null);
     }
 
     /**
@@ -1848,12 +2028,8 @@ OUT;
     }
 
     /**
-     * The real Alfresco Community deploy: Maven ran out of heap in
-     * the host build container, reported `Java heap space -> [Help 1]`, and
-     * the deploy was then filed under `build-step-failed` quoting the maven
-     * image's own entrypoint warning -- `mkdir: cannot create directory
-     * '/root'` -- which prints before Maven starts and has nothing to do with
-     * the failure. The rule must win over both.
+     * Alfresco Community: Maven ran out of heap in the host build container (`Java heap space -> [Help 1]`); that wins over
+     * the maven image's entrypoint warning, which prints before Maven starts.
      */
     public function test_explains_a_maven_java_heap_failure_not_the_entrypoint_warning(): void
     {
@@ -1926,12 +2102,8 @@ OUT;
     }
 
     /**
-     * The same shape for V8, and the same reason it has to be named: the
-     * Node form carries no exit 137 and no `Killed`, so before this it was
-     * caught by `out-of-memory` — "needs more RAM than the plan allows" —
-     * when the real answer is the engine's heap cap. The dub deploy
-     * reported exactly this, and the one-line summary it produced named
-     * neither Node nor the heap.
+     * The same shape for V8: the Node form carries no exit 137 and no `Killed`, and the answer is the engine's heap cap,
+     * not "needs more RAM than the plan allows". dub's deploy reports exactly this.
      */
     #[DataProvider('nodeHeapProvider')]
     public function test_recognises_each_way_a_node_build_says_it_ran_out_of_heap(string $output): void
@@ -2057,8 +2229,7 @@ OUT;
 
     /**
      * farmOS: every drupal/* requirement is unknown because the repo is a
-     * Drupal profile with no packages.drupal.org. That is not a version conflict,
-     * and the old sentence said it was.
+     * Drupal profile with no packages.drupal.org. That is not a version conflict.
      */
     public function test_a_package_no_repository_has_is_not_called_a_conflict(): void
     {
@@ -2100,11 +2271,9 @@ OUT;
     }
 
     /**
-     * ActivityWatch. The project is a Poetry application, not a package,
-     * so pip asking poetry-core to build a wheel of it can never work. The
-     * engine now installs such a project with `poetry install --no-root`, but
-     * a project it does not detect still deserves the sentence rather than the
-     * raw metadata dump.
+     * ActivityWatch: a Poetry application, not a package, so pip cannot have
+     * poetry-core build a wheel of it. A project the engine does not detect as
+     * one still gets the sentence rather than the raw metadata dump.
      */
     public function test_it_explains_a_poetry_project_that_is_not_a_package(): void
     {
@@ -2126,12 +2295,8 @@ OUT;
     }
 
     /**
-     * A compose that builds the app image to a local tag and has a
-     * sibling reference it makes `docker compose up` PULL that tag first: it
-     * fails with a benign `failed to resolve reference ... not found`, then
-     * builds it (`naming to ... done`). The container then dies on a missing
-     * entrypoint -- Limbas -- and that, not the benign pull, is the cause the
-     * reader needs.
+     * A compose that builds the app image to a local tag that a sibling references makes `docker compose up` pull that tag
+     * first, which fails harmlessly before the build. Limbas then dies on a missing entrypoint, and that is the cause.
      */
     public function test_a_missing_entrypoint_wins_over_the_benign_local_build_pull(): void
     {
@@ -2165,6 +2330,48 @@ OUT;
         $this->assertStringContainsString('The base image dockerfile/ubuntu:latest could not be downloaded', $match['message']);
         $this->assertStringContainsString('does not exist', $match['message']);
         $this->assertStringNotContainsString('entrypoint', $match['message']);
+    }
+
+    /**
+     * github.com/nhost/nhost on Engine 2.3.0: `go mod download` went to github.com/nhost/be's repository (no proxy serves
+     * it) in golang:1.27-alpine, which has no git, and the line was read as the container's missing entrypoint.
+     */
+    public function test_go_fetching_a_module_without_git_is_not_a_missing_entrypoint(): void
+    {
+        $output = "Host build image: golang:1.27-alpine\n"
+            . 'go: github.com/nhost/be@v0.0.0-20261029102846-fa942b9f3f1e: unable to resolve git version: '
+            . 'failed to execute git version: exec: "git": executable file not found in $PATH';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('go-module-needs-git', $match['rule'] ?? null);
+        $this->assertStringContainsString('the module `github.com/nhost/be`', $match['message']);
+        $this->assertStringContainsString('go mod vendor', $match['message']);
+        $this->assertStringNotContainsString('entrypoint', $match['message']);
+    }
+
+    /** With `-mod=mod` cmd/go names the importing file instead of the module, and older Go says `missing Git command`. */
+    public function test_go_fetching_a_module_without_git_is_named_without_the_module_too(): void
+    {
+        $byFile = 'cli/cmd/config/validate.go:12:2: unable to resolve git version: failed to execute git version: '
+            . 'exec: "git": executable file not found in $PATH';
+        $older = 'go: example.com/private/lib@v1.2.0: missing Git command. See https://golang.org/s/gogetcmd';
+
+        $this->assertSame('go-module-needs-git', DeployFailureExplainer::match($byFile)['rule'] ?? null);
+        $this->assertStringContainsString('fetch a module straight', DeployFailureExplainer::match($byFile)['message'] ?? '');
+        $this->assertSame('go-module-needs-git', DeployFailureExplainer::match($older)['rule'] ?? null);
+    }
+
+    public function test_a_container_whose_entrypoint_is_missing_is_still_named_after_it(): void
+    {
+        $output = 'Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime '
+            . 'create failed: runc create failed: unable to start container process: error during container init: '
+            . 'exec: "watchmedo": executable file not found in $PATH';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('container-entrypoint-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('its entrypoint (watchmedo)', $match['message']);
     }
 
     public function test_buildkit_git_warning_leaves_an_unreachable_registry_to_its_own_rule(): void
@@ -2437,7 +2644,7 @@ OUT;
     }
 
     /**
-     * The ad-hoc rebuild the ensure step now runs: when it fails, the reason
+     * The ad-hoc rebuild the ensure step runs: when it fails, the reason
      * the host build gave is what the reader needs, on top of the fact that
      * this is an image the engine builds rather than a missing upstream tag.
      */
@@ -2638,8 +2845,9 @@ OUT;
     }
 
     /**
-     * IonicaBizau/github-contributions: `FROM node:5.7.1-onbuild` exists, is public and its registry answers, but the tag is
-     * published only as a manifest v2 schema 1, which Docker no longer pulls. Not "may not exist, may be private, or unreachable".
+     * IonicaBizau/github-contributions: `FROM node:5.7.1-onbuild` exists, is public and its registry answers, but the tag
+     * is published only as a manifest v2 schema 1, which Docker does not pull. Not "may not exist, may be private, or
+     * unreachable".
      */
     public function test_a_base_image_in_the_removed_schema_1_format_says_so(): void
     {
@@ -2675,8 +2883,7 @@ OUT;
 
     /**
      * pelican-dev/panel: BuildKit's plain progress prints the step's own
-     * `#N ERROR: failed to do request` before the `failed to solve` summary,
-     * and the image was named "ERROR".
+     * `#N ERROR: failed to do request` before the `failed to solve` summary.
      */
     public function test_buildkits_error_prefix_is_not_taken_for_the_image(): void
     {
@@ -3273,7 +3480,7 @@ OUT;
     }
 
     /**
-     * Musable, and any GO! preview on a host whose address spent its anonymous GitHub quota: youtube-dl-exec's postinstall
+     * Musable, and any project on a host whose address spent its anonymous GitHub quota: youtube-dl-exec's postinstall
      * asks GitHub's API for the yt-dlp release and gets GitHub's refusal back, which would otherwise read as a bare failed step.
      */
     public function test_a_postinstalls_github_download_refused_by_an_anonymous_rate_limit_is_named(): void
@@ -4347,6 +4554,103 @@ OUT;
         $this->assertStringContainsString('needs the SDL2 window and input library', $match['message']);
     }
 
+    /**
+     * whelk: a Cargo workspace whose `linux` member is a GTK 4 client. Cargo runs the `-sys` build scripts in parallel,
+     * and here `pango-sys` failed first, so the probe names Pango and not `gtk4`. The answer is the same desktop one
+     * (exclude the desktop member), not "install pango from a Dockerfile", which would only move the failure to `gtk4`.
+     */
+    public function test_a_gtk_stack_library_probed_before_gtk_itself_is_named_as_a_desktop_app(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `pango-sys v0.22.0`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/pango-sys-aed5a7c4957f48e2/build-script-build` (exit status: 1)
+        --- stdout
+        cargo:rerun-if-changed=/var/cache/pa-js/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pango-sys-0.22.0/Cargo.toml
+        cargo:rerun-if-env-changed=PANGO_NO_PKG_CONFIG
+        cargo:rerun-if-env-changed=PKG_CONFIG_PATH
+        cargo:warning=
+        pkg-config exited with status code 1
+        > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags pango 'pango >= 1.50'
+        pkg-config output:
+        Package pango was not found in the pkg-config search path.
+        Perhaps you should add the directory containing `pango.pc'
+        to the PKG_CONFIG_PATH environment variable
+        Package 'pango', required by 'virtual:world', not found
+        The system library `pango` required by crate `pango-sys` was not found.
+        The file `pango.pc` needs to be installed and the PKG_CONFIG_PATH environment variable must contain its parent directory.
+        The PKG_CONFIG_PATH environment variable is not set.
+        HINT: if you have installed the library, try setting PKG_CONFIG_PATH to the directory containing `pango.pc`.
+        warning: build failed, waiting for other jobs to finish...
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-desktop-toolkit', $match['rule'] ?? null);
+        $this->assertStringContainsString(
+            'The Rust dependency `pango-sys` needs Pango, the text layout library of the GTK desktop stack (`pango`)',
+            $match['message']
+        );
+        $this->assertStringContainsString('exclude the desktop member', $match['message']);
+        $this->assertStringNotContainsString('needs the system library `pango`', $match['message']);
+    }
+
+    /**
+     * The other GTK libraries `rust:1-bookworm` lacks fail the same way when their build script runs first: ATK under
+     * GTK 3, Graphene under GTK 4. cairo and gdk-pixbuf are in the image and never get here.
+     */
+    #[DataProvider('gtkStackProbeProvider')]
+    public function test_the_other_gtk_stack_libraries_are_named_as_desktop_apps(string $crate, string $library, string $named): void
+    {
+        $output = "error: failed to run custom build command for `{$crate}`\n"
+            . "The system library `{$library}` required by crate `{$crate}` was not found.\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-desktop-toolkit', $match['rule'] ?? null);
+        $this->assertStringContainsString("needs {$named} (`{$library}`)", $match['message']);
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function gtkStackProbeProvider(): array
+    {
+        return [
+            'atk-sys' => ['atk-sys', 'atk', 'ATK, the accessibility toolkit of GTK 3'],
+            'graphene-sys' => ['graphene-sys', 'graphene-gobject-1.0', 'Graphene, the geometry library of GTK 4\'s renderer'],
+            'pangocairo-sys' => ['pangocairo-sys', 'pangocairo', 'Pango, the text layout library of the GTK desktop stack'],
+        ];
+    }
+
+    /**
+     * Dalaran: `.cargo/config.toml` sets `PYO3_CONFIG_FILE = { value = "dalaran_py/pyo3-build.cfg", relative = true }`,
+     * a file only the project's pixi task writes. The message names the variable and the file, not "its build script failed".
+     */
+    public function test_a_pyo3_config_file_the_project_generates_itself_is_named(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `pyo3-build-config v0.28.3`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/pyo3-build-config-6d39c6892db50a2d/build-script-build` (exit status: 1)
+        --- stdout
+        cargo:rerun-if-env-changed=PYO3_CONFIG_FILE
+        cargo:rerun-if-changed=/app/dalaran_py/pyo3-build.cfg
+        --- stderr
+        error: failed to parse contents of PYO3_CONFIG_FILE
+        caused by:
+        - 0: failed to open PyO3 config file at /app/dalaran_py/pyo3-build.cfg
+        - 1: No such file or directory (os error 2)
+        warning: build failed, waiting for other jobs to finish...
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-pyo3-config-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('sets `PYO3_CONFIG_FILE` to `dalaran_py/pyo3-build.cfg`', $match['message']);
+        $this->assertStringContainsString('Commit the generated file', $match['message']);
+    }
+
     /** A library that is not a window toolkit keeps the install-package advice. */
     public function test_a_library_outside_the_desktop_set_keeps_the_system_library_message(): void
     {
@@ -4386,5 +4690,128 @@ OUT;
             ."&& \"go\" \"run\" \"./util/pregenerate\" \"include/openssl/prefix_symbols.h\" exited with status: 1\n";
 
         $this->assertSame('rust-build-script-boringssl-prefix', DeployFailureExplainer::match($tooOld)['rule'] ?? null);
+    }
+
+    /**
+     * Every sentence {@see ArchiveSafety} refuses an archive with, as the deploy's own error carries it
+     * (measured on a fresh 2.5.0 install: "Error: Archive contains a path outside the project directory.").
+     * Without a rule each of them reached Monitoring as an unexplained error, one problem group per sentence.
+     */
+    #[DataProvider('archiveRefusals')]
+    public function test_explains_an_archive_the_safety_checks_refused(string $message): void
+    {
+        $match = DeployFailureExplainer::match($message);
+
+        $this->assertSame('archive-refused', $match['rule'] ?? null);
+        $this->assertStringContainsString('The archive was refused before anything was unpacked: '.$message, $match['message']);
+        $this->assertStringContainsString('Create it again from inside the folder the site should serve', $match['message']);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function archiveRefusals(): array
+    {
+        return [
+            'traversal' => ['Archive contains a path outside the project directory.'],
+            'absolute path' => ['Archive contains an absolute path.'],
+            'invalid path' => ['Archive contains an invalid path.'],
+            'special file' => ['Archive contains a special file, which cannot be hosted.'],
+            'a name unzip would rename' => ['Archive contains a file name unzip would rename on extraction, such as one with a control character, byte 0xff or a trailing ";1".'],
+        ];
+    }
+
+    /**
+     * The refusals whose sentence does not start "Archive contains": each reached Monitoring unexplained even with
+     * the rule above (a Unix-made zip with `a\b\index.html` arrived as its own problem group on 2.5.0). Their advice
+     * is not "leave out a path": the archive needs packing again, or less in it. Too many entries and a link out of
+     * the project do start "Archive contains", but "create it again from inside the folder" fixes neither: the first
+     * needs fewer files, the second that one link removed (problem group 091018382eb4292a, 2.5.1).
+     */
+    #[DataProvider('archiveRefusalsWithOwnAdvice')]
+    public function test_explains_an_archive_refusal_that_needs_another_archive(string $message, string $advice): void
+    {
+        $match = DeployFailureExplainer::match('Deploy failed: '.$message);
+
+        $this->assertSame('archive-refused', $match['rule'] ?? null);
+        $this->assertStringContainsString('The archive was refused before anything was unpacked: '.$message, $match['message']);
+        $this->assertStringContainsString($advice, $match['message']);
+        $this->assertStringNotContainsString('Create it again from inside the folder', $match['message']);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function archiveRefusalsWithOwnAdvice(): array
+    {
+        return [
+            'backslash member names' => [
+                'Archive uses backslashes in file names, which would be extracted as part of each name rather than as folders; re-create it with forward slashes.',
+                'Pack the project folder again with a standard zip tool',
+            ],
+            'unreadable member' => [
+                'Archive lists a member whose type or size cannot be read, as a zip made on VMS or an Amiga does; re-create it on Windows, macOS or Linux.',
+                'Pack the project folder again with a standard zip tool',
+            ],
+            'unpacked size cap' => [
+                'Archive unpacks to more than 2048 MB, which is more than this server accepts.',
+                'Leave out what the deploy installs or builds itself',
+            ],
+            'unpacked size ratio' => [
+                'Archive unpacks to more than 200 times its own size, which is more than this server accepts.',
+                'Leave out what the deploy installs or builds itself',
+            ],
+            'too many entries' => [
+                'Archive contains too many entries.',
+                'An archive may hold at most 100,000 files and folders. Leave out what the deploy installs or builds itself',
+            ],
+            'symlink out of the archive' => [
+                'Archive contains a symbolic link, which could redirect extraction outside the project directory.',
+                'Remove that link from the archive, or replace it with a copy of the file or folder it points to.',
+            ],
+        ];
+    }
+
+    /** The deploy log prefixes the error line with `Deploy failed: `, and Monitoring receives both shapes. */
+    public function test_explains_an_archive_refusal_quoted_after_the_deploy_failed_prefix(): void
+    {
+        $match = DeployFailureExplainer::match('Deploy failed: Archive contains a path outside the project directory.');
+
+        $this->assertSame('archive-refused', $match['rule'] ?? null);
+        $this->assertStringNotContainsString('Deploy failed: Archive', $match['message']);
+    }
+
+    /**
+     * A build that merely prints the sentence is not this refusal: the engine's own error starts the line, so only
+     * a line beginning with it is claimed (a project cannot make its deploy be explained as an archive refusal).
+     */
+    public function test_a_build_output_line_quoting_the_sentence_is_not_an_archive_refusal(): void
+    {
+        $output = "#9 1.267 Archive contains a path outside the project directory.\n"
+            .'failed to solve: process "/bin/sh -c unzip app.zip" did not complete successfully: exit code: 1';
+
+        $this->assertNotSame('archive-refused', DeployFailureExplainer::match($output)['rule'] ?? null);
+
+        $quoted = "#9 1.267 Archive uses backslashes in file names, which would be extracted as part of each name rather than as folders; re-create it with forward slashes.\n"
+            .'failed to solve: process "/bin/sh -c unzip app.zip" did not complete successfully: exit code: 1';
+        $this->assertNotSame('archive-refused', DeployFailureExplainer::match($quoted)['rule'] ?? null);
+    }
+
+    public function test_a_withdrawn_repository_says_no_tag_of_it_can_be_pulled(): void
+    {
+        $output = <<<'OUT'
+Fetching base image minio/minio:latest
+Could not get minio/minio:latest into the account: Error response from daemon: failed to resolve reference "docker.io/minio/minio:latest": docker.io/minio/minio:latest: not found
+Starting application (docker compose up -d)
+Image minio/minio:latest Error failed to resolve reference "docker.io/minio/minio:latest": docker.io/minio/minio:latest: not found
+Error response from daemon: failed to resolve reference "docker.io/minio/minio:latest": docker.io/minio/minio:latest: not found
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-not-found', $match['rule'] ?? null);
+        $this->assertSame(
+            'The base image minio/minio:latest could not be downloaded: its registry says it does not exist. That tag or '
+                .'repository was never published or has been removed, so the project has to name one that exists. If the '
+                .'image\'s repository page is gone as well, the publisher has withdrawn it: no tag of it can be pulled and '
+                .'the service needs an equivalent image.',
+            $match['message'] ?? null
+        );
     }
 }

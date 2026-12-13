@@ -51,6 +51,38 @@ class HostCompileRustToolsTest extends TestCase
         $this->lock('serde', 'tokio', 'cc', 'openssl-sys');
 
         $this->assertSame([], RustBuildTools::packages($this->dir));
+        $this->assertSame([], RustBuildTools::components($this->dir));
+    }
+
+    public function test_cargo_config_compiling_through_clippy_needs_the_component(): void
+    {
+        // open-football's .cargo/config.toml
+        file_put_contents(
+            $this->dir . '/.cargo/config.toml',
+            "[build]\nrustc-workspace-wrapper = \"clippy-driver\"\n"
+        );
+
+        $this->assertSame(['clippy'], RustBuildTools::components($this->dir));
+        $this->assertSame([], RustBuildTools::packages($this->dir));
+    }
+
+    public function test_rustc_and_wrapper_keys_name_the_component_too(): void
+    {
+        file_put_contents($this->dir . '/.cargo/config', "[build]\nrustc-wrapper = \"/usr/local/cargo/bin/clippy-driver\"\n");
+        $this->assertSame(['clippy'], RustBuildTools::components($this->dir));
+
+        file_put_contents($this->dir . '/.cargo/config', "[build]\nrustc = \"clippy-driver\"\nrustc-wrapper = \"sccache\"\n");
+        $this->assertSame(['clippy'], RustBuildTools::components($this->dir));
+    }
+
+    public function test_a_cargo_config_without_a_clippy_wrapper_needs_no_component(): void
+    {
+        file_put_contents(
+            $this->dir . '/.cargo/config.toml',
+            "[build]\nrustc-wrapper = \"sccache\"\nrustflags = [\"-C\", \"link-arg=-fuse-ld=mold\"]\n"
+        );
+
+        $this->assertSame([], RustBuildTools::components($this->dir));
     }
 
     public function test_protobuf_cmake_and_bindgen_crates_name_their_tools(): void
@@ -102,6 +134,16 @@ class HostCompileRustToolsTest extends TestCase
         );
     }
 
+    public function test_a_pcap_crate_names_the_libpcap_development_package(): void
+    {
+        // github.com/jasonish/evebox: every crate compiled, then the link of the
+        // binary failed with `unable to find library -lpcap`, because the `pcap`
+        // crate links the system libpcap and rust:1-bookworm has no libpcap.so.
+        $this->lock('pcap', 'libc', 'axum', 'serde');
+
+        $this->assertSame(['libpcap-dev'], RustBuildTools::packages($this->dir));
+    }
+
     public function test_desktop_and_go_build_scripts_stay_unmapped(): void
     {
         // remux/fora/socai/honeclaw pull GTK from a desktop workspace member the server
@@ -126,12 +168,42 @@ class HostCompileRustToolsTest extends TestCase
         $this->assertNull(RustBuildToolsImage::dockerfile('rust:1-bookworm', []));
     }
 
+    public function test_image_installs_the_rustup_components_it_needs(): void
+    {
+        $dockerfile = (string) RustBuildToolsImage::dockerfile('rust:1-bookworm', [], ['clippy']);
+
+        $this->assertSame("FROM rust:1-bookworm\nRUN rustup component add clippy\n", $dockerfile);
+        $this->assertNotSame(
+            RustBuildToolsImage::tag('rust:1-bookworm', [], ['clippy']),
+            RustBuildToolsImage::tag('rust:1-bookworm', ['cmake'])
+        );
+        $this->assertNull(RustBuildToolsImage::dockerfile('rust:1-bookworm', [], ['clippy; rm -rf /']));
+        $this->assertNull(RustBuildToolsImage::dockerfile('rust:1-bookworm', [], []));
+    }
+
     public function test_rust_compile_runs_in_the_tools_image(): void
     {
         $this->lock('prost-build');
         $tag = (string) RustBuildToolsImage::tag('rust:1-bookworm', ['libprotobuf-dev', 'protobuf-compiler']);
 
         $this->assertSame($tag, $this->compileImage($tag, ['libprotobuf-dev', 'protobuf-compiler']));
+    }
+
+    public function test_rust_compile_through_clippy_runs_in_the_component_image(): void
+    {
+        // open-football: no build-script package, but its cargo config compiles every crate through clippy.
+        $this->lock('serde');
+        file_put_contents($this->dir . '/.cargo/config.toml', "[build]\nrustc-workspace-wrapper = \"clippy-driver\"\n");
+        $tag = (string) RustBuildToolsImage::tag('rust:1-bookworm', [], ['clippy']);
+
+        $this->assertSame($tag, $this->compileImage($tag, [], ['clippy']));
+    }
+
+    public function test_rust_compile_through_clippy_keeps_the_build_image_when_the_component_image_fails(): void
+    {
+        file_put_contents($this->dir . '/.cargo/config.toml', "[build]\nrustc-workspace-wrapper = \"clippy-driver\"\n");
+
+        $this->assertSame('rust:1-bookworm', $this->compileImage(null, [], ['clippy']));
     }
 
     public function test_rust_compile_keeps_the_build_image_when_the_tools_image_fails(): void
@@ -156,8 +228,20 @@ class HostCompileRustToolsTest extends TestCase
 
         $this->assertSame(RustBuildToolsImage::tag('rust:1-bookworm', ['cmake']), $tag);
         $this->assertCount(1, $commands->built);
-        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildToolsImage -- '.$tag.' pull', $commands->built[0]);
-        $this->assertStringContainsString(' rust:1-bookworm 1 cmake;', $commands->built[0]);
+        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildEngineImage -- '.$tag.' pull', $commands->built[0]);
+        $this->assertStringContainsString("FROM rust:1-bookworm\n", $commands->built[0]);
+    }
+
+    public function test_component_image_installs_clippy_on_the_host_when_missing(): void
+    {
+        [$bases, $commands] = $this->bases(hostHasImage: false);
+
+        $tag = $bases->ensureRustBuild('rust:1-bookworm', [], ['clippy']);
+
+        $this->assertSame(RustBuildToolsImage::tag('rust:1-bookworm', [], ['clippy']), $tag);
+        $this->assertCount(1, $commands->built);
+        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildEngineImage -- '.$tag.' pull', $commands->built[0]);
+        $this->assertStringContainsString("RUN rustup component add clippy\n", $commands->built[0]);
     }
 
     public function test_tools_image_already_on_the_host_is_not_rebuilt(): void
@@ -178,15 +262,16 @@ class HostCompileRustToolsTest extends TestCase
     /**
      * @param string|false|null $tag what ensureRustBuild() answers; false = must not be asked
      * @param list<string> $packages
+     * @param list<string> $components
      */
-    private function compileImage(string|false|null $tag, array $packages = []): string
+    private function compileImage(string|false|null $tag, array $packages = [], array $components = []): string
     {
         $bases = $this->createMock(SharedBaseImages::class);
         if ($tag === false) {
             $bases->expects($this->never())->method('ensureRustBuild');
         } else {
             $bases->expects($this->once())->method('ensureRustBuild')
-                ->with('rust:1-bookworm', $packages)
+                ->with('rust:1-bookworm', $packages, $components)
                 ->willReturn($tag);
         }
         $inner = $this->createStub(InnerDocker::class);

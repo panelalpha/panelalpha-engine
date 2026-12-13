@@ -26,8 +26,7 @@ final class Images
     public const COMPOSER_IMAGE = 'composer:2';
 
     /**
-     * Where the shared PHP base gets `install-php-extensions` from. Only that
-     * build uses it, but the prewarmer and the seeder ask for it too.
+     * Where the shared PHP base gets `install-php-extensions` from; the prewarmer and the seeder ask for it too.
      */
     public const PHP_EXTENSION_INSTALLER_IMAGE = 'mlocati/php-extension-installer';
 
@@ -74,13 +73,10 @@ final class Images
             return [];
         }
 
-        $requirements = RuntimeRegistry::resolveAll(
-            $manifest->requires,
-            ProjectContext::make($projectDir, ProjectContext::listRootFiles($projectDir)),
-            true
-        );
+        $context = ProjectContext::make($projectDir, ProjectContext::listRootFiles($projectDir));
+        $requirements = RuntimeRegistry::resolveAll($manifest->requires, $context, true);
 
-        return array_values(array_unique(self::requiredImages($manifest, $requirements, $projectDir)));
+        return array_values(array_unique(self::requiredImages($manifest, $requirements, $context)));
     }
 
     /**
@@ -89,18 +85,18 @@ final class Images
      * @param  list<Requirement>  $requirements
      * @return list<string>
      */
-    private static function requiredImages(PlatformManifest $manifest, array $requirements, string $projectDir): array
+    private static function requiredImages(PlatformManifest $manifest, array $requirements, ProjectContext $context): array
     {
         $images = [];
         $runtimeImage = ImageResolver::runtimeImage($requirements);
         if ($runtimeImage !== null) {
-            $images[] = $runtimeImage;
+            $images[] = RubyRuntime::withGlibcFor($runtimeImage, $context);
         }
         foreach (ImageResolver::buildImages($requirements) as $image) {
             $images[] = $image;
         }
         if (isset($manifest->requires['dotnet'])) {
-            $node = DotnetRuntime::nodeBuildImage($projectDir);
+            $node = DotnetRuntime::nodeBuildImage($context->projectDir);
             if ($node !== null) {
                 $images[] = $node;
             }
@@ -146,8 +142,7 @@ final class Images
     }
 
     /**
-     * Node majors a project can resolve to, oldest first. Exposed for
-     * HostPrewarmPlan.
+     * Node majors a project can resolve to, oldest first, for HostPrewarmPlan.
      *
      * @return list<string>
      */

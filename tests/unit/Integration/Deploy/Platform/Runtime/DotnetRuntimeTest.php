@@ -490,11 +490,9 @@ XML);
     }
 
     /**
-     * Jellyfin's layout, and the failure that found this: publishing the
-     * directory publishes Jellyfin.sln, whose 17 xUnit v3 test projects
-     * hard-error on the global -p:UseAppHost=false the build used to pass.
-     * Every runtime project published fine and the build still failed,
-     * because MSBuild's exit code is the build's.
+     * Jellyfin's layout: publishing the directory would publish Jellyfin.sln,
+     * whose xUnit v3 test projects hard-error on a global
+     * -p:UseAppHost=false, and MSBuild's exit code is the build's.
      */
     public function test_it_publishes_the_entry_project_not_the_solution(): void
     {
@@ -536,6 +534,51 @@ XML);
         $this->assertNull(DotnetRuntime::entryProject($this->dir));
     }
 
+    /**
+     * wso2/agent-manager: its only .NET project is samples/dotnet-agent, a telemetry demo. Publishing it deployed the
+     * demo, which exits for a missing `AMP_OTEL_ENDPOINT` and restart-loops behind the published port.
+     */
+    public function test_a_repository_of_samples_is_not_claimed(): void
+    {
+        $this->write('samples/dotnet-agent/dotnet-agent.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web">'
+            . '<PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>');
+
+        $this->assertNull(DotnetRuntime::entryProject($this->dir));
+        $this->assertTrue(DotnetRuntime::servesNothing($this->dir));
+        $this->assertSame('samples/dotnet-agent/dotnet-agent.csproj', DotnetRuntime::sampleProject($this->dir));
+        $this->assertFalse((new DotnetProjectProbe())->evaluate($this->context()));
+    }
+
+    /** The application wins even when a sample folder sorts before it. */
+    public function test_a_sample_folder_is_never_the_entry_point(): void
+    {
+        $this->write('samples/dotnet-agent/dotnet-agent.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+        $this->write('src/Zebra.Web/Zebra.Web.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+
+        $this->assertSame('src/Zebra.Web/Zebra.Web.csproj', DotnetRuntime::entryProject($this->dir));
+    }
+
+    /**
+     * duplicati/duplicati keeps its samples in example folders too; an `examples/` project is passed over the same way.
+     */
+    public function test_an_examples_folder_is_passed_over_for_the_server(): void
+    {
+        $this->write('examples/UsageExample/UsageExample.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+        $this->write('src/Zebra.Server/Zebra.Server.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+
+        $this->assertSame('src/Zebra.Server/Zebra.Server.csproj', DotnetRuntime::entryProject($this->dir));
+    }
+
+    /** The folder's name only: a project called `Sample.Grpc` is prometheus-net's application. */
+    public function test_a_project_named_like_a_sample_word_is_still_the_app(): void
+    {
+        $this->write('Sample.Grpc/Sample.Grpc.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+        $this->write('AmpDotnetAgent/AmpDotnetAgent.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+
+        $this->assertNull(DotnetRuntime::sampleProject($this->dir));
+        $this->assertSame('AmpDotnetAgent/AmpDotnetAgent.csproj', DotnetRuntime::entryProject($this->dir));
+    }
+
     /** A console app hosting ASP.NET Core without the web SDK is still the application. */
     public function test_an_executable_project_is_the_entry_point(): void
     {
@@ -570,8 +613,7 @@ XML);
     }
 
     /**
-     * Fictiverse/Redream: a WinForms app the Linux SDK cannot build. Claimed, the
-     * build ran `dotnet publish` with no project and failed on the solution.
+     * Fictiverse/Redream: a WinForms app the Linux SDK cannot build.
      */
     public function test_a_windows_desktop_app_is_not_claimed(): void
     {

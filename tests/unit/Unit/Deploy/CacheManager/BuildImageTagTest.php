@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Deploy\CacheManager;
 
+use App\Lib\Deploy\CacheManager\BuildToolsRecipe;
 use App\Lib\Deploy\CacheManager\NodeBuildImage;
 use App\Lib\Deploy\CacheManager\RustBuildToolsImage;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -73,6 +74,28 @@ class BuildImageTagTest extends TestCase
         ), 0, 8), RustBuildToolsImage::tag(' rust:1-bookworm ', ['protobuf-compiler', 'mold', 'cmake', 'mold']));
     }
 
+    public function test_rustup_components_get_their_own_layer_after_the_packages(): void
+    {
+        $dockerfile = "FROM rust:1-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends cmake"
+            ." && rm -rf /var/lib/apt/lists/*\nRUN rustup component add clippy rust-src\n";
+
+        $this->assertSame($dockerfile, RustBuildToolsImage::dockerfile('rust:1-bookworm', ['cmake'], ['rust-src', 'clippy', 'clippy']));
+        $this->assertSame(
+            self::expected('panelalpha/build-rust', 'rust-1-bookworm', $dockerfile),
+            RustBuildToolsImage::tag('rust:1-bookworm', ['cmake'], ['rust-src', 'clippy'])
+        );
+        $this->assertSame("FROM rust:1-bookworm\nRUN rustup component add clippy\n", RustBuildToolsImage::dockerfile('rust:1-bookworm', [], ['clippy']));
+    }
+
+    public function test_the_recipe_carries_the_packages_and_the_components(): void
+    {
+        $recipe = RustBuildToolsImage::recipe('rust:1-bookworm', ['cmake'], ['clippy']);
+
+        $this->assertInstanceOf(BuildToolsRecipe::class, $recipe);
+        $this->assertSame(['cmake'], $recipe->packages);
+        $this->assertSame(['clippy'], $recipe->components);
+    }
+
     public function test_an_unbuildable_pair_has_no_tag(): void
     {
         $this->assertNull(NodeBuildImage::tag('gradle:9', "node:22\nRUN id"));
@@ -80,5 +103,8 @@ class BuildImageTagTest extends TestCase
         $this->assertNull(RustBuildToolsImage::tag('rust:1', []));
         $this->assertNull(RustBuildToolsImage::tag('rust:1', ['Bad_Name']));
         $this->assertNull(RustBuildToolsImage::tag("rust:1\nRUN id", ['cmake']));
+        $this->assertNull(RustBuildToolsImage::tag('rust:1', [], ['Clippy']));
+        $this->assertNull(RustBuildToolsImage::tag('rust:1', ['cmake'], ['clippy rust-src']));
+        $this->assertNull(RustBuildToolsImage::tag('rust:1', [], []));
     }
 }

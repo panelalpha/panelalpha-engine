@@ -42,16 +42,9 @@ class SystemPackagesTest extends TestCase
     }
 
     /**
-     * The regression this exists to hold.
-     *
-     * psych is Ruby's YAML parser. It builds a native extension against
-     * libyaml and, since Ruby 3.4, is no longer bundled with the interpreter —
-     * so bundler resolves and compiles it. Everything that pulls in rdoc does,
-     * which is railties, which is every Rails app.
-     *
-     * Without libyaml-dev, digitalocean/sample-rails stops at `An error
-     * occurred while installing psych (5.2.6), and Bundler cannot continue`,
-     * four dependency levels away from anything the Gemfile names.
+     * psych, Ruby's YAML parser, builds a native extension against libyaml and
+     * since Ruby 3.4 is not bundled with the interpreter, so bundler compiles
+     * it for everything that pulls in rdoc: railties, so every Rails app.
      */
     public function test_libyaml_is_always_installed(): void
     {
@@ -138,5 +131,14 @@ class SystemPackagesTest extends TestCase
         $this->assertFalse(Gemfile::fromContents('', "  specs:\n    twitter-text (3.1.0)\n      idn-ruby\n")->locks('idn-ruby'));
         $this->assertTrue(Gemfile::fromContents("gem 'idn-ruby'\n")->requires('idn-ruby'));
         $this->assertContains('libidn-dev', SystemPackages::for(Gemfile::fromContents("gem 'idn-ruby'\n")));
+    }
+
+    public function test_the_lockfile_version_drops_the_platform_and_takes_the_highest(): void
+    {
+        $gemfile = Gemfile::fromContents('', "  specs:\n    libv8-node (24.12.0)\n    libv8-node (24.12.0-x86_64-linux)\n      x (1)\n");
+
+        $this->assertSame('24.12.0', $gemfile->lockedVersion('libv8-node'));
+        $this->assertNull($gemfile->lockedVersion('mini_racer'));
+        $this->assertNull(Gemfile::fromContents('', "  specs:\n    mini_racer (0.22.2)\n      libv8-node (~> 24.12.0)\n")->lockedVersion('libv8-node'));
     }
 }

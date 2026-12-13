@@ -61,7 +61,7 @@ A few ready-made apps, such as WordPress, are recognised even when they also shi
 
 ### When the first match fails
 
-A repository often matches more than one kind of project: a `composer.json` and a `package.json` side by side are both PHP and Node. If the deploy fails with the first match, the engine tries the next one, in the same order, until one starts. A Node project with lockfiles for more than one package manager tries each of them before the next kind of project: Bun, then npm.
+A repository often matches more than one kind of project: a `composer.json` and a `package.json` side by side are both PHP and Node. If the deploy fails with the first match, the engine tries the next one, in the same order, until one starts. A Node project with lockfiles for more than one package manager tries each of them before the next kind of project: Bun, then npm. A repository with its own `Dockerfile` or Compose file is the exception: when that build fails, the deploy fails with its error, and no other kind of project is tried in its place. Only another `Dockerfile` or Compose file of the repository may be tried after it.
 
 The deploy log names every attempt:
 

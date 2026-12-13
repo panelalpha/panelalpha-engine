@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Platform\Runtime\Python;
 
+use App\Lib\Deploy\CacheManager\PythonBaseImage;
+
 /**
  * The apt packages a Python image needs when pip finds no wheel and must compile on a headerless slim
  * image; kept apart from the Ruby class while only the edited lists differ. No Laravel dependencies.
@@ -31,21 +33,16 @@ final class SystemPackages
         'pymysql' => 'default-libmysqlclient-dev',
         'pillow' => 'libjpeg-dev zlib1g-dev',
         'lxml' => 'libxml2-dev libxslt1-dev',
-        // pycairo ships no wheel: its meson build queries cairo's pkg-config file and
-        // aborts with `Dependency "cairo" not found (tried pkg-config)` without it.
+        // pycairo ships no wheel; its meson build needs cairo's pkg-config file.
         'pycairo' => 'libcairo2-dev',
         // A Jupyter package's sdist builds its frontend during `pip install`, and
         // hatch-jupyter-builder's jlpm needs a Node before it can run yarn.
         'hatch-jupyter-builder' => 'nodejs npm',
-        // PyAV publishes source only for 14.x: pip compiles its FFmpeg bindings and asks
-        // pkg-config for all seven modules at once. The Debian 13 images (python:3.12
-        // and newer) carry FFmpeg 7, the major PyAV 14 builds against.
+        // PyAV publishes source only for 14.x and compiles against FFmpeg 7, which the
+        // Debian 13 images (python:3.12 and newer) carry.
         'av' => 'libavformat-dev libavcodec-dev libavdevice-dev libavutil-dev '
             .'libavfilter-dev libswscale-dev libswresample-dev',
-        // PyAudio publishes source distributions; its extension compiles against PortAudio
-        // and stops at `fatal error: portaudio.h: No such file or directory` on an image
-        // that carries the library's headers nowhere. Most robotics projects never name it:
-        // this package is the one their manifest does name that pulls it in.
+        // PyAudio publishes source distributions; its extension compiles against PortAudio's headers.
         'pyaudio' => 'portaudio19-dev',
         'unitree-webrtc-connect' => 'portaudio19-dev',
         'pyyaml' => 'libyaml-dev',
@@ -56,8 +53,19 @@ final class SystemPackages
     ];
 
     /**
-     * The guess when nothing is recognised: Django's default, and an unused
-     * -dev package costs host build time once rather than a failed deploy.
+     * Distribution name => apt packages it compiles against, for a dependency only a lockfile names. Kept
+     * short: reading every {@see PACKAGE_LIBRARIES} entry from a lockfile would push an ordinary project past
+     * {@see PythonBaseImage::MAX_PACKAGES} and lose the base image.
+     *
+     * @var array<string, string>
+     */
+    private const TRANSITIVE_LIBRARIES = [
+        'pyaudio' => 'portaudio19-dev',
+    ];
+
+    /**
+     * The guess when nothing is recognised: Django's default; an unused -dev package costs build time once,
+     * not a failed deploy.
      */
     private const DEFAULT_DATABASE_PACKAGE = 'libpq-dev';
 
@@ -77,11 +85,14 @@ final class SystemPackages
      *
      * @param  list<string>  $manifests  contents of requirements.txt, pyproject.toml,
      *                                   Pipfile — whatever the project ships
+     * @param  list<string>  $locks  contents of uv.lock, poetry.lock, Pipfile.lock — what the
+     *                               manifests resolve into, transitive dependencies included
      * @return list<string>
      */
-    public static function for(array $manifests): array
+    public static function for(array $manifests, array $locks = []): array
     {
         $text = strtolower(implode("\n", array_filter($manifests, 'is_string')));
+        $locked = strtolower(implode("\n", array_filter($locks, 'is_string')));
 
         $packages = self::ALWAYS;
         $matched = false;
@@ -94,6 +105,12 @@ final class SystemPackages
                 || str_contains($libraries, 'libmysqlclient')
             ) {
                 $matched = true;
+            }
+        }
+
+        foreach (self::TRANSITIVE_LIBRARIES as $distribution => $libraries) {
+            if (self::mentions($text, $distribution) || self::mentions($locked, $distribution)) {
+                $packages = self::withLibraries($packages, $libraries);
             }
         }
 
@@ -120,8 +137,8 @@ final class SystemPackages
     }
 
     /**
-     * Bounded on both sides by the distribution-name character set, so `psycopg` does not fire
-     * inside `psycopg2-binary`, a URL or a comment.
+     * Bounded on both sides by the distribution-name character set, so `psycopg` does not match inside
+     * `psycopg2-binary`, a URL or a comment.
      */
     private static function mentions(string $text, string $distribution): bool
     {

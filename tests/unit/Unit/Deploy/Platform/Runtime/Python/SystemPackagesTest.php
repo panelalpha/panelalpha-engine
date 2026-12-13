@@ -9,12 +9,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\SystemPackagesFixtures;
 
 /**
- * What a Python image needs installed before pip can build anything.
- *
- * The case that made this necessary: a Django project with `psycopg2-binary` in
- * requirements.txt died on `Error: pg_config executable not found` — pip had no
- * wheel for that interpreter, fell back to the C source, and python:3.12-slim
- * has neither a compiler nor libpq headers.
+ * What a Python image needs installed before pip can build anything: with no wheel for the interpreter, pip falls back
+ * to C sources (`psycopg2-binary` needs `pg_config`), and python:3.12-slim has neither a compiler nor libpq headers.
  */
 class SystemPackagesTest extends TestCase
 {
@@ -200,12 +196,8 @@ class SystemPackagesTest extends TestCase
     }
 
     /**
-     * PowerDNS-Admin: an ordinary requirements.txt naming Postgres, MySQL, lxml,
-     * PyYAML, cryptography and python-ldap — thirteen packages with the four
-     * every project gets. A cap on that count would leave it with no base image
-     * at all: the deploy would run on the stock `python:3.12-slim`, which has
-     * neither pkg-config nor a compiler, and die on
-     * `/bin/sh: 1: pkg-config: not found`.
+     * PowerDNS-Admin's ordinary requirements.txt matches many entries; it still gets a base image, since the stock
+     * `python:3.12-slim` has neither pkg-config nor a compiler.
      */
     public function test_a_manifest_that_matches_many_entries_still_gets_an_image(): void
     {
@@ -218,9 +210,38 @@ class SystemPackagesTest extends TestCase
         $this->assertNotNull(PythonBaseImage::tag('python:3.12-slim', $packages));
     }
 
-    // -------------------------------------------------------------------------
+    /**
+     * dimos installs `pyaudio` through `unitree-webrtc-connect`, so its pyproject.toml names neither and only the
+     * lockfile says `pyaudio`, whose build needs `portaudio.h`.
+     */
+    public function test_a_native_dependency_only_the_lockfile_names_gets_its_headers(): void
+    {
+        $packages = SystemPackages::for(
+            ["[project]\nname = \"dimos\"\ndependencies = [\"torch\"]\n\n[tool.uv]\ndev-dependencies = [\"dimos\[tests\]\"]\n"],
+            ["[[package]]\nname = \"pyaudio\"\nversion = \"0.2.14\"\nsource = { registry = \"https://pypi.org/simple\" }\n"]
+        );
+
+        $this->assertContains('portaudio19-dev', $packages);
+    }
+
+    /**
+     * The lockfile is read for the names on the transitive list and nothing else: a resolved
+     * dependency tree names half of {@see PACKAGE_LIBRARIES}, and installing all of it is how a base
+     * image goes over {@see PythonBaseImage::MAX_PACKAGES} and the project loses it entirely.
+     */
+    public function test_a_lockfile_does_not_pull_in_every_manifest_library(): void
+    {
+        $packages = SystemPackages::for(
+            ["[project]\nname = \"app\"\n"],
+            ["[[package]]\nname = \"cryptography\"\n\n[[package]]\nname = \"lxml\"\n\n[[package]]\nname = \"pycurl\"\n"]
+        );
+
+        $this->assertNotContains('libssl-dev', $packages);
+        $this->assertNotContains('libxml2-dev', $packages);
+        $this->assertNotContains('libcurl4-openssl-dev', $packages);
+    }
+
     // The image built from them
-    // -------------------------------------------------------------------------
 
     public function test_the_tag_is_derived_from_the_official_python_tag(): void
     {

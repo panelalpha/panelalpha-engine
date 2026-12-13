@@ -237,6 +237,24 @@ class ApplicationReportTest extends ReportTestCase
         $this->assertSame([], $report['candidates']);
     }
 
+    /** wso2/agent-manager: the only .NET project is a telemetry sample, which is what the deploy ran. */
+    public function test_a_dotnet_repository_of_samples_names_them_as_the_reason(): void
+    {
+        $sample = 'samples/dotnet-agent/dotnet-agent.csproj';
+        $this->write($sample, '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup>'
+            . '<TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>');
+
+        $report = $this->report(['strategy' => Strategies::FALLBACK]);
+
+        $this->assertSame(DeployVerdict::PLACEHOLDER, $report['verdict']);
+        $this->assertSame(
+            DeployVerdict::UNRECOGNISED . sprintf(DeployVerdict::DOTNET_SAMPLE_ONLY, $sample),
+            $report['issue']['message']
+        );
+        $this->assertStringNotContainsString('none serves HTTP', $report['issue']['message']);
+        $this->assertSame([], $report['candidates']);
+    }
+
     /** An inspection fetches no project file four folders down, so BootstrapAdmin's web project reads as empty. */
     public function test_a_dotnet_project_the_inspection_did_not_read_leaves_the_verdict_open(): void
     {

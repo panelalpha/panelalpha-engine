@@ -31,6 +31,8 @@ final class Arguments
 
     private const APT_PACKAGE = '/\A[a-z0-9][a-z0-9.+-]*\z/';
 
+    private const RUSTUP_COMPONENT = '/\A[a-z0-9][a-z0-9-]*\z/';
+
     private const SETTING_VALUE = '~\A[A-Za-z0-9_./@:,*+-]{0,16384}\z~';
 
     private const HOSTNAME = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*';
@@ -138,6 +140,12 @@ final class Arguments
     public static function aptPackage(string $name): string
     {
         return self::matching(self::APT_PACKAGE, 'apt package', $name);
+    }
+
+    /** A rustup component name, as `rustup component add` takes one. */
+    public static function rustupComponent(string $name): string
+    {
+        return self::matching(self::RUSTUP_COMPONENT, 'rustup component', $name);
     }
 
     /** An environment variable or build argument name. */

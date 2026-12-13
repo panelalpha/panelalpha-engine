@@ -12,8 +12,8 @@ use App\Lib\Deploy\Platform\Runtime\Ruby\Gemfile;
 final class RubyRuntime implements Runtime
 {
     /**
-     * Minors the engine seeds into accounts, and the compiled-in fallback for
-     * the catalogue's `versions`. A prewarm hint, not a whitelist.
+     * Minors the engine seeds into accounts, and the fallback for the catalogue's `versions`. A prewarm hint,
+     * not a whitelist.
      */
     public const MINORS = ['3.2', '3.3', '3.4'];
 
@@ -57,12 +57,80 @@ final class RubyRuntime implements Runtime
     }
 
     /**
-     * The one entry point for "which Ruby does this project get", for any directory: its callers are already
+     * The single answer to "which Ruby does this project get", for any directory: its callers are already
      * inside a Ruby deploy and need an image, not a verdict.
      */
     public static function imageFor(ProjectContext $context): string
     {
-        return self::imageTag(self::versionFor($context));
+        return self::withGlibcFor(self::imageTag(self::versionFor($context)), $context);
+    }
+
+    /** $image, or its newer-glibc variant when it is a bookworm Ruby this project's gems cannot load on. */
+    public static function withGlibcFor(string $image, ProjectContext $context): string
+    {
+        $newer = self::newerGlibcImage($image);
+
+        return $newer !== null && self::needsNewerGlibc(Gemfile::of($context)) ? $newer : $image;
+    }
+
+    /**
+     * The Debian 13 variant, glibc 2.41, for a lockfile whose prebuilt native library needs a newer glibc than
+     * bookworm's 2.36: the extension then links, but fails to load at the app's first start.
+     */
+    public const NEWER_GLIBC_VARIANT = 'slim-trixie';
+
+    /**
+     * Gems whose Linux (gnu) prebuild needs glibc 2.38 from this version on => that version. libv8-node 24.12
+     * references `__isoc23_strtoll`, so mini_racer exits with `undefined symbol: __isoc23_strtoll` on bookworm;
+     * 24.1 does not.
+     *
+     * @var array<string, string>
+     */
+    private const NEWER_GLIBC_GEMS = ['libv8-node' => '24.12'];
+
+    /**
+     * Minor => its first release with a trixie image; Docker Hub has none for the releases before it.
+     *
+     * @var array<string, string>
+     */
+    private const NEWER_GLIBC_SINCE = ['3.2' => '3.2.9', '3.3' => '3.3.9', '3.4' => '3.4.5'];
+
+    /** Whether Gemfile.lock resolves a gem whose prebuild cannot load on bookworm. */
+    public static function needsNewerGlibc(Gemfile $gemfile): bool
+    {
+        foreach (self::NEWER_GLIBC_GEMS as $gem => $since) {
+            $locked = $gemfile->lockedVersion($gem);
+            if ($locked !== null && version_compare($locked, $since, '>=')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * `ruby:4.0.1-slim-bookworm` → `ruby:4.0.1-slim-trixie`; null for any other image, an operator's own included, and for a
+     * Ruby that has no trixie image.
+     */
+    public static function newerGlibcImage(string $image): ?string
+    {
+        if (preg_match('#^(?:docker\.io/(?:library/)?)?ruby:([0-9][0-9.]*)-slim-bookworm$#', trim($image), $m) !== 1
+            || ! self::hasNewerGlibcImage($m[1])) {
+            return null;
+        }
+
+        return 'ruby:'.$m[1].'-'.self::NEWER_GLIBC_VARIANT;
+    }
+
+    private static function hasNewerGlibcImage(string $version): bool
+    {
+        if (version_compare($version, '4', '>=')) {
+            return true;
+        }
+        $minor = implode('.', array_slice(explode('.', $version), 0, 2));
+        $since = self::NEWER_GLIBC_SINCE[$minor] ?? null;
+
+        return $since !== null && ($version === $minor || version_compare($version, $since, '>='));
     }
 
     /** The official image for a Ruby version, in the variant the engine serves with. */

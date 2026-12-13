@@ -23,6 +23,7 @@ use App\Lib\Deploy\Platform\Runtime\Php\AssetPublish;
 use App\Lib\Deploy\Platform\Runtime\Python\MkDocsBuild;
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
+use App\Lib\Deploy\Platform\Runtime\RubyRuntime;
 use App\Lib\Deploy\Platform\Runtime\RuntimeRegistry;
 use App\Lib\Deploy\Platform\Runtime\RustRuntime;
 use App\Lib\Deploy\Platform\Runtime\SiteGeneratorBuild;
@@ -39,7 +40,7 @@ final class PlatformValues
 {
     /**
      * The context a manifest's own application sits in, the project root unless `app_root` moved it: toolchains
-     * belong to the application, and phpBB's composer.json lives in phpBB/. A probe's `app_root` counts too (Django's).
+     * belong to the application. A probe's `app_root` counts too.
      *
      * @param  array<string, mixed>  $decision
      */
@@ -56,8 +57,8 @@ final class PlatformValues
     }
 
     /**
-     * The Next workspace the probe found when the repository root has no package.json to install it from
-     * (storyden's web/): that workspace is the whole JS project. Null otherwise.
+     * The Next workspace the probe found when the repository root has no package.json to install it from:
+     * that workspace is the whole JS project. Null otherwise.
      *
      * @param  array<string, mixed>  $decision
      */
@@ -153,7 +154,7 @@ final class PlatformValues
 
     /**
      * Images and the deploy-log toolchain lines (which version, from which file). A manifest naming its own
-     * `image` makes an unreadable project manifest non-fatal (osTicket ships no composer.json).
+     * `image` makes an unreadable or missing project manifest non-fatal.
      *
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
@@ -237,7 +238,7 @@ final class PlatformValues
 
     /**
      * A Java build whose helper scripts run python3 gets it in the build stage: the Maven and Gradle images carry a
-     * JDK and no interpreter, so the antrun step dies on `Cannot run program "python3"` (Ranger).
+     * JDK and no interpreter, so an antrun step dies on `Cannot run program "python3"`.
      *
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
@@ -280,6 +281,7 @@ final class PlatformValues
                 'rust.packages' => RustRuntime::systemPackages(),
                 'rust.build' => RustRuntime::buildCommand($dir),
                 'rust.start' => RustRuntime::startCommand($dir),
+                'go.download' => GoRuntime::downloadCommand($context),
                 'go.build' => GoRuntime::buildCommand($dir, $context->sourceUrl),
                 'dotnet.build' => DotnetRuntime::buildCommand($dir),
                 'dotnet.start' => DotnetRuntime::startCommand(),
@@ -408,8 +410,8 @@ final class PlatformValues
     }
 
     /**
-     * Project the resolved commands onto the legacy fields the Dockerfile generators read, `optional` re-applied:
-     * without it Laravel's package-discover fails every project that lacks the script.
+     * Project the resolved commands onto the legacy fields the Dockerfile generators read, `optional` re-applied,
+     * so an optional step (Laravel's package-discover) cannot fail a project that lacks it.
      *
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
@@ -447,8 +449,7 @@ final class PlatformValues
     }
 
     /**
-     * The image the application runs in, from the manifest's `requires`.
-     * A literal `image:` wins when the manifest sets one.
+     * The image the application runs in, from the manifest's `requires`; a literal `image:` wins.
      */
     private static function image(PlatformManifest $manifest, ProjectContext $context): ?string
     {
@@ -459,14 +460,14 @@ final class PlatformValues
             return null;
         }
 
-        return ImageResolver::runtimeImage(
-            RuntimeRegistry::resolveAll($manifest->requires, $context)
-        );
+        $image = ImageResolver::runtimeImage(RuntimeRegistry::resolveAll($manifest->requires, $context));
+
+        return $image === null ? null : RubyRuntime::withGlibcFor($image, $context);
     }
 
     /**
-     * The final stage's base, with `{version}` filled in from the requirement
-     * that chose the build image, so the two cannot drift apart.
+     * The final stage's base, with `{version}` filled in from the requirement that chose the build image,
+     * so the two cannot drift apart.
      */
     private static function runtimeImage(PlatformManifest $manifest, ProjectContext $context): ?string
     {
@@ -545,8 +546,7 @@ final class PlatformValues
     }
 
     /**
-     * Hand the manifest's declared defaults to the recipe layer's package
-     * manager resolution and take back what it decides.
+     * The manifest's declared defaults, resolved by the recipe layer's package manager logic.
      *
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
@@ -618,8 +618,7 @@ final class PlatformValues
     }
 
     /**
-     * The manifest's default build, naming the Angular project whose output is
-     * served when the workspace holds several.
+     * The manifest's default build, naming the Angular project whose output is served when the workspace holds several.
      *
      * @param  array<string, mixed>  $decision
      */

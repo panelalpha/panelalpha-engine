@@ -1,0 +1,7 @@
+FROM {{ image }}
+{{# packages }}
+RUN apt-get update && apt-get install -y --no-install-recommends {{ packages }} && rm -rf /var/lib/apt/lists/*
+{{/ packages }}
+{{# components }}
+RUN rustup component add {{ components }}
+{{/ components }}

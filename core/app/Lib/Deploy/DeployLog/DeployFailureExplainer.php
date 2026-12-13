@@ -9,6 +9,7 @@ use App\Lib\Deploy\Dind\InnerBuildLimit;
 use App\Lib\Deploy\Dind\RegistryAuth;
 use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
+use App\Lib\Deploy\Source\ArchiveSafety;
 use App\Lib\Findings\Finding;
 use App\Lib\Findings\FindingException;
 use App\Support\DockerHubLogin;
@@ -27,6 +28,12 @@ class DeployFailureExplainer
 
     /** Leads the failure of a deploy whose submodules could not be fetched. */
     public const SUBMODULE_FAILURE = "The repository's submodules could not be fetched";
+
+    /** Follows `Could not read <name>: ` in the refusal of an uploaded archive its own listing tool (unzip, tar) cannot read. */
+    public const UNREADABLE_ARCHIVE = 'the file is empty, damaged or not a';
+
+    /** Follows `The archive <name> ` in the refusal of an uploaded archive that lists no file, only folders or nothing at all. */
+    public const EMPTY_ARCHIVE = 'holds no files, so there is nothing to deploy';
 
     /** The id of the last-resort rule below, which can only say a build step failed, not why. */
     public const BUILD_STEP_FAILED = 'build-step-failed';
@@ -61,6 +68,10 @@ class DeployFailureExplainer
      * and a PanelAlpha project runs headless, so the build image does not carry them and installing them would not help.
      * Library => what it is, for the message. Deliberately not here: X11, Wayland and PipeWire, which a headless service
      * can link for input or media without ever opening a window.
+     *
+     * The GTK stack's own libraries that the Rust build image lacks are here too: Cargo runs the `-sys` build scripts in
+     * parallel, so a GTK 4 app fails on whichever probe comes first, `pango` as often as `gtk4`. cairo and gdk-pixbuf
+     * are not listed: the image carries both.
      */
     private const DESKTOP_TOOLKITS = [
         'gtk+-2.0' => 'the GTK 2 window toolkit',
@@ -78,6 +89,10 @@ class DeployFailureExplainer
         'soup3' => 'libsoup 3 (a WebKitGTK dependency)',
         'sdl2' => 'the SDL2 window and input library',
         'glfw3' => 'the GLFW window library',
+        'pango' => 'Pango, the text layout library of the GTK desktop stack',
+        'pangocairo' => 'Pango, the text layout library of the GTK desktop stack',
+        'atk' => 'ATK, the accessibility toolkit of GTK 3',
+        'graphene-gobject-1.0' => 'Graphene, the geometry library of GTK 4\'s renderer',
     ];
 
     /**
@@ -105,6 +120,13 @@ class DeployFailureExplainer
      * from `docker compose` itself or {@see ComposeProjectName}.
      */
     private const COMPOSE_REQUIRED_VARIABLE = '/required variable ([A-Za-z_][A-Za-z0-9_]*) is missing a value(?:: ([^\n]*))?/';
+
+    /**
+     * Docker refusing a `ports:` entry: `invalid hostPort: -1` / `invalid containerPort: 65536` (short syntax), `invalid port
+     * specification: "-1"` and `invalid port '65536': value out of range` (long syntax). Nothing starts, so it is the file's.
+     */
+    private const COMPOSE_PORT_INVALID = '/\binvalid (host|container)Port: (\S+)|\binvalid port specification: "([^"\n]*)"'
+        ."|\\binvalid port '([^'\\n]*)': value out of range/";
 
     /**
      * A `-sys` crate's build script that probed pkg-config for a system library and failed. pkg-config-rs names both:
@@ -350,6 +372,26 @@ class DeployFailureExplainer
         return $sentence;
     }
 
+    /**
+     * Which side of the entry Docker named, when it said, and the value it refused.
+     *
+     * @param  array<int|string, string>  $m
+     */
+    private static function composePortAdvice(array $m): string
+    {
+        $side = match ($m[1] ?? '') {
+            'host' => ' as the host port',
+            'container' => ' as the container port',
+            default => '',
+        };
+        $value = implode('', array_slice($m, 2));
+
+        return "Docker refused a `ports:` entry in the project's compose file: `{$value}`{$side} is not a valid port, so no "
+            .'container was started. A port is a number from 1 to 65535, written as `HOST:CONTAINER` (`8080:80`) or as a '
+            .'range from low to high (`8000-8010:8000-8010`). Correct that entry, or remove it (the engine publishes the '
+            ."application's port itself), and deploy again.";
+    }
+
     /** A quoted line, cut to a length a failure message can carry. */
     private static function clip(string $line): string
     {
@@ -477,6 +519,22 @@ class DeployFailureExplainer
     }
 
     /**
+     * The version of $library the image does carry when pkg-config refused it as too old rather than missing:
+     * pkgconf's `Package 'glib-2.0' has version '2.74.6', required version is '>= 2.88'`, or freedesktop pkg-config's
+     * `Requested 'glib-2.0 >= 2.88' but version of GLib is 2.74.6`. pkg-config-rs still says "was not found" after either.
+     */
+    private static function pkgConfigInstalledVersion(string $output, string $library): string
+    {
+        $quoted = preg_quote($library, '/');
+        if (preg_match("/Package '".$quoted."' has version '([0-9][0-9.]*)', required version is/i", $output, $m) === 1
+            || preg_match("/Requested '".$quoted."\\s*>=[^']*' but version of [^\\n]*? is ([0-9][0-9.]*)/i", $output, $m) === 1) {
+            return rtrim($m[1], '.');
+        }
+
+        return '';
+    }
+
+    /**
      * The message a panicking Cargo build script gave, in the current
      * (`panicked at file:l:c:` then the message) or pre-1.73 form.
      */
@@ -561,8 +619,7 @@ class DeployFailureExplainer
         }
         // BuildKit asks a registry for an anonymous pull token before it requests any manifest, and a
         // registry that refuses that token (gcr.io answers 403, dhi.io 401) prints no manifest URL at
-        // all: the repository is named only inside the token request's scope. Without this the sentence
-        // said "An image this project uses" for the whole class.
+        // all: the repository is named only inside the token request's scope.
         if (preg_match('#https?://([^/\s"]+)/(?:v2/)?token\?[^\s"]*?scope=repository(?:%3A|:)([^&\s"]+)#i', $line, $m) === 1) {
             $repo = (string) preg_replace('/:pull$/i', '', rtrim(urldecode($m[2]), ':'));
             if ($repo === '') {
@@ -717,7 +774,9 @@ class DeployFailureExplainer
             'missing' => $ref !== '' && BuiltImage::isOurs($ref)
                 ? self::prunedBaseImage($ref)
                 : "{$image} could not be downloaded: its registry says it does not exist. That tag or "
-                    .'repository was never published or has been removed, so the project has to name one that exists.',
+                    .'repository was never published or has been removed, so the project has to name one that exists. '
+                    .'If the image\'s repository page is gone as well, the publisher has withdrawn it: no tag of it can '
+                    .'be pulled and the service needs an equivalent image.',
             'no-platform' => "{$image} could not be downloaded: its registry publishes it only for another CPU "
                 .'architecture, so this server has no image it can run. The reference exists — a repository that adds '
                 .'an architecture later publishes the same name again, so a newer tag may work — but an image built '
@@ -872,11 +931,49 @@ class DeployFailureExplainer
     }
 
     /**
+     * An archive the account supplied, refused by the engine's own safety checks before a byte is unpacked
+     * ({@see ArchiveSafety}). Early, because the sentence is the engine's own: no build output can mean it.
+     * latest.json already files the refusal under {@see self::ARCHIVE_REFUSED}; this rule carries it into telemetry
+     * as one problem group, with advice that follows the reason.
+     *
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
+     */
+    private static function archiveRules(): array
+    {
+        return [
+            'archive-refused' => [
+                '/^(?:Deploy failed: )?(Archive (?:(?<link>contains a symbolic link)|(?<count>contains too many entries)'
+                    .'|(?<contains>contains (?:a path outside the project directory|an absolute path|an invalid path'
+                    .'|a special file|a file name unzip would rename))|(?<repack>uses backslashes in file names'
+                    .'|lists a member whose type or size cannot be read)|(?<size>unpacks to more than))[^\n]*)/m',
+                static fn (array $m): string => "The archive was refused before anything was unpacked: {$m[1]} ".match (true) {
+                    ($m['link'] ?? '') !== '' => 'Remove that link from the archive, or replace it with a copy of the '
+                        .'file or folder it points to. A link that stays inside the project is accepted.',
+                    ($m['count'] ?? '') !== '' => sprintf(
+                        'An archive may hold at most %s files and folders. Leave out what the deploy installs or '
+                            .'builds itself (node_modules, vendor, build output) and caches, then upload the smaller archive.',
+                        number_format(ArchiveSafety::MAX_ENTRIES)
+                    ),
+                    ($m['contains'] ?? '') !== '' => "An archive carries only the project's own files: no absolute "
+                        .'paths, no `..` segments, no special files, and no link pointing outside it. Create it again '
+                        .'from inside the folder the site should serve, not from a parent of it.',
+                    ($m['repack'] ?? '') !== '' => 'The files are fine; the archive was written by an unusual tool. '
+                        .'Pack the project folder again with a standard zip tool (zip, 7-Zip, or Windows\' '
+                        .'"Compressed (zipped) folder") or as a .tar.gz, and upload that.',
+                    default => 'Leave out what the deploy installs or builds itself (node_modules, vendor, build '
+                        .'output) and large media the site can load from elsewhere, then upload the smaller archive.',
+                },
+            ],
+        ];
+    }
+
+    /**
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function rules(): array
     {
         return [
+            ...self::archiveRules(),
             ...self::engineMarkerRules(),
             ...self::sysboxRules(),
             ...self::toolchainRules(),
@@ -976,13 +1073,16 @@ class DeployFailureExplainer
 
             'dependency-failed' => [
                 '/^'.preg_quote(DependencyFailure::PREFIX, '/').'(\S+) (?:did not start \(([^)]*)\)|'
-                    .preg_quote(DependencyFailure::RUNNING, '/').')'
+                    .preg_quote(DependencyFailure::RUNNING, '/').'|('.preg_quote(DependencyFailure::OUT_OF_MEMORY, '/').')(?: \(limit (\d+) MB\))?)'
                     .'(?: \[health check: ([^\]\n]*)\])?(?:: ([^\n]*))?/m',
                 static function (array $m): string {
+                    if (($m[3] ?? '') !== '') {
+                        return self::dependencyOutOfMemory($m[1], (int) ($m[4] ?? 0));
+                    }
                     $state = trim($m[2] ?? '');
                     $running = $state === '' || $state === DependencyFailure::UNHEALTHY;
-                    $probe = trim($m[3] ?? '');
-                    $said = trim($m[4] ?? '');
+                    $probe = trim($m[5] ?? '');
+                    $said = trim($m[6] ?? '');
                     // The advice lines that say what to do with this dependency go ahead of what it printed,
                     // so a long quote cannot push them past the length the failure message keeps.
                     $sentence = ($running
@@ -1017,6 +1117,25 @@ class DeployFailureExplainer
             'port-held-in-account' => [
                 '/\bPort \d+ '.preg_quote(AppLauncher::PORT_HELD_IN_ACCOUNT, '/').'\b[^\n]*/',
                 static fn (array $m): string => $m[0],
+            ],
+
+            // An upload unzip or tar could not even list ({@see \App\Lib\Deploy\Source\UploadedArchive}), refused before a
+            // byte was unpacked. The refusal quotes the tool, which later rules could claim; anchored to the start of the
+            // line, as the engine's own error starts it, so a build printing the sentence is not this failure.
+            'archive-unreadable' => [
+                '/^(?:Deploy failed: )?Could not read ([^\n]+?): '.preg_quote(self::UNREADABLE_ARCHIVE, '/').' (\.zip|\.tar\.gz) archive\./m',
+                static fn (array $m): string => "The uploaded archive {$m[1]} could not be read: ".self::UNREADABLE_ARCHIVE
+                        ." {$m[2]} archive, so nothing was unpacked. Create the {$m[2]} archive again from the project folder "
+                        .'and upload it; an upload cut off before it finished leaves a damaged file too.',
+            ],
+
+            // An upload that lists, or that zipinfo calls empty, with no file in it ({@see \App\Lib\Deploy\Source\UploadedArchive}):
+            // it would replace the project with an empty tree. Anchored like archive-unreadable.
+            'archive-empty' => [
+                '/^(?:Deploy failed: )?The archive ([^\n]+?) '.preg_quote(self::EMPTY_ARCHIVE, '/').'\./m',
+                static fn (array $m): string => "The uploaded archive {$m[1]} holds no files: it is empty or has only folders in it, "
+                        .'so nothing was unpacked and there is nothing to deploy. Upload a .zip or .tar.gz of the project\'s '
+                        .'files and deploy again.',
             ],
         ];
     }
@@ -1069,12 +1188,9 @@ class DeployFailureExplainer
     }
 
     /**
-     * A project that deploys its own Dockerfile builds Go on that file's base image, not on one the engine picks:
-     * github.com/VaalaCat/frp-panel builds `FROM golang:1.22-alpine` for a `go.mod` saying `go 1.24.0`, and
-     * github.com/carverauto/serviceradar's `docker/compose/Dockerfile.log-collector` builds `FROM golang:1.25-alpine` for
-     * `go 1.26.3`. The official images set `GOTOOLCHAIN=local`, so the older Go refuses instead of fetching the toolchain
-     * `go.mod` asks for, and the fix is that `FROM` line. Only the engine's own Go build chooses the image
-     * ({@see GoRuntime}), and there the sentence stays as it was.
+     * A project that deploys its own Dockerfile builds Go on that file's base image, not on one the engine picks. The
+     * official images set `GOTOOLCHAIN=local`, so an older Go refuses instead of fetching the toolchain `go.mod` asks
+     * for, and the fix is that `FROM` line. The engine's own Go build ({@see GoRuntime}) gets the plain sentence.
      */
     private static function goToolchainMessage(string $required, string $built, string $output, string $context): string
     {
@@ -1110,9 +1226,8 @@ class DeployFailureExplainer
             ],
 
             // A Gradle build pinning a toolchain the image does not carry. The image holds
-            // one JDK (JavaRuntime picks it), so build files pinning more than one -- axelix
-            // compiles on 25 and pins 21 and 17 for its TestKit matrix -- cannot resolve
-            // them, and Gradle has no toolchain download repository on this server.
+            // one JDK (JavaRuntime picks it), so build files pinning more than one cannot
+            // resolve them, and Gradle has no toolchain download repository on this server.
             'gradle-toolchain-missing' => [
                 '/Cannot find a Java installation on your machine[^\n]*matching: \{languageVersion=(\d+)/',
                 static fn (array $m): string => "This Gradle build asks for a Java {$m[1]} toolchain, and the deploy image "
@@ -1164,21 +1279,17 @@ class DeployFailureExplainer
                 },
             ],
 
-            // A project's own CMake build shells out to cargo. mlc-llm's does, for its
-            // Rust pieces (tokenizers-cpp, tvm-ffi), and no Python image carries a Rust
-            // toolchain: the build dies at configure, before a single object file.
+            // A project's own CMake build shells out to cargo for its Rust pieces, and no
+            // Python image carries a Rust toolchain.
             'native-build-needs-cargo' => [
                 '/Cargo is not found!|cargo: (?:command )?not found/i',
                 static fn (): string => 'This project builds native code whose Rust parts need the Rust toolchain '
                         .'(`cargo`), which the build image does not carry. The full output is in the deploy log.',
             ],
 
-            // A project's own build backend runs a Node step while pip installs it, and the image
-            // has no Node that satisfies it: omnigent's setup.py builds a pnpm web UI and aborts
-            // with "Node.js not found on PATH", and
-            // a Jupyter package's hatch-jupyter-builder says "Please install Node.js and npm".
-            // The image only carries a Node for projects whose manifest asks for one, and a
-            // distribution's Node is usually older than such a project's floor.
+            // A project's own build backend runs a Node step while pip installs it (a setup.py building a web UI,
+            // hatch-jupyter-builder), and the image has no Node that satisfies it: it carries one only for projects
+            // whose manifest asks, and a distribution's Node is usually older than such a project's floor.
             'native-build-needs-node' => [
                 '/(?:Node\.js (?:[\d.]+ or newer is required|not found on PATH)'
                     .'|Please install Node\.js and npm)/i',
@@ -1320,8 +1431,7 @@ class DeployFailureExplainer
      * then prints the ranges as JSON on `notsup Required:` / `notsup Actual:` lines, which is the form a real deploy shows.
      *
      * Yarn 1 refuses with one `error <package>@<version>: The engine "node" is incompatible with this module. Expected
-     * version "<range>". Got "<version>"` line, which also names the Node that ran (github.com/23blocks-OS/ai-maestro:
-     * a Containerfile on `node:20.19.2` for a package.json asking for `>=22`). Its `warning`/`info` form, for an
+     * version "<range>". Got "<version>"` line, which also names the Node that ran. Its `warning`/`info` form, for an
      * optional dependency, does not stop the install and is left out.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
@@ -1503,6 +1613,19 @@ class DeployFailureExplainer
     }
 
     /**
+     * A service's memory limit is taken from the project's, less what the engine keeps for the account, so raising the
+     * project's is the remedy; the build's memory is another limit, which this is not.
+     */
+    private static function dependencyOutOfMemory(string $service, int $limitMb): string
+    {
+        return "The service {$service} ran out of memory and the kernel killed it"
+            .($limitMb > 0 ? " at its {$limitMb} MB limit" : '')
+            .', so its health check never passed and the application was not started. Raise the project\'s memory '
+            .'limit (`memory_limit`): each service\'s limit is taken from it, less what the engine keeps for the '
+            .'account. The full output is in the deploy log.';
+    }
+
+    /**
      * The kernel's own forms only: npm prints `killed: false` on any failure, the cgroup writes `out of memory` bare. A lone `Killed`
      * is a host build, which prints no exit code and runs outside the account's cgroup (one inside it is held by InnerBuildGuard).
      *
@@ -1614,11 +1737,9 @@ class DeployFailureExplainer
                         .'C++ compiler to do it. The full output is in the deploy log.',
             ],
 
-            // btls-sys/boring-sys with its `prefix-symbols` feature builds BoringSSL from source and regenerates its
-            // symbol list with BoringSSL's own Go program. With btls 0.5.6 (rev 609f955e) the image has no Go at all, and
-            // bookworm's golang-go 1.19 is far below the version BoringSSL's go.mod states. A Go toolchain in the Rust
-            // build image would have to be downloaded and pinned to BoringSSL's floor, so the project's own Dockerfile is
-            // the answer, and this rule says so instead of "its build script failed".
+            // btls-sys/boring-sys with its `prefix-symbols` feature regenerates BoringSSL's symbol list with a Go program,
+            // and the Rust build image has no Go new enough for BoringSSL's go.mod, so the project's own Dockerfile is the
+            // answer.
             'rust-build-script-boringssl-prefix' => [
                 '/could not generate BoringSSL\'s prefixed symbol list: (?:can\'t run go|cd [^\n]*exited with status)'
                     .'|go: errors parsing go\.mod:\s*\R[^\n]*invalid go version/i',
@@ -1641,6 +1762,17 @@ class DeployFailureExplainer
                         ? "The project's Rust crate `{$name}`"
                         : "The Rust dependency `{$name}`";
                     $floor = self::pkgConfigVersionFloor($output, $library);
+                    $installed = $floor === '' ? '' : self::pkgConfigInstalledVersion($output, $library);
+
+                    // The library is there, only older than this crate version asks for (glib-sys 0.22 wants
+                    // glib-2.0 >= 2.88, the image has 2.74): "it does not carry it" would send the user to install it.
+                    if ($installed !== '') {
+                        return "{$crate} needs the system library `{$library}` {$floor} or newer, and the Rust build "
+                            ."image carries {$library} {$installed}: a host build runs as the account and cannot upgrade it. "
+                            .'Use a version of the crate, or of the dependency that pulls it in, that accepts '
+                            ."{$library} {$installed}, or deploy the project from a Dockerfile whose base image provides "
+                            ."{$library} {$floor} or newer.";
+                    }
 
                     if ($floor === '') {
                         return "{$crate} needs the system library `{$library}` with its development headers, and the Rust "
@@ -1656,10 +1788,24 @@ class DeployFailureExplainer
                 },
             ],
 
-            // A build script that reads what the project's own frontend build wrote instead of running it:
-            // oxdraw panics on "Missing frontend/out/index.html. Run `npm install` and `npm run build` inside
-            // frontend/", opanel's pumpkin assets on a frontend dependency and "run `npm --prefix frontend ci`
-            // before invoking Cargo". Node in the image does not help: the script expects the output to exist.
+            // `PYO3_CONFIG_FILE` set in the project's `.cargo/config.toml` `[env]` to an uncommitted file its own tooling
+            // writes, and pyo3-build-config refuses to guess without it. A Rust deploy runs cargo only, so the file never
+            // exists.
+            'rust-build-script-pyo3-config-missing' => [
+                '/failed to open PyO3 config file at (\S+)/',
+                static function (array $m): string {
+                    $path = (string) preg_replace('#^/app/#', '', $m[1]);
+
+                    return "The project's Cargo configuration sets `PYO3_CONFIG_FILE` to `{$path}`, a file the repository "
+                        .'does not contain: the project generates it with its own setup step before cargo runs, and a '
+                        .'Rust deploy runs cargo only. Commit the generated file, deploy from a Dockerfile that runs that '
+                        .'step before `cargo build`, or deploy the part of the repository that runs as a server without '
+                        .'the Python bindings.';
+                },
+            ],
+
+            // A build script that reads what the project's own frontend build wrote instead of running it. Node in the
+            // image does not help: the script expects the output to exist.
             'rust-build-script-frontend-not-built' => [
                 '/failed to run custom build command[\s\S]*?(?:Missing \S*frontend\/\S*(?:index\.html|out\b)'
                     .'|frontend (?:dependency|dependencies) \S+ (?:is|are) missing'
@@ -1684,6 +1830,17 @@ class DeployFailureExplainer
                     return "{$crate} could not be built: its build script failed.{$said}"
                         .' The full output is in the deploy log.';
                 },
+            ],
+
+            // rustc's link step, not the project's code: `error: linking with `cc` failed`, then GNU ld's "cannot find
+            // -lpcap" or lld's "unable to find library -lpcap". cargo still ends with "could not compile", which would
+            // blame the project's own code for a system library the build image does not carry.
+            'rust-link-system-library' => [
+                '/linking with `[^`]+` failed[\s\S]*?(?:cannot find|unable to find library) -l([A-Za-z0-9_][A-Za-z0-9_+.-]*)/',
+                static fn (array $m): string => "The Rust build cannot link the system library `{$m[1]}` (`-l{$m[1]}`): the "
+                        .'build image does not carry it. Deploy the project from a Dockerfile that installs the library\'s '
+                        ."development package before the build (on Debian, usually `lib{$m[1]}-dev`), or drop the crate "
+                        .'feature that needs it. The full output is in the deploy log.',
             ],
 
             'rust-compile-failed' => [
@@ -1739,16 +1896,10 @@ class DeployFailureExplainer
                 static fn (array $m, string $output = ''): string => self::dnsFailure($m[1], $m[2], $m[3], $output),
             ],
 
-            // An `image:` Docker cannot parse at all: a tag left empty by a variable nobody set
-            // (`image: remixproject/remix-ide:$TAG` -> `remixproject/remix-ide:`), or a placeholder
-            // where a digest belongs (`...@sha256:replace-with-signed-release-digest`, usually copied
-            // out of the repository's own .env.example). compose refuses the whole project, so
-            // nothing starts, and answers with the daemon's words; the reference is named from that
-            // line. Above base-image-unavailable, which would otherwise call it a missing base image.
-            //
-            // The preflight (`ComposeImageRefs::message()`) refuses the same compose file earlier and
-            // names the service and the variable itself; its message is kept word for word, so the
-            // rule only gives the failure the name telemetry groups it by.
+            // An `image:` Docker cannot parse: a tag left empty by an unset variable, or a placeholder where a
+            // digest belongs (`@sha256:replace-with-…`). Above base-image-unavailable, which would call it a
+            // missing base image. The preflight (`ComposeImageRefs::message()`) refuses the same file earlier
+            // in its own words, kept as they are; this rule only names the failure for telemetry.
             'compose-image-unusable' => [
                 '/unable to get image \'([^\'\n]+)\': Error response from daemon: invalid reference format'
                     .'|The compose file names (?:\d+|an?) images? Docker cannot use[\s\S]*?and deploy again\./',
@@ -1832,6 +1983,14 @@ class DeployFailureExplainer
     private static function containerStartRules(): array
     {
         return [
+            // Compose builds through bake, which refuses a `build.dockerfile` or `build.context` outside the project's
+            // folder unless the CLI grants `--allow=fs.read=…`, a flag no PanelAlpha user can pass.
+            'compose-build-outside-project' => [
+                '/additional privileges requested: pass "--allow=fs\.read=([^"\n]+)"/',
+                static fn (array $m): string => 'The compose file builds from outside the project: a service\'s '
+                        ."`build.context` or `build.dockerfile` points at `{$m[1]}`, which the build may not read. Keep the "
+                        .'Dockerfile and the build context inside the project and deploy again.',
+            ],
             'bind-file-missing' => [
                 '#mount src=/home/[^/\s]+/project/([^,\s]+), dst=([^,\s]+),[^\n]*?not a directory: Are you trying to mount a directory onto a file'
                     .'|^The compose file binds `[^`\n]+`(?: onto `[^`\n]+`)?, and the project has no [^\n]*#im',
@@ -1841,7 +2000,8 @@ class DeployFailureExplainer
                         .'the repository ships), then deploy again.',
             ],
             'container-entrypoint-missing' => [
-                '/^(?![^\n]*commit information was not captured)[^\n]*?exec:\s*"?([^"\n:]+)"?:\s*executable file not found/im',
+                // Neither BuildKit's warning nor cmd/go reaching for git to fetch a module ({@see goRules()}) is a container's start.
+                '/^(?![^\n]*(?:commit information was not captured|failed to execute git version))[^\n]*?exec:\s*"?([^"\n:]+)"?:\s*executable file not found/im',
                 static fn (array $m, string $output): ?string => self::imageBuildFailed($output) ? null
                     : "The application's container could not start: its entrypoint ({$m[1]}) was not "
                         .'found in the image, or is not executable (chmod +x). The full output is in the deploy log.',
@@ -2004,7 +2164,7 @@ class DeployFailureExplainer
             ],
 
             // The mirror answered nothing at all: every source apt tried timed out or was refused, so the install then
-            // reports the packages as "unable to locate" (open-chat on ubuntu:24.04). Distinct from
+            // reports the packages as "unable to locate". Distinct from
             // package-archive-gone, where the mirror answers 404 because the release is end of life.
             'apt-mirror-unreachable' => [
                 // apt's own wording only: an app's `could not connect to redis` or Vite's `Could not resolve '../x'`
@@ -2022,8 +2182,7 @@ class DeployFailureExplainer
             ],
 
             // apt read the base image's own lists and still has no such package: the names belong to another
-            // distribution release (mediamolder on debian:bookworm-slim asks for Ubuntu 24.04's libavcodec60), or the
-            // install step runs before apt-get update.
+            // distribution release (an Ubuntu package on a Debian image), or the install step runs before apt-get update.
             'apt-package-not-in-release' => [
                 '/E: (?:Package \'[^\']+\' has no installation candidate|Unable to locate package [\w.+-]+)/',
                 static fn (array $m, string $output = ''): string => self::aptMissingPackages($output),
@@ -2271,8 +2430,7 @@ class DeployFailureExplainer
                 },
             ],
             // The app evaluates its own configuration while it builds (next-auth, t3-env, a `throw` in a config module),
-            // so a value it insists on stops the build, not the start. Reported as a failed build step it read as a
-            // compile error in code nobody had touched.
+            // so a value it insists on stops the build, not the start.
             'build-env-missing' => [
                 '/Error: No ([A-Z][A-Z0-9_]{2,}) has been provided/',
                 static fn (array $m): string => "The application needs {$m[1]} while it builds: it reads its configuration at "
@@ -2300,7 +2458,7 @@ class DeployFailureExplainer
 
             // cmd/go names the excluded package on a line of its own, with no `package ` or
             // `imports ` in front (`github.com/yalue/onnxruntime_go: build constraints exclude
-            // all Go files in …`, measured on go 1.22 and 1.25), and older chains prefix it with
+            // all Go files in …`), and older chains prefix it with
             // `imports `. Both are a dependency, because the package being built says `package X:`
             // and the rule below keeps it.
             'go-cgo-required' => [
@@ -2318,6 +2476,17 @@ class DeployFailureExplainer
                         .'a build constraint (a `//go:build` line, such as a tag the build does not set) '
                         .'excludes every one of them. The program is most likely in another directory; '
                         .'set the build command to build that package. The full output is in the deploy log.',
+            ],
+
+            // cmd/go fetches a module the module proxy does not serve straight from its repository, with git, and the
+            // alpine Go image has none (`unable to resolve git version`, or `missing Git command` on older Go).
+            'go-module-needs-git' => [
+                '/^(?:go: ([^\s@:]+)@[^\s:]+: |[^\n]*?)(?:unable to resolve git version: failed to execute git version|[^\n]*missing Git command)/m',
+                static fn (array $m): string => 'The Go build had to fetch '.(($m[1] ?? '') !== '' ? "the module `{$m[1]}`" : 'a module')
+                        .' straight from its git repository, because the Go module proxy does not serve it, and the build '
+                        .'image has no git. A module the proxy does not serve is most often a private repository, which a deploy '
+                        .'cannot fetch in any image: commit the dependencies with `go mod vendor` (the build then reads vendor/ '
+                        .'and fetches nothing), or make the module public. The full output is in the deploy log.',
             ],
 
             'go-entrypoint-not-found' => [
@@ -2346,6 +2515,11 @@ class DeployFailureExplainer
             'compose-required-variable' => [
                 self::COMPOSE_REQUIRED_VARIABLE,
                 static fn (array $m, string $output = ''): string => self::composeRequiredVariables($output !== '' ? $output : $m[0]),
+            ],
+
+            'compose-port-invalid' => [
+                self::COMPOSE_PORT_INVALID,
+                static fn (array $m): string => self::composePortAdvice($m),
             ],
 
             'env-validation-failed' => [
@@ -2533,9 +2707,8 @@ class DeployFailureExplainer
     private static function installRules(): array
     {
         return [
-            // Ahead of prepare-script-failed: a script that fails on a tool the image has not (stratos' preinstall calls npm
-            // in the bun image, spacewave's prepare runs go) is not the hook installer that sentence explains, and saying it
-            // was a dependency conflict left the project with nothing to act on.
+            // Ahead of prepare-script-failed: a script that fails on a tool the image lacks (npm in the bun image, go) is
+            // not the hook installer that sentence explains.
             'install-script-tool-missing' => [
                 '/\berror: ((?:pre|post)?(?:install|prepare)) script from "([^"]+)" exited with \d+/',
                 static fn (array $m, string $output = ''): ?string => self::missingToolInInstallScript($m[1], $output),
@@ -2614,6 +2787,17 @@ class DeployFailureExplainer
                         .'Start it with `FROM <base image>`, or remove it so the engine detects the project itself.',
             ],
 
+            // Yarn 1 reads `workspace:*` as a version to fetch from the registry, so a package linked from
+            // the same repository is unresolvable: the protocol belongs to Bun, pnpm and Yarn Berry.
+            'yarn-1-workspace-protocol' => [
+                '/error Couldn\'t find any versions for "([^"\n]+)" that matches "workspace:/i',
+                static fn (array $m): string => 'A build step installs with Yarn 1, which treats `workspace:` as a version '
+                        ."to fetch from the npm registry, so `{$m[1]}` cannot be resolved — that range is the protocol "
+                        .'Bun, pnpm and Yarn Berry use to link a package from the same repository. Install with the '
+                        .'package manager the project pins (its `packageManager` field and lockfile, e.g. `bun install` '
+                        .'with its bun.lockb), or with the Dockerfile the repository ships for that.',
+            ],
+
             'install-error-line' => [
                 '/^#\d+\s+\d+\.\d+\s+(error:[^\n]+)/im',
                 static fn (array $m): string => 'Install or build failed: '.trim($m[1]),
@@ -2676,6 +2860,16 @@ class DeployFailureExplainer
             'repo-not-found' => [
                 '/(fatal: repository .* not found|ERROR: Repository not found)/i',
                 static fn (): string => 'The repository was not found. Check the address and whether it is private.',
+            ],
+
+            // A tag can point at a tree or a blob instead of a commit (github.com/git-fixtures/tags has both): the create-time
+            // ls-remote lists it like any tag and cannot tell, and `git clone --branch` then has nothing to check out
+            // (git 2.43-2.47 crash right after saying so).
+            'repo-ref-not-commit' => [
+                '/^error: object [0-9a-f]{7,64} is a (tree|blob), not a commit$/m',
+                static fn (array $m): string => "The branch or tag the project deploys points at a git {$m[1]}, not at a commit, "
+                        .'so there is no version of the code to check out. Such a tag only marks a folder or a single file '
+                        .'in the repository. Deploy a branch, or a tag that points at a commit, instead.',
             ],
         ];
     }
@@ -3046,8 +3240,7 @@ class DeployFailureExplainer
      * line, found by the build id that repeats on the matching `#<id> ERROR: … "<path>": not found` line.
      *
      * The `>>>` marker cannot be relied on for that: when several COPY steps fail at once, BuildKit marks only the last one it
-     * printed, so the marker can belong to another COPY than the path in the first error (kana-dojo: `#18 [runner 6/9] COPY
-     * --from=builder /app/.next/standalone ./` fails first, while the marker sits on line 35's `next.config.js`).
+     * printed, so the marker can belong to another COPY than the path in the first error.
      *
      * @return list<string>
      */

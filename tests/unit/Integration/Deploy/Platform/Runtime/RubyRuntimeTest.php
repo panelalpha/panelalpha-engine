@@ -3,8 +3,10 @@
 namespace Tests\Integration\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Runtime\RubyRuntime;
+use App\Lib\Deploy\Platform\Strategies;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -164,17 +166,12 @@ class RubyRuntimeTest extends TestCase
         $this->assertSame('engine default', $this->resolve()->source);
     }
 
-    // -------------------------------------------------------------------------
-    // The fold: Ruby\RubyImage answered this same question for the deploy while
-    // resolve() answered it for the manifest layer, and they disagreed four
-    // ways. Each case below is one of those disagreements, pinned so the two
-    // cannot drift apart again now that there is only one of them.
-    // -------------------------------------------------------------------------
+    // One answer for the deploy and the manifest layer: each case below is a
+    // place two separate resolvers could disagree.
 
     /**
-     * The worst of the four: rbenv and rvm both write the prefixed form, and
-     * the deploy resolver did not strip it — so a project pinning `ruby-3.3.0`
-     * was served `ruby:ruby-3.3.0-slim-bookworm`, a tag no registry has.
+     * rbenv and rvm both write the prefixed form, which the deploy image must
+     * strip too: `ruby:ruby-3.3.0-slim-bookworm` is a tag no registry has.
      */
     public function test_the_rbenv_prefix_is_stripped_for_the_deploy_image_too(): void
     {
@@ -185,10 +182,8 @@ class RubyRuntimeTest extends TestCase
     }
 
     /**
-     * Huginn's Gemfile says `ruby ">=3.4.0"`, and the engine asked Docker for
-     * `ruby:3.4.0-slim-bookworm` -- a tag the official image has already
-     * pruned, so the deploy died at the FROM line before anything was built.
-     * A floor is not a version.
+     * A floor is not a version: Huginn's Gemfile says `ruby ">=3.4.0"`, and
+     * `ruby:3.4.0-slim-bookworm` is a tag the official image has pruned.
      */
     public function test_a_floor_constraint_resolves_to_its_minor_line(): void
     {
@@ -225,9 +220,7 @@ class RubyRuntimeTest extends TestCase
 
     /**
      * Rails has generated `ARG RUBY_VERSION=` since 7.1, and its FROM line then
-     * names no version at all — so a resolver reading only FROM saw nothing and
-     * fell back to the engine default, deploying a Rails app on a Ruby its
-     * Gemfile.lock was not resolved under.
+     * names no version at all, so the ARG is what states the Ruby.
      */
     public function test_the_rails_generated_arg_is_read(): void
     {
@@ -305,15 +298,11 @@ class RubyRuntimeTest extends TestCase
         return ProjectContext::make($this->dir, $files);
     }
 
-    // -------------------------------------------------------------------------
     // The Gemfile's own `ruby` directive
-    // -------------------------------------------------------------------------
 
     /**
-     * The bug: only .ruby-version and the Dockerfile were read, so a Gemfile
-     * pinning a version exactly was ignored and the project silently got the
-     * engine default. bundler then refuses to install --
-     * `Your Ruby version is 3.3.0, but your Gemfile specified 3.2.2`.
+     * A Gemfile pinning a version exactly is read too: bundler refuses any
+     * other (`Your Ruby version is 3.3.0, but your Gemfile specified 3.2.2`).
      */
     public function test_an_exact_gemfile_pin_is_honoured(): void
     {
@@ -434,5 +423,51 @@ class RubyRuntimeTest extends TestCase
             (new RubyRuntime())->image($this->resolve()),
             RubyRuntime::imageFor($this->context())
         );
+    }
+
+    /**
+     * libv8-node 24.12's Linux prebuild references `__isoc23_strtoll` (glibc 2.38), so on bookworm's 2.36
+     * greasyfork-org/greasyfork and openjournals/joss built, then restart-looped at
+     * `mini_racer_extension.so: undefined symbol: __isoc23_strtoll`. Debian 13 carries glibc 2.41.
+     */
+    public function test_a_lockfile_with_libv8_node_24_12_gets_the_trixie_image(): void
+    {
+        $this->write('Gemfile', "source 'x'\ngem 'mini_racer'\n");
+        $this->write('.ruby-version', "3.4.7\n");
+        $this->write('Gemfile.lock', "GEM\n  specs:\n    libv8-node (24.12.0)\n    libv8-node (24.12.0-x86_64-linux)\n"
+            . "    mini_racer (0.22.2)\n      libv8-node (~> 24.12.0)\n");
+
+        $this->assertSame('ruby:3.4.7-slim-trixie', RubyRuntime::imageFor($this->context()));
+        $this->assertSame(['ruby:3.4.7-slim-trixie'], Images::preloadImagesFor(Strategies::RUBY, null, $this->dir));
+    }
+
+    /** 24.1 still loads on glibc 2.36, and a lockfile without libv8-node changes nothing. */
+    public function test_an_older_libv8_node_keeps_the_bookworm_image(): void
+    {
+        $this->write('Gemfile', "source 'x'\ngem 'mini_racer'\n");
+        $this->write('.ruby-version', "3.4.7\n");
+        $this->write('Gemfile.lock', "GEM\n  specs:\n    libv8-node (24.1.0.0-x86_64-linux)\n    mini_racer (0.19.0)\n");
+
+        $this->assertSame('ruby:3.4.7-slim-bookworm', RubyRuntime::imageFor($this->context()));
+    }
+
+    /** Only the official bookworm tag has a trixie twin; an operator's own image is left alone. */
+    public function test_only_an_official_bookworm_tag_is_swapped(): void
+    {
+        $this->assertSame('ruby:4.0.1-slim-trixie', RubyRuntime::newerGlibcImage('ruby:4.0.1-slim-bookworm'));
+        $this->assertSame('ruby:3.3-slim-trixie', RubyRuntime::newerGlibcImage('docker.io/library/ruby:3.3-slim-bookworm'));
+        $this->assertNull(RubyRuntime::newerGlibcImage('registry.example/ruby:3.3-slim-bookworm'));
+        $this->assertNull(RubyRuntime::newerGlibcImage('ruby:3.3-alpine'));
+    }
+
+    /** Docker Hub has trixie images only from 3.2.9, 3.3.9 and 3.4.5 on; a tag that does not exist fails the build. */
+    public function test_a_ruby_without_a_trixie_image_keeps_the_bookworm_one(): void
+    {
+        foreach (['3.1', '3.1.7', '3.2.8', '3.3.4', '3.4.4'] as $version) {
+            $this->assertNull(RubyRuntime::newerGlibcImage("ruby:{$version}-slim-bookworm"), $version);
+        }
+        foreach (['3.2', '3.2.9', '3.3.10', '3.4.5', '4.0', '4'] as $version) {
+            $this->assertSame("ruby:{$version}-slim-trixie", RubyRuntime::newerGlibcImage("ruby:{$version}-slim-bookworm"));
+        }
     }
 }

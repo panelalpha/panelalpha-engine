@@ -16,7 +16,9 @@ class DeployFailureExplainerEdgesTest extends TestCase
         $this->assertSame([
             'rule' => 'base-image-not-found',
             'message' => 'The base image ghcr.io/acme/:v1 could not be downloaded: its registry says it does not exist. '
-                . 'That tag or repository was never published or has been removed, so the project has to name one that exists.',
+                . 'That tag or repository was never published or has been removed, so the project has to name one that exists. '
+                . 'If the image\'s repository page is gone as well, the publisher has withdrawn it: no tag of it can be pulled '
+                . 'and the service needs an equivalent image.',
         ], DeployFailureExplainer::match($output));
     }
 

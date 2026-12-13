@@ -31,7 +31,7 @@ PHP and Laravel run Apache **inside the project's container**. The VPS still ser
 | Go | `go.mod` | The compiled program |
 | Rust | `Cargo.toml` | `cargo build --release` |
 | Java | `pom.xml`, or `build.gradle` / `build.gradle.kts` | The packaged jar |
-| .NET | A `.csproj` or `.sln` file (it may sit one or two folders down) | The published application |
+| .NET | A `.csproj` or `.sln` file (it may sit one or two folders down) | The published application — its app project; a test, benchmark, sample or example project is never the one published |
 | Next.js, Nuxt, Nest, Remix, Express, Fastify | The framework in your dependencies, or its config file | The start command your repository names for a hosting platform ([Node projects: a declared start command](#node-projects-a-declared-start-command)), else the `start` script from `package.json` when there is one. Without one, an Express server in `server.js`, `server.ts`, `server/index.js` or `server/index.ts` ([A server beside a Vite site](#a-server-beside-a-vite-site)) |
 | A Node app with no framework | `package.json`, plus a `start` script or a file such as `index.js` or `server.js` | A declared start command, else the `start` script, or that file |
 | Vite, Angular, CRA, Astro static, Next.js export | The framework's own markers | nginx serving the built files |

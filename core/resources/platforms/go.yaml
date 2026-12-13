@@ -21,4 +21,5 @@ commands:
     serve: true
     run: ./app
 commands_from:
+  go-mod-download: go.download
   go-build: go.build

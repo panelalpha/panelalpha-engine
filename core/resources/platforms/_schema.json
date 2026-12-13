@@ -183,6 +183,7 @@
           "rust.packages",
           "rust.build",
           "rust.start",
+          "go.download",
           "go.build",
           "java.build-gradle",
           "java.start",
