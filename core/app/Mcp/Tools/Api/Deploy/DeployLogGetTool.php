@@ -81,7 +81,7 @@ class DeployLogGetTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'offset' => $schema->integer(),
+            'offset' => $schema->integer()->min(0),
             'max_bytes' => $schema->integer()->min(1024)->description('Page size in bytes, at least 1024. This tool sends 49152 when it is omitted.'),
         ];
     }

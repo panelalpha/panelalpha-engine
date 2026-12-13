@@ -44,6 +44,21 @@ class DeployPlanHttpTest extends TestCase
         $this->assertSame([['kind' => 'port', 'planned' => 3000, 'actual' => 8080]], $response->json('data.plan.corrections'));
     }
 
+    /** `max_bytes` 0 or -5 and `offset` -1 answered a page as if 1024 and 0 had been sent, against the declared minimums. */
+    public function test_a_page_bound_below_its_declared_minimum_is_refused(): void
+    {
+        DeployLogger::start($this->username)->finish(DeployLogger::STATUS_SUCCESS);
+        $url = "/api/projects/{$this->username}/deploy-log";
+
+        $this->getJson("{$url}?max_bytes=0")->assertStatus(422)->assertJsonValidationErrors(['max_bytes']);
+        $this->getJson("{$url}?max_bytes=-5")->assertStatus(422)->assertJsonValidationErrors(['max_bytes']);
+        $this->getJson("{$url}?max_bytes=1023")->assertStatus(422)->assertJsonValidationErrors(['max_bytes']);
+        $this->getJson("{$url}?offset=-1")->assertStatus(422)->assertJsonValidationErrors(['offset']);
+        $this->getJson("{$url}?offset=abc")->assertStatus(422)->assertJsonValidationErrors(['offset']);
+        $this->getJson("{$url}?offset=0&max_bytes=1024")->assertOk();
+        $this->getJson($url)->assertOk();
+    }
+
     public function test_a_deploy_that_made_no_plan_shows_none(): void
     {
         DeployLogger::start($this->username)->finish(DeployLogger::STATUS_SUCCESS);

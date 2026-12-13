@@ -158,6 +158,19 @@ class AppReachabilityProbeTest extends TestCase
         $this->assertSame([], $this->edge);
     }
 
+    /** The proxy answers 503 with the maintenance page on purpose: compared, it was a gateway error and the deploy partial. */
+    public function test_a_project_in_maintenance_is_not_compared(): void
+    {
+        $this->edgeAnswers = "503\t" . self::OTHER . "\tno\t\t\thttps";
+
+        $result = $this->reachability('shop.example.com', inMaintenance: true)->check(self::answering(), 4);
+
+        $this->assertSame(AppReachability::SKIPPED, $result['verdict']);
+        $this->assertSame('shop.example.com', $result['domain']);
+        $this->assertSame([], $this->edge);
+        $this->assertStringContainsString('maintenance', AppReachability::describe($result));
+    }
+
     public function test_a_check_that_cannot_run_is_skipped_with_its_reason(): void
     {
         $user = $this->createStub(User::class);
@@ -181,7 +194,7 @@ class AppReachabilityProbeTest extends TestCase
     }
 
     /** @param  array<string, mixed>  $details */
-    private function reachability(?string $domain, bool $ssl = true, array $details = []): AppReachability
+    private function reachability(?string $domain, bool $ssl = true, array $details = [], bool $inMaintenance = false): AppReachability
     {
         $main = null;
         if ($domain !== null) {
@@ -191,6 +204,7 @@ class AppReachabilityProbeTest extends TestCase
         }
         $user = $this->createStub(User::class);
         $user->method('getMainDomain')->willReturn($main);
+        $user->method('getDetails')->willReturn($inMaintenance ? ['maintenance_enabled' => true] : []);
 
         $system = $this->createStub(System::class);
         $system->method('exec')->willReturnCallback(function (string|array $cmd): string {

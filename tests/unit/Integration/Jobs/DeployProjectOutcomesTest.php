@@ -2,7 +2,9 @@
 
 namespace Tests\Integration\Jobs;
 
+use App\Exceptions\DeployAlreadyRunningException;
 use App\Jobs\DeployProject;
+use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Task\DeployLogTail;
 use App\Models\Task;
@@ -118,6 +120,71 @@ class DeployProjectOutcomesTest extends TestCase
         $this->assertStringContainsString('Building image', implode("\n", TaskLog::query()->where('task_id', $task->id)->pluck('log')->all()));
     }
 
+    /**
+     * Terminating a project right after its create: the delete holds the account's lock, and the create's deploy waits
+     * for it to let go rather than fail at once and leave the project active with no container.
+     */
+    public function test_a_deploy_waits_for_a_delete_that_refuses_and_runs(): void
+    {
+        $user = $this->makeUser($this->name, ['template' => 'dind']);
+        $task = $this->task();
+        $delete = DeployLock::acquireFor($this->name, DeployLock::HOLDER_DELETE);
+        $ran = false;
+
+        $this->job($user, function (User $user, ?DeployLogger $logger) use (&$ran): void {
+            $this->assertNotNull($logger);
+            $ran = true;
+        }, static function () use ($delete): void {
+            $delete->release();
+        })->attachTask($task)->handle();
+
+        $this->assertTrue($ran, 'the deploy ran once the delete let go');
+        $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
+    }
+
+    public function test_a_deploy_that_waited_for_a_delete_that_went_through_is_cancelled(): void
+    {
+        $user = $this->makeUser($this->name, ['template' => 'dind']);
+        $task = $this->task();
+        $delete = DeployLock::acquireFor($this->name, DeployLock::HOLDER_DELETE);
+        $ran = false;
+
+        $this->job($user, function () use (&$ran): void {
+            $ran = true;
+        }, static function () use ($delete, $user): void {
+            User::query()->whereKey($user->getKey())->delete();
+            $delete->release();
+        })->attachTask($task)->handle();
+
+        $this->assertFalse($ran, 'nothing is deployed into a project that is gone');
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+    }
+
+    public function test_a_delete_that_keeps_the_lock_still_fails_the_deploy_after_the_wait(): void
+    {
+        $user = $this->makeUser($this->name, ['template' => 'dind']);
+        $task = $this->task();
+        $delete = DeployLock::acquireFor($this->name, DeployLock::HOLDER_DELETE);
+        $pauses = 0;
+        $ran = false;
+
+        try {
+            $this->job($user, function () use (&$ran): void {
+                $ran = true;
+            }, static function () use (&$pauses): void {
+                $pauses++;
+            })->attachTask($task)->handle();
+            $this->fail('The deploy ran while a delete held the lock.');
+        } catch (DeployAlreadyRunningException) {
+        } finally {
+            $delete->release();
+        }
+
+        $this->assertFalse($ran);
+        $this->assertSame(75, $pauses, 'fifteen seconds, five checks a second');
+        $this->assertSame(Task::STATUS_FAILED, $task->refresh()->status);
+    }
+
     public function test_a_failed_job_fails_an_unfinished_task_with_a_reason(): void
     {
         $task = $this->task();
@@ -134,22 +201,37 @@ class DeployProjectOutcomesTest extends TestCase
         return Task::start(jobType: DeployProject::class, queue: 'default', username: $this->name);
     }
 
-    /** @param callable(User, ?DeployLogger, callable): void $pipeline */
-    private function job(User $user, callable $pipeline): DeployProject
+    /**
+     * @param  callable(User, ?DeployLogger, callable): void  $pipeline
+     * @param  null|callable(): void  $pause  one step of the wait for a delete holding the account's lock
+     */
+    private function job(User $user, callable $pipeline, ?callable $pause = null): DeployProject
     {
-        return new class ($user->username, $pipeline, (int) $user->id) extends DeployProject {
+        return new class ($user->username, $pipeline, (int) $user->id, $pause) extends DeployProject {
             /** @var callable */
             private $pipeline;
 
-            public function __construct(string $username, callable $pipeline, int $userId)
+            /** @var ?callable */
+            private $pause;
+
+            public function __construct(string $username, callable $pipeline, int $userId, ?callable $pause)
             {
                 parent::__construct($username, userId: $userId);
                 $this->pipeline = $pipeline;
+                $this->pause = $pause;
             }
 
             protected function runDeployment(User $user, ?DeployLogger $logger, callable $keepTail): void
             {
                 ($this->pipeline)($user, $logger, $keepTail);
+            }
+
+            protected function pauseForDelete(): void
+            {
+                if ($this->pause === null) {
+                    throw new \LogicException('The deploy waited for a delete nobody held.');
+                }
+                ($this->pause)();
             }
         };
     }

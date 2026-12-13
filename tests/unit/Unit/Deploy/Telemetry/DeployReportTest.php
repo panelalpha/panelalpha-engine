@@ -473,6 +473,23 @@ class DeployReportTest extends TestCase
         $this->assertSame(11, $report['repo']['age_days']);
     }
 
+    /** The same clone is matched by a rule and explained. */
+    public function test_a_clone_of_a_tag_on_a_tree_is_explained(): void
+    {
+        $report = DeployReport::build($this->input([
+            'latest' => ['stage' => 'cloning', 'stages' => []],
+            'details' => ['deploy_source' => 'git', 'git_branch' => 'tree-tag'],
+            'repo_url' => 'https://github.com/git-fixtures/tags.git',
+            'error' => "Cloning into '/home/" . self::USERNAME . "/.project-next-0b79dd91ff9b'...\n"
+                . "error: object 70846e9a10ef7b41064b40f07713d5b8b9a8fc73 is a tree, not a commit\n"
+                . 'Segmentation fault (core dumped)',
+        ]));
+
+        $this->assertSame('cloning', $report['failure']['stage']);
+        $this->assertSame('repo-ref-not-commit', $report['failure']['rule']);
+        $this->assertTrue($report['failure']['explained']);
+    }
+
     /**
      * A rejected token on a private repository, from a real report: the `repo`
      * block was hashed while the signature and the tail named the repository.
@@ -516,11 +533,7 @@ class DeployReportTest extends TestCase
         );
     }
 
-    /**
-     * The case the account record could never answer: a site connected to a
-     * remote after it was created, or an archive that turned out to carry a
-     * .git. Both used to report `{"present": false}`.
-     */
+    /** A site connected to a remote after it was created, or an archive that carries a .git, is reported from the disk. */
     public function test_a_repository_only_the_disk_knew_about_is_reported(): void
     {
         $report = DeployReport::build($this->input([

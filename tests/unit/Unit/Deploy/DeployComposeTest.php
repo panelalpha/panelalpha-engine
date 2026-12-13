@@ -157,7 +157,28 @@ class DeployComposeTest extends TestCase
         $this->assertSame('https://app.example.test', $parsed['services']['app']['environment']['APP_URL']);
         $this->assertSame('node-server', $parsed['services']['app']['environment']['NITRO_PRESET']);
         $this->assertSame(['3000:3000'], $parsed['services']['app']['ports']);
-        $this->assertSame(['.env'], $parsed['services']['app']['env_file']);
+        $this->assertSame([ComposeEnvFiles::optional('.env')], $parsed['services']['app']['env_file']);
+    }
+
+    /**
+     * A host build's serving side is written after the env stage ({@see \App\System\Project\Dind\Strategy\FrameworkStrategy::serveBuilt()}):
+     * a project that ships neither `.env` nor `.env.example` has no file, and a required `env_file:` would fail the whole
+     * stack with `env file …/.env not found: stat …: no such file or directory`.
+     */
+    public function test_framework_node_service_does_not_require_an_env_file_the_project_lacks(): void
+    {
+        foreach ([
+            ['strategy' => Strategies::SVELTEKIT, 'runtime' => PlatformManifest::RUNTIME_NODE],
+            ['strategy' => Strategies::NEXTJS, 'runtime' => PlatformManifest::RUNTIME_NODE, 'output_directory' => '.output'],
+            ['strategy' => Strategies::LARAVEL, 'runtime' => PlatformManifest::RUNTIME_PHP],
+        ] as $decision) {
+            $parsed = Yaml::parse(DeployCompose::framework($decision, 3000, 'https://app.example.test'));
+            $this->assertSame(
+                [ComposeEnvFiles::optional('.env')],
+                $parsed['services']['app']['env_file'],
+                ($decision['strategy'] ?? '') . ': .env is the repository\'s own file, optional'
+            );
+        }
     }
 
     public function test_nitro_standalone_bind_mounts_output_without_build(): void

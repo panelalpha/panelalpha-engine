@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Deployment;
 
+use App\Exceptions\NameHeldOnHostException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Domains\PublicUrl;
@@ -40,6 +41,11 @@ final class DindDeployMechanics implements DeployMechanics
 
     private ?RecipeAttempt $failedPrepare = null;
 
+    /** @var ?list<string> the checkout's untracked paths before this deploy prepared it ({@see EngineArtifactExclude}) */
+    private ?array $untrackedBeforeDeploy = null;
+
+    private bool $untrackedListed = false;
+
     public function __construct(
         private Dind $dind,
     ) {}
@@ -77,7 +83,7 @@ final class DindDeployMechanics implements DeployMechanics
     {
         $project = $this->aggregate();
         if ($project->hostingExists()) {
-            throw new \Exception(ProjectNameRefusal::heldOnHost($project->model()->username, app(System::class)));
+            throw new NameHeldOnHostException(ProjectNameRefusal::heldOnHost($project->model()->username, app(System::class)));
         }
 
         $this->refuseNewAccountWhileSysboxIsDown();
@@ -105,7 +111,9 @@ final class DindDeployMechanics implements DeployMechanics
     {
         $this->logger()?->info("Creating the account's directories and Linux user");
         $this->deleteHostingIfItFails($project, fn () => $project->createDirectories());
-        $project->syncLinuxUser();
+        // A Linux user that could not be made (useradd refusing a name a host group has) leaves the account without one:
+        // the directories made for it go too, or the project would be kept with nothing a file call or deploy can act as.
+        $this->deleteHostingIfItFails($project, fn () => $project->syncLinuxUser());
         $project->model()->save();
     }
 
@@ -259,7 +267,7 @@ final class DindDeployMechanics implements DeployMechanics
 
     /**
      * Re-clones beside ~/project, so a failed clone keeps the app up, then bootstraps the checkout and
-     * rewrites the Engine Artifact exclude a fresh clone lacks, or a push's `clean -fd` removes them (ADR-0001).
+     * rewrites the Engine Artifact exclude a fresh clone lacks, or a push's `clean -fd` removes them.
      */
     public function ingestForWipeRebuild(?string $zipPath): void
     {
@@ -387,6 +395,7 @@ final class DindDeployMechanics implements DeployMechanics
             $this->prepareAgain ?? $this->preparing(true),
             $failedPrepare
         );
+        $this->excludeWhatTheDeployWrote();
         if (($result['exit_code'] ?? 1) === 0) {
             $this->takeTheAppsLogin();
         }
@@ -451,24 +460,26 @@ final class DindDeployMechanics implements DeployMechanics
         $this->user()->save();
     }
 
-    /** The project keeps the most recent of its build cache up to the cap ({@see ProjectBuildCaches}). */
+    /**
+     * The project keeps the most recent of its build cache up to the cap ({@see ProjectBuildCaches}), and what the app's
+     * own start wrote into the checkout while it was checked (an image entrypoint's config) is listed with the rest.
+     */
     public function afterServing(): void
     {
         ProjectBuildCaches::trimAfterDeploy($this->dind, ProjectBuildCaches::configuredCap());
+        $this->excludeWhatTheDeployWrote();
     }
 
     /**
-     * List what the deploy just wrote in the checkout's local exclude file
-     * (ADR-0001), once the app is prepared and every Engine Artifact exists.
-     */
-    /**
-     * A failure another recipe may not repeat waits for startApplication() to fall back from it ({@see RecipeFallback});
-     * any other is the deploy's, as before.
+     * A failure another recipe may not repeat waits for startApplication() to fall back from it ({@see RecipeFallback}).
      *
      * @throws \Exception
      */
     private function prepareApplication(bool $excludeArtifacts = true): void
     {
+        if ($excludeArtifacts) {
+            $this->listUntrackedBeforeDeploy();
+        }
         $this->prepareAgain = $this->preparing($excludeArtifacts);
         $attempt = RecipeAttempt::run(function (): array {
             ($this->prepareAgain)();
@@ -500,6 +511,26 @@ final class DindDeployMechanics implements DeployMechanics
     private function excludeEngineArtifacts(): void
     {
         EngineArtifactExclude::forProject($this->dind)->writeForDeploy();
+    }
+
+    /**
+     * Once per deploy, before anything is prepared: another recipe's attempt after a failed one is this deploy's too.
+     */
+    private function listUntrackedBeforeDeploy(): void
+    {
+        if (! $this->untrackedListed) {
+            $this->untrackedListed = true;
+            $this->untrackedBeforeDeploy = EngineArtifactExclude::forProject($this->dind)->untrackedBeforeDeploy();
+        }
+    }
+
+    /**
+     * The build and the start write into the checkout after the prepare's block (build output, compose env files):
+     * listed now, or the checkout is dirty right after the deploy and pull and change-branch are refused.
+     */
+    private function excludeWhatTheDeployWrote(): void
+    {
+        EngineArtifactExclude::forProject($this->dind)->writeAfterDeploy($this->untrackedBeforeDeploy);
     }
 
     private function sysbox(): SysboxDaemons

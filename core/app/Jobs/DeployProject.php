@@ -6,6 +6,7 @@ use App\Exceptions\NotFoundException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\TaskCancelledException;
 use App\Jobs\Concerns\AttachTask;
+use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployRequest;
 use App\Lib\Deploy\Platform\DeployPlan;
@@ -38,6 +39,9 @@ class DeployProject implements ShouldQueue
     public int $tries = 1;
 
     public int $timeout = JobBudget::SECONDS;
+
+    /** How long the deploy waits for a delete holding the account's lock to refuse ({@see waitForARefusingDelete()}). */
+    private const DELETE_WAIT_SECONDS = 15;
 
     /** The project's row; null on a job queued before it was recorded. */
     public ?int $userId = null;
@@ -121,6 +125,7 @@ class DeployProject implements ShouldQueue
             return null;
         }
 
+        $this->waitForARefusingDelete($user);
         $logger = DeployLogger::startSafely($user->username);
         if ($logger === null) {
             return null;
@@ -133,6 +138,28 @@ class DeployProject implements ShouldQueue
         CreateInspection::fromArray($this->inspection)?->writeTo($logger);
 
         return $logger;
+    }
+
+    /**
+     * A delete that took the account's lock first is refused once it sees this task running. Failing on its
+     * lock at once would fail both and leave an active project with no container, so the deploy waits, and
+     * stops as cancelled if the project went after all. A delete still holding the lock after the wait fails
+     * the deploy.
+     *
+     * @throws TaskCancelledException
+     */
+    private function waitForARefusingDelete(User $user): void
+    {
+        DeployLock::waitWhileDeleting($user->username, self::DELETE_WAIT_SECONDS, fn () => $this->pauseForDelete());
+        if (! User::query()->whereKey($user->getKey())->exists()) {
+            throw new TaskCancelledException;
+        }
+    }
+
+    /** One step of {@see waitForARefusingDelete()}. */
+    protected function pauseForDelete(): void
+    {
+        usleep(200_000);
     }
 
     /**

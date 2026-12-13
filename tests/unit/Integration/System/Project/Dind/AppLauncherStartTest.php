@@ -241,6 +241,27 @@ class AppLauncherStartTest extends TestCase
         );
     }
 
+    /** A dependency killed for memory (n8n under 192 MB) is named, with its limit, not reported as a health-check timeout. */
+    public function test_a_dependency_the_kernel_killed_for_memory_is_named_for_it_with_its_limit(): void
+    {
+        $this->deploying();
+        $this->scripts['up'] = 'echo "dependency failed to start: container project-n8n-1 is unhealthy" >&2; exit 1';
+        $this->inspects['project-n8n-1'] = [
+            'State' => ['OOMKilled' => true, 'Health' => ['Status' => 'unhealthy', 'FailingStreak' => 5, 'Log' => [
+                ['Start' => '', 'End' => '', 'ExitCode' => -1, 'Output' => 'Health check exceeded timeout (5s)'],
+            ]]],
+            'HostConfig' => ['Memory' => 201326592],
+        ];
+
+        $result = $this->launcher()->start();
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertStringStartsWith(
+            "error: service project-n8n-1 was killed by the kernel for running out of memory (limit 192 MB)\n",
+            $result['stderr']
+        );
+    }
+
     public function test_a_failed_dependency_whose_container_cannot_be_read_is_still_named(): void
     {
         $this->scripts['up'] = 'echo "dependency failed to start: container project-db-1 is unhealthy" >&2; exit 1';

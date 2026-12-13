@@ -3,6 +3,7 @@
 namespace Tests\Unit\Deploy\Platform\Runtime\Php;
 
 use App\Lib\Deploy\Compose\DeployCompose;
+use App\Lib\Deploy\Env\ComposeEnvFiles;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\Runtime\Php\DatabaseSettings;
 use App\Lib\Deploy\Platform\Runtime\Php\MysqlSidecar;
@@ -11,20 +12,10 @@ use Symfony\Component\Yaml\Yaml;
 use Tests\Support\TestNetwork;
 
 /**
- * The database the sidecar provisions, reached from the app that shares its
- * network namespace.
- *
- * Firefly III is why this exists. The engine emitted a `db` sidecar with
- * `network_mode: service:app`, so the database is on loopback port 3306 and the
- * name `db` resolves to nothing -- but the app's environment came from the
- * repository's own `.env.example`, which is written for a workstation compose
- * with a real `db` service and says `DB_HOST=db`. The deploy then died on
- * `php_network_getaddresses: getaddrinfo for db failed` next to a database
- * that was up and healthy.
- *
- * The fix is a layer of compose `environment:`, which outranks the `env_file:`
- * carrying `.env`. Tested at both ends: the variables themselves, and that
- * they end up where compose will give them precedence.
+ * The database the sidecar provisions, reached from the app sharing its network namespace: with
+ * `network_mode: service:app` it is on loopback port 3306 and `db` resolves to nothing, while a repository's
+ * `.env.example` (Firefly III) says `DB_HOST=db`. A layer of compose `environment:` outranks the `env_file:` carrying
+ * `.env`; tested both for the variables and for where they land.
  */
 class MysqlSidecarEnvironmentTest extends TestCase
 {
@@ -97,7 +88,7 @@ class MysqlSidecarEnvironmentTest extends TestCase
         $app = $parsed['services']['app'];
 
         $this->assertSame(TestNetwork::LOOPBACK, $app['environment']['DB_HOST']);
-        $this->assertSame(['.env'], $app['env_file']);
+        $this->assertSame([ComposeEnvFiles::optional('.env')], $app['env_file']);
     }
 
     /**

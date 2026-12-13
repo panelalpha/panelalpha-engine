@@ -53,8 +53,6 @@ class DindDeployMechanicsTest extends TestCase
 
         // ingestForWipeRebuild too: its re-clone starts from a fresh
         // .git/info/exclude, and nothing later in the rebuild writes the block.
-        // Found live (ticket 08, scenario H): a POST /rebuild left every Engine
-        // Artifact untracked in `git status`.
         foreach (['ingestApplicationSource', 'reprepareApplicationFromCheckout', 'ingestForWipeRebuild'] as $method) {
             $body = $this->existingMethodBody($source, $method);
             $this->assertStringContainsString('$this->prepareApplication();', $body, "{$method} prepares and writes the block");
@@ -75,6 +73,40 @@ class DindDeployMechanicsTest extends TestCase
         $helper = $this->existingMethodBody($source, 'excludeEngineArtifacts');
         $this->assertStringContainsString('writeForDeploy()', $helper);
         $this->assertStringContainsString('EngineArtifactExclude::forProject', $helper);
+    }
+
+    /**
+     * The build and the start write into the checkout (`site/`, compose env files), so the paths untracked before the
+     * prepare are listed once per deploy and anything new is excluded after the start, whatever it returned.
+     */
+    public function test_what_the_build_and_start_wrote_is_excluded_after_the_start(): void
+    {
+        $source = file_get_contents($this->coreAppRoot . '/System/Project/Deployment/DindDeployMechanics.php');
+
+        $prepare = self::methodBody($source, 'prepareApplication');
+        $listed = strpos($prepare, '$this->listUntrackedBeforeDeploy()');
+        $this->assertNotFalse($listed);
+        $this->assertLessThan(strpos($prepare, '$this->preparing('), $listed, 'listed before anything is prepared');
+        $this->assertStringContainsString('if ($excludeArtifacts)', $prepare, 'not for an archive');
+
+        $once = self::methodBody($source, 'listUntrackedBeforeDeploy');
+        $this->assertStringContainsString('untrackedBeforeDeploy()', $once);
+        $this->assertStringContainsString('$this->untrackedListed', $once, 'another recipe\'s attempt does not list again');
+
+        $start = self::methodBody($source, 'startApplication');
+        $after = strpos($start, '$this->excludeWhatTheDeployWrote()');
+        $this->assertNotFalse($after);
+        $this->assertGreaterThan(strpos($start, 'recipeFallback()->start('), $after);
+        $this->assertLessThan(strpos($start, "if ((\$result['exit_code']"), $after, 'whatever the start returned');
+
+        $this->assertStringContainsString(
+            '$this->excludeWhatTheDeployWrote()',
+            self::methodBody($source, 'afterServing'),
+            'and again once serving was checked, for what the app\'s start wrote meanwhile',
+        );
+
+        $helper = self::methodBody($source, 'excludeWhatTheDeployWrote');
+        $this->assertStringContainsString('writeAfterDeploy($this->untrackedBeforeDeploy)', $helper);
     }
 
     private function existingMethodBody(string $source, string $method): string

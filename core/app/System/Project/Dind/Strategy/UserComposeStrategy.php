@@ -13,6 +13,7 @@ use App\Lib\Deploy\Compose\ComposeOverride;
 use App\Lib\Deploy\Compose\ComposePlaceholders;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\EmptyPortEntries;
+use App\Lib\Deploy\Compose\GatedDependencies;
 use App\Lib\Deploy\Compose\LocalImageBuilds;
 use App\Lib\Deploy\Compose\LocalImageEvidence;
 use App\Lib\Deploy\Compose\MovedImages;
@@ -32,6 +33,7 @@ use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\System;
 use App\System\Filesystem;
 use App\System\Privileged;
+use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\LxcfsProc;
 use App\System\Project\Dind\Networking;
@@ -41,7 +43,7 @@ use App\System\Project\Dind\Source\GitRepository;
 
 /**
  * The project's own compose file, made fit to host with as few changes as it can and written to the run file
- * (ADR-0001), so the customer's own file stays byte-identical to their repository.
+ * so the customer's own file stays byte-identical to their repository.
  */
 class UserComposeStrategy
 {
@@ -118,7 +120,7 @@ class UserComposeStrategy
 
     /**
      * Points missing compose Dockerfiles at the root one, applies the hosting hardening and writes the result
-     * to the run file (ADR-0001); the project's own file is only read.
+     * to the run file; the project's own file is only read.
      */
     private function normalize(string $composePath, string $projectDir, ?string $chown): void
     {
@@ -394,6 +396,7 @@ class UserComposeStrategy
         $services = $parsed['services'];
         $parsed = $this->withoutHostIngress($parsed, $logger);
         $this->writeClientOverride($projectDir, $chown, $logger, $replaced, $env, $this->droppedServices($services, $parsed));
+        $parsed = $this->withGatedDependencies($parsed, $env, $logger);
         $parsed = $this->withoutPortEntriesNamingNoPort($parsed, $env, $logger);
         $parsed = $this->withWorkers($parsed, $logger);
         $parsed = Workload::isWorker($this->dind->userModel()) ? $parsed : $this->withPublishedPorts($parsed, $composePath, $projectDir, $logger);
@@ -401,6 +404,23 @@ class UserComposeStrategy
         $parsed = $this->withNamedVolumesForUnsetSources($parsed, $env, $logger);
 
         return $this->fillPlaceholders($this->hardened($parsed, $env, $logger), $logger);
+    }
+
+    /**
+     * Before port detection reads the file, which skips a service behind a profile.
+     *
+     * @param  array<string, mixed>  $parsed
+     * @param  array<string, list<?string>>  $env
+     * @return array<string, mixed>
+     */
+    private function withGatedDependencies(array $parsed, array $env, ?DeployLogger $logger): array
+    {
+        ['compose' => $parsed, 'started' => $started] = GatedDependencies::started($parsed, $env);
+        foreach ($started as $name) {
+            $logger?->info("Service {$name} is behind a compose profile, but another service depends on it, so it is started too");
+        }
+
+        return $parsed;
     }
 
     /**
@@ -557,11 +577,9 @@ class UserComposeStrategy
      * service reads only when its `env_file:` names it: the service that publishes the app's port loads it, before
      * a recipe's stored values ({@see ComposeEnvFiles::addTo()}).
      *
-     * A recipe's compose ($replaced) runs in place of the repository's, so the `.env` seeded from the repository's
-     * template (a `.env.example` written for the stack the recipe replaced: Saltcorn's SQLITE_FILEPATH, Spoolman's
-     * SPOOLMAN_PORT, OpenProject's PORT) is not its app's environment. Its app service loads `.env.panelalpha`
-     * instead, last, where the engine puts the account's env_vars for it
-     * ({@see ProjectEnvironment}); a recipe that wants `.env` names it in its own `env_file:`.
+     * A recipe's compose ($replaced) replaces the repository's stack, so the repository's `.env` template is not its
+     * app's environment: its app service loads `.env.panelalpha` last instead ({@see ProjectEnvironment}); a recipe
+     * that wants `.env` names it in its own `env_file:`.
      *
      * @param  array<string, mixed>  $parsed
      * @return array<string, mixed>
@@ -585,7 +603,7 @@ class UserComposeStrategy
     }
 
     /**
-     * A tracked .env's overrides (ADR-0001 D3), kept attached when the run file is regenerated without a deploy.
+     * A tracked .env's overrides, kept attached when the run file is regenerated without a deploy.
      *
      * @param  array<string, mixed>  $parsed
      * @return array<string, mixed>
@@ -608,6 +626,7 @@ class UserComposeStrategy
      */
     private function withUnpublishedAppPort(array $parsed, string $composePath, string $projectDir, ?DeployLogger $logger): array
     {
+        $this->rememberGuessedPort(false, $logger);
         if (isset(ComposePortScan::ofParsed($parsed)['primary'])) {
             return $parsed;
         }
@@ -672,7 +691,24 @@ class UserComposeStrategy
     private function warnAboutGuessedPort(?DeployLogger $logger): void
     {
         if (Networking::recipeComposePort($this->dind->userModel()) === null) {
-            $logger?->warn('No service publishes a port and none names one, so the domain is routed to 8080, which is a guess. Publish the port the application listens on in the compose file.');
+            $logger?->warn(AppHealth::PORT_GUESSED);
+            $this->rememberGuessedPort(true, $logger);
+        }
+    }
+
+    /**
+     * Kept on the project so a guessed port reaches the deploy's warnings ({@see AppHealth::servingWarnings()}). Only a
+     * deploy, which has a log, decides it; a run file written without one leaves the last deploy's verdict.
+     */
+    private function rememberGuessedPort(bool $guessed, ?DeployLogger $logger): void
+    {
+        $user = $this->dind->userModel();
+        if ($logger === null || ($user->getDetails()[AppHealth::DETAIL_PORT_GUESSED] ?? null) === ($guessed ?: null)) {
+            return;
+        }
+        $user->setDetails([AppHealth::DETAIL_PORT_GUESSED => $guessed ?: null]);
+        if ($user->exists) {
+            $user->save();
         }
     }
 

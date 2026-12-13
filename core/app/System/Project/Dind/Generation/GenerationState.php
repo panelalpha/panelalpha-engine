@@ -158,11 +158,29 @@ final class GenerationState
         }
         self::ensureDirectory($path);
         $tmp = $path.'.'.bin2hex(random_bytes(4));
+        error_clear_last();
         if (@file_put_contents($tmp, json_encode($state, JSON_UNESCAPED_SLASHES)) === false || ! @rename($tmp, $path)) {
+            $cause = self::lastErrorCause();
             @unlink($tmp);
 
-            throw new \RuntimeException("Could not write the generation state of {$this->username}.");
+            throw new \RuntimeException("Could not write the generation state of {$this->username}".($cause === null ? '.' : ": {$cause}"));
         }
+    }
+
+    /**
+     * Why the write failed, as PHP said it without the function and path it names: a full disk ("No space left on
+     * device") read only "Could not write the generation state", and the deploy's explanation of a full disk never
+     * matched.
+     */
+    private static function lastErrorCause(): ?string
+    {
+        $message = error_get_last()['message'] ?? null;
+        if (! is_string($message)) {
+            return null;
+        }
+        $cause = trim((string) preg_replace('/^\w+\(.*?\):\s*/s', '', $message));
+
+        return $cause === '' ? null : $cause;
     }
 
     private static function ensureDirectory(string $path): void

@@ -6,6 +6,7 @@ use App\Lib\Domains\HttpsPorts;
 use App\Models\User;
 use App\System\Privileged;
 use App\System\Project\Dind;
+use App\System\Project\MaintenanceMode;
 
 /**
  * {@see AppHealth}'s second question, can anyone reach the app: the request through the webserver with the
@@ -41,7 +42,7 @@ final class AppReachability
 
     /**
      * Does this project's domain serve this project's app? Compared by a hash of the first 2KB, since a
-     * domain serving another customer's site answered 200 at both ends. Never throws.
+     * domain serving another customer's site also answers 200. Never throws.
      *
      * @param  list<array<string, mixed>>  $ports  as {@see check()} produced them
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
@@ -56,19 +57,23 @@ final class AppReachability
     }
 
     /**
-     * Skipped, not unreachable, when no port served a page, which report() said already. The edge is asked
-     * at the address the vhost listens on, where a visitor arrives: under NAT the local one, and over https
-     * on the domain's main HTTPS port.
+     * Skipped, not unreachable, when no port served a page (report() said so already) and during maintenance, when
+     * the proxy's 503 is on purpose. The edge is asked at the address the vhost listens on: under NAT the local one,
+     * and over https on the domain's main HTTPS port.
      *
      * @param  list<array<string, mixed>>  $ports
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
     private function probe(array $ports, int $timeout): array
     {
-        $main = $this->dind->userModel()->getMainDomain();
+        $user = $this->dind->userModel();
+        $main = $user->getMainDomain();
         $domain = $main?->domain;
         if ($domain === null || $domain === '') {
             return self::skipped(null, 'the project has no domain yet');
+        }
+        if (MaintenanceMode::isEnabled($user)) {
+            return self::skipped($domain, 'the project is in maintenance mode, so the site answers with the maintenance page');
         }
 
         $served = self::firstAnsweringPort($ports);

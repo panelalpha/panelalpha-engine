@@ -434,6 +434,15 @@ final class Commands
         ]);
     }
 
+    /**
+     * Untracked paths the ignore rules let through, local exclude included, a directory git tracks nothing in
+     * as one `dir/` entry rather than every file under it.
+     */
+    public function untrackedEntries(): GitCommand
+    {
+        return $this->shellOnly(['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory', '-z']);
+    }
+
     public function localExclude(): GitCommand
     {
         return $this->shellOnly(['rev-parse', '--show-prefix', '--git-path', 'info/exclude']);

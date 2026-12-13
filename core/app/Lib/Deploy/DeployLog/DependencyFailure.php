@@ -4,7 +4,7 @@ namespace App\Lib\Deploy\DeployLog;
 
 /**
  * Names the containers `docker compose up` gave up on as dependencies and picks the line of their output that
- * says why, which compose itself never reports. No Laravel dependencies.
+ * says why, which compose itself never reports.
  */
 final class DependencyFailure
 {
@@ -19,6 +19,12 @@ final class DependencyFailure
      * check, not the container, so what it printed says nothing about why the deploy stopped.
      */
     public const RUNNING = 'started, but the health check its image or compose file defines never passed';
+
+    /**
+     * How a dependency the kernel killed for its memory is named. Compose waits on the health check of a container that
+     * is dead or restarting and calls it unhealthy, which would read as a health check that timed out.
+     */
+    public const OUT_OF_MEMORY = 'was killed by the kernel for running out of memory';
 
     /** How much of a container's own output to quote. */
     private const CAUSE_LINES = 6;
@@ -169,12 +175,35 @@ final class DependencyFailure
     }
 
     /**
-     * The line leading the failure output for one failed dependency: its name and state, what its health
-     * check said, then what it printed, folded onto one line.
+     * The container's memory limit in MB, 0 when it has none, when its `docker inspect` says the kernel killed it for
+     * memory; null when it did not, or could not be read.
+     *
+     * @param  array<string, mixed>|null  $inspect
      */
-    public static function describe(string $name, string $state, string $cause, string $probe = ''): string
+    public static function memoryKill(?array $inspect): ?int
+    {
+        $state = is_array($inspect['State'] ?? null) ? $inspect['State'] : [];
+        if (($state['OOMKilled'] ?? false) !== true) {
+            return null;
+        }
+        $host = is_array($inspect['HostConfig'] ?? null) ? $inspect['HostConfig'] : [];
+
+        return intdiv(max(0, (int) ($host['Memory'] ?? 0)), 1024 * 1024);
+    }
+
+    /**
+     * The line leading the failure output for one failed dependency: its name and state, what its health
+     * check said, then what it printed, folded onto one line. One the kernel killed for memory is named for that
+     * instead, with its limit: its health check said only that it never answered.
+     */
+    public static function describe(string $name, string $state, string $cause, string $probe = '', ?int $memoryLimitMb = null): string
     {
         $cause = self::oneLine($cause);
+        if ($memoryLimitMb !== null) {
+            $head = self::PREFIX."{$name} ".self::OUT_OF_MEMORY.($memoryLimitMb > 0 ? " (limit {$memoryLimitMb} MB)" : '');
+
+            return $cause === '' ? $head : $head.': '.$cause;
+        }
         $probe = str_replace(']', ')', self::oneLine($probe));
         $head = $state === self::UNHEALTHY
             ? self::PREFIX."{$name} ".self::RUNNING

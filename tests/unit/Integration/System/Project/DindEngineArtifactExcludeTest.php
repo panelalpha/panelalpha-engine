@@ -290,6 +290,97 @@ class DindEngineArtifactExcludeTest extends TestCase
     }
 
     /**
+     * Build output (`site/` of docker/getting-started) and files the start writes (WordPress/WordPress) keep the checkout
+     * clean for change-branch and pull, and a revert's `clean -fd` keeps them. Both `git status --porcelain` and pull's
+     * overwrite check `ls-files --others --exclude-standard` are asserted.
+     */
+    public function test_what_a_deploy_writes_after_preparing_leaves_the_checkout_clean_and_a_revert_keeps_it(): void
+    {
+        $this->gitInit();
+        $this->put('mkdocs.yml', "site_name: Getting started\n");
+        $this->put('docs/index.md', "# Hello\n");
+        $this->commitAll();
+        $this->put('notes.txt', "the client's own, there before the deploy\n");
+
+        $this->deploy(function (): void {
+            $this->put('site/index.html', '<h1>Hello</h1>');
+            $this->put('site/assets/app.css', 'body{}');
+            $this->put('docs/generated.html', '<p>written by the build beside a tracked file</p>');
+            $this->put('config/app.env', '');
+        });
+
+        $this->assertSame('?? notes.txt', rtrim($this->git('status', '--porcelain')), 'only the client\'s file is a change');
+        $this->assertSame("notes.txt\0", $this->git('ls-files', '--others', '--exclude-standard', '-z'));
+
+        $this->git('reset', '--hard', 'HEAD');
+        $this->git('clean', '-fd');
+        $this->assertFileExists($this->checkout . '/site/index.html', 'a revert keeps what the site serves');
+        $this->assertFileExists($this->checkout . '/docs/generated.html');
+        $this->assertFileDoesNotExist($this->checkout . '/notes.txt');
+
+        $this->put('docs/index.md', "# Edited by the client\n");
+        $this->put('docs/new-page.md', "# New\n");
+        $this->assertSame(
+            [' M docs/index.md', '?? docs/new-page.md'],
+            explode("\n", rtrim($this->git('status', '--porcelain'))),
+            'a real edit after the deploy is still the client\'s change',
+        );
+    }
+
+    public function test_a_redeploy_that_rebuilds_the_output_keeps_it_listed_until_the_repository_tracks_it(): void
+    {
+        $this->gitInit();
+        $this->put('mkdocs.yml', "site_name: Getting started\n");
+        $this->commitAll();
+
+        $this->deploy(fn () => $this->put('site/index.html', '<h1>v1</h1>'));
+        $this->deploy(function (): void {
+            $this->removeTree($this->checkout . '/site');
+            $this->put('site/index.html', '<h1>v2</h1>');
+        });
+
+        $this->assertSame('', $this->git('status', '--porcelain'));
+        $this->assertContains('/site/', explode("\n", $this->excludeFile('.git/info/exclude')));
+
+        $this->git('add', '-f', 'site/index.html');
+        $this->commitAll();
+        $this->deploy(static function (): void {
+        });
+        $this->put('site/extra.html', '<p>the client\'s</p>');
+
+        $this->assertNotContains('/site/', explode("\n", $this->excludeFile('.git/info/exclude')));
+        $this->assertSame('?? site/extra.html', rtrim($this->git('status', '--porcelain')), 'site/ is the repository\'s now');
+    }
+
+    public function test_a_checkout_no_deploy_rebuilds_from_gets_no_deploy_list(): void
+    {
+        $this->gitInit();
+        $this->put('README.md', "# site\n");
+        $this->commitAll();
+
+        $exclude = $this->exclude([]);
+        $before = $exclude->untrackedBeforeDeploy();
+        $this->put('site/index.html', '<h1>Hello</h1>');
+        $exclude->writeAfterDeploy($before);
+
+        $this->assertNull($before);
+        $this->assertSame('?? site/', rtrim($this->git('status', '--porcelain')));
+    }
+
+    /**
+     * One deploy as DindDeployMechanics runs it: the untracked paths listed before the prepare, the prepare's block,
+     * then the build and start ($build), then the block again with what they wrote.
+     */
+    private function deploy(\Closure $build): void
+    {
+        $before = $this->exclude()->untrackedBeforeDeploy();
+        $this->assertIsArray($before);
+        $this->exclude()->writeForDeploy();
+        $build();
+        $this->exclude()->writeAfterDeploy($before);
+    }
+
+    /**
      * @param array<string, mixed>|null $git the account's git details; git_repo when null
      */
     private function exclude(?array $git = null): EngineArtifactExclude

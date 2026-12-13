@@ -95,4 +95,60 @@ class DeployLoggerKnownProblemTest extends TestCase
         ], $lines);
         $this->assertSame('Out of disk', $logger->readLatest()['problem']['title'] ?? null);
     }
+
+    /**
+     * The capture reads the project's tree and asks monitoring, which takes time, so latest.json and the deploy lock
+     * are settled first.
+     */
+    public function test_the_verdict_is_recorded_and_the_lock_freed_before_telemetry_is_captured(): void
+    {
+        $this->makeUser($this->username, ['template' => 'dind', 'deploy_strategy' => 'static', 'deploy_runtime' => 'nginx', 'deploy_source' => 'git']);
+        $seen = null;
+        Http::fake(function () use (&$seen) {
+            $seen = [
+                'status' => DeployLogger::readLatestFor($this->username)['status'] ?? null,
+                'locked' => DeployLogger::isLockedFor($this->username),
+            ];
+
+            return Http::response(['accepted' => 1, 'results' => [['index' => 0, 'problem' => $this->problem()]]], 200);
+        });
+        $logger = DeployLogger::start($this->username);
+
+        $logger->finish(DeployLogger::STATUS_FAILED, 'Build failed: exit code 1');
+
+        $this->assertSame(['status' => DeployLogger::STATUS_FAILED, 'locked' => false], $seen, 'telemetry ran after the verdict and the lock');
+        $this->assertSame('Out of disk', $logger->readLatest()['problem']['title'] ?? null);
+    }
+
+    public function test_a_problem_found_once_another_deploy_took_the_record_over_is_not_written_into_it(): void
+    {
+        $this->makeUser($this->username, ['template' => 'dind', 'deploy_strategy' => 'static', 'deploy_runtime' => 'nginx', 'deploy_source' => 'git']);
+        $next = null;
+        Http::fake(function () use (&$next) {
+            $next = DeployLogger::start($this->username);
+
+            return Http::response(['accepted' => 1, 'results' => [['index' => 0, 'problem' => $this->problem()]]], 200);
+        });
+        $logger = DeployLogger::start($this->username);
+
+        $logger->finish(DeployLogger::STATUS_FAILED, 'Build failed: exit code 1');
+
+        $this->assertNotNull($next);
+        $latest = DeployLogger::readLatestFor($this->username);
+        $this->assertSame($next->getDeployId(), $latest['id'] ?? null);
+        $this->assertSame(DeployLogger::STATUS_RUNNING, $latest['status'] ?? null);
+        $this->assertNull($latest['problem'] ?? null);
+        $next->finish(DeployLogger::STATUS_SUCCESS);
+    }
+
+    /** @return array<string, string> */
+    private function problem(): array
+    {
+        return [
+            'title' => 'Out of disk',
+            'body_why' => 'The build filled the disk.',
+            'body_fix' => 'Free some space',
+            'fixed_in_version' => '2.0.3',
+        ];
+    }
 }

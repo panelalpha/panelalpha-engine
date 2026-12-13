@@ -16,6 +16,7 @@ use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
+use App\System\Project\Dind\Inner\ImageSeeding;
 use App\System\Project\Dind\Inner\SharedBaseImages;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ProjectFiles;
@@ -128,11 +129,13 @@ class HostCompileBuildSlotTest extends TestCase
 
         $model = new User;
         $model->username = $this->username;
-        $model->details = ['UID' => 1001, 'GID' => 1001];
+        // Above every figure below: a build is also held to the account's memory limit, and an account
+        // without one gets the default read from this machine, which on a small host would lower the 8 GB build.
+        $model->details = ['UID' => 1001, 'GID' => 1001, 'memory_limit' => 65536];
         $home = '/home/'.$this->username;
 
         $engine = $this->createStub(ContainerEngine::class);
-        $engine->method('hostBuilder')->willReturn($builder ?? new DindHostBuilder($memory, ''));
+        $engine->method('hostBuilder')->willReturn($builder ?? new DindHostBuilder($memory));
 
         $dind = $this->createStub(Dind::class);
         $dind->method('username')->willReturn($this->username);
@@ -189,12 +192,12 @@ class HostCompileBuildSlotTest extends TestCase
 
         $lines = array_values(array_filter(
             $this->logLines($logger),
-            static fn (string $line): bool => str_starts_with($line, 'Host build container memory')
+            static fn (string $line): bool => str_starts_with($line, 'Build container memory')
         ));
         $this->assertSame([HostCompile::buildMemoryLine(5202)], $lines);
         $this->assertStringContainsString('5202 MB', $lines[0]);
         $this->assertStringContainsString('DEPLOY_BUILD_MEMORY', $lines[0]);
-        $this->assertStringContainsString('memory limit does not apply', $lines[0]);
+        $this->assertStringContainsString('within the project\'s memory limit', $lines[0]);
     }
 
     public function test_the_logged_figure_is_the_one_the_container_is_started_with(): void
@@ -219,7 +222,7 @@ class HostCompileBuildSlotTest extends TestCase
 
         $this->assertSame(['8192m'], $this->memoryFlags);
         $this->assertContains(
-            'Host build container memory: 8192 MB, 8192 MB by default, at most half the server\'s 32768 MB and never more'
+            'Build container memory: 8192 MB, 8192 MB by default, at most half the server\'s 32768 MB and never more'
                 .' than its RAM less 512 MB for the engine (DEPLOY_ENGINE_MEMORY); DEPLOY_BUILD_MEMORY replaces the default,'
                 .' up to 16384 MB',
             $this->logLines($logger)
@@ -236,7 +239,7 @@ class HostCompileBuildSlotTest extends TestCase
 
         $this->assertSame(['1895m'], $this->memoryFlags);
         $this->assertContains(
-            'Host build container memory: 1895 MB, 8192 MB by default, at most half the server\'s 3790 MB and never more'
+            'Build container memory: 1895 MB, 8192 MB by default, at most half the server\'s 3790 MB and never more'
                 .' than its RAM less 512 MB for the engine (DEPLOY_ENGINE_MEMORY); DEPLOY_BUILD_MEMORY replaces the default,'
                 .' up to 1895 MB',
             $this->logLines($logger)
@@ -271,6 +274,9 @@ class HostCompileBuildSlotTest extends TestCase
         $bases->method('ensureOnHost')->willReturn(true);
         $inner = $this->createStub(InnerDocker::class);
         $inner->method('bases')->willReturn($bases);
+        $seeding = $this->createStub(ImageSeeding::class);
+        $seeding->method('provideFromStores')->willReturn(true);
+        $inner->method('seeding')->willReturn($seeding);
 
         return $inner;
     }

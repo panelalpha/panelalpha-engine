@@ -7,8 +7,9 @@ use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\Plan\PlanSettlement;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Lib\Findings\Finding;
+use App\Models\User;
+use App\System\Project\Deployment\FailureRetention;
 use Illuminate\Support\Facades\Log;
-use RuntimeException;
 
 /**
  * A DinD deploy's structured log: a poller reads it while the deploy writes, so the status is replaced whole and the log is
@@ -331,12 +332,15 @@ class DeployLogger
         return $settled;
     }
 
-    /** One account whose lock or log cannot be opened leaves every other account's orphan to be settled. */
+    /**
+     * One account whose lock or log cannot be opened or read leaves every other account's orphan to be settled: any
+     * failure, not only a runtime one, since one thrown out of here also stopped task:reconcile's task sweep after it.
+     */
     private static function settleOrphanedOrWarn(string $username, bool $dryRun): ?string
     {
         try {
             return self::settleOrphaned($username, $dryRun);
-        } catch (RuntimeException $e) {
+        } catch (\Throwable $e) {
             Log::warning("Could not settle the deploy left running for {$username}: {$e->getMessage()}");
 
             return null;
@@ -380,8 +384,30 @@ class DeployLogger
             return null;
         }
         Log::warning("Deploy {$logger->deployId} for {$username} was left running by a process that is gone; closed as {$finished[0]}.");
+        if ($finished[0] === self::STATUS_FAILED) {
+            self::recordFailedOnTheProject($username, (string) $finished[1], $logger->readLatest()['started_at'] ?? null);
+        }
 
         return $finished[0];
+    }
+
+    /**
+     * The project is recorded failed as a deploy that fails by itself records it ({@see FailureRetention}): the closed log
+     * alone left a first deploy a reboot cut short read `active`, with no outcome and no error, in the project. A project
+     * created under the name after the deploy started is not the one it deployed.
+     */
+    private static function recordFailedOnTheProject(string $username, string $error, mixed $startedAt): void
+    {
+        try {
+            $user = User::findByUsername($username);
+            $createdAt = $user?->getAttribute('created_at');
+            if ($user === null || (is_numeric($startedAt) && $createdAt instanceof \DateTimeInterface && $createdAt->getTimestamp() > (int) $startedAt)) {
+                return;
+            }
+            FailureRetention::retainAfterDeployFailure($user, $error);
+        } catch (\Throwable $e) {
+            Log::warning("Could not record the interrupted deploy of {$username} on its project: {$e->getMessage()}");
+        }
     }
 
     /**
@@ -774,11 +800,33 @@ class DeployLogger
         $final = self::withPlan(self::finishedStatus($latest, $status, $error, $warnings, $failure, $stages, $now), PlanSettlement::settle($this, $status));
         $this->writeLine(DeployFinishLine::level($status), self::finishMessage($status, $summary), $latest['stage'] ?? null);
 
-        $problem = $this->captureProblem($status, $rawFailure ?? $summary, $final, $latest['stage'] ?? null);
-
-        $this->status->write(array_merge($final, ['problem' => $problem]));
-        unset(self::$masked[$this->deployId], self::$imageBuildMemory[$this->deployId]);
+        // The verdict is recorded and the lock freed before telemetry is captured: the capture reads the project's tree,
+        // which can take minutes, and a held lock would refuse the next deploy as busy.
+        $this->status->write(array_merge($final, ['problem' => null]));
         $this->lock->release();
+
+        try {
+            $problem = $this->captureProblem($status, $rawFailure ?? $summary, $final, $latest['stage'] ?? null);
+            if ($problem !== null) {
+                $this->recordProblem($problem);
+            }
+        } finally {
+            unset(self::$masked[$this->deployId], self::$imageBuildMemory[$this->deployId]);
+        }
+    }
+
+    /**
+     * Monitoring's known problem, added to this deploy's record while latest.json still holds it: a deploy started
+     * once the lock went owns the record then, and keeps it.
+     *
+     * @param  array<string, ?string>  $problem
+     */
+    private function recordProblem(array $problem): void
+    {
+        if (($this->readLatest()['id'] ?? null) !== $this->deployId) {
+            return;
+        }
+        $this->status->update(['problem' => $problem]);
     }
 
     /**

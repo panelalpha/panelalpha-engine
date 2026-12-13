@@ -7,6 +7,7 @@ use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Deploy\DeployLog\DeployStatus;
+use App\Lib\Deploy\DeployLog\LogStorage;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -140,6 +141,70 @@ class DeployLockTest extends TestCase
         } finally {
             $deploy->release();
         }
+    }
+
+    /**
+     * A delete takes the lock before it looks at the account's tasks, so a deploy whose task is running finds it held by a
+     * delete that is about to refuse: it waits for it, rather than failing at once and leaving neither.
+     */
+    public function test_a_deploy_waits_for_a_delete_to_let_go_of_the_lock(): void
+    {
+        $delete = DeployLock::acquireFor($this->username, DeployLock::HOLDER_DELETE);
+        $pauses = 0;
+
+        $free = DeployLock::waitWhileDeleting($this->username, 15, static function () use ($delete, &$pauses): void {
+            if (++$pauses === 3) {
+                $delete->release();
+            }
+        });
+
+        $this->assertTrue($free);
+        $this->assertSame(3, $pauses);
+        $this->assertNull(DeployLock::heldBy($this->username));
+    }
+
+    public function test_the_wait_for_a_delete_ends_after_its_seconds(): void
+    {
+        $delete = DeployLock::acquireFor($this->username, DeployLock::HOLDER_DELETE);
+        $pauses = 0;
+
+        try {
+            $free = DeployLock::waitWhileDeleting($this->username, 2, static function () use (&$pauses): void {
+                $pauses++;
+            });
+        } finally {
+            $delete->release();
+        }
+
+        $this->assertFalse($free);
+        $this->assertSame(10, $pauses, 'five checks a second');
+    }
+
+    /** A `pae` command's lock is root's file, so a web worker that opened it for writing answered that nobody holds it. */
+    public function test_asking_who_holds_the_lock_opens_it_for_reading_only(): void
+    {
+        $paths = new DeployLogPaths($this->username);
+        LogStorage::ensureDirectory($paths->directory());
+
+        $this->assertNull(DeployLock::heldBy($this->username));
+        $this->assertFileDoesNotExist($paths->lock());
+    }
+
+    public function test_only_a_delete_is_waited_for(): void
+    {
+        $pauses = 0;
+        $pause = static function () use (&$pauses): void {
+            $pauses++;
+        };
+
+        $this->assertTrue(DeployLock::waitWhileDeleting($this->username, 15, $pause), 'nobody holds it');
+        $backup = DeployLock::acquireFor($this->username, DeployLock::HOLDER_BACKUP);
+        try {
+            $this->assertTrue(DeployLock::waitWhileDeleting($this->username, 15, $pause), 'a backup is not about to refuse');
+        } finally {
+            $backup->release();
+        }
+        $this->assertSame(0, $pauses);
     }
 
     public function test_a_backup_and_a_restore_leave_their_own_names(): void

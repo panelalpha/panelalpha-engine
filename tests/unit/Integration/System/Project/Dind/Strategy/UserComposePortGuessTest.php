@@ -3,10 +3,12 @@
 namespace Tests\Integration\System\Project\Dind\Strategy;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Findings\Finding;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Project\Dind;
+use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\DeployStrategy;
 use App\System\Project\Dind\ProjectFiles;
 use App\System\Project\Dind\ShellOperations;
@@ -29,6 +31,8 @@ class UserComposePortGuessTest extends TestCase
 
     private string $username = '';
 
+    private ?User $model = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -49,6 +53,24 @@ class UserComposePortGuessTest extends TestCase
         $lines = $this->refresh(['deploy_strategy' => 'compose']);
 
         $this->assertNotSame([], array_filter($lines, static fn (string $l): bool => str_starts_with($l, self::GUESS)), implode("\n", $lines));
+    }
+
+    public function test_the_guess_is_kept_on_the_project_and_becomes_a_deploy_warning(): void
+    {
+        $this->refresh(['deploy_strategy' => 'compose']);
+        $details = $this->model->getDetails();
+
+        $this->assertTrue($details[AppHealth::DETAIL_PORT_GUESSED] ?? null);
+        $this->assertContains(AppHealth::CODE_PORT_GUESSED, array_map(static fn (Finding $f): string => $f->code, AppHealth::servingWarnings($details)));
+    }
+
+    public function test_a_deploy_that_guesses_nothing_clears_the_last_guess(): void
+    {
+        $this->refresh(['deploy_strategy' => 'compose', 'deploy_port' => 6333, AppHealth::DETAIL_PORT_GUESSED => true]);
+        $details = $this->model->getDetails();
+
+        $this->assertNull($details[AppHealth::DETAIL_PORT_GUESSED] ?? null);
+        $this->assertSame([], AppHealth::servingWarnings($details));
     }
 
     /**
@@ -105,6 +127,7 @@ class UserComposePortGuessTest extends TestCase
         $model = new User();
         $model->username = $this->username;
         $model->details = ['UID' => 1001, 'GID' => 1001] + $details;
+        $this->model = $model;
 
         $dind = $this->createStub(Dind::class);
         $dind->method('username')->willReturn($this->username);

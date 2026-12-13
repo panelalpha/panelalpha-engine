@@ -10,6 +10,8 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\DetectProjectStrategy;
+use App\Lib\Deploy\Health\Explainers\PlaceholderPageExplainer;
+use App\Lib\Deploy\Inspect\Report\DeployVerdict;
 use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigStack;
@@ -83,6 +85,7 @@ class PrepareFromSource
         $this->freezeSnapshot($decision, $stackConfig, $stackConfig === $appConfig, $projectDir, $gitRepo, $workload);
         $this->logWorkload($workload, $logger);
         $this->logDecision($decision, $logger);
+        $this->explainUnrecognised($decision, $projectDir, $logger);
         DeployOutcome::of($logger)?->prepared(ServeOverride::withSettingsOf($user, $decision), $projectDir, $gitRepo, $workload);
         $this->explainNpmOverBunLockfile($projectDir, $logger);
         $this->explainIgnoredComposeFile($decision, $projectDir, $logger);
@@ -296,6 +299,25 @@ class PrepareFromSource
         $logger?->info("Using strategy: {$decision['strategy']}");
     }
 
+    /**
+     * "Detected project type: Unknown" was the whole log of a deploy nothing recognised, while the project's status
+     * warning sent the reader to this log to find out why: the reason the inspection gives and what ~/project holds go here.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    private function explainUnrecognised(array $decision, string $projectDir, ?DeployLogger $logger): void
+    {
+        if (($decision['strategy'] ?? null) !== Strategies::FALLBACK) {
+            return;
+        }
+        $context = ProjectContext::at($projectDir);
+        $issue = DeployVerdict::of($decision, $context, null)->issue;
+        if ($issue !== null) {
+            $logger?->warn($issue->message);
+        }
+        $logger?->warn(PlaceholderPageExplainer::holding($projectDir));
+    }
+
     /** A support reader otherwise sees `npm ci` and a bun.lockb in the repository, and no reason. */
     private function explainNpmOverBunLockfile(string $projectDir, ?DeployLogger $logger): void
     {
@@ -311,8 +333,7 @@ class PrepareFromSource
     }
 
     /**
-     * Why a compose file the repository ships was not used ({@see ComposeFileInspector::ignoredReason()}),
-     * so a wrong strategy is one log line rather than a silent hunt.
+     * Logs why a compose file the repository ships was not used ({@see ComposeFileInspector::ignoredReason()}).
      *
      * @param  array<string, mixed>  $decision
      */

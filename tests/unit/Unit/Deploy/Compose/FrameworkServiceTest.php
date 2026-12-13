@@ -4,18 +4,14 @@ namespace Tests\Unit\Deploy\Compose;
 
 use App\Lib\Deploy\Compose\FrameworkService;
 use App\Lib\Deploy\Compose\GeneratedCompose;
+use App\Lib\Deploy\Env\ComposeEnvFiles;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * The one service a generated compose file describes, in whichever of three
- * shapes the recipe asked for.
- *
- * A framework build ends up as nginx over a directory, as Node running a
- * generated server script, or as an image the engine builds - and the choice
- * is not cosmetic: serving a Nuxt SSR build as static files returns 404 for
- * every route, and building a Vite site as a Node app runs a dev server in
- * production.
+ * The one service a generated compose file describes: nginx over a directory, Node running a generated server script,
+ * or an image the engine builds. Serving a Nuxt SSR build as static files 404s every route, and building a Vite site as
+ * a Node app runs a dev server in production.
  */
 class FrameworkServiceTest extends TestCase
 {
@@ -169,7 +165,7 @@ class FrameworkServiceTest extends TestCase
         $this->assertSame(TestNetwork::ANY, $service['environment']['HOST']);
         $this->assertSame(TestNetwork::ANY, $service['environment']['HOSTNAME']);
         $this->assertSame('4000', $service['environment']['PORT']);
-        $this->assertSame(['.env'], $service['env_file']);
+        $this->assertSame([ComposeEnvFiles::optional('.env')], $service['env_file']);
     }
 
     public function test_the_public_url_reaches_the_application(): void
@@ -187,7 +183,7 @@ class FrameworkServiceTest extends TestCase
 
         $this->assertArrayNotHasKey('BASE_URL', $service['environment']);
         $this->assertSame('https://shop.example.com', $service['environment']['APP_URL']);
-        $this->assertSame(['.env'], $service['env_file']);
+        $this->assertSame([ComposeEnvFiles::optional('.env')], $service['env_file']);
 
         // A recipe or the account that names it still wins.
         $service = $this->service(
@@ -284,12 +280,8 @@ class FrameworkServiceTest extends TestCase
     }
 
     /**
-     * The container is the hosting account, said once in compose.
-     *
-     * Not by dropping privileges inside the container: Docker creates the
-     * container's stdio owned by this uid, which is what lets Apache open
-     * `ErrorLog /dev/stderr`. A process that starts as root and drops keeps
-     * root-owned stdio and Apache dies on AH00091.
+     * The container runs as the hosting account, set in compose rather than by dropping privileges inside: Docker creates
+     * the stdio owned by this uid, which lets Apache open `ErrorLog /dev/stderr` (a root-owned stdio fails on AH00091).
      */
     public function test_php_runs_as_the_hosting_account(): void
     {

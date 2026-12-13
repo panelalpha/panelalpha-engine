@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Compose;
 
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
+use App\Lib\Deploy\Env\ComposeEnvFiles;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Platform\PlatformManifest;
@@ -295,12 +296,15 @@ final class FrameworkService
      * For the shapes that run the application: `env_file` carries the repository's own secrets, the generated values override
      * a template's localhost placeholders, and a `path_prefix_keys` entry is left to the file, since it is a sub-path.
      *
+     * `.env` is optional: the engine writes one only when it has values, and Compose refuses the whole stack over a
+     * missing env file ({@see ComposeEnvFiles::optional()}).
+     *
      * @return array<string, mixed>
      */
     private function runtimeEnvironment(): array
     {
         return [
-            'env_file' => ['.env'],
+            'env_file' => [ComposeEnvFiles::optional('.env')],
             'environment' => array_merge(
                 [
                     'HOST' => '0.0.0.0',

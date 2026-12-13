@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Keeps the engine's block (reserved Engine Artifacts, and untracked files a deploy writes or installs) in a checkout's
- * local exclude file, so `git status` shows only the client's changes and `clean -fd` keeps `.env` (ADR-0001).
+ * local exclude file, so `git status` shows only the client's changes and `clean -fd` keeps `.env`.
  */
 final class EngineArtifactExclude
 {
@@ -41,9 +41,12 @@ final class EngineArtifactExclude
 
     /**
      * Rewrite the block; nothing outside a git checkout, and never fails a deploy, since a checkout without the
-     * block only shows engine files as untracked.
+     * block only shows engine files as untracked. What an earlier deploy wrote stays listed while it is there and
+     * untracked, so a redeploy that rebuilds it is not the client's change either.
+     *
+     * @param  list<string>  $writtenByDeploy  untracked paths the deploy that calls this wrote, checkout-relative
      */
-    public function write(): void
+    public function write(array $writtenByDeploy = []): void
     {
         try {
             $path = $this->git->localExcludePath();
@@ -58,7 +61,8 @@ final class EngineArtifactExclude
                 ...$this->untrackedInstallLockfiles(),
                 ...$this->untrackedInstallFolders(),
             ];
-            $merged = CheckoutExclude::merge($existing, CheckoutExclude::render($patterns));
+            $written = $this->stillUntracked([...CheckoutExclude::writtenByDeploy($existing), ...$writtenByDeploy]);
+            $merged = CheckoutExclude::merge($existing, CheckoutExclude::render($patterns, $written));
             if ($merged !== $existing) {
                 ($this->writeFile)($path, $merged);
             }
@@ -79,6 +83,87 @@ final class EngineArtifactExclude
         if ($this->git->isDeployManaged()) {
             $this->write();
         }
+    }
+
+    /**
+     * The untracked paths before a deploy writes anything, for {@see writeAfterDeploy()} to tell apart from what the
+     * deploy wrote; null outside a checkout a deploy rebuilds from, or when git could not say.
+     *
+     * @return ?list<string>
+     */
+    public function untrackedBeforeDeploy(): ?array
+    {
+        if (! $this->git->isDeployManaged()) {
+            return null;
+        }
+
+        try {
+            return $this->git->untrackedEntries();
+        } catch (\Throwable $e) {
+            Log::warning('Could not list the untracked files before the deploy', [
+                'checkout' => $this->git->absolutePath(),
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Once the app is built and started: every untracked path that was not there in $before was written by the
+     * deploy (the build's output, a compose env file, a recipe's generated config) and is listed in the block, so
+     * `git status` is clean right after a deploy, pull and change-branch are not refused, and a revert's `clean -fd`
+     * keeps what the site serves. A file the client changes later is still theirs.
+     *
+     * @param  ?list<string>  $before  {@see untrackedBeforeDeploy()}
+     */
+    public function writeAfterDeploy(?array $before): void
+    {
+        if ($before === null || ! $this->git->isDeployManaged()) {
+            return;
+        }
+
+        try {
+            $after = $this->git->untrackedEntries();
+        } catch (\Throwable $e) {
+            Log::warning('Could not list the untracked files the deploy wrote', [
+                'checkout' => $this->git->absolutePath(),
+                'error' => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        $this->write(array_values(array_diff($after, $before)));
+    }
+
+    /**
+     * $paths that exist and hold nothing the repository tracks: a path a later commit added is the client's again.
+     *
+     * @param  list<string>  $paths  checkout-relative, a directory with its trailing slash
+     * @return list<string>
+     */
+    private function stillUntracked(array $paths): array
+    {
+        $checkout = $this->git->absolutePath();
+        $present = array_values(array_filter(
+            array_unique($paths),
+            static function (string $path) use ($checkout): bool {
+                $full = $checkout.'/'.rtrim($path, '/');
+
+                return $path !== '' && ! in_array('..', explode('/', rtrim($path, '/')), true) && (file_exists($full) || is_link($full));
+            },
+        ));
+        if ($present === []) {
+            return [];
+        }
+
+        $tracked = $this->git->trackedAmong($present);
+
+        return array_values(array_filter(
+            $present,
+            static fn (string $path): bool => ! self::holdsAny(rtrim($path, '/'), $tracked),
+        ));
     }
 
     /**

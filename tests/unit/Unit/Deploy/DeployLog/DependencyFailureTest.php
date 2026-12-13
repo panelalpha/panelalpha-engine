@@ -108,6 +108,20 @@ class DependencyFailureTest extends TestCase
         $this->assertStringNotContainsString('18+', (string) DeployFailureExplainer::explain($before) . $before);
     }
 
+    /** The kill was told as a health check that timed out, and the out-of-memory rule would have blamed the build. */
+    public function test_a_dependency_killed_for_memory_is_explained_as_that_with_its_limit(): void
+    {
+        $stderr = DependencyFailure::describe('project-n8n-1', 'unhealthy', '', 'Health check exceeded timeout (5s)', 192)
+            . "\n" . 'dependency failed to start: container project-n8n-1 is unhealthy';
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringStartsWith('The service project-n8n-1 ran out of memory and the kernel killed it at its 192 MB limit,', $message);
+        $this->assertStringContainsString('Raise the project\'s memory limit', $message);
+        $this->assertStringNotContainsString('health check said', $message);
+        $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule'] ?? null);
+    }
+
     /** A one-shot that exited non-zero is not left to the generic exit-code sentence. */
     public function test_it_wins_over_the_generic_exit_code_rule(): void
     {

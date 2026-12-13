@@ -18,12 +18,10 @@ use App\System\Project\Dind\HostDiskLowException;
 use Illuminate\Support\Facades\Log;
 
 /**
- * A deploy that failed for a reason of the project's own tries again, until one attempt starts or none is left:
- * first the recipe with every other JS package manager the project has a lockfile for, then the next recipe that
- * claims the project, by descending priority. A requested recipe keeps its recipe and varies only the package
- * manager; a source recipe or the project's app config names everything. A redeploy whose new version ran and was
- * turned away while the previous one serves fails there, and so does a build that left out the file its own start command
- * runs, which every recipe would start the same way. What started is remembered, and the next deploy starts with it.
+ * Retries a deploy that failed for a reason of the project's own until one attempt starts or none is left: first
+ * every other JS package manager the project has a lockfile for, then the next recipe by descending priority. A
+ * requested recipe varies only the package manager. A rejected redeploy and a build missing its own start file fail
+ * at once, since every recipe would repeat them. What started is remembered for the next deploy.
  */
 final class RecipeFallback
 {
@@ -64,6 +62,7 @@ final class RecipeFallback
         'repo-read-interrupted',
         'repo-auth-failed',
         'repo-not-found',
+        'repo-ref-not-commit',
     ];
 
     /** @var list<string>|null */
