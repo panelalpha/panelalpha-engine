@@ -95,6 +95,11 @@ final class FpmApacheStack implements PhpStack
         (new FpmStack($this->system, $this->model))->restartPhpHandler($project, $phpVersion);
     }
 
+    public function stopLeftoverHandler(PhpHosting $project, string $phpVersion): void
+    {
+        (new FpmStack($this->system, $this->model))->stopLeftoverHandler($project, $phpVersion);
+    }
+
     public function reloadPhpHandler(PhpHosting $project, string $phpVersion): void
     {
         (new FpmStack($this->system, $this->model))->reloadPhpHandler($project, $phpVersion);

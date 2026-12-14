@@ -54,6 +54,9 @@ final class LiteSpeedStack implements PhpStack
         $this->system->runProcess($project->execArgv($project->services()->restartArgv("lsphp{$phpVersion}")));
     }
 
+    /** lsphp runs only as its service, which the retire stops. */
+    public function stopLeftoverHandler(PhpHosting $project, string $phpVersion): void {}
+
     /** lsphp reads its ini only when its service restarts. */
     public function reloadPhpConfig(PhpHosting $project, string $phpVersion): void
     {

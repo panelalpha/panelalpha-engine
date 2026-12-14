@@ -101,6 +101,27 @@ class PhpDirectiveValuesTest extends TestCase
         $this->assertNotNull(PhpDirectiveValues::problem('open_basedir', '/var/www/a.example/public_html2', '/a.example/public_html'));
     }
 
+    /** Like auto_prepend_file, open_basedir names the project's own files: `/` or `/home` reach past the project. */
+    public function test_an_open_basedir_directory_outside_the_home_is_refused(): void
+    {
+        $home = PhpDirectiveValues::phpHome('openlitespeed', 'alice');
+        foreach (['/', '/home', '/home/alice2', '/usr', '/home/alice:/', '/home/alice:/etc', '/home/alice:/home/alice/../bob', '/home/alice:tmp'] as $value) {
+            $this->assertStringContainsString(
+                'each inside the project\'s home (/home/alice) or /tmp',
+                (string) PhpDirectiveValues::problem('open_basedir', $value, '/a.example/public_html', $home),
+                $value,
+            );
+        }
+        foreach (['/home/alice', '/home/alice/:/tmp:/var/tmp', '/var/www:/home/alice/a.example/public_html', '/home/alice/a.example::/tmp/sessions'] as $value) {
+            $this->assertNull(PhpDirectiveValues::problem('open_basedir', $value, '/a.example/public_html', $home), $value);
+        }
+
+        $inContainer = PhpDirectiveValues::phpHome('nginx-proxy', 'alice');
+        $this->assertNotNull(PhpDirectiveValues::problem('open_basedir', '/', '/a.example/public_html', $inContainer));
+        $this->assertNotNull(PhpDirectiveValues::problem('open_basedir', '/var', '/a.example/public_html', $inContainer));
+        $this->assertNull(PhpDirectiveValues::problem('open_basedir', '/var/www:/tmp', '/a.example/public_html', $inContainer));
+    }
+
     public function test_only_memory_limit_offers_no_limit(): void
     {
         $this->assertStringContainsString('-1 for no limit', (string) PhpDirectiveValues::problem('memory_limit', 'banana'));

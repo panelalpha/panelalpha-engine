@@ -160,6 +160,39 @@ final class FpmStack implements PhpStack
         return self::waitForMaster(self::version($phpVersion));
     }
 
+    /**
+     * A master that its retired service did not stop is stopped here: one started before the account's php-fpm
+     * services drained runs on, outside the service the retire signals.
+     */
+    public function stopLeftoverHandler(PhpHosting $project, string $phpVersion): void
+    {
+        $process = $this->system->runProcess($project->execArgv(['bash', '-c', self::leftoverStopScript($phpVersion)]));
+        $output = $process->isStarted() ? trim($process->getOutput()) : '';
+        if ($output !== '') {
+            Log::warning("{$project->username()}: {$output}");
+        }
+    }
+
+    /**
+     * Inside the account: SIGQUIT to every master of the version, then, after ten seconds, SIGKILL to what is left
+     * and to its workers, which would otherwise keep serving on the inherited socket. Names on stdout what it stopped.
+     */
+    public static function leftoverStopScript(string $phpVersion): string
+    {
+        $version = self::version($phpVersion);
+        $master = self::masterPattern($version);
+
+        return <<<BASH
+            masters=\$(pgrep -d ' ' -f '{$master}') || exit 0
+            echo "stopped a php-fpm{$version} master left running after its service was retired: \$masters"
+            kill -QUIT \$masters 2>/dev/null
+            for _ in \$(seq 20); do pgrep -f '{$master}' >/dev/null || exit 0; sleep 0.5; done
+            for m in \$masters; do pkill -KILL -P "\$m" 2>/dev/null; done
+            kill -KILL \$masters 2>/dev/null
+            exit 0
+            BASH;
+    }
+
     private function runHandlerScript(PhpHosting $project, string $phpVersion, string $script, string $action): void
     {
         $process = $this->system->runProcess($project->execArgv(['bash', '-c', $script]));

@@ -76,9 +76,35 @@ class DomainPhpVersionSwitchTest extends TestCase
             'host vhost 8.2',
             'host reload',
             'retire',
+            'stop leftover 8.3',
         ], $this->system->journal);
         $this->assertSame('8.2', $this->storedVersion('a.example'));
         $this->assertLockFree();
+    }
+
+    /** A master of the old version that its service did not run outlives the retire, so it is stopped by name. */
+    public function test_the_old_versions_handler_left_after_the_retire_is_stopped(): void
+    {
+        $this->account();
+        $domain = $this->domain('a.example', '8.3');
+
+        (new DomainPhpVersion())->set($domain, '8.2');
+
+        $retire = array_search('retire', $this->system->journal, true);
+        $this->assertNotFalse($retire);
+        $this->assertSame('stop leftover 8.3', $this->system->journal[$retire + 1] ?? null, 'the old version is stopped once its service is retired');
+    }
+
+    public function test_a_version_another_domain_still_uses_is_not_stopped(): void
+    {
+        $this->account();
+        $domain = $this->domain('a.example', '8.3');
+        $this->domain('b.example', '8.3');
+
+        (new DomainPhpVersion())->set($domain, '8.2');
+
+        $this->assertContains('retire', $this->system->journal);
+        $this->assertNotContains('stop leftover 8.3', $this->system->journal);
     }
 
     /** The old handler never stopped and the vhosts still point at it, so the site keeps being served. */
@@ -232,6 +258,11 @@ class DomainPhpVersionSwitchTest extends TestCase
                     public function retireServices(): void
                     {
                         $this->record('retire');
+                    }
+
+                    public function stopLeftoverPhpHandler(string $phpVersion): void
+                    {
+                        $this->record("stop leftover {$phpVersion}");
                     }
 
                     public function rebuildDomain(Domain $domain): void

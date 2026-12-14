@@ -67,6 +67,7 @@ class DomainPhpVersion
             $this->pointPhpCli($domain);
             $system->reloadWebserver();
             $project->retireServices();
+            $this->stopLeftoverHandler($project, $domain, $previous, $version);
         } finally {
             $lock->release();
         }
@@ -88,6 +89,27 @@ class DomainPhpVersion
             $project->syncPhpHandlersScripts();
             $project->retireServices();
             throw $e;
+        }
+    }
+
+    /**
+     * The retire stops only what runs as a service; a master of the old version started any other way kept serving
+     * it, with nothing left to stop it. Best-effort: the switch itself is done, so a failure is only logged.
+     */
+    private function stopLeftoverHandler(Project $project, Domain $domain, ?string $previous, string $version): void
+    {
+        if ($previous === null || $previous === $version) {
+            return;
+        }
+        foreach ($domain->getUser()->domains()->get() as $other) {
+            if ($other->getPhpVersion() === $previous) {
+                return;
+            }
+        }
+        try {
+            $project->stopLeftoverPhpHandler($previous);
+        } catch (\Throwable $e) {
+            Log::warning("Could not stop the PHP {$previous} handler of {$domain->getUser()->username}: ".$e->getMessage());
         }
     }
 

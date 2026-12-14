@@ -61,4 +61,27 @@ class ProjectRedisSettingsUpdateTest extends TestCase
 
         $this->assertSame("maxmemory 64mb\nmaxmemory-policy volatile-lru", User::findByUsernameOrFail('site')->getDetails()['redis_config'] ?? null);
     }
+
+    /** Each was answered 200 and replaced by the default when Redis next started. */
+    public function test_a_value_redis_would_not_take_is_refused_and_not_stored(): void
+    {
+        $this->makeUser('site', ['template' => 'wordpress', 'redis_config' => 'maxmemory 64mb']);
+
+        foreach (['maxmemory abc', 'maxmemory 2tb', 'save sometimes', 'hz -1', 'maxmemory-samples 65', "maxmemory 64mb\nmaxmemory-policy most-used", 'activedefrag maybe'] as $config) {
+            $response = $this->putJson('/api/projects/site', ['redis_config' => $config]);
+
+            $response->assertStatus(422);
+            $this->assertArrayHasKey('redis_config', (array) $response->json('errors'), $config);
+            $this->assertSame('maxmemory 64mb', User::findByUsernameOrFail('site')->getDetails()['redis_config'] ?? null, $config);
+        }
+    }
+
+    public function test_the_refusal_names_the_line_and_what_redis_takes(): void
+    {
+        $this->makeUser('site', ['template' => 'wordpress']);
+
+        $this->putJson('/api/projects/site', ['redis_config' => "maxmemory 64mb\nhz -1"])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.redis_config.0', 'hz -1 is not a value Redis takes for hz: a whole number from 0 to 2147483647.');
+    }
 }

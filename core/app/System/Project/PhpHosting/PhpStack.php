@@ -35,6 +35,9 @@ interface PhpStack
 
     public function restartPhpHandler(PhpHosting $project, string $phpVersion): void;
 
+    /** Stops a handler of $phpVersion still running once no domain uses it and its service is retired. */
+    public function stopLeftoverHandler(PhpHosting $project, string $phpVersion): void;
+
     /**
      * The next request reads a changed document root's .user.ini: php-fpm within its short user INI cache, or by
      * replacing the workers of a handler that still caches it for five minutes; lsphp within its own short cache, or by

@@ -348,6 +348,14 @@ class PhpHosting implements Runtime
         $this->services()->retire();
     }
 
+    /** @see PhpStack::stopLeftoverHandler() */
+    public function stopLeftoverPhpHandler(string $phpVersion): void
+    {
+        if ($this->serviceRunning()) {
+            $this->stackVariant()->stopLeftoverHandler($this, $phpVersion);
+        }
+    }
+
     /**
      * $command in the account's php container, as $user (`uid:gid`) when given, through the host daemon's Engine API.
      *

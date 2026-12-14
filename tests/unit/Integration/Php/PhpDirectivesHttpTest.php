@@ -605,6 +605,30 @@ class PhpDirectivesHttpTest extends TestCase
         ])->assertNoContent();
     }
 
+    /** `/` holds every document root, so it was accepted, and PHP opened any file the account's container can reach. */
+    public function test_an_open_basedir_outside_the_home_is_a_422_on_both_editors_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+        $this->writeAccountIni('8.2', "memory_limit=256M\n");
+
+        foreach (['/', '/home', '/home/alice:/etc'] as $value) {
+            $this->putJson('/api/domains/a.example/php-directives', ['settings' => ['open_basedir' => $value]])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['settings.open_basedir']);
+            $this->putJson('/api/projects/alice/php/custom-ini-settings', ['php_version' => '8.2', 'settings' => ['open_basedir' => $value]])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['settings.open_basedir']);
+        }
+        $this->assertFileDoesNotExist($path);
+        $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', ['php_version' => '8.2', 'settings' => ['open_basedir' => '/home/alice:/tmp']])
+            ->assertNoContent();
+    }
+
     public function test_unknown_account_php_version_and_invalid_ini_do_not_write(): void
     {
         $this->account();

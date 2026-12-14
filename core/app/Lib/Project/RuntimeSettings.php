@@ -171,6 +171,40 @@ final class RuntimeSettings
         return $validated;
     }
 
+    /**
+     * The first line of $raw that sets a key the engine applies to a value Redis would refuse, as a sentence; null
+     * when there is none. {@see redis()} replaces such a value with the default, so it was stored and never used.
+     */
+    public static function redisProblem(mixed $raw): ?string
+    {
+        if (! is_string($raw) || trim($raw) === '') {
+            return null;
+        }
+        foreach (self::lines($raw, ' ') as $key => $value) {
+            if (in_array($key, self::redisAllowedKeys(), true) && ! self::redisAccepts($key, $value)) {
+                return "{$key} {$value} is not a value Redis takes for {$key}: ".self::redisExpected($key).'.';
+            }
+        }
+
+        return null;
+    }
+
+    private static function redisExpected(string $key): string
+    {
+        if (array_key_exists($key, self::REDIS_INT_RANGES)) {
+            [$least, $most] = self::REDIS_INT_RANGES[$key];
+
+            return "a whole number from {$least} to {$most}";
+        }
+
+        return match ($key) {
+            'maxmemory' => 'a number of bytes, or of kb, mb or gb, for example maxmemory 256mb',
+            'maxmemory-policy' => 'one of '.implode(', ', self::redisMaxmemoryPolicies()),
+            'save' => 'pairs of seconds and changes, for example save 900 1 300 10, or save "" for no snapshots',
+            default => 'yes or no',
+        };
+    }
+
     /** The ranges Redis 7 takes for its whole-number settings. */
     private const array REDIS_INT_RANGES = [
         'hz' => [0, 2147483647],

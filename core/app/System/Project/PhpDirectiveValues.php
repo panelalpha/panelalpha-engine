@@ -51,6 +51,9 @@ final class PhpDirectiveValues
     /** The project's home as its own PHP container mounts it. */
     private const HOME_IN_CONTAINER = '/var/www/';
 
+    /** Where PHP keeps uploads and sessions unless told otherwise; open_basedir may name them beside the home. */
+    private const TEMPORARY_DIRS = ['/tmp/', '/var/tmp/'];
+
     /** The PHP server whose vhost names a site's files below HOME_IN_CONTAINER: Apache inside the account's container. */
     private const IN_CONTAINER_SERVER = 'nginx-proxy';
 
@@ -390,7 +393,7 @@ final class PhpDirectiveValues
             self::TIMEZONE => self::isTimezone($trimmed),
             self::ENCODING => self::isEncoding($trimmed),
             self::SCRIPT => self::isProjectScript($trimmed),
-            self::BASEDIR => self::holdsDocumentRoot($trimmed, $documentRoot, $phpHome),
+            self::BASEDIR => self::staysInTheHome($trimmed, $phpHome) && self::holdsDocumentRoot($trimmed, $documentRoot, $phpHome),
         };
 
         return $valid ? null : "{$directive}: \"{$value}\" is not a valid value. ".self::accepted($directive, $type, $documentRoot, $phpHome);
@@ -407,7 +410,8 @@ final class PhpDirectiveValues
             self::SAMESITE => 'It takes Strict, Lax, None or an empty value.',
             self::SCRIPT => 'It takes a PHP file inside the project, as its PHP sees it ('.self::scriptExample($documentRoot)
                 .'), or an empty value.',
-            self::BASEDIR => 'It takes directories separated by colons, one of which holds the site\'s document root as its '
+            self::BASEDIR => 'It takes directories separated by colons, each inside the project\'s home ('
+                .rtrim($phpHome ?? self::HOME_IN_CONTAINER, '/').') or /tmp, one of which holds the site\'s document root as its '
                 .'PHP sees it ('.self::documentRootAsPhpOpensIt($documentRoot, $phpHome).'), for example '
                 .self::documentRootAsPhpOpensIt($documentRoot, $phpHome).':/tmp, or an empty value. Outside it, PHP refuses '
                 .'to run the site\'s own scripts and every request answers 500.',
@@ -433,6 +437,34 @@ final class PhpDirectiveValues
         $root = trim((string) $documentRoot, '/');
 
         return rtrim(($phpHome ?? self::HOME_IN_CONTAINER).$root, '/');
+    }
+
+    /**
+     * Whether every directory open_basedir names is the project's own, at either path its container mounts the home, or
+     * a temporary one: `/` or `/home` hold the document root too, but let PHP open any file the container can reach.
+     */
+    private static function staysInTheHome(string $value, ?string $phpHome): bool
+    {
+        $allowed = array_unique([self::HOME_IN_CONTAINER, $phpHome ?? self::HOME_IN_CONTAINER, ...self::TEMPORARY_DIRS]);
+        foreach (explode(':', $value) as $dir) {
+            $dir = trim($dir);
+            if ($dir === '') {
+                continue;
+            }
+            if (! str_starts_with($dir, '/') || in_array('..', explode('/', $dir), true)) {
+                return false;
+            }
+            $dir = rtrim($dir, '/').'/';
+            foreach ($allowed as $root) {
+                if (str_starts_with($dir, $root)) {
+                    continue 2;
+                }
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
