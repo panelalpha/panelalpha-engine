@@ -18,6 +18,7 @@ use App\Rules\EnvVarValues;
 use App\Rules\GitAccessToken;
 use App\Rules\GitRepositoryUrl;
 use App\Rules\LsphpWorkerCount;
+use App\Rules\PhpFpmPoolSizes;
 use App\Rules\ProjectName;
 use App\Rules\RedirectUrl;
 use App\Rules\UnlimitedOrAtLeastZero;
@@ -130,7 +131,7 @@ final class NewProjectRules
             'addon_domains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'subdomains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, 'max:'.ResourceLimit::MAX_INODES],
-            'php_fpm_pool_settings' => 'string|nullable',
+            'php_fpm_pool_settings' => ['string', 'nullable', new PhpFpmPoolSizes],
             'lsphp_settings' => ['string', 'nullable', new LsphpWorkerCount],
             'redis_config' => 'string|nullable',
             'dedicated_ipv4' => 'boolean|nullable',

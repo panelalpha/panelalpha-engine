@@ -261,9 +261,10 @@ trait LiteSpeedTrait
     /**
      * The app proxy's listener maps, its own listeners and its virtual hosts, empty while it is off.
      *
+     * @param  ?list<string>  $onDisk  the vhost files there already: their configs are written only when one is missing
      * @return array{0: array<string, array<string>>, 1: array<string>, 2: array<string>}
      */
-    private function appLiteListeners(): array
+    private function appLiteListeners(?array $onDisk = null): array
     {
         if (! config('env.APP_LITE_PROXY_ENABLED') || $this->behindFront() || $this->isEdge()) {
             return [[], [], []];
@@ -275,7 +276,9 @@ trait LiteSpeedTrait
         $otherVhosts = [];
         $otherVhosts[] = $this->getVhostString('app-lite-ca');
         $otherVhosts[] = $this->getVhostString('app-lite-aa');
-        $this->rebuildAppProxyVirtualHostConfig();
+        if ($onDisk === null || ! in_array('app-lite-ca.conf', $onDisk, true) || ! in_array('app-lite-aa.conf', $onDisk, true)) {
+            $this->rebuildAppProxyVirtualHostConfig();
+        }
 
         return [$otherListenerMaps, $otherListeners, $otherVhosts];
     }
@@ -513,13 +516,16 @@ trait LiteSpeedTrait
      *
      * @param  array<string>  $virtualHosts
      * @param  array<string>  $otherVhosts
+     * @param  ?list<string>  $onDisk  the vhost files there already: the fallback's is written only when it is missing
      */
-    private function virtualHostsString(array $virtualHosts, array $otherVhosts): string
+    private function virtualHostsString(array $virtualHosts, array $otherVhosts, ?array $onDisk = null): string
     {
-        if ($this->isEdge()) {
-            $this->rebuildEdgePanelVirtualHostConfig();
-        } else {
-            $this->rebuildFallbackVirtualHostConfig();
+        if ($onDisk === null || ! in_array('fallback.conf', $onDisk, true)) {
+            if ($this->isEdge()) {
+                $this->rebuildEdgePanelVirtualHostConfig();
+            } else {
+                $this->rebuildFallbackVirtualHostConfig();
+            }
         }
         $virtualHosts[] = $this->fallbackVirtualHost();
 

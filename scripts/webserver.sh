@@ -401,13 +401,13 @@ litespeed_on_trial_key() {
 
 # The first line in which LiteSpeed says its licence failed: in its output since <started at>, or in what its error
 # log got after <size>. A log that has since been rotated is read from its start.
-litespeed_licence_problem() { # <started at, RFC 3339> <error log size at start>
-    local since=$1 offset=${2:-0} log pattern='license problem|license key will expire in 0 days'
+litespeed_licence_problem() { # <started at, RFC 3339> <error log size at start> [compose command]
+    local since=$1 offset=${2:-0} compose_command=${3:-compose} log pattern='license problem|license key will expire in 0 days'
     log=$(litespeed_error_log)
     litespeed_on_trial_key && pattern="$pattern|\[LICENSE\] Failed"
     [ "$(litespeed_error_log_size)" -ge "$offset" ] 2>/dev/null || offset=0
     {
-        compose logs --no-color --since "$since" sites-backend 2>&1 | sed 's/^[^|]*| *//'
+        "$compose_command" logs --no-color --since "$since" sites-backend 2>&1 | sed 's/^[^|]*| *//'
         [ ! -f "$log" ] || tail -c +"$((offset + 1))" "$log" 2>/dev/null
     } | grep -Ei -m1 -e "$pattern"
 }
@@ -452,6 +452,103 @@ php_webserver_stays_up() { # <PHP webserver> <started at, RFC 3339> <error log s
     done
 }
 
+# A shared PHP webserver holds 127.0.0.1:8098 and serves every PHP site until it stops, so the one replacing it is
+# first started on its own, in a network namespace of its own where that port is free. Only once it listens there (and
+# LiteSpeed keeps its licence for its whole window) is the running one stopped: a LiteSpeed whose trial the licence
+# server refuses fails the switch while every site is still served.
+PREFLIGHT_PROJECT=shared-hosting-preflight
+PREFLIGHT_OVERRIDE=""
+PREFLIGHT=1
+
+preflight_compose() {
+    docker compose --project-directory "$ENGINE_DIR" -p "$PREFLIGHT_PROJECT" \
+        -f "$ENGINE_DIR/docker-compose.yml-php-server" -f "$PREFLIGHT_OVERRIDE" --profile hosting "$@"
+}
+
+# Off the host's network, with Docker's resolvers instead of the host's loopback stub, waiting for nothing, and without
+# the label the engine reads the running PHP webserver from.
+write_preflight_override() { # <PHP webserver> <file>
+    cat >"$2" <<EOF
+services:
+  sites-backend:
+    network_mode: bridge
+    dns: !reset []
+    depends_on: !reset {}
+    restart: "no"
+    labels: !override
+      - com.panelalpha.php-webserver-preflight=$1
+EOF
+}
+
+preflight_listening() {
+    preflight_compose exec -T sites-backend bash -c "exec 3<>/dev/tcp/$PHP_WEBSERVER_HOST/$PHP_WEBSERVER_PORT" >/dev/null 2>&1
+}
+
+preflight_failed() { # <message>
+    SWITCH_FAILURE=$1
+    echo "$SWITCH_FAILURE" >&2
+    preflight_compose logs --no-color --tail 20 sites-backend >&2 2>&1 || true
+    return 1
+}
+
+preflight_php_webserver() { # <PHP webserver> <running PHP webserver>
+    local server=$1 status=0
+    PREFLIGHT_OVERRIDE=$(mktemp 2>/dev/null) || return 0
+    write_preflight_override "$server" "$PREFLIGHT_OVERRIDE"
+    if ! preflight_compose config -q >/dev/null 2>&1; then
+        echo "The $server PHP webserver cannot be tried on its own here (Docker Compose does not read the override); switching without that check" >&2
+        rm -f "$PREFLIGHT_OVERRIDE"
+        return 0
+    fi
+    echo "Starting the $server PHP webserver on its own first; '$2' keeps serving PHP sites meanwhile"
+    preflight_run "$server" || status=1
+    preflight_compose down -t 10 >/dev/null 2>&1 || true
+    rm -f "$PREFLIGHT_OVERRIDE"
+    return "$status"
+}
+
+preflight_run() { # <PHP webserver>
+    local server=$1 since log_size=0 waited=0 bad=0 window=$STABLE_SECONDS problem
+    # A container an interrupted switch left.
+    preflight_compose down -t 10 >/dev/null 2>&1 || true
+    since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    [ "$server" != litespeed ] || log_size=$(litespeed_error_log_size)
+    preflight_compose up -d --no-build --pull never sites-backend >/dev/null 2>&1 ||
+        { preflight_failed "The $server PHP webserver could not be started"; return 1; }
+    until preflight_listening; do
+        if [ "$server" = litespeed ] && problem=$(litespeed_licence_problem "$since" "$log_size" preflight_compose) && [ -n "$problem" ]; then
+            preflight_failed "The litespeed PHP webserver stopped on a licence problem (\"$problem\"): give it a valid serial number (--serial-no) or choose another PHP webserver"
+            return 1
+        fi
+        if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+            preflight_failed "The $server PHP webserver did not start listening within ${WAIT_SECONDS}s"
+            return 1
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    [ "$server" = litespeed ] || return 0
+    if litespeed_on_trial_key && [ "$TRIAL_STABLE_SECONDS" -gt "$window" ]; then
+        window=$TRIAL_STABLE_SECONDS
+    fi
+    waited=0
+    while :; do
+        problem=$(litespeed_licence_problem "$since" "$log_size" preflight_compose)
+        if [ -n "$problem" ]; then
+            preflight_failed "The litespeed PHP webserver stopped on a licence problem (\"$problem\"): give it a valid serial number (--serial-no) or choose another PHP webserver"
+            return 1
+        fi
+        if preflight_listening; then bad=0; else bad=$((bad + 1)); fi
+        if [ "$bad" -ge 2 ]; then
+            preflight_failed "The litespeed PHP webserver stopped listening ${waited}s after it started"
+            return 1
+        fi
+        [ "$waited" -ge "$window" ] && return 0
+        sleep 3
+        waited=$((waited + 3))
+    done
+}
+
 # Points PHP sites at $1 and waits until they answer through it. The new PHP webserver is rendered and started before
 # the projects are rebuilt, so each site is down only while its own project is rebuilt; the one it replaces stops
 # just before (a shared one holds 127.0.0.1:8098), or once every project is back in its container (account).
@@ -460,7 +557,7 @@ php_webserver_stays_up() { # <PHP webserver> <started at, RFC 3339> <error log s
 # the rebuild, the sites answered 502 from its stop until the watch saw it, and then while every project was rebuilt
 # back.
 switch_php_webserver() {
-    local server=$1 addresses_at_start='' moved started_at='' log_size=0 from_account=0 stage=''
+    local server=$1 addresses_at_start='' moved started_at='' log_size=0 from_account=0 stage='' running
 
     if [ "$server" = litespeed ] && [ -n "$SERIAL_NO" ]; then
         prepare_litespeed_serial
@@ -475,8 +572,12 @@ switch_php_webserver() {
         prepare_php_webserver_image || { echo "The $server image could not be pulled or built" >&2; return 1; }
         seed_litespeed_config "$server" || return 1
         render_php_webserver || { echo "The $server configuration could not be rendered" >&2; return 1; }
+        running=$(running_php_webserver)
+        [ "$running" = account ] && from_account=1
+        if [ "$from_account" = 0 ] && [ "$PREFLIGHT" = 1 ]; then
+            preflight_php_webserver "$server" "$running" || { SWITCH_REFUSED=1; return 1; }
+        fi
         refuse_while_deploying "$server" || return 1
-        [ "$(running_php_webserver)" = account ] && from_account=1
         stop_php_webserver
         resolves_once "$server" && addresses_at_start=$(tenant_addresses)
         started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -522,6 +623,7 @@ switch_php_webserver() {
 refuse_while_deploying() { # <PHP webserver>
     wait_for_deploys && return 0
     SWITCH_REFUSED=1
+    SWITCH_REFUSED_HINT="Switch again once the deploy is over."
     SWITCH_FAILURE="The PHP webserver was not switched to $1${REBUILD_FAILED_PROJECT:-: waiting for the projects that are deploying failed}"
     echo "$SWITCH_FAILURE" >&2
     return 1
@@ -645,6 +747,8 @@ set_webserver() {
     PROJECTS_REBUILT=0
     SWITCH_FAILURE=""
     SWITCH_REFUSED=0
+    SWITCH_REFUSED_HINT=""
+    PREFLIGHT=1
     if ! switch_php_webserver "$server"; then
         # Why it failed, kept for the end: putting the previous one back writes compose's progress to stderr too.
         local failure=$SWITCH_FAILURE
@@ -652,7 +756,7 @@ set_webserver() {
             # Nothing was stopped or rebuilt: the previous PHP webserver still serves, only its link goes back.
             ln -sfn $ENGINE_DIR/docker-compose.yml-php-server-$previous $ENGINE_DIR/docker-compose.yml-php-server
             echo ""
-            echo "The PHP webserver is still '$previous'; nothing was stopped. Switch again once the deploy is over."
+            echo "The PHP webserver is still '$previous'; nothing was stopped.${SWITCH_REFUSED_HINT:+ $SWITCH_REFUSED_HINT}"
             echo ""
             echo "$failure" >&2
             exit 1
@@ -662,6 +766,8 @@ set_webserver() {
         if [ "$previous" != "$server" ]; then
             echo "Putting the '$previous' PHP webserver back"
             SERIAL_NO=""
+            # It served until this switch; whatever runs now is down anyway, so it is not kept waiting.
+            PREFLIGHT=0
             if { [ "$PROJECTS_REBUILT" = 0 ] && restore_php_webserver "$previous"; } || switch_php_webserver "$previous"; then
                 clean_php_webserver_vhosts "$server" "$previous"
                 echo "The PHP webserver is '$previous' again."

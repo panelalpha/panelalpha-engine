@@ -12,6 +12,7 @@ use App\Models\Tunnel;
 use App\Models\User;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\WorkerHealth;
+use App\System\Project\PhpHosting\FpmRebuild;
 use App\System\Projects;
 
 /**
@@ -136,7 +137,7 @@ final class ProjectOverview
             return self::STATUS_BUILDING;
         }
 
-        $last = $facts->lastDeployStatus($user) ?? ($details['deployment_status'] ?? null);
+        $last = self::lastDeployVerdict($facts->lastDeployStatus($user), $details);
         if ($last === DeployLogger::STATUS_FAILED) {
             return self::STATUS_FAILED;
         }
@@ -145,11 +146,24 @@ final class ProjectOverview
         }
 
         $running = $facts->isRunning($user);
-        if ($running === true && self::appGone($user, $details, $facts)) {
+        if ($running === true && (self::appGone($user, $details, $facts) || self::phpHandlerDown($details))) {
             return self::STATUS_DOWN;
         }
 
         return $running === false ? self::STATUS_DOWN : self::STATUS_LIVE;
+    }
+
+    /**
+     * A cancelled deploy is no verdict on the app: the project keeps what the deploy before it left, which the cancel
+     * records as failed when nothing had served yet.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private static function lastDeployVerdict(?string $logged, array $details): ?string
+    {
+        $stored = is_string($details['deployment_status'] ?? null) ? $details['deployment_status'] : null;
+
+        return $logged === null || $logged === DeployLogger::STATUS_CANCELLED ? $stored : $logged;
     }
 
     /**
@@ -167,6 +181,17 @@ final class ProjectOverview
         $services = is_array($services) ? array_values(array_filter($services, 'is_string')) : null;
 
         return $facts->appRunning($user, $services) === false;
+    }
+
+    /**
+     * A PHP hosting account whose container runs while php-fpm, which serves its sites, does not: the last rebuild found
+     * it so and could not start it.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private static function phpHandlerDown(array $details): bool
+    {
+        return is_string($details[FpmRebuild::DETAIL] ?? null);
     }
 
     /** A tunnel is reachable from anywhere; a bare local domain may not be. */

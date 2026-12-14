@@ -3,6 +3,7 @@
 namespace App\System\Services;
 
 use App\Exceptions\WebserverConfigRejectedException;
+use App\Exceptions\WebserverNotRunningException;
 use App\Lib\Domains\MainDomainRename;
 use App\Models\Domain;
 use App\System as EngineSystem;
@@ -484,12 +485,15 @@ class Webserver implements WebserverInterface
 
     /**
      * A PHP server not started yet (webserver.sh and the update render its configuration before they start it) reads
-     * the configuration when it starts, so a failed reload is only logged; the front's reload above still throws.
+     * the configuration when it starts, so a failed reload is only logged; the front's reload above still throws, and
+     * so does a running server the reload left down, since every PHP site is down with it.
      */
     private function reloadPhpServer(WebserverInterface $backend): void
     {
         try {
             $backend->reload();
+        } catch (WebserverNotRunningException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             Log::warning('The shared PHP server could not be reloaded; it reads the new configuration when it starts: '
                 .Str::limit($e->getMessage(), 200));

@@ -26,9 +26,14 @@ class LiteSpeedStackServicesTest extends TestCase
     /** @var list<string> */
     public array $copied = [];
 
+    public ?string $projectDir = null;
+
     protected function tearDown(): void
     {
         Mockery::close();
+        if ($this->projectDir !== null) {
+            (new Process(['rm', '-rf', $this->projectDir]))->run();
+        }
         parent::tearDown();
     }
 
@@ -110,6 +115,79 @@ class LiteSpeedStackServicesTest extends TestCase
         ], $this->processes);
     }
 
+    /**
+     * A domain's .user.ini save restarted lsphp, and every other visitor got 503 while one request held a worker. lsphp
+     * reads the file again within the 3 s cache its ini sets, so nothing is restarted.
+     */
+    public function test_a_user_ini_change_leaves_lsphp_running_when_its_ini_holds_the_short_cache(): void
+    {
+        [$stack, $project] = $this->stack([]);
+        $this->phpIni('8.3', "max_execution_time = 600\nuser_ini.cache_ttl = 3\nlog_errors = On\n", "memory_limit=256M\n");
+
+        $stack->reloadPhpHandler($project, '8.3');
+
+        $this->assertSame([], $this->processes, 'lsphp was restarted for a .user.ini change');
+    }
+
+    public function test_a_user_ini_change_leaves_lsphp_running_without_a_custom_ini(): void
+    {
+        [$stack, $project] = $this->stack([]);
+        $this->phpIni('8.4', "user_ini.cache_ttl = 3\n", null);
+
+        $stack->reloadPhpHandler($project, '8.4');
+
+        $this->assertSame([], $this->processes);
+    }
+
+    /** An ini the refresh has not reached keeps PHP's five minute cache, so lsphp still restarts to read the file. */
+    public function test_a_user_ini_change_restarts_lsphp_whose_ini_lacks_the_short_cache(): void
+    {
+        $cases = [
+            'no line' => ["max_execution_time = 600\n", "memory_limit=256M\n"],
+            'a longer cache' => ["user_ini.cache_ttl = 300\n", null],
+            'two values' => ["user_ini.cache_ttl = 3\nuser_ini.cache_ttl = 300\n", null],
+            'raised in the custom ini' => ["user_ini.cache_ttl = 3\n", "user_ini.cache_ttl=600\n"],
+            'no default ini' => [null, null],
+        ];
+        foreach ($cases as $case => [$default, $custom]) {
+            $this->processes = [];
+            [$stack, $project] = $this->stack([]);
+            $this->phpIni('8.2', $default, $custom);
+
+            $stack->reloadPhpHandler($project, '8.2');
+
+            $this->assertSame(
+                [Privileged::accountContainer('alice')->exec(['bash', '/entrypoint-runner.sh', 'restart', 'lsphp82'])],
+                $this->processes,
+                $case,
+            );
+        }
+    }
+
+    /** A php.ini change is read only when lsphp starts, so it still restarts whatever the cache. */
+    public function test_a_php_ini_change_still_restarts_lsphp(): void
+    {
+        [$stack, $project] = $this->stack([]);
+        $this->phpIni('8.3', "user_ini.cache_ttl = 3\n", null);
+
+        $stack->restartPhpHandler($project, '8.3');
+        $stack->reloadPhpConfig($project, '8.3');
+
+        $restart = Privileged::accountContainer('alice')->exec(['bash', '/entrypoint-runner.sh', 'restart', 'lsphp83']);
+        $this->assertSame([$restart, $restart], $this->processes);
+    }
+
+    public function test_the_short_cache_is_read_from_the_versions_own_files(): void
+    {
+        $this->projectDir = sys_get_temp_dir().'/pa-ls-stack-'.bin2hex(random_bytes(4));
+        mkdir($this->projectDir.'/php/8.3', 0777, true);
+        file_put_contents($this->projectDir.'/php/8.3/default.ini', "user_ini.cache_ttl = 3\n");
+
+        $this->assertTrue(LiteSpeedStack::readsUserIniWithinSeconds($this->projectDir, '8.3'));
+        $this->assertFalse(LiteSpeedStack::readsUserIniWithinSeconds($this->projectDir, '8.4'));
+        $this->assertFalse(LiteSpeedStack::readsUserIniWithinSeconds($this->projectDir, '../8.3'));
+    }
+
     public function test_the_settings_are_the_accounts_redis_settings(): void
     {
         [$stack, $project] = $this->stack([]);
@@ -136,6 +214,22 @@ class LiteSpeedStackServicesTest extends TestCase
         return [new LiteSpeedStack($system, $model), new PhpHosting(new ProjectAggregate($system, $model))];
     }
 
+    /** The version's default.ini and custom.ini in the project dir; null leaves a file out. */
+    private function phpIni(string $version, ?string $default, ?string $custom): void
+    {
+        if ($this->projectDir !== null) {
+            (new Process(['rm', '-rf', $this->projectDir]))->run();
+        }
+        $this->projectDir = sys_get_temp_dir().'/pa-ls-stack-'.bin2hex(random_bytes(4));
+        $dir = "{$this->projectDir}/alice/php/{$version}";
+        mkdir($dir, 0777, true);
+        foreach (['default.ini' => $default, 'custom.ini' => $custom] as $file => $contents) {
+            if ($contents !== null) {
+                file_put_contents("{$dir}/{$file}", $contents);
+            }
+        }
+    }
+
     private function domain(string $name, ?string $phpVersion): DomainModel
     {
         $domain = new DomainModel();
@@ -154,7 +248,7 @@ class LiteSpeedStackServicesTest extends TestCase
 
             public function projectDirPath(string $username): string
             {
-                return sys_get_temp_dir().'/pa-ls-stack-absent/'.$username;
+                return ($this->test->projectDir ?? sys_get_temp_dir().'/pa-ls-stack-absent').'/'.$username;
             }
 
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string

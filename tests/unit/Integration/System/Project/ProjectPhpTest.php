@@ -8,7 +8,6 @@ use App\System\Project;
 use App\System\Project\Php;
 use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\FpmStack;
-use App\System\Project\PhpHosting\Services\RunnerServiceManager;
 use App\System\Services\Webserver;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
@@ -73,7 +72,7 @@ class ProjectPhpTest extends TestCase
         $this->assertCount(1, $system->processJournal);
         $this->assertSame('account-container.exec', LocalRoot::action($system->processJournal[0]));
         $this->assertSame(
-            ['bash', '-c', FpmStack::restartScript(new RunnerServiceManager($runtime), '8.3')],
+            ['bash', '-c', FpmStack::reloadConfigScript('8.3')],
             LocalRoot::inAccount($system->processJournal[0])
         );
     }

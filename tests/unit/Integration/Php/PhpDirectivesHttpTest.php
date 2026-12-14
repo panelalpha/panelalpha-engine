@@ -316,8 +316,9 @@ class PhpDirectivesHttpTest extends TestCase
         $response->assertNoContent();
         $this->assertSame("display_errors=0\nmemory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
         $this->assertSame("display_errors=1\n", file_get_contents($this->accountIni('8.3')));
-        $this->assertSame(1, $this->restartCount('8.2'));
-        $this->assertSame(0, $this->restartCount('8.3'));
+        $this->assertSame(1, $this->reloadCount('8.2'), 'php-fpm reloads in place');
+        $this->assertSame(0, $this->restartCount('8.2'), 'and is not restarted');
+        $this->assertSame(0, $this->handlerCount('8.3'));
     }
 
     /**
@@ -328,7 +329,7 @@ class PhpDirectivesHttpTest extends TestCase
     {
         $this->account();
         $this->writeAccountIni('8.2', "display_errors=0\n");
-        $this->system->failing = $this->restartScript('8.2');
+        $this->system->failing = FpmStack::reloadConfigScript('8.2');
 
         $this->putJson('/api/projects/alice/php/custom-ini-settings', [
             'php_version' => '8.2',
@@ -336,6 +337,25 @@ class PhpDirectivesHttpTest extends TestCase
         ])->assertStatus(422);
 
         $this->assertSame("display_errors=0\n", file_get_contents($this->accountIni('8.2')));
+    }
+
+    /** The refusal named the file where the engine keeps the project on the host, which is not the client's to know. */
+    public function test_an_account_ini_that_cannot_be_written_is_a_422_without_the_engines_host_path(): void
+    {
+        $this->account();
+        mkdir($this->accountIni('8.2'), 0777, true);
+
+        $response = $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['memory_limit' => '256M'],
+        ])->assertStatus(422)->assertJsonValidationErrors('settings');
+
+        $message = (string) ($response->json('errors')['settings'][0] ?? '');
+        $this->assertStringStartsWith('Could not set php.ini directives.', $message);
+        $this->assertStringContainsString('php/8.2/custom.ini', $message);
+        $this->assertStringNotContainsString($this->tmpRoot, $message);
+        $this->assertStringNotContainsString('/engine/', $message);
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
     public function test_an_account_directive_save_while_the_php_webserver_is_switched_is_a_409_and_writes_nothing(): void
@@ -350,10 +370,10 @@ class PhpDirectivesHttpTest extends TestCase
         ])->assertStatus(409)->assertJsonPath('problems.0.code', 'webserver_switching');
 
         $this->assertSame("display_errors=0\n", file_get_contents($this->accountIni('8.2')));
-        $this->assertSame(0, $this->restartCount('8.2'));
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
-    public function test_empty_account_directives_clear_only_that_version_and_restart_it(): void
+    public function test_empty_account_directives_clear_only_that_version_and_reload_it(): void
     {
         $this->account();
         $this->writeAccountIni('8.2', "memory_limit=256M\n");
@@ -367,8 +387,9 @@ class PhpDirectivesHttpTest extends TestCase
 
         $this->assertSame('', file_get_contents($this->accountIni('8.2')));
         $this->assertSame("memory_limit=128M\n", file_get_contents($this->accountIni('8.3')));
-        $this->assertSame(1, $this->restartCount('8.2'));
-        $this->assertSame(0, $this->restartCount('8.3'));
+        $this->assertSame(1, $this->reloadCount('8.2'), 'php-fpm reloads in place');
+        $this->assertSame(0, $this->restartCount('8.2'), 'and is not restarted');
+        $this->assertSame(0, $this->handlerCount('8.3'));
     }
 
     /** One directive does not replace the whole set, and `{}` clears nothing. */
@@ -418,7 +439,7 @@ class PhpDirectivesHttpTest extends TestCase
 
         $response->assertStatus(409)->assertJsonPath('problems.0.code', 'php_ini_busy');
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
-        $this->assertSame(0, $this->restartCount('8.2'));
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
     /** The lock is the project's, in any letter case, and a change gives it back when it is done. */
@@ -460,7 +481,7 @@ class PhpDirectivesHttpTest extends TestCase
             ->assertJsonPath('problems.0.code', 'unknown_field');
 
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
-        $this->assertSame(0, $this->restartCount('8.2'));
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
     /**
@@ -546,7 +567,7 @@ class PhpDirectivesHttpTest extends TestCase
             );
         }
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
-        $this->assertSame(0, $this->restartCount('8.2'));
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
     public function test_a_domain_s_prepended_file_must_be_there_too(): void
@@ -600,7 +621,7 @@ class PhpDirectivesHttpTest extends TestCase
             'settings' => ['memory_limit' => "256M; no"],
         ])->assertStatus(422);
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
-        $this->assertSame(0, $this->restartCount('8.2'));
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
     public function test_account_ini_with_no_file_for_that_version_reads_as_an_empty_object(): void
@@ -696,7 +717,7 @@ class PhpDirectivesHttpTest extends TestCase
         ]);
 
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
-        $this->assertSame(0, $this->restartCount('8.2'));
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
     /** PHP ignores a name it does not know without a word, so a typo would be stored and do nothing. */
@@ -843,7 +864,7 @@ class PhpDirectivesHttpTest extends TestCase
         ])->assertJsonMissingValidationErrors('settings.memory_limit');
 
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
-        $this->assertSame(0, $this->restartCount('8.2'));
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
     /** A map read back and saved with one change must still save when it carries a value from before the check. */
@@ -951,7 +972,7 @@ class PhpDirectivesHttpTest extends TestCase
         ])->assertStatus(422)->assertJsonValidationErrors('project');
 
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
-        $this->assertSame(0, $this->restartCount('8.2'));
+        $this->assertSame(0, $this->handlerCount('8.2'));
     }
 
     /**
@@ -1218,6 +1239,17 @@ class PhpDirectivesHttpTest extends TestCase
     private function restartCount(string $version): int
     {
         return $this->scriptCount($this->restartScript($version));
+    }
+
+    private function reloadCount(string $version): int
+    {
+        return $this->scriptCount(FpmStack::reloadConfigScript($version));
+    }
+
+    /** A restart or a reload: either one makes the handler read the version's ini again. */
+    private function handlerCount(string $version): int
+    {
+        return $this->restartCount($version) + $this->reloadCount($version);
     }
 
     private function restartScript(string $version): string

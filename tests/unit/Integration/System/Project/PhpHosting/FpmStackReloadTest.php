@@ -230,6 +230,59 @@ class FpmStackReloadTest extends TestCase
         $this->assertStringContainsString("'/etc/php/8.2/fpm/pool.d/www.conf'", FpmStack::reloadScript('8.2'));
     }
 
+    /**
+     * A master told to reload into a configuration it refuses exits, and the account serves 503 until it starts again.
+     * php-fpm's own test answers first, and a refused one leaves the master as it is. The master is a pid no system
+     * hands out, so the signal of a script without the test reaches nothing.
+     */
+    public function test_a_reload_into_a_configuration_php_fpm_refuses_signals_nothing_and_says_why(): void
+    {
+        file_put_contents($this->dir.'/state/master', '999999999');
+        $this->shim('php-fpm8.4', <<<'BASH'
+            echo "$*" >> "$(dirname "$0")/../state/fpm_tests"
+            echo '[13-Dec-2026 22:30:26] ALERT: [pool www] pm.max_children must be a positive value' >&2
+            echo '[13-Dec-2026 22:30:26] ERROR: FPM initialization failed' >&2
+            exit 78
+            BASH);
+
+        [, $exitCode, $stderr] = $this->execute(FpmStack::reloadConfigScript('8.4'));
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('pm.max_children must be a positive value', $stderr);
+        $this->assertStringNotContainsString('could not be signalled', $stderr);
+        $this->assertSame('-t', trim($this->state('fpm_tests')));
+    }
+
+    public function test_a_reload_of_a_version_with_no_master_tests_nothing(): void
+    {
+        unlink($this->dir.'/state/master');
+        $this->shim('php-fpm8.4', "echo \"\$*\" >> \"\$(dirname \"\$0\")/../state/fpm_tests\"\nexit 0");
+
+        $this->assertSame(FpmStack::EXIT_NOT_MANAGED, $this->execute(FpmStack::reloadConfigScript('8.4'))[1]);
+        $this->assertSame('', $this->state('fpm_tests'));
+    }
+
+    public function test_the_configuration_test_reports_a_refusal_with_php_fpms_status_and_output(): void
+    {
+        $this->shim('php-fpm8.4', <<<'BASH'
+            echo '[13-Dec-2026 22:30:26] ALERT: [pool www] pm.max_children must be a positive value' >&2
+            exit 78
+            BASH);
+
+        [$stdout, $exitCode] = $this->execute(FpmStack::testConfigScript('8.4'));
+
+        $this->assertSame(FpmStack::EXIT_CONFIG_REFUSED, $exitCode);
+        $this->assertSame('[pool www] pm.max_children must be a positive value', FpmStack::refusalOf($stdout));
+    }
+
+    public function test_the_configuration_test_passes_what_php_fpm_accepts_and_an_image_without_that_php_fpm(): void
+    {
+        $this->shim('php-fpm8.4', "echo 'NOTICE: configuration file /etc/php/8.4/fpm/php-fpm.conf test is successful' >&2\nexit 0");
+
+        $this->assertSame(0, $this->execute(FpmStack::testConfigScript('8.4'))[1]);
+        $this->assertSame(0, $this->execute(FpmStack::testConfigScript('9.9'))[1], 'no php-fpm9.9 on the PATH');
+    }
+
     public function test_rejects_a_version_that_is_not_major_dot_minor(): void
     {
         $this->expectException(\InvalidArgumentException::class);

@@ -46,6 +46,27 @@ log() { echo "$1" >>"$TMP/calls"; }
 docker() {
     local args="$*"
     case "$args" in
+    # The new PHP webserver started on its own before the running one stops: $TMP/old-compose (no override read),
+    # $TMP/preflight-never-listens; $TMP/licence-<PHP webserver> applies to it as to the real start.
+    *" -p shared-hosting-preflight "*)
+        case "$args" in
+        *" config -q"*) [ ! -f "$TMP/old-compose" ] ;;
+        *" up -d --no-build --pull never sites-backend"*)
+            log "preflight:$(php_server_link)"
+            [ -f "$TMP/preflight-never-listens" ] || touch "$TMP/preflight-listening"
+            ;;
+        *" exec -T sites-backend bash -c "*) [ -f "$TMP/preflight-listening" ] ;;
+        *" logs "*)
+            [[ "$args" == *"--tail"* ]] || echo x >>"$TMP/preflight-checks"
+            [ ! -f "$TMP/licence-$(php_server_link)" ] || echo 'sites-backend-1  | [FATAL] license problem: trial key expired'
+            ;;
+        *" down "*)
+            echo x >>"$TMP/preflight-down"
+            rm -f "$TMP/preflight-listening"
+            ;;
+        *) log "preflight-unknown:$args" ;;
+        esac
+        ;;
     *" ps sites-http --format"*) printf 'com.panelalpha.webserver=%s\n' "$(cat "$TMP/front")" ;;
     *" ps -a sites-http"*) return 0 ;;
     *" run --rm --no-deps --entrypoint sh sites-backend"*)
@@ -190,7 +211,8 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     mkdir -p "$ENGINE_DIR/logs/litespeed"
     rm -f "$TMP/calls" "$TMP/answered" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-* \
         "$TMP"/licence-* "$TMP"/late-licence-* "$TMP"/drops-* "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/deploying" "$TMP/addresses" "$TMP/addresses-after" \
-        "$TMP/deploy-ends" "$TMP/deploy-starts-late" "$TMP/served-while-waiting" "$TMP/licence-checks"
+        "$TMP/deploy-ends" "$TMP/deploy-starts-late" "$TMP/served-while-waiting" "$TMP/licence-checks" \
+        "$TMP/old-compose" "$TMP/preflight-never-listens" "$TMP/preflight-listening" "$TMP/preflight-checks" "$TMP/preflight-down"
     [ "$2" = account ] || { echo up >"$TMP/listening"; echo "$2" >"$TMP/backend"; }
     touch "$TMP/calls"
     SERIAL_NO=""
@@ -367,12 +389,62 @@ check "a LiteSpeed on a trial key that keeps answering is watched for TRIAL_STAB
 check "  from account: TRIAL_STABLE_SECONDS before the rebuild, then STABLE_SECONDS with the sites on it" "11 4 5" \
     "$(grep -c '^0$' "$TMP/licence-checks") $(grep -c '^1$' "$TMP/licence-checks") $(grep -c probe "$TMP/calls")"
 
-# From another shared PHP webserver, which held the loopback port until LiteSpeed started, there is nothing to watch it
-# beside: the whole window comes after the rebuild, as before.
+# From another shared PHP webserver, which holds the loopback port until it stops, LiteSpeed is watched on its own for
+# TRIAL_STABLE_SECONDS first, and again once the projects are on it.
 engine nginx-proxy apache site
 run litespeed
 check "from a shared PHP webserver it is watched for TRIAL_STABLE_SECONDS once the projects are on it" "0 litespeed 0 11 12" \
     "$code $(php_server_link) $(grep -c '^0$' "$TMP/licence-checks") $(grep -c '^1$' "$TMP/licence-checks") $(grep -c probe "$TMP/calls")"
+check "  and for TRIAL_STABLE_SECONDS on its own before apache stops" "11 render-php-webserver:litespeed,preflight:litespeed,wait-deploys,stop-php-webserver" \
+    "$(grep -c x "$TMP/preflight-checks" 2>/dev/null) $(calls | sed "s/^seed:litespeed,//" | cut -d, -f1-4)"
+
+# Switching between two shared PHP webservers: the new one starts on its own first, and one that cannot start leaves
+# the running one serving every PHP site, with nothing stopped, started on the loopback port or rebuilt.
+engine nginx-proxy nginx site
+touch "$TMP/licence-litespeed"
+run_split litespeed
+check "a LiteSpeed refused its licence on its own fails the switch with nginx still serving" "1 nginx nginx 0 0 0" \
+    "$code $(php_server_link) $(cat "$TMP/backend") $(grep -c 'stop-php-webserver' "$TMP/calls") $(grep -c '^start:' "$TMP/calls") $(grep -c '^rebuild:' "$TMP/calls")"
+check "  the reason is the last line on stderr" "1" \
+    "$(tail -n1 "$TMP/stderr" | grep -c "The litespeed PHP webserver stopped on a licence problem (\"\[FATAL\] license problem: trial key expired\")")"
+check "  it says nginx still serves, with no word of a deploy" "1 0" \
+    "$(grep -c "The PHP webserver is still 'nginx'; nothing was stopped." <<<"$out") $(grep -c 'once the deploy is over' <<<"$out")"
+check "  and the container it was tried in is removed" "0 no" \
+    "$([ -s "$TMP/preflight-down" ]; echo $?) $([ -f "$TMP/preflight-listening" ] && echo yes || echo no)"
+
+engine nginx-proxy nginx site
+echo 'serverName engine' >"$ENGINE_DIR/webserver-config/openlitespeed/httpd_config.conf"
+run openlitespeed
+check "nginx -> openlitespeed: it listens on its own before nginx stops" \
+    "0 render-php-webserver:openlitespeed,preflight:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" \
+    "$code $(calls | sed 's/,probe//g')"
+check "  and the container it was tried in is removed" "0 no" \
+    "$([ -s "$TMP/preflight-down" ]; echo $?) $([ -f "$TMP/preflight-listening" ] && echo yes || echo no)"
+
+engine nginx-proxy nginx site
+echo 'serverName engine' >"$ENGINE_DIR/webserver-config/openlitespeed/httpd_config.conf"
+touch "$TMP/preflight-never-listens"
+run_split openlitespeed
+check "one that never listens on its own fails the switch with nginx still serving" "1 nginx nginx 0 0 0" \
+    "$code $(php_server_link) $(cat "$TMP/backend") $(grep -c 'stop-php-webserver' "$TMP/calls") $(grep -c '^start:' "$TMP/calls") $(grep -c '^rebuild:' "$TMP/calls")"
+check "  and says so last" "1" "$(tail -n1 "$TMP/stderr" | grep -c 'The openlitespeed PHP webserver did not start listening within')"
+
+engine nginx-proxy account site
+run litespeed
+check "from account it is not started on its own: it is watched in place before any project moves" "0 0" \
+    "$code $(grep -c '^preflight:' "$TMP/calls")"
+
+engine nginx-proxy apache site
+touch "$TMP/fail-rebuild"
+run nginx
+check "putting the previous one back does not start it on its own first" "1 apache 1" \
+    "$code $(php_server_link) $(grep -c '^preflight:' "$TMP/calls")"
+
+engine nginx-proxy nginx site
+touch "$TMP/old-compose"
+run_split apache
+check "a Docker Compose that cannot read the override switches without the check and says so" "0 apache 0 1" \
+    "$code $(php_server_link) $(grep -c '^preflight:' "$TMP/calls") $(grep -c 'cannot be tried on its own here' "$TMP/stderr")"
 
 engine nginx-proxy account site
 SERIAL_NO=serial-under-test
@@ -414,7 +486,7 @@ engine nginx-proxy litespeed site
 touch "$TMP/deploy-ends"
 run nginx
 check "a deploy is waited for before the previous PHP webserver stops, while it still serves" \
-    "render-php-webserver:nginx,wait-deploys,stop-php-webserver,start:nginx,rebuild:nginx litespeed" \
+    "render-php-webserver:nginx,preflight:nginx,wait-deploys,stop-php-webserver,start:nginx,rebuild:nginx litespeed" \
     "$(calls | sed 's/,probe$//') $(cat "$TMP/served-while-waiting")"
 check "  and the switch goes on once the deploy is over" "0 nginx 1" \
     "$code $(php_server_link) $(grep -c "Waiting for project 'qa12wp' to finish deploying" <<<"$out")"
@@ -545,18 +617,18 @@ engine nginx-proxy nginx
 touch "$TMP/no-image"
 run openlitespeed
 check "a missing PHP webserver image is pulled before the running one stops (and before its config is seeded from it)" \
-    "pull-image:openlitespeed,seed:openlitespeed,render-php-webserver:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+    "pull-image:openlitespeed,seed:openlitespeed,render-php-webserver:openlitespeed,preflight:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
 engine nginx-proxy nginx
 touch "$TMP/no-image" "$TMP/unpublished"
 run openlitespeed
 check "  and built there, labelled with its sources, when the registry has no such build" \
-    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,preflight:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
 # An image the host built from older sources is rebuilt, or an engine update's fixes to it never arrive.
 engine nginx-proxy nginx
 touch "$TMP/stale-image" "$TMP/unpublished"
 run openlitespeed
 check "a copy the host built from older sources is rebuilt before the running one stops" \
-    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,preflight:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
 check "  and it says why" "1" "$(grep -c 'was built from other sources; building it from this engine' <<<"$out")"
 engine nginx-proxy nginx
 touch "$TMP/stale-image"

@@ -193,6 +193,19 @@ class ProjectOverviewTest extends TestCase
         $this->assertSame('down', $this->statusOf('web-app', 'active', ['template' => 'dind', 'deploy_strategy' => 'node', 'deployment_status' => 'success']));
     }
 
+    /** php-fpm could not start: the account ran, every site answered 503, and the project read as live. */
+    public function test_a_php_hosting_project_whose_php_fpm_the_last_rebuild_found_not_running_is_down(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->sampled('php-app', '-1 minute');
+        $details = ['deploy_strategy' => 'php', 'deployment_status' => 'success'];
+
+        $this->assertSame('down', $this->statusOf('php-app', 'active', $details + [
+            'php_handler_not_running' => 'php-fpm8.4 is not running, so the sites on PHP 8.4 cannot be served.',
+        ]));
+        $this->assertSame('live', $this->statusOf('php-app', 'active', $details + ['php_handler_not_running' => null]));
+    }
+
     public function test_an_app_down_inside_is_not_reported_when_the_sample_cannot_tell(): void
     {
         $this->sampleRun('-1 minute', true);
@@ -220,6 +233,27 @@ class ProjectOverviewTest extends TestCase
         ProjectDeployState::record('redeployed', ['id' => 'd4', 'status' => 'success', 'finished_at' => Carbon::now()->subMinutes(5)->getTimestamp()]);
 
         $this->assertSame('live', $this->statusOf('redeployed', 'active', ['template' => 'dind', 'deploy_strategy' => 'node']));
+    }
+
+    /** A cancel stops a first deploy before anything serves: its account container runs, with no application in it. */
+    public function test_a_cancelled_first_deploy_is_not_live(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->sampled('cancelled-app', '-1 minute');
+        ProjectDeployState::record('cancelled-app', ['id' => 'd5', 'status' => 'cancelled', 'finished_at' => Carbon::now()->subMinutes(5)->getTimestamp()]);
+
+        $this->assertSame('failed', $this->statusOf('cancelled-app', 'active', ['template' => 'dind', 'deployment_status' => 'failed', 'error' => 'Deployment cancelled by user']));
+        $this->assertSame('none', $this->statusOf('cancelled-app', 'active', ['template' => 'dind']), 'nothing recorded: never deployed');
+    }
+
+    /** A cancelled redeploy leaves the version that served before it. */
+    public function test_a_cancelled_redeploy_keeps_the_status_of_the_app_still_serving(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->sampled('served-app', '-1 minute');
+        ProjectDeployState::record('served-app', ['id' => 'd6', 'status' => 'cancelled', 'finished_at' => Carbon::now()->subMinutes(5)->getTimestamp()]);
+
+        $this->assertSame('live', $this->statusOf('served-app', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
     }
 
     /** Its welcome site may be up: the project is still neither building nor deployed. */

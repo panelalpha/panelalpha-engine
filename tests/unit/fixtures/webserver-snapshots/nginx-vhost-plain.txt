@@ -11,7 +11,7 @@ server {
     root /home/alice/alice.test/public_html;
     disable_symlinks if_not_owner from=/home/alice;
     # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
-    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
+    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ {
         return 404;
     }
     location ^~ /phpmyadmin {

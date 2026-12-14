@@ -33,6 +33,15 @@ interface ServiceManager
     /** In the running account: start what {@see write()} added, stop what it dropped. */
     public function sync(): void;
 
+    /**
+     * {@see sync()} in two halves, so a caller can move traffic between them: this one starts what {@see write()}
+     * added and leaves what it dropped running.
+     */
+    public function start(): void;
+
+    /** The other half of {@see start()}: stop what {@see write()} dropped, letting a draining service finish first. */
+    public function retire(): void;
+
     /** Have $service pick up a changed configuration, without waiting for it. */
     public function reload(string $service): void;
 

@@ -42,6 +42,12 @@ final class LiteSpeedStack implements PhpStack
 
     public function waitForAllRunning(PhpHosting $project, int $tries = 12, int $intervalSeconds = 5): void {}
 
+    /** lsphp names no master that tells a start from a failed one, so its service coming up is taken as enough. */
+    public function isRunning(PhpHosting $project, string $phpVersion): bool
+    {
+        return true;
+    }
+
     public function restartPhpHandler(PhpHosting $project, string $phpVersion): void
     {
         $phpVersion = str_replace('.', '', $phpVersion);
@@ -54,10 +60,49 @@ final class LiteSpeedStack implements PhpStack
         $this->restartPhpHandler($project, $phpVersion);
     }
 
-    /** lsphp replaces its children only when its service restarts. */
+    /**
+     * lsphp runs with LSPHP_ENABLE_USER_INI and reads a changed .user.ini within the user_ini.cache_ttl of the ini it
+     * started with, so it is left running: a restart drops the requests it serves. The engine restarts lsphp when it
+     * writes that ini, so the file says what the running lsphp holds. One whose ini lacks the short cache keeps the
+     * file for five minutes and is restarted.
+     */
     public function reloadPhpHandler(PhpHosting $project, string $phpVersion): void
     {
-        $this->restartPhpHandler($project, $phpVersion);
+        if (! self::readsUserIniWithinSeconds($project->project()->projectDirPath(), $phpVersion)) {
+            $this->restartPhpHandler($project, $phpVersion);
+        }
+    }
+
+    /** The version's default.ini sets the engine's short cache, and its custom.ini (read after it) does not set one. */
+    public static function readsUserIniWithinSeconds(string $projectDir, string $phpVersion): bool
+    {
+        if (preg_match('/^\d+\.\d+$/', $phpVersion) !== 1) {
+            return false;
+        }
+        $dir = "{$projectDir}/php/{$phpVersion}";
+        $default = self::userIniCacheValues("{$dir}/default.ini");
+        $custom = self::userIniCacheValues("{$dir}/custom.ini");
+
+        return $default === [PhpErrorLogConfig::USER_INI_CACHE_TTL] && $custom === [];
+    }
+
+    /**
+     * Every value the file gives user_ini.cache_ttl; null when it is there but cannot be read.
+     *
+     * @return ?list<string>
+     */
+    private static function userIniCacheValues(string $path): ?array
+    {
+        if (! is_file($path)) {
+            return [];
+        }
+        $contents = @file_get_contents($path);
+        if (! is_string($contents)) {
+            return null;
+        }
+        preg_match_all('/^[ \t]*user_ini\.cache_ttl[ \t]*=[ \t]*"?([^"\r\n]*?)"?[ \t]*$/m', $contents, $matches);
+
+        return $matches[1];
     }
 
     /**

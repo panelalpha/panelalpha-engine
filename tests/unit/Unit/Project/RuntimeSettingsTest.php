@@ -44,6 +44,65 @@ class RuntimeSettingsTest extends TestCase
         $this->assertSame('dynamic', RuntimeSettings::phpFpmPool('pm=static')['pm']);
     }
 
+    /** A stored count php-fpm refuses would stop the pool at the next rebuild; the default goes in instead. */
+    public function test_php_fpm_falls_back_to_the_default_for_a_count_below_what_php_fpm_takes(): void
+    {
+        $settings = RuntimeSettings::phpFpmPool("pm.max_children = -3\npm.start_servers = -1\npm.min_spare_servers = 0\npm.max_spare_servers = -9\npm.max_requests = -1");
+
+        $this->assertSame('5', $settings['pm.max_children']);
+        $this->assertSame('2', $settings['pm.start_servers']);
+        $this->assertSame('1', $settings['pm.min_spare_servers']);
+        $this->assertSame('3', $settings['pm.max_spare_servers']);
+        $this->assertSame('0', $settings['pm.max_requests']);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function poolsPhpFpmRefuses(): array
+    {
+        return [
+            'negative children' => ["pm = dynamic\npm.max_children = -3", 'pm.max_children = -3'],
+            'no children' => ['pm.max_children = 0', 'pm.max_children = 0'],
+            'unknown manager' => ['pm = bogus', 'pm = bogus'],
+            'negative spare' => ['pm.min_spare_servers = -9', 'pm.min_spare_servers = -9'],
+            'negative max requests' => ['pm.max_requests = -1', 'pm.max_requests = -1'],
+            'not a number' => ['pm.max_children = lots', 'pm.max_children = lots'],
+            'spare above children' => ['pm.max_children = 2', 'pm.max_children (2)'],
+            'max spare below min spare' => ["pm.max_children = 10\npm.min_spare_servers = 4\npm.max_spare_servers = 3", 'pm.min_spare_servers (4)'],
+            'start above max spare' => ["pm.start_servers = 4\npm.max_spare_servers = 3", 'pm.start_servers (4)'],
+            'start below min spare' => ["pm.max_children = 10\npm.start_servers = 1\npm.min_spare_servers = 2\npm.max_spare_servers = 4", 'pm.start_servers (1)'],
+        ];
+    }
+
+    #[DataProvider('poolsPhpFpmRefuses')]
+    public function test_a_pool_php_fpm_refuses_is_a_problem_naming_the_value(string $raw, string $named): void
+    {
+        $problem = RuntimeSettings::phpFpmPoolProblem($raw);
+
+        $this->assertNotNull($problem);
+        $this->assertStringContainsString($named, $problem);
+    }
+
+    /** @return array<string, array{mixed}> */
+    public static function poolsPhpFpmStarts(): array
+    {
+        return [
+            'nothing stored' => [null],
+            'empty' => [''],
+            'the defaults' => ['pm = dynamic'],
+            'more children' => ['pm.max_children = 8'],
+            'static' => ["pm = static\npm.max_children = 1"],
+            'ondemand ignores spares' => ["pm = ondemand\npm.max_children = 2"],
+            'start picked by php-fpm' => ["pm.max_children = 20\npm.start_servers = 0\npm.min_spare_servers = 2\npm.max_spare_servers = 6"],
+            'other keys' => ["pm.max_children = 8\nphp_admin_value[memory_limit] = 256M\n# a comment"],
+        ];
+    }
+
+    #[DataProvider('poolsPhpFpmStarts')]
+    public function test_a_pool_php_fpm_starts_has_no_problem(mixed $raw): void
+    {
+        $this->assertNull(RuntimeSettings::phpFpmPoolProblem($raw));
+    }
+
     public function test_lsphp_reads_key_equals_value(): void
     {
         $this->assertSame(

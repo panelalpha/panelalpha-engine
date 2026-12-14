@@ -6,6 +6,7 @@ use App\Models\User;
 use App\System;
 use App\System\Project\CustomIniLock;
 use App\System\Project\PhpHosting;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -38,8 +39,9 @@ class CustomIniSettings
         $this->requirePhpHosting($user);
         $this->requireInstalledVersion($phpVersion);
         $php = $user->project($this->system)->php();
+        $username = (string) $user->username;
 
-        CustomIniLock::hold((string) $user->username, function () use ($php, $phpVersion, $settings, $replace): void {
+        CustomIniLock::hold($username, function () use ($php, $phpVersion, $settings, $replace, $username): void {
             $set = $replace ? [] : $php->getCustomIniSettings($phpVersion);
             foreach ($settings as $directive => $value) {
                 unset($set[$directive]);
@@ -53,11 +55,22 @@ class CustomIniSettings
             } catch (ValidationException $e) {
                 throw $e;
             } catch (\Exception $e) {
+                Log::warning("Could not set PHP {$phpVersion} php.ini directives of {$username}: ".$e->getMessage());
                 throw ValidationException::withMessages([
-                    'settings' => 'Could not set php.ini directives. '.$e->getMessage(),
+                    'settings' => 'Could not set php.ini directives. '.$this->withoutHostPaths($e->getMessage(), $username),
                 ]);
             }
         });
+    }
+
+    /** The client sees the project's own path, never where the engine keeps it on the host. */
+    private function withoutHostPaths(string $message, string $username): string
+    {
+        return str_replace(
+            [rtrim($this->system->projectDirPath($username), '/').'/', rtrim($this->system->engineDirPath(), '/').'/'],
+            '',
+            $message,
+        );
     }
 
     /** The file is mounted into the project's own PHP containers; a dind app's image never reads it. */

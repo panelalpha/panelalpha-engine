@@ -222,6 +222,38 @@ class PhpErrorLogConfigTest extends TestCase
         $this->assertStringStartsWith("[www]\n".PhpErrorLogConfig::POOL_USER_INI_CACHE_TTL_LINE."\n", $pool);
     }
 
+    /**
+     * The image's php-fpm.conf waits 0 s on a reload, and a reload killed every busy worker (503) as a restart does.
+     * The [global] section beside the pool is read with it.
+     */
+    public function test_each_version_with_a_pool_gets_a_reload_that_waits_for_busy_workers(): void
+    {
+        $this->account('8.3', "max_execution_time = 600\n", "[www]\n");
+        $this->account('8.2', "max_execution_time = 600\n", "[www]\n");
+        [, $project] = $this->hostingProject();
+
+        $changed = (new PhpErrorLogConfig())->apply($project);
+
+        foreach (['8.3', '8.2'] as $version) {
+            $this->assertSame("[global]\nprocess_control_timeout = 30s\n", $this->accountFile($version, 'fpm/pool.d/panelalpha-global.conf'), $version);
+        }
+        $this->assertEqualsCanonicalizing(['8.3', '8.2'], $changed['pool']);
+        $this->assertSame([], (new PhpErrorLogConfig())->apply($project)['pool'], 'a second run changes nothing');
+    }
+
+    public function test_a_changed_global_section_is_written_back_and_a_version_without_a_pool_gets_none(): void
+    {
+        $this->account('8.3', "max_execution_time = 600\n", "[www]\n");
+        file_put_contents($this->root.'/engine/users/alice/php/8.3/fpm/pool.d/panelalpha-global.conf', "[global]\nprocess_control_timeout = 0\n");
+        mkdir($this->root.'/engine/users/alice/php/8.2', 0777, true);
+        [, $project] = $this->hostingProject();
+
+        (new PhpErrorLogConfig())->apply($project);
+
+        $this->assertSame(PhpErrorLogConfig::FPM_GLOBAL, $this->accountFile('8.3', 'fpm/pool.d/panelalpha-global.conf'));
+        $this->assertFileDoesNotExist($this->root.'/engine/users/alice/php/8.2/fpm/pool.d/panelalpha-global.conf');
+    }
+
     public function test_a_version_the_project_does_not_ship_is_left_alone(): void
     {
         $this->account('8.3', "max_execution_time = 600\n", "[www]\n");

@@ -414,6 +414,47 @@ class ProjectDomainHttpTest extends TestCase
         $this->assertSame([], $this->broker->valuesOf('files.copy'));
     }
 
+    /**
+     * A domain written while the PHP webserver was being switched had its vhost rendered for the server the switch was
+     * moving to, before that server ran: the site answered 502/503 until the switch ended.
+     */
+    public function test_a_domain_added_while_the_php_webserver_is_switched_is_a_409_and_stores_nothing(): void
+    {
+        $this->broker->answer('files.read', '4242', match: 'change-webserver/latest/pid');
+
+        $this->postJson('/api/projects/alice/domains', ['domain' => 'blog.test', 'type' => 'addon'])
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', 'webserver_switching');
+
+        $this->assertSame(['shop.test'], Domain::query()->pluck('domain')->all());
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+    }
+
+    public function test_an_alias_set_while_the_php_webserver_is_switched_is_a_409_and_changes_nothing(): void
+    {
+        $this->broker->answer('files.read', '4242', match: 'change-webserver/latest/pid');
+
+        $this->putJson('/api/projects/alice/domains/shop.test', ['aliases' => ['alt.shop.test']])
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', 'webserver_switching');
+
+        $this->assertSame([], Domain::query()->where('domain', 'shop.test')->firstOrFail()->getAliases());
+        $this->assertSame([], $this->broker->valuesOf('files.put'));
+    }
+
+    public function test_a_domain_deleted_while_the_php_webserver_is_switched_is_a_409_and_kept(): void
+    {
+        $this->domain('blog.test', 'addon');
+        $this->broker->answer('files.read', '4242', match: 'change-webserver/latest/pid');
+
+        $this->deleteJson('/api/projects/alice/domains/blog.test')
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', 'webserver_switching');
+
+        $this->assertSame(['blog.test', 'shop.test'], Domain::query()->orderBy('domain')->pluck('domain')->all());
+        $this->assertSame([], $this->broker->valuesOf('files.removeIfExists'));
+    }
+
     public function test_a_certificate_that_does_not_cover_the_domain_is_refused_before_anything_is_written(): void
     {
         $cert = TestCertificates::selfSigned(['example.com']);

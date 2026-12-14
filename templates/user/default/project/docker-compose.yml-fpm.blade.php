@@ -17,6 +17,7 @@ services:
       - ./crontabs/www-data:/var/spool/cron/crontabs/{{ $user }}
       - ./msmtp/msmtprc:/etc/msmtprc:ro
       - ./services/:/etc/s6/account/:ro
+      - ./redis/conf.d/:/etc/redis/conf.d/:ro
       - ./entrypoint-init.d/:/entrypoint-init.d/:ro
       - ./php/ext/:/etc/php/ext/:ro
 @foreach ($php_versions as $php_version)

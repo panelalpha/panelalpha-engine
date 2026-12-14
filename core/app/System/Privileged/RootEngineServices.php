@@ -9,7 +9,7 @@ final class RootEngineServices
 
     private const AREA = 'compose';
 
-    private const LITESPEED_VERBS = ['restart', 'fullrestart', 'condrestart'];
+    private const LITESPEED_VERBS = ['restart', 'fullrestart', 'condrestart', 'status'];
 
     private const FTP_PASSWORD = 'PA_FTP_PASSWORD';
 
@@ -186,7 +186,7 @@ final class RootEngineServices
     }
 
     /**
-     * `lswsctrl restart`, `fullrestart` or `condrestart`.
+     * `lswsctrl restart`, `fullrestart`, `condrestart` or `status`.
      *
      * @return list<string>
      */

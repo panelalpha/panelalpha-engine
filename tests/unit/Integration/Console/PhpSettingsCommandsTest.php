@@ -330,7 +330,8 @@ class PhpSettingsCommandsTest extends TestCase
         ]);
         $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
         $this->assertSame("display_errors=1\n", file_get_contents($this->accountIni('8.3')));
-        $this->assertSame(1, $this->restartCount('8.2'));
+        $this->assertSame(1, $this->reloadCount('8.2'), 'php-fpm reloads in place');
+        $this->assertSame(0, $this->restartCount('8.2'), 'and is not restarted');
 
         $this->assertCommand(0, '', 'project:php-directives:set', [
             'username' => 'alice', 'version' => '8.2', '--clear' => true,
@@ -475,10 +476,19 @@ class PhpSettingsCommandsTest extends TestCase
     private function restartCount(string $version): int
     {
         // The account has no services/, so it is on the runner.
-        $script = FpmStack::restartScript(
+        return $this->scriptCount(FpmStack::restartScript(
             new RunnerServiceManager(new PhpHosting(new ProjectAggregate(new System(), new User()))),
             $version
-        );
+        ));
+    }
+
+    private function reloadCount(string $version): int
+    {
+        return $this->scriptCount(FpmStack::reloadConfigScript($version));
+    }
+
+    private function scriptCount(string $script): int
+    {
         /** @var System&object{processJournal: list<array<int, string>>} $system */
         $system = $this->system;
         $count = 0;

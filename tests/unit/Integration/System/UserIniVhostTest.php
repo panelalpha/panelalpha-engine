@@ -44,7 +44,7 @@ class UserIniVhostTest extends TestCase
         $this->assertCount(2, $servers);
         foreach ($servers as $i => $server) {
             $this->assertStringContainsString(
-                'location ~* (?:\\.(?:log|sql|bak)|\\.sql\\.gz|/\\.user\\.ini)$ { return 404; }',
+                'location ~* (?:\\.(?:log|sql|bak)|\\.sql\\.gz|/\\.user\\.ini)\\.*$ { return 404; }',
                 (string) preg_replace('/\s+/', ' ', $server),
                 "server block {$i} serves .user.ini or a log",
             );

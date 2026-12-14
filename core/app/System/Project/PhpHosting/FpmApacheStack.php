@@ -85,6 +85,11 @@ final class FpmApacheStack implements PhpStack
         throw new \Exception('Waited too long for all services to start');
     }
 
+    public function isRunning(PhpHosting $project, string $phpVersion): bool
+    {
+        return (new FpmStack($this->system, $this->model))->isRunning($project, $phpVersion);
+    }
+
     public function restartPhpHandler(PhpHosting $project, string $phpVersion): void
     {
         (new FpmStack($this->system, $this->model))->restartPhpHandler($project, $phpVersion);

@@ -6,6 +6,7 @@ use App\System\Privileged;
 use App\System\Privileged\Exchange;
 use App\System\Project\ContainerLimits;
 use App\System\Project\PhpHosting;
+use Illuminate\Support\Facades\Log;
 
 final class EnvironmentSetup
 {
@@ -48,12 +49,17 @@ final class EnvironmentSetup
         return $kept;
     }
 
+    /**
+     * The account's Redis reads the file as its own user, from the conf.d its compose file mounts, and only when it
+     * starts: a running Redis is restarted when the settings change.
+     */
     public function applyRedisSettings(PhpHosting $project): void
     {
         $system = $project->system();
         $projectDir = $system->projectDirPath($project->username());
         $confFile = "{$projectDir}/redis/conf.d/custom.conf";
         $conf = $this->redisConf($project->userModel()->getRedisConfig());
+        $previous = is_file($confFile) ? @file_get_contents($confFile) : null;
 
         $system->runProcess(Privileged::files()->makeDirectories("{$projectDir}/redis/conf.d"));
 
@@ -62,6 +68,22 @@ final class EnvironmentSetup
         unlink($tmpFile);
         if ($process->getExitCode() !== 0) {
             throw new \Exception("Could not update '{$confFile}': ".($process->getErrorOutput() ?: $process->getOutput()));
+        }
+        $system->runProcess(Privileged::files()->changeMode('644', $confFile));
+
+        if ($previous !== null && $previous !== $conf) {
+            $this->restartRedis($project);
+        }
+    }
+
+    private function restartRedis(PhpHosting $project): void
+    {
+        try {
+            if ($project->isRunning()) {
+                $project->services()->reload('redis');
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Redis of project {$project->username()} keeps its previous settings until it restarts: {$e->getMessage()}");
         }
     }
 

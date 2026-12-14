@@ -477,6 +477,20 @@ class FileOperationsHttpTest extends TestCase
         $this->putJson('/api/projects/alice/files/put-contents', ['path' => 'a.txt', 'contents' => 'x'])->assertStatus(400);
     }
 
+    /** `dir/c.txt/` names a folder: the slash was dropped and c.txt written over, answered as a success. */
+    public function test_put_contents_to_a_path_with_a_trailing_slash_is_a_422_and_writes_nothing(): void
+    {
+        $this->putJson('/api/projects/alice/files/put-contents', ['path' => 'public_html/c.txt/', 'contents' => 'x'])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'path')
+            ->assertJsonPath('problems.0.code', 'is_a_directory')
+            ->assertJsonPath('problems.0.message', '/public_html/c.txt/ names a folder, so no file was written: send the file\'s path without the trailing slash.');
+        $this->assertSame([], $this->broker->valuesOf('account.writeCopy'));
+
+        $this->putJson('/api/projects/alice/files/put-contents', ['path' => 'public_html/c.txt', 'contents' => 'x'])->assertOk();
+        $this->assertSame(self::HOME . '/public_html/c.txt', $this->broker->valuesOf('account.writeCopy')[0][3]);
+    }
+
     /**
      * OpenLiteSpeed reads only the rewrite rules of a .htaccess, so a folder "protected" with AuthType/Require is
      * served to everyone.

@@ -33,6 +33,7 @@ class EnvironmentSetupRedisSettingsTest extends TestCase
         $this->assertSame([
             'run files.makeDirectories',
             "cp {$host->projectDirPath('alice')}/redis/conf.d/custom.conf\nmaxmemory 64mb\nmaxmemory-policy allkeys-lru\n",
+            'run files.changeMode',
         ], $host->journal);
     }
 

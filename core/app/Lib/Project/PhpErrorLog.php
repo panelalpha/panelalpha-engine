@@ -12,6 +12,7 @@ use App\System\Privileged;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AppPortServices;
 use App\System\Project\PhpHosting;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * A project's PHP errors: classic hosting writes them to a file in the project's own log directory, outside the account's
@@ -208,9 +209,12 @@ final class PhpErrorLog
         return $process->isSuccessful() ? $process->getOutput() : null;
     }
 
+    /** The log is the project's, so any name the project serves, an alias included, names it. */
     private function assertDomain(string $domain): void
     {
-        $exists = $this->user->domains()->getQuery()->where('domain', $domain)->exists();
+        $exists = $this->user->domains()->getQuery()
+            ->where(static fn (Builder $q) => $q->where('domain', $domain)->orWhereJsonContains('details->aliases', $domain))
+            ->exists();
         if (! $exists) {
             throw new NotFoundException("Domain '{$domain}' not found for project '{$this->user->username}'.", Domain::class);
         }

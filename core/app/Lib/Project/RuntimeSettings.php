@@ -8,6 +8,17 @@ namespace App\Lib\Project;
  */
 final class RuntimeSettings
 {
+    private const FPM_PROCESS_MANAGERS = ['static', 'dynamic', 'ondemand'];
+
+    /** The least value php-fpm starts a pool with; start_servers 0 lets php-fpm pick it. */
+    private const FPM_LEAST = [
+        'pm.max_children' => 1,
+        'pm.start_servers' => 0,
+        'pm.min_spare_servers' => 1,
+        'pm.max_spare_servers' => 1,
+        'pm.max_requests' => 0,
+    ];
+
     /**
      * Keys not checked pass through as written.
      *
@@ -32,17 +43,59 @@ final class RuntimeSettings
         $validated = $default;
         if (
             array_key_exists('pm', $parsed)
-            && in_array($parsed['pm'], ['static', 'dynamic', 'ondemand'])
+            && in_array($parsed['pm'], self::FPM_PROCESS_MANAGERS)
         ) {
             $validated['pm'] = $parsed['pm'];
         }
-        foreach (['pm.max_children', 'pm.start_servers', 'pm.min_spare_servers', 'pm.max_spare_servers', 'pm.max_requests'] as $key) {
-            if (array_key_exists($key, $parsed) && filter_var($parsed[$key], FILTER_VALIDATE_INT) !== false) {
+        foreach (self::FPM_LEAST as $key => $least) {
+            if (array_key_exists($key, $parsed) && filter_var($parsed[$key], FILTER_VALIDATE_INT, ['options' => ['min_range' => $least]]) !== false) {
                 $validated[$key] = $parsed[$key];
             }
         }
 
         return array_merge($parsed, $validated);
+    }
+
+    /**
+     * Why stored php-fpm pool settings would stop the pool, or null: php-fpm refuses the whole pool over a process
+     * manager it does not know, a count below its least, or dynamic spare counts that do not fit pm.max_children, and
+     * every PHP request of the project then fails from its next rebuild. Checked as the pool gets them, over the defaults.
+     */
+    public static function phpFpmPoolProblem(mixed $raw): ?string
+    {
+        if (! is_string($raw) || trim($raw) === '') {
+            return null;
+        }
+        $parsed = self::lines($raw, ' = ');
+        $pm = $parsed['pm'] ?? 'dynamic';
+        if (! in_array($pm, self::FPM_PROCESS_MANAGERS, true)) {
+            return "pm = {$pm} is not a process manager php-fpm knows: use static, dynamic or ondemand.";
+        }
+        foreach (self::FPM_LEAST as $key => $least) {
+            if (array_key_exists($key, $parsed) && filter_var($parsed[$key], FILTER_VALIDATE_INT, ['options' => ['min_range' => $least]]) === false) {
+                return "{$key} = {$parsed[$key]} is refused by php-fpm: it takes a whole number of {$least} or more.";
+            }
+        }
+        if ($pm !== 'dynamic') {
+            return null;
+        }
+
+        $pool = self::phpFpmPool($raw);
+        $children = (int) $pool['pm.max_children'];
+        $start = (int) $pool['pm.start_servers'];
+        $minSpare = (int) $pool['pm.min_spare_servers'];
+        $maxSpare = (int) $pool['pm.max_spare_servers'];
+        if ($minSpare > $children || $maxSpare > $children) {
+            return "pm.min_spare_servers ({$minSpare}) and pm.max_spare_servers ({$maxSpare}) must not be greater than pm.max_children ({$children}).";
+        }
+        if ($maxSpare < $minSpare) {
+            return "pm.max_spare_servers ({$maxSpare}) must not be less than pm.min_spare_servers ({$minSpare}).";
+        }
+        if ($start !== 0 && ($start < $minSpare || $start > $maxSpare)) {
+            return "pm.start_servers ({$start}) must be between pm.min_spare_servers ({$minSpare}) and pm.max_spare_servers ({$maxSpare}).";
+        }
+
+        return null;
     }
 
     /**
@@ -118,6 +171,15 @@ final class RuntimeSettings
         return $validated;
     }
 
+    /** The ranges Redis 7 takes for its whole-number settings. */
+    private const array REDIS_INT_RANGES = [
+        'hz' => [0, 2147483647],
+        'timeout' => [0, 2147483647],
+        'maxmemory-samples' => [1, 64],
+        'lfu-log-factor' => [0, 2147483647],
+        'lfu-decay-time' => [0, 2147483647],
+    ];
+
     /** @return array<string,string> */
     private static function redisDefaults(): array
     {
@@ -169,20 +231,31 @@ final class RuntimeSettings
         ];
     }
 
-    /** Whether an allowed key's value is one Redis accepts; `maxmemory` and `save` take anything. */
+    /**
+     * Whether an allowed key's value is one Redis accepts: a value it refuses stops Redis at start, so it is left to
+     * the default instead.
+     */
     private static function redisAccepts(string $key, string $value): bool
     {
         if ($key === 'maxmemory-policy') {
-            return in_array($value, self::redisMaxmemoryPolicies());
+            return in_array($value, self::redisMaxmemoryPolicies(), true);
         }
-        if (in_array($key, ['hz', 'timeout', 'maxmemory-samples', 'lfu-decay-time', 'lfu-log-factor'])) {
-            return filter_var($value, FILTER_VALIDATE_INT) !== false;
+        if ($key === 'maxmemory') {
+            return preg_match('/^\d{1,15}(?:[kmg]b?|b)?$/iD', $value) === 1;
         }
-        if (in_array($key, ['lazyfree-lazy-eviction', 'lazyfree-lazy-expire', 'activedefrag'])) {
-            return in_array($value, ['yes', 'no']);
+        if ($key === 'save') {
+            return $value === '""' || preg_match('/^\d{1,10} \d{1,10}(?: \d{1,10} \d{1,10})*$/D', (string) preg_replace('/\s+/', ' ', $value)) === 1;
+        }
+        if (array_key_exists($key, self::REDIS_INT_RANGES)) {
+            [$least, $most] = self::REDIS_INT_RANGES[$key];
+
+            return filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => $least, 'max_range' => $most]]) !== false;
+        }
+        if (in_array($key, ['lazyfree-lazy-eviction', 'lazyfree-lazy-expire', 'activedefrag'], true)) {
+            return in_array($value, ['yes', 'no'], true);
         }
 
-        return true;
+        return false;
     }
 
     /**

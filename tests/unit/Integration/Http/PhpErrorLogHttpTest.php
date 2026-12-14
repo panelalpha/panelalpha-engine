@@ -356,6 +356,39 @@ class PhpErrorLogHttpTest extends TestCase
             ->assertJsonPath('message', 'Domain not found');
     }
 
+    /** A client asking with the hostname it serves, www. of the main domain, was told the domain does not exist. */
+    public function test_an_alias_of_a_project_domain_names_the_log(): void
+    {
+        $this->account();
+        $this->writeLog("first\n");
+        $this->domain('a.example', ['www.a.example', 'shop.a.example']);
+
+        foreach (['www.a.example', 'shop.a.example'] as $alias) {
+            $this->getJson('/api/projects/alice/php/error-log?domain='.$alias)
+                ->assertOk()
+                ->assertJsonPath('data.lines', ['first']);
+        }
+    }
+
+    public function test_an_alias_of_another_projects_domain_is_not_found(): void
+    {
+        $this->account();
+        $this->writeLog("first\n");
+        $this->domain('a.example');
+        $other = User::make(['username' => 'bob', 'domain' => 'bob.test', 'details' => ['template' => 'default']]);
+        $other->save();
+        $model = new \App\Models\Domain();
+        $model->user_id = $other->id;
+        $model->domain = 'b.example';
+        $model->type = 'main';
+        $model->setDetails(['document_root' => '/b.example/public_html', 'aliases' => ['www.b.example']]);
+        $model->save();
+
+        $this->getJson('/api/projects/alice/php/error-log?domain=www.b.example')
+            ->assertNotFound()
+            ->assertJsonPath('message', 'Domain not found');
+    }
+
     public function test_a_container_project_proxies_the_application_service_logs(): void
     {
         $this->account('dind');
@@ -419,14 +452,15 @@ class PhpErrorLogHttpTest extends TestCase
         return $user;
     }
 
-    private function domain(string $domain): void
+    /** @param list<string> $aliases */
+    private function domain(string $domain, array $aliases = []): void
     {
         $user = User::findByUsername('alice');
         $model = new \App\Models\Domain();
         $model->user_id = $user->id;
         $model->domain = $domain;
         $model->type = 'main';
-        $model->setDetails(['document_root' => "/{$domain}/public_html"]);
+        $model->setDetails(['document_root' => "/{$domain}/public_html"] + ($aliases === [] ? [] : ['aliases' => $aliases]));
         $model->save();
     }
 

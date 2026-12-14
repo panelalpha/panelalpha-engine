@@ -30,11 +30,15 @@ interface PhpStack
 
     public function waitForAllRunning(PhpHosting $project, int $tries = 12, int $intervalSeconds = 5): void;
 
+    /** Whether the version's PHP handler runs, given the few seconds one started a moment ago takes. */
+    public function isRunning(PhpHosting $project, string $phpVersion): bool;
+
     public function restartPhpHandler(PhpHosting $project, string $phpVersion): void;
 
     /**
      * The next request reads a changed document root's .user.ini: php-fpm within its short user INI cache, or by
-     * replacing the workers of a handler that still caches it for five minutes; lsphp on its next restart.
+     * replacing the workers of a handler that still caches it for five minutes; lsphp within its own short cache, or by
+     * a restart where its ini lacks one.
      */
     public function reloadPhpHandler(PhpHosting $project, string $phpVersion): void;
 

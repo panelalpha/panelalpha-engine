@@ -22,3 +22,4 @@ module cgi {
 run ["/usr/local/lib/panelalpha/pa-root","compose.litespeedControl","--","/opt/engine/docker-compose.yml","condrestart"]
 run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
 run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]
+run ["/usr/local/lib/panelalpha/pa-root","compose.litespeedControl","--","/opt/engine/docker-compose.yml","status"]

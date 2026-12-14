@@ -1,5 +1,9 @@
 #!/bin/sh
-# What Debian's init script did, in the foreground.
+# What Debian's init script did, in the foreground, then the project's own settings.
 install -d -o redis -g redis -m 755 /run/redis
 umask 007
-exec s6-setuidgid redis redis-server /etc/redis/redis.conf --daemonize no
+set -- /etc/redis/redis.conf --daemonize no
+if s6-setuidgid redis test -r /etc/redis/conf.d/custom.conf; then
+  set -- "$@" --include /etc/redis/conf.d/custom.conf
+fi
+exec s6-setuidgid redis redis-server "$@"

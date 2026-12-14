@@ -94,6 +94,15 @@ final class PhpErrorLogConfig
     /** @var list<string> */
     private const ENFORCED_POOL_LINES = [self::POOL_USER_INI_CACHE_TTL_DIRECTIVE];
 
+    /** Beside the pool, in the directory php-fpm.conf includes. */
+    public const FPM_GLOBAL_FILE = 'fpm/pool.d/panelalpha-global.conf';
+
+    /**
+     * The image's php-fpm.conf waits 0 s on a reload, so its workers were killed mid-request (503) like on a restart.
+     * php-fpm reads a [global] section in any file it includes; the master waits this long for busy workers to finish.
+     */
+    public const FPM_GLOBAL = "[global]\nprocess_control_timeout = 30s\n";
+
     /**
      * A handler reads its ini, and php-fpm its pool, only when it starts: the versions whose files this changed are
      * returned, for a caller whose handlers are already running to restart them.
@@ -114,11 +123,12 @@ final class PhpErrorLogConfig
             )) {
                 $changed['ini'][] = $version;
             }
-            if ($this->appendMissingLines(
+            $poolChanged = $this->appendMissingLines(
                 "{$projectDir}/php/{$version}/".self::POOL_FILE,
                 self::POOL_LINES,
                 self::ENFORCED_POOL_LINES
-            )) {
+            );
+            if ($this->writeFpmGlobal("{$projectDir}/php/{$version}") || $poolChanged) {
                 $changed['pool'][] = $version;
             }
         }
@@ -129,6 +139,20 @@ final class PhpErrorLogConfig
         $this->dropMsmtpLogFile("{$projectDir}/".self::MSMTPRC);
 
         return $changed;
+    }
+
+    /** Only where the version has a pool: a version the template did not ship has no php-fpm to read it. */
+    private function writeFpmGlobal(string $versionDir): bool
+    {
+        if (! is_file($versionDir.'/'.self::POOL_FILE)) {
+            return false;
+        }
+        $path = $versionDir.'/'.self::FPM_GLOBAL_FILE;
+        if (@file_get_contents($path) === self::FPM_GLOBAL) {
+            return false;
+        }
+
+        return file_put_contents($path, self::FPM_GLOBAL) !== false;
     }
 
     /**

@@ -15,6 +15,7 @@ use App\Rules\AccountMemoryLimit;
 use App\Rules\DomainName;
 use App\Rules\FreeMainDomain;
 use App\Rules\LsphpWorkerCount;
+use App\Rules\PhpFpmPoolSizes;
 use App\Rules\RuntimeSettingsLines;
 use App\Rules\UnlimitedOrAtLeastZero;
 use App\System\Projects;
@@ -68,7 +69,7 @@ class UserUpdateRequest extends FormRequest
             'addon_domains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'subdomains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, 'max:'.ResourceLimit::MAX_INODES],
-            'php_fpm_pool_settings' => ['nullable', 'string', RuntimeSettingsLines::fpmPool()],
+            'php_fpm_pool_settings' => ['nullable', 'string', RuntimeSettingsLines::fpmPool(), new PhpFpmPoolSizes],
             'lsphp_settings' => ['nullable', 'string', RuntimeSettingsLines::lsphp(), new LsphpWorkerCount],
             'redis_config' => 'nullable|string',
             WorkloadChange::FIELD => ['sometimes', 'string', 'in:'.implode(',', Workload::VALUES), $this->workloadFits()],

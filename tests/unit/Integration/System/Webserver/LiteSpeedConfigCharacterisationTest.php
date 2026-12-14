@@ -160,7 +160,7 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         (new Openlitespeed($this->host))->rebuildConfig();
 
         $vhost = $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf'];
-        $this->assertStringContainsString('RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]', $vhost);
+        $this->assertStringContainsString('RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ - [NC,R=404,L]', $vhost);
         $this->assertStringContainsString("errorpage 404 {\n  url                     /alice-error-pages/404.html\n}", $vhost);
         $this->assertStringContainsString(
             "context /alice-error-pages/ {\n  location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/\n  allowBrowse             1\n  rewrite  {\n    enable                  0\n  }\n}",

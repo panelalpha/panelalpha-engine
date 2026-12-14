@@ -166,7 +166,7 @@ RewriteRule ^ - [R=503,L]
     <logLevel>0</logLevel>
     <rules>
 # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
-RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
+RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ - [NC,R=404,L]
 @if (!empty($behind_front))
 RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+$
 RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]

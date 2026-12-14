@@ -461,6 +461,49 @@ class ProjectUpdateTest extends TestCase
         $this->assertSame($pool, User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
     }
 
+    /**
+     * php-fpm refuses the whole pool over these, so the project's PHP died at its next rebuild after a save that said
+     * 200 and read the value back as set.
+     */
+    public function test_pool_sizes_php_fpm_refuses_are_a_422_and_not_stored(): void
+    {
+        $this->makeUser('alice', ['template' => 'wordpress', 'php_fpm_pool_settings' => 'pm.max_children = 5']);
+
+        $refused = [
+            "pm = dynamic\npm.max_children = -3",
+            'pm.max_children = 0',
+            'pm = bogus',
+            'pm.min_spare_servers = -9',
+            'pm.max_requests = -1',
+            'pm.max_children = 2',
+            "pm.min_spare_servers = 4\npm.max_spare_servers = 3",
+            "pm.start_servers = 4\npm.max_spare_servers = 3",
+        ];
+        foreach ($refused as $bad) {
+            $this->putJson('/api/projects/alice', ['php_fpm_pool_settings' => $bad])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('php_fpm_pool_settings');
+        }
+
+        $this->assertSame('pm.max_children = 5', User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
+    }
+
+    /** The relations php-fpm checks are the dynamic manager's; static and ondemand take any positive count. */
+    public function test_pool_sizes_php_fpm_starts_with_are_stored(): void
+    {
+        $this->bindProject($this->makeUser('alice', ['template' => 'wordpress']));
+
+        foreach ([
+            'pm = static'."\n".'pm.max_children = 2',
+            'pm = ondemand'."\n".'pm.max_children = 1',
+            "pm.max_children = 20\npm.start_servers = 0\npm.min_spare_servers = 2\npm.max_spare_servers = 6",
+            "pm.max_children = 100000\npm.max_requests = 0",
+        ] as $pool) {
+            $this->putJson('/api/projects/alice', ['php_fpm_pool_settings' => $pool])->assertOk();
+            $this->assertSame($pool, User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
+        }
+    }
+
     /** The API said 800 MB while the host kept the 300 MB quota the project was created with. */
     public function test_a_new_disk_or_inode_limit_sets_the_quota_at_once(): void
     {

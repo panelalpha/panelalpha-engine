@@ -146,6 +146,10 @@ class FileManager
     public function putContents(string $path, string $contents): void
     {
         $path = $this->resolvePath($path);
+        // `dir/file.txt/` names a folder, and the copy would drop the slash and write the file.
+        if (str_ends_with($path, '/')) {
+            throw ProblemException::one('path', 'is_a_directory', rtrim($this->homeRelativePath($path), '/').'/ names a folder, so no file was written: send the file\'s path without the trailing slash.');
+        }
         $staged = Exchange::fileHolding('pa-put-', $contents);
         try {
             $this->writeAsUser($staged, $path);

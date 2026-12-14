@@ -106,7 +106,7 @@ fi
 GRANTED=1
 query "GRANT ALL PRIVILEGES ON \`$D\`.* TO '$A'@'%'" || exit
 [ -n "$TEMPORARY" ] || { grant || exit; GSET=$G; }
-@STREAM@ | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --sandbox --show-warnings --user="$A" -- "$D" | warnings'''
+@STREAM@ | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user="$A" -- "$D" | warnings'''
 
 MODSECURITY_CHECK_SCRIPT = '''T=$1
 nginx -t -q -c "$T/nginx.conf" || exit
@@ -252,7 +252,7 @@ def sites_db_import(read, script, stdin=None):
     return in_service(SITES_DB, read, lambda context, *taken: ['bash', '-c', script(*taken)], stdin)
 
 
-litespeed_verb = values.one_of(('restart', 'fullrestart', 'condrestart'), 'lswsctrl command')
+litespeed_verb = values.one_of(('restart', 'fullrestart', 'condrestart', 'status'), 'lswsctrl command')
 sftp_login = values.matching(re.compile(r'[a-zA-Z0-9_]+'), 'SFTP login')
 database = values.matching(re.compile(r'[A-Za-z_-][A-Za-z0-9_-]*'), 'database')
 table = values.matching(re.compile(r'[A-Za-z0-9_$]+'), 'table')
@@ -443,8 +443,9 @@ def sites_db_dump(name, only):
     return 'mariadb-dump --single-transaction --routines --triggers --events -uroot -- ' + escapeshellarg(name)
 
 
+# utf8mb4 for a dump without SET NAMES, as the import reads one.
 def sites_db_restore(name):
-    return 'mariadb --local-infile=0 -uroot -- ' + escapeshellarg(name)
+    return 'mariadb --local-infile=0 --default-character-set=utf8mb4 -uroot -- ' + escapeshellarg(name)
 
 
 def import_as(account, name, stream):
@@ -455,7 +456,8 @@ def import_as(account, name, stream):
     The stream can be a client's dump, and the client runs as root inside sites-db: with LOCAL INFILE on, its
     `LOAD DATA LOCAL INFILE '/proc/self/environ'` stored the client's environment, MYSQL_ROOT_PASSWORD included, in
     a table the project reads back. So the client reads no local file and starts with nothing of the script's
-    environment but PATH and its own temporary password."""
+    environment but PATH and its own temporary password. With no locale its default character set is latin1, which
+    would store a dump without SET NAMES double-encoded, so it is told utf8mb4."""
     lock = f'{IMPORT_LOCK_DIR}/panelalpha-sites-db-import-' + (account or f'database-{name}')
     return (IMPORT_SCRIPT
             .replace('@ACCOUNT@', escapeshellarg(account))

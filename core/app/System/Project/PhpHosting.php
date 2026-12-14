@@ -321,6 +321,34 @@ class PhpHosting implements Runtime
     }
 
     /**
+     * Starts the services {@see PhpRuntime::syncPhpHandlersScripts()} added and waits for $phpVersion's handler,
+     * leaving the dropped ones serving until {@see retireServices()}. An account that is not running starts them when
+     * it boots.
+     *
+     * @throws \RuntimeException when the handler does not come up in a running account
+     */
+    public function startPhpHandler(string $phpVersion): void
+    {
+        $why = '.';
+        try {
+            $this->services()->start();
+            $running = $this->stackVariant()->isRunning($this, $phpVersion);
+        } catch (\Exception $e) {
+            $running = false;
+            $why = ': '.$e->getMessage();
+        }
+        if (! $running && $this->serviceRunning()) {
+            throw new \RuntimeException("The PHP {$phpVersion} handler of {$this->username()} did not start{$why}");
+        }
+    }
+
+    /** Stops the services {@see startPhpHandler()} left running, a draining one once it has finished its requests. */
+    public function retireServices(): void
+    {
+        $this->services()->retire();
+    }
+
+    /**
      * $command in the account's php container, as $user (`uid:gid`) when given, through the host daemon's Engine API.
      *
      * @param  list<string>  $command

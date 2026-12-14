@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\PhpHosting\Services;
 
+use App\Models\Domain;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Privileged;
@@ -225,6 +226,146 @@ class S6ServiceManagerTest extends TestCase
         }
     }
 
+    /** A version switch starts the new handler, moves the webserver onto it, then retires the old one. */
+    public function test_a_php_handler_start_and_the_retire_after_it_go_through_s6(): void
+    {
+        $system = $this->system();
+        $project = $this->project($system);
+        mkdir($this->projectDir() . '/services');
+        $system->journal = [];
+
+        $project->startPhpHandler('8.4');
+        $project->retireServices();
+
+        $container = Privileged::accountContainer($project->username());
+        $this->assertSame([
+            $container->exec(['sh', '-c', S6ServiceManager::startScript()]),
+            $container->exec(['bash', '-c', FpmStack::runningScript('8.4')]),
+            $container->exec(['sh', '-c', S6ServiceManager::retireScript()]),
+        ], $system->journal);
+    }
+
+    /** php-fpm finishes its requests on SIGQUIT; Apache does not, so it is stopped as before. */
+    public function test_php_fpm_is_written_as_a_service_that_drains_and_apache_is_not(): void
+    {
+        $project = $this->project();
+        $domain = new Domain();
+        $domain->domain = 'a.test';
+        $domain->setDetails(['php_version' => '8.4']);
+        $project->userModel()->setRelation('domains', new \Illuminate\Database\Eloquent\Collection([$domain]));
+        mkdir($this->projectDir() . '/services');
+
+        (new S6ServiceManager($project))->write((new FpmApacheStack($project->system(), $project->userModel()))->services($project));
+
+        $this->assertFileExists($this->projectDir() . '/services/php-fpm8.4/' . S6ServiceManager::DRAIN_FILE);
+        $this->assertFileExists($this->projectDir() . '/services/apache2/run');
+        $this->assertFileDoesNotExist($this->projectDir() . '/services/apache2/' . S6ServiceManager::DRAIN_FILE);
+    }
+
+    /**
+     * s6-svc -d sends SIGTERM, on which php-fpm kills its workers mid-request. The old pool gets SIGQUIT, is not
+     * started again when it exits, and is killed only once php-fpm's own timeout for its workers has passed.
+     */
+    public function test_retire_lets_a_draining_service_finish_and_stops_the_rest_as_before(): void
+    {
+        [$src, $scan, $log] = $this->fakeS6();
+        mkdir("{$src}/php-fpm8.3", 0777, true);
+        foreach (['php-fpm8.3', 'php-fpm8.4', 'apache2'] as $service) {
+            mkdir("{$scan}/{$service}", 0777, true);
+            touch("{$scan}/{$service}/up");
+        }
+        touch("{$scan}/php-fpm8.3/" . S6ServiceManager::DRAIN_FILE);
+        touch("{$scan}/php-fpm8.4/" . S6ServiceManager::DRAIN_FILE);
+
+        $this->runInFakeAccount(S6ServiceManager::retireScript(), $src, $scan);
+
+        $this->assertSame([
+            "-wd -T 10000 -d {$scan}/apache2/",
+            "-O {$scan}/php-fpm8.4/",
+            "-wd -T 35000 -q {$scan}/php-fpm8.4/",
+        ], file($log, FILE_IGNORE_NEW_LINES) ?: []);
+        $this->assertSame(['php-fpm8.3'], $this->upServices($scan), 'what services/ still names keeps running');
+        $this->assertSame(35000, S6ServiceManager::DRAIN_MILLISECONDS);
+    }
+
+    /** Start runs the new handler next to the old one; retire then stops the old one, whichever way the switch goes. */
+    public function test_a_switch_there_and_back_leaves_one_pool_running_and_never_none(): void
+    {
+        [$src, $scan] = $this->fakeS6();
+        foreach (['php-fpm8.4', 'redis'] as $service) {
+            mkdir("{$scan}/{$service}", 0777, true);
+            touch("{$scan}/{$service}/up");
+            mkdir("{$src}/{$service}", 0777, true);
+            file_put_contents("{$src}/{$service}/run", "#!/bin/sh\n");
+        }
+        touch("{$src}/php-fpm8.4/" . S6ServiceManager::DRAIN_FILE);
+
+        foreach ([['php-fpm8.4', 'php-fpm8.3'], ['php-fpm8.3', 'php-fpm8.4']] as [$old, $new]) {
+            (new Process(['rm', '-rf', "{$src}/{$old}"]))->run();
+            mkdir("{$src}/{$new}");
+            file_put_contents("{$src}/{$new}/run", "#!/bin/sh\n");
+            touch("{$src}/{$new}/" . S6ServiceManager::DRAIN_FILE);
+
+            $this->runInFakeAccount(S6ServiceManager::startScript(), $src, $scan);
+            $both = [$old, $new, 'redis'];
+            sort($both);
+            $this->assertSame($both, $this->upServices($scan), "{$old} still serves while {$new} starts");
+
+            $this->runInFakeAccount(S6ServiceManager::retireScript(), $src, $scan);
+            $this->assertSame([$new, 'redis'], $this->upServices($scan), "only {$new} is left after the switch to it");
+            $this->assertSame([], glob("{$scan}/.retired-*"));
+        }
+    }
+
+    public function test_the_start_and_retire_scripts_are_valid_sh(): void
+    {
+        foreach ([S6ServiceManager::startScript(), S6ServiceManager::retireScript()] as $script) {
+            exec('sh -n -c ' . escapeshellarg($script) . ' 2>&1', $out, $code);
+            $this->assertSame(0, $code, implode("\n", $out));
+        }
+    }
+
+    /** Every other caller (a domain added or deleted, an lsphp change) still syncs as it did. */
+    public function test_a_plain_sync_is_unchanged(): void
+    {
+        $this->assertSame(<<<'SH'
+            set -e
+            for d in /etc/s6/account/*/; do
+              [ -d "$d" ] || continue
+              n=$(basename "$d")
+              mkdir -p /run/service/$n
+              cp -a "$d." /run/service/$n/
+            done
+            for d in /run/service/*/; do
+              [ -d "$d" ] || continue
+              n=$(basename "$d")
+              [ -d /etc/s6/account/$n ] && continue
+              s6-svc -wd -T 10000 -d "$d" || s6-svc -k "$d" || true
+              mv "$d" /run/service/.retired-$n-$$
+            done
+            s6-svscanctl -an /run/service
+            for d in /etc/s6/account/*/; do
+              [ -d "$d" ] || continue
+              n=$(basename "$d")
+              i=0; until s6-svok /run/service/$n || [ $i -ge 50 ]; do sleep 0.1; i=$((i+1)); done
+              s6-svc -u /run/service/$n
+            done
+            i=0
+            while [ $i -lt 50 ]; do
+              up=0
+              for d in /run/service/.retired-*/; do
+                if [ -d "$d" ] && s6-svok "$d"; then up=1; fi
+              done
+              [ $up = 1 ] || break
+              sleep 0.1; i=$((i+1))
+            done
+            for d in /run/service/.retired-*/; do
+              [ -d "$d" ] && ! s6-svok "$d" && rm -rf "$d"
+            done
+            true
+            SH, S6ServiceManager::syncScript());
+    }
+
     public function test_restart_reports_a_service_that_is_not_there_before_touching_anything(): void
     {
         $this->assertStringStartsWith(
@@ -325,6 +466,64 @@ class S6ServiceManagerTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         S6ServiceManager::restartScriptFor("php-fpm\n");
+    }
+
+    /**
+     * An account's services/ and scan dir under the test root, with s6 tools that log what they are told and keep an
+     * `up` file per running service: -u starts it, -d, -q and -k stop it. A retired dir has no supervisor left.
+     *
+     * @return array{string, string, string}
+     */
+    private function fakeS6(): array
+    {
+        $src = $this->root . '/account';
+        $scan = $this->root . '/service';
+        $bin = $this->root . '/bin';
+        $log = $this->root . '/s6-svc.log';
+        foreach ([$src, "{$scan}/.s6-svscan", $bin] as $dir) {
+            mkdir($dir, 0777, true);
+        }
+        file_put_contents("{$bin}/s6-svc", <<<SH
+            #!/bin/sh
+            echo "\$*" >> {$log}
+            for d; do :; done
+            case " \$* " in
+              *" -u "*) touch "\${d%/}/up" ;;
+              *" -d "*|*" -q "*|*" -k "*) rm -f "\${d%/}/up" ;;
+            esac
+            SH);
+        file_put_contents("{$bin}/s6-svok", <<<'SH'
+            #!/bin/sh
+            case "$1" in *.retired-*) exit 1 ;; esac
+            [ -d "$1" ]
+            SH);
+        file_put_contents("{$bin}/s6-svscanctl", "#!/bin/sh\nexit 0\n");
+        foreach (['s6-svc', 's6-svok', 's6-svscanctl'] as $tool) {
+            chmod("{$bin}/{$tool}", 0755);
+        }
+
+        return [$src, $scan, $log];
+    }
+
+    private function runInFakeAccount(string $script, string $src, string $scan): void
+    {
+        $script = str_replace([S6ServiceManager::SOURCE_DIR, S6ServiceManager::SCAN_DIR], [$src, $scan], $script);
+        $process = new Process(['sh', '-c', $script], null, ['PATH' => $this->root . '/bin:' . getenv('PATH')]);
+        $process->run();
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+    }
+
+    /**
+     * The services that run, by name.
+     *
+     * @return list<string>
+     */
+    private function upServices(string $scan): array
+    {
+        $up = array_map(static fn (string $file): string => basename(dirname($file)), glob("{$scan}/*/up") ?: []);
+        sort($up);
+
+        return $up;
     }
 
     private function alive(int $pid): bool

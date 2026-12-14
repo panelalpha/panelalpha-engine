@@ -64,7 +64,7 @@ class Php
         $previous = is_file($path) ? file_get_contents($path) : false;
         file_put_contents($path, $contents);
         try {
-            $this->restartPhpHandler($phpVersion);
+            $this->reloadPhpConfig($phpVersion);
         } catch (\Throwable $e) {
             $this->putCustomIniBack($phpVersion, $path, $previous);
             throw $e;
@@ -83,7 +83,7 @@ class Php
             file_put_contents($path, $previous);
         }
         try {
-            $this->restartPhpHandler($phpVersion);
+            $this->reloadPhpConfig($phpVersion);
         } catch (\Throwable $e) {
             Log::warning("PHP {$phpVersion} settings of {$this->project->username()} were put back, but php-fpm could not be restarted on them: ".$e->getMessage());
         }
@@ -424,13 +424,19 @@ class Php
         );
     }
 
-    /** A php.ini value is read when the handler starts, so that one takes a restart. */
-    private function restartPhpHandler(string $phpVersion): void
+    /**
+     * A php.ini value is read when the handler starts: php-fpm reloads in place and lets the requests it serves finish
+     * (a restart drops them with a 503), lsphp restarts. A version with no master running is started.
+     */
+    private function reloadPhpConfig(string $phpVersion): void
     {
-        $this->savedWithoutHandler(
-            $phpVersion,
-            fn (PhpRuntime $phpRuntime) => $phpRuntime->restartPhpHandler($phpVersion)
-        );
+        $this->savedWithoutHandler($phpVersion, static function (PhpRuntime $phpRuntime) use ($phpVersion): void {
+            try {
+                $phpRuntime->reloadPhpConfig($phpVersion);
+            } catch (PhpHandlerNotRunning) {
+                $phpRuntime->restartPhpHandler($phpVersion);
+            }
+        });
     }
 
     /** @param  callable(PhpRuntime): void  $apply */

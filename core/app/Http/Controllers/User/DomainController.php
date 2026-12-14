@@ -203,7 +203,7 @@ class DomainController extends Controller
         tags: ['Domains'],
         parameters: [
             new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
-            new OA\Parameter(name: 'domain', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'domain', in: 'path', required: true, description: 'A domain of the project, or an alias of one.', schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'check', in: 'query', required: false, description: 'Look the records up in DNS.', schema: new OA\Schema(type: 'boolean')),
             new OA\Parameter(name: 'dkim_selector', in: 'query', required: false, description: 'The DKIM selector the relay signs with, to check its key.', schema: new OA\Schema(maxLength: 63, type: 'string')),
         ],
@@ -219,7 +219,7 @@ class DomainController extends Controller
     {
         $user = $this->projectOr404($username);
 
-        $model = $this->domainOr404($user, $domain);
+        $name = $this->mailDomainOr404($user, $domain);
 
         $selector = $this->dkimSelector($request);
         if (is_array($request->query('check'))) {
@@ -228,7 +228,7 @@ class DomainController extends Controller
         $check = $request->boolean('check');
 
         return new JsonResponse([
-            'data' => $this->mailDnsRecords($model, $selector, $check),
+            'data' => $this->mailDnsRecords($name, $selector, $check),
         ]);
     }
 
@@ -247,11 +247,11 @@ class DomainController extends Controller
      *
      * @return array<string, mixed>
      */
-    private function mailDnsRecords(Domain $model, ?string $selector, bool $check): array
+    private function mailDnsRecords(string $domain, ?string $selector, bool $check): array
     {
         $exim = Setting::getEximConfig();
         $relay = MailDnsRecords::relay($exim['smarthost_provider']);
-        $sending = MailDnsRecords::sendingDomain($model->domain);
+        $sending = MailDnsRecords::sendingDomain($domain);
         $ips = $relay === ''
             ? MailDnsRecords::hostAddresses(Setting::get('default_ipv4'), Setting::get('default_ipv6'), Ipv4NatMap::getLocalToPublicMap())
             : [];
@@ -259,7 +259,7 @@ class DomainController extends Controller
         $records = MailDnsRecords::usingDns();
 
         return [
-            'domain' => $model->domain,
+            'domain' => $domain,
             'sending_domain' => $sending,
             'relay' => $relay !== '' ? $relay : 'direct',
             'checked' => $check,
@@ -288,7 +288,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain created', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'The project is being deleted, or another domain is being added', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'The project is being deleted, another domain is being added, or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -357,7 +357,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain updated', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`), or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, an alias already on this engine, a port or main domain refused, or Force HTTPS on a domain with SSL turned off (`ssl_disabled`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -427,6 +427,7 @@ class DomainController extends Controller
         if (array_key_exists('aliases', $params) || array_key_exists('redirect_enabled', $params) || array_key_exists('redirect_url', $params)) {
             $this->refuseRedirectLoop($domain, $previousAliases);
         }
+        self::refuseWhileWebserverSwitches();
         $redeploy = $address->apply($user, $domain, $params);
 
         $domain->save();
@@ -468,7 +469,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain deleted. `files_kept` lists the home-relative directories left in place', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE.' Also answered while a certificate order for the domain runs (`certificate_order_running`) or another delete of it does (`domain_delete_running`), and when a subdomain create or a main-domain switch on the project does not finish in time (`domain_change_running`).', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE.' Also answered while a certificate order for the domain runs (`certificate_order_running`) or another delete of it does (`domain_delete_running`), and when a subdomain create or a main-domain switch on the project does not finish in time (`domain_change_running`), and while the PHP webserver is being switched (`webserver_switching`; nothing was removed).', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'The domain is the main domain, or has subdomains', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -499,6 +500,7 @@ class DomainController extends Controller
             }
 
             CertificateOrderLock::forDelete($domain->domain, function () use ($domain): void {
+                self::refuseWhileWebserverSwitches();
                 $closesPorts = HttpsPorts::hasExtra($domain);
                 $domain->projectDomain()->deleteOnRequest();
                 $domain->delete();
@@ -713,7 +715,45 @@ class DomainController extends Controller
         return new SslCertificateResource(ProjectCertificate::remove($this->domainOr404($user, $domain)));
     }
 
+    /**
+     * A switch rebuilds every vhost for the PHP webserver it moves to: a domain written meanwhile had its site routed to
+     * that server before it ran, and was down until the switch ended. Asked only once the write passed its own
+     * refusals, so a refused write never reads the host.
+     *
+     * @throws ProblemException 409 webserver_switching
+     */
+    private static function refuseWhileWebserverSwitches(): void
+    {
+        ProjectCreator::refuseWhileWebserverSwitches();
+    }
+
     /** The name as DNS writes it, `shop.example.com.`, is the same domain, as one in upper case is. */
+    /**
+     * A domain of the project or an alias of one, as stored: the relay lets the project send as an alias too, and a
+     * receiver looks SPF up on the alias itself, not on the domain it belongs to.
+     */
+    private function mailDomainOr404(User $user, string $name): string
+    {
+        $wanted = strtolower(str_ends_with($name, '.') ? substr($name, 0, -1) : $name);
+        $domains = $user->domains()->get();
+        foreach ($domains as $domain) {
+            if (strtolower((string) $domain->domain) === $wanted) {
+                return (string) $domain->domain;
+            }
+        }
+        foreach ($domains as $domain) {
+            foreach ($domain->getAliases() as $alias) {
+                if (strtolower((string) $alias) === $wanted) {
+                    return (string) $alias;
+                }
+            }
+        }
+
+        abort(new JsonResponse([
+            'message' => 'Domain not found',
+        ], 404));
+    }
+
     private function domainOr404(User $user, string $name): Domain
     {
         if (str_ends_with($name, '.')) {
@@ -747,6 +787,7 @@ class DomainController extends Controller
                     ProjectDeleter::assertNotDeleting($user);
                     $this->refuseNameProblem($params['domain'], $params['aliases']);
                     $this->refuseZoneProblem($user, $params['domain'], $params['aliases']);
+                    self::refuseWhileWebserverSwitches();
 
                     /** @var Domain */
                     return Domain::create([

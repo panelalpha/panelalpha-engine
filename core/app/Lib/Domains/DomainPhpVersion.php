@@ -8,6 +8,7 @@ use App\Lib\Project\ProjectCreator;
 use App\Models\Domain;
 use App\Models\User;
 use App\System;
+use App\System\Project;
 use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\PhpCli;
 use Illuminate\Cache\Lock as CacheLock;
@@ -31,8 +32,9 @@ class DomainPhpVersion
     public const string CONFLICT = 'Another PHP version change is still running for this project; try again when it has finished.';
 
     /**
-     * The webserver reload at the end reports nothing back; reloadWebserver() logs a pending one.
+     * The webserver reload reports nothing back; reloadWebserver() logs a pending one.
      *
+     * @throws \RuntimeException when the new version's handler does not start; the domain stays on its old version
      * @throws ValidationException when the version is not installed or the project is not PHP hosting
      * @throws ConflictHttpException (409) while another change of the same account runs
      * @throws ProblemException (409 webserver_switching) while the PHP webserver is being switched
@@ -52,16 +54,40 @@ class DomainPhpVersion
         }
 
         try {
+            $previous = $domain->getDetails()['php_version'] ?? null;
             $domain->setPhpVersion($version);
             $domain->save();
-            $domain->projectDomain()->rebuild();
+            $project = $domain->getUser()->project();
+            $project->syncPhpHandlersScripts();
+            $this->startNewHandler($project, $domain, $previous, $version);
 
-            $domain->getUser()->project()->syncPhpHandlersScripts();
-            $domain->getUser()->project()->syncServices();
+            // Only once the new handler serves are the vhosts pointed at it, and only once the webserver has loaded
+            // them is the old one stopped, after the requests it is serving.
+            $domain->projectDomain()->rebuild();
             $this->pointPhpCli($domain);
             $system->reloadWebserver();
+            $project->retireServices();
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * A handler that does not start puts the stored version back and stops what it started; the vhosts still point at
+     * the old handler, which never stopped.
+     */
+    private function startNewHandler(Project $project, Domain $domain, ?string $previous, string $version): void
+    {
+        try {
+            $project->startPhpHandler($version);
+        } catch (\RuntimeException $e) {
+            $domain->setDetails(['php_version' => $previous]);
+            $domain->save();
+            // The services are written from the account's domains, loaded with the new version.
+            $domain->getUser()->unsetRelation('domains');
+            $project->syncPhpHandlersScripts();
+            $project->retireServices();
+            throw $e;
         }
     }
 

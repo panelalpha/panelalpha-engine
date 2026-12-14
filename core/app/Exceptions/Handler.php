@@ -74,6 +74,9 @@ class Handler extends ExceptionHandler
         $this->map(ModelNotFoundException::class, fn (ModelNotFoundException $e) => self::modelNotFound($e));
         $this->renderConflictsAs409();
         $this->renderable(fn (DockerErrorException $e) => self::dockerError($e));
+        $this->renderable(fn (WebserverNotRunningException $e, Request $request) => Refusal::json(
+            503, 'webserver', WebserverNotRunningException::CODE, $e->getMessage(), self::project($request)
+        ));
         $this->renderable(fn (MethodNotAllowedHttpException $e, Request $request) => self::unknownApiPath($request));
         $this->renderable(fn (MysqlUserRefusedException $e, Request $request) => $this->convertValidationExceptionToResponse($e->asProblem(), $request));
         $this->renderable(fn (\ValueError $e, Request $request) => self::nulByte($e, $request));
@@ -246,6 +249,7 @@ class Handler extends ExceptionHandler
             $e instanceof DeployAlreadyRunningException,
             $e instanceof DockerErrorException,
             $e instanceof WebserverConfigRejectedException,
+            $e instanceof WebserverNotRunningException,
             $e instanceof GitException => [$e->getMessage()],
             default => null,
         };

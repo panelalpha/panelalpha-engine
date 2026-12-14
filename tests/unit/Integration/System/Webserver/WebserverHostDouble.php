@@ -29,6 +29,9 @@ final class WebserverHostDouble extends System
     /** The webserver facade this host answers with, when a test needs its own; else the real one. */
     public ?Webserver $webserver = null;
 
+    /** @var list<string> what `lswsctrl status` answers, one ask each; once they are used up, that litespeed runs */
+    public array $litespeedStatuses = [];
+
     public function __construct(private string $templatesDir, private string $engineDir = '/opt/engine') {}
 
     public function webserver(): Webserver
@@ -56,6 +59,10 @@ final class WebserverHostDouble extends System
     public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
     {
         $this->journal[] = 'run '.self::line($cmd);
+        if (is_array($cmd) && end($cmd) === 'status'
+            && in_array(LocalRoot::action(array_values($cmd)), ['compose.litespeedControl', 'compose.phpServerLitespeedControl'], true)) {
+            return FakeProcess::ok(array_shift($this->litespeedStatuses) ?? "litespeed is running with PID 41.\n");
+        }
         $argv = is_array($cmd) ? $this->plain($cmd) : [];
         if (array_slice($argv, 0, 2) === ['test', '-e']) {
             return isset($this->files[$argv[2]]) ? FakeProcess::ok() : FakeProcess::failed();

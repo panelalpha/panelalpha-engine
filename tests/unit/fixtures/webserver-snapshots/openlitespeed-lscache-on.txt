@@ -146,7 +146,7 @@ rewrite  {
   logLevel                0
   RewriteEngine On
   # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
-  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ - [NC,R=404,L]
   RewriteCond %{QUERY_STRING} pmassotoken=
   RewriteRule .* - [E=pmapass:1]
   RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -296,7 +296,7 @@ rewrite  {
   logLevel                0
   RewriteEngine On
   # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
-  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ - [NC,R=404,L]
   RewriteCond %{QUERY_STRING} pmassotoken=
   RewriteRule .* - [E=pmapass:1]
   RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -456,6 +456,8 @@ accessControl {
 run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed/vhosts"]
 run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
 run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed/vhosts"]
 run ["/usr/local/lib/panelalpha/pa-root","compose.litespeedControl","--","/opt/engine/docker-compose.yml","condrestart"]
 run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
 run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]
+run ["/usr/local/lib/panelalpha/pa-root","compose.litespeedControl","--","/opt/engine/docker-compose.yml","status"]

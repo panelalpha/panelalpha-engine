@@ -17,6 +17,7 @@ services:
       - ./crontabs/www-data:/var/spool/cron/crontabs/{{ $user }}
       - ./msmtp/msmtprc:/etc/msmtprc:ro
       - ./services/:/etc/s6/account/:ro
+      - ./redis/conf.d/:/etc/redis/conf.d/:ro
       - ./entrypoint-init.d/:/entrypoint-init.d/:ro
 @foreach ($php_versions as $php_version)
       - ./php/{{ $php_version }}/default.ini:/usr/local/lsws/lsphp{{ str_replace(".", "", $php_version) }}/etc/php/{{ $php_version }}/mods-available/90-panelalpha-default.ini:ro

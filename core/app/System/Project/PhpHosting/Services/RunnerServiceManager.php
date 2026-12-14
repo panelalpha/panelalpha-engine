@@ -58,6 +58,15 @@ final class RunnerServiceManager implements ServiceManager
         $this->project->system()->runProcess($this->project->execArgv(['bash', self::RUNNER, 'sync', '--all']));
     }
 
+    /** The runner cannot start without stopping, so this is the whole {@see sync()}, as before. */
+    public function start(): void
+    {
+        $this->sync();
+    }
+
+    /** {@see start()} has already stopped what was dropped. */
+    public function retire(): void {}
+
     public function reload(string $service): void
     {
         $this->project->system()->exec($this->project->execArgv(['service', Arguments::name($service), 'restart']));

@@ -16,6 +16,9 @@ final class FpmStack implements PhpStack
     /** restartScript() exit status: the account runs no handler of this version. */
     public const EXIT_NOT_MANAGED = ServiceManager::EXIT_NOT_MANAGED;
 
+    /** testConfigScript() exit status: php-fpm refuses the configuration (its own status for that). */
+    public const EXIT_CONFIG_REFUSED = 78;
+
     public function __construct(
         private ProcessRunner $system,
         private ModelsUser $model,
@@ -74,14 +77,16 @@ final class FpmStack implements PhpStack
     /**
      * SIGUSR2: the master starts itself again under the same PID, reads php.ini and the pool afresh and keeps its
      * listening socket, so a request arriving meanwhile waits instead of failing; a restart closes the socket for
-     * about a second. The supervisor sees no exit.
+     * about a second. The supervisor sees no exit, and busy workers get the timeout of {@see PhpErrorLogConfig::FPM_GLOBAL}
+     * to finish their requests. A master told to reload into a configuration it refuses exits, so the configuration is
+     * tested first and a refused one leaves the running master as it is.
      */
     public function reloadPhpConfig(PhpHosting $project, string $phpVersion): void
     {
         $this->runHandlerScript($project, $phpVersion, self::reloadConfigScript($phpVersion), 'reload');
     }
 
-    /** Inside the account: signal the running master to reload, then wait for it. */
+    /** Inside the account: test the configuration, signal the running master to reload, then wait for it. */
     public static function reloadConfigScript(string $phpVersion): string
     {
         $version = self::version($phpVersion);
@@ -91,9 +96,68 @@ final class FpmStack implements PhpStack
         return <<<BASH
             master=\$(pgrep -f '{$master}' | head -n 1)
             [ -n "\$master" ] || exit {$notManaged}
+            tested=\$(php-fpm{$version} -t 2>&1) || { printf '%s\\n' "\$tested" >&2; exit 1; }
             kill -USR2 "\$master" || { echo 'php-fpm{$version} could not be signalled' >&2; exit 1; }
             sleep 1
             BASH."\n".self::waitForMaster($version);
+    }
+
+    /**
+     * Why php-fpm would not start on the version's php.ini and pool as they are on disk, or null when it would. Null
+     * too when that cannot be asked: an account image without that php-fpm, or an account that is not running.
+     */
+    public function configRefusal(PhpHosting $project, string $phpVersion): ?string
+    {
+        $process = $this->system->runProcess($project->execArgv(['bash', '-c', self::testConfigScript($phpVersion)]));
+        if ($process->getExitCode() !== self::EXIT_CONFIG_REFUSED) {
+            return null;
+        }
+
+        return self::refusalOf($process->getOutput());
+    }
+
+    /** Inside the account: php-fpm's own test of the configuration it would start on. */
+    public static function testConfigScript(string $phpVersion): string
+    {
+        $version = self::version($phpVersion);
+        $refused = self::EXIT_CONFIG_REFUSED;
+
+        return <<<BASH
+            command -v php-fpm{$version} >/dev/null 2>&1 || exit 0
+            tested=\$(php-fpm{$version} -t 2>&1) && exit 0
+            printf '%s\\n' "\$tested"
+            exit {$refused}
+            BASH;
+    }
+
+    /**
+     * php-fpm's reasons from its test output, without the timestamps and the two lines it prints after every refusal.
+     */
+    public static function refusalOf(string $output): string
+    {
+        $reasons = [];
+        foreach (preg_split('/\R/', $output) ?: [] as $line) {
+            $line = trim((string) preg_replace('/^\[[^\]]*\]\s*/', '', trim($line)));
+            if ($line === '' || preg_match('/^(NOTICE|WARNING):/', $line) === 1
+                || preg_match('/^ERROR: (failed to post process the configuration|FPM initialization failed)$/', $line) === 1) {
+                continue;
+            }
+            $reasons[] = (string) preg_replace('/^(ALERT|ERROR): /', '', $line);
+        }
+
+        return $reasons === [] ? 'php-fpm refuses its configuration.' : implode('; ', array_unique($reasons));
+    }
+
+    /** Whether the version's master runs, given the few seconds a master started a moment ago takes. */
+    public function isRunning(PhpHosting $project, string $phpVersion): bool
+    {
+        return $this->system->runProcess($project->execArgv(['bash', '-c', self::runningScript($phpVersion)]))->getExitCode() === 0;
+    }
+
+    /** Inside the account: exit 0 once the version's master runs, 1 when none does within ten seconds. */
+    public static function runningScript(string $phpVersion): string
+    {
+        return self::waitForMaster(self::version($phpVersion));
     }
 
     private function runHandlerScript(PhpHosting $project, string $phpVersion, string $script, string $action): void
@@ -197,7 +261,7 @@ final class FpmStack implements PhpStack
             }
         }
         foreach ($usedPhpVersions as $phpVersion) {
-            $services[] = new Service("php-fpm{$phpVersion}", "exec php-fpm{$phpVersion} -F");
+            $services[] = new Service("php-fpm{$phpVersion}", "exec php-fpm{$phpVersion} -F", drains: true);
         }
 
         return $services;

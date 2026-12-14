@@ -280,6 +280,11 @@ class ExecTest(Scratch):
             with self.subTest(home=home):
                 self.refused('compose.ftpAddUser', self.engine_file(), 'web@example.com', '1001', '1001', home, '')
 
+    def test_lswsctrl_status_is_asked_in_either_litespeed(self):
+        for action in ('compose.litespeedControl', 'compose.phpServerLitespeedControl'):
+            with self.subTest(action=action):
+                self.plan(action, self.engine_file(), 'status')
+
     def test_the_values_of_a_named_action_are_checked(self):
         refusals = [
             ('compose.litespeedControl', 'stop'), ('compose.litespeedControl', 'restart; id'),

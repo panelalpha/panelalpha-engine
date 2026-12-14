@@ -4,6 +4,7 @@ namespace App\System\Project\PhpHosting\Services;
 
 use App\System\Privileged;
 use App\System\Project\PhpHosting;
+use App\System\Project\PhpHosting\PhpErrorLogConfig;
 use InvalidArgumentException;
 
 /**
@@ -20,6 +21,15 @@ final class S6ServiceManager implements ServiceManager
 
     /** Where the account's s6-svscan scans. */
     public const SCAN_DIR = '/run/service';
+
+    /** In a service dir: the service drains on SIGQUIT ({@see Service::$drains}). s6 itself ignores the file. */
+    public const DRAIN_FILE = 'drain';
+
+    /**
+     * How long {@see retire()} waits for a draining service before it kills it: php-fpm's process_control_timeout
+     * ({@see PhpErrorLogConfig::FPM_GLOBAL}) plus the few seconds its master takes to exit after it.
+     */
+    public const DRAIN_MILLISECONDS = 35000;
 
     /**
      * Kills every process of session $sid but the shell running it. A builtin read per process, not a cat, so an
@@ -78,18 +88,24 @@ final class S6ServiceManager implements ServiceManager
 
         $wanted = [];
         foreach ($services as $service) {
-            $wanted[] = $this->writeService($dir, self::name($service->name), $service->command);
+            $wanted[] = $this->writeService($dir, self::name($service->name), $service->command, $service->drains);
         }
         $this->removeServicesNotIn($dir, $wanted);
 
         RunnerServiceManager::removeLayout($this->project);
     }
 
-    private function writeService(string $dir, string $name, string $command): string
+    private function writeService(string $dir, string $name, string $command, bool $drains): string
     {
         $filesystem = $this->project->system()->filesystem();
         $filesystem->filePutContents("{$dir}/{$name}/run", self::RUN_PREFIX."{$command}\n", null, '755');
         $filesystem->filePutContents("{$dir}/{$name}/finish", self::FINISH, null, '755');
+        $drain = "{$dir}/{$name}/".self::DRAIN_FILE;
+        if ($drains) {
+            $filesystem->filePutContents($drain, '');
+        } elseif (is_file($drain)) {
+            $this->project->system()->exec(Privileged::files()->removeIfExists($drain));
+        }
 
         return $name;
     }
@@ -112,6 +128,17 @@ final class S6ServiceManager implements ServiceManager
     public function sync(): void
     {
         $this->project->system()->runProcess($this->project->execArgv(['sh', '-c', self::syncScript()]));
+    }
+
+    /** Fails when a service does not come up, so the caller keeps what it would have retired. */
+    public function start(): void
+    {
+        $this->project->system()->exec($this->project->execArgv(['sh', '-c', self::startScript()]));
+    }
+
+    public function retire(): void
+    {
+        $this->project->system()->runProcess($this->project->execArgv(['sh', '-c', self::retireScript()]));
     }
 
     public function reload(string $service): void
@@ -146,6 +173,34 @@ final class S6ServiceManager implements ServiceManager
         ]);
     }
 
+    /**
+     * Inside the account: what {@see syncScript()} adds, nothing it stops. The scan is asked for here, since no
+     * retire runs before it to ask for one.
+     */
+    public static function startScript(): string
+    {
+        return implode("\n", [
+            'set -e',
+            self::copyServicesScript(),
+            's6-svscanctl -a '.self::SCAN_DIR,
+            self::startServicesScript(),
+        ]);
+    }
+
+    /**
+     * Inside the account: what {@see syncScript()} stops, a draining service with SIGQUIT and the time it needs to
+     * finish its requests; s6 must not start it again when it exits, and kills it only once that time is up.
+     */
+    public static function retireScript(): string
+    {
+        return implode("\n", [
+            'set -e',
+            self::retireRemovedServicesScript(drain: true),
+            self::removeRetiredServicesScript(),
+            'true',
+        ]);
+    }
+
     private static function copyServicesScript(): string
     {
         $src = self::SOURCE_DIR;
@@ -161,18 +216,34 @@ final class S6ServiceManager implements ServiceManager
             SH;
     }
 
-    /** Stops a service gone from services/ and hides its dir, as s6-svscan ignores dot-names. */
-    private static function retireRemovedServicesScript(): string
+    /**
+     * Stops a service gone from services/ and hides its dir, as s6-svscan ignores dot-names. The dir is moved only
+     * once the service is down: s6-svscanctl -n brings down what it no longer finds, which would cut a drain short.
+     */
+    private static function retireRemovedServicesScript(bool $drain = false): string
     {
         $src = self::SOURCE_DIR;
         $scan = self::SCAN_DIR;
+        $stop = 's6-svc -wd -T 10000 -d "$d" || s6-svc -k "$d" || true';
+        if ($drain) {
+            $file = self::DRAIN_FILE;
+            $ms = self::DRAIN_MILLISECONDS;
+            $stop = <<<SH
+                if [ -f "\${d}{$file}" ]; then
+                    s6-svc -O "\$d" || true
+                    s6-svc -wd -T {$ms} -q "\$d" || s6-svc -k "\$d" || true
+                  else
+                    {$stop}
+                  fi
+                SH;
+        }
 
         return <<<SH
             for d in {$scan}/*/; do
               [ -d "\$d" ] || continue
               n=\$(basename "\$d")
               [ -d {$src}/\$n ] && continue
-              s6-svc -wd -T 10000 -d "\$d" || s6-svc -k "\$d" || true
+              {$stop}
               mv "\$d" {$scan}/.retired-\$n-\$\$
             done
             s6-svscanctl -an {$scan}

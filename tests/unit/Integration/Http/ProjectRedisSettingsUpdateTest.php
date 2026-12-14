@@ -1,0 +1,64 @@
+<?php
+
+namespace Tests\Integration\Http;
+
+use App\Http\Middleware\Authenticate;
+use App\Models\User;
+use App\System;
+use App\System\Project as ProjectAggregate;
+use App\System\Project\PhpHosting;
+use App\System\Project\Runtime;
+use Mockery;
+use Mockery\MockInterface;
+use Tests\Support\InMemoryDatabase;
+use Tests\TestCase;
+
+/** Redis reads its settings when it starts, so a new `redis_config` says when it applies. */
+class ProjectRedisSettingsUpdateTest extends TestCase
+{
+    use InMemoryDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->bootInMemoryDatabase();
+        $this->withoutMiddleware(Authenticate::class);
+    }
+
+    public function test_new_redis_settings_are_stored_with_a_warning_that_a_rebuild_applies_them(): void
+    {
+        $user = $this->makeUser('site', ['template' => 'wordpress']);
+        /** @var PhpHosting&MockInterface $runtime */
+        $runtime = Mockery::mock(PhpHosting::class);
+        $project = new class(new System, $user, $runtime) extends ProjectAggregate
+        {
+            public function __construct(System $system, User $user, private readonly Runtime $fake)
+            {
+                parent::__construct($system, $user);
+            }
+
+            public function runtime(): Runtime
+            {
+                return $this->fake;
+            }
+        };
+        $this->app->instance(System::class, new class($project) extends System
+        {
+            public function __construct(private readonly ProjectAggregate $project) {}
+
+            public function project(User $model): ProjectAggregate
+            {
+                return $this->project;
+            }
+        });
+
+        $this->putJson('/api/projects/site', ['redis_config' => "maxmemory 64mb\nmaxmemory-policy volatile-lru"])
+            ->assertOk()
+            ->assertJsonPath('warnings', [
+                'The Redis settings are saved, but Redis keeps its current ones until the project is next rebuilt: '
+                    .'rebuild the project to apply them.',
+            ]);
+
+        $this->assertSame("maxmemory 64mb\nmaxmemory-policy volatile-lru", User::findByUsernameOrFail('site')->getDetails()['redis_config'] ?? null);
+    }
+}

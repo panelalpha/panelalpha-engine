@@ -55,7 +55,7 @@ server {
 @endif
     # Files in the document root never served: the per-domain PHP settings the engine writes there, and logs, database
     # dumps and backups a site or a plugin leaves in it (WordPress's wp-content/debug.log, with its stack traces).
-    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
+    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ {
         return 404;
     }
     location / {
@@ -233,7 +233,7 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
-        location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
+        location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ {
             return 404;
         }
         location / {
