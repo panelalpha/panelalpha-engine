@@ -3,12 +3,8 @@
 /**
  * Report how much each shared build-cache tag was actually used.
  *
- * The engine keeps no cache statistics of its own — no hit counters, no
- * per-tag metrics. What the shared registry serves is base images by tag, and
- * the one place their use is observable is the registry's own access log, so
- * that is what this reads.
- *
- * It separates two things that are easy to conflate:
+ * The engine keeps no cache statistics, so this reads the shared registry's
+ * access log. It separates:
  *
  *   MANIFEST READS  something asked the registry about a tag. A read means
  *                   "considered", not "used".

@@ -151,8 +151,7 @@ class PlatformValuesApplyTest extends TestCase
     }
 
     /**
-     * Ranger's maven-antrun step runs python3, which the Maven image does not carry, so the deploy
-     * died at `running`.
+     * Ranger's maven-antrun step runs python3, which the Maven image does not carry.
      */
     public function test_a_java_build_whose_pom_runs_python3_asks_for_it_in_the_build_stage(): void
     {

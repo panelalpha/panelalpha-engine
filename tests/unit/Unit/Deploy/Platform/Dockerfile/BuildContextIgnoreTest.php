@@ -34,7 +34,7 @@ class BuildContextIgnoreTest extends TestCase
         $this->assertContains(EngineArtifacts::APP_CONFIG_COMPOSE, $lines);
         $this->assertContains('Dockerfile.dockerignore', $lines);
         $this->assertContains('.git', $lines);
-        // docker-compose.yml is the client's name since ADR-0001, not the engine's.
+        // docker-compose.yml is the client's name, not the engine's.
         $this->assertNotContains('docker-compose.yml', $lines);
     }
 

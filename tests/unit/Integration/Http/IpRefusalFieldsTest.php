@@ -11,8 +11,7 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * IP refusals used to come back keyed under `0`, which no client can place on
- * a field. Each now names the request field it is about, and the one about the
+ * Each IP refusal names the request field it is about, and the one about the
  * subnet's state is a 409 with no field.
  */
 class IpRefusalFieldsTest extends TestCase

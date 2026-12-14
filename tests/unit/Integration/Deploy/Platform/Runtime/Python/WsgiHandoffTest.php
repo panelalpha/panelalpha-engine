@@ -8,13 +8,9 @@ use Tests\Support\TestNetwork;
 
 /**
  * A file called wsgi.py names a callable for a server to import; it is not a
- * program. CKAN's assigns `application` and binds nothing, and the engine ran
- * `python wsgi.py` -- which imported the module, exited, and left the account
- * restart-looping with the port unbound.
- *
- * Two things were wrong. The callable was looked for under the name `app`
- * only, so the WSGI spelling that Django generates was invisible; and when
- * that lookup failed the file was run as a script anyway.
+ * program (CKAN's assigns `application` and binds nothing). The callable is
+ * looked for under the WSGI spelling Django generates as well as `app`, and a
+ * file without one is never run as a script.
  */
 class WsgiHandoffTest extends TestCase
 {

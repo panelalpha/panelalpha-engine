@@ -80,15 +80,8 @@ final class FrontendStage
     }
 
     /**
-     * The install is rendered by the layer every Node recipe uses, not by copies
-     * spelled out in this stage's template.
-     *
-     * pnpm reads `overrides`, `patchedDependencies` and `allowBuilds` from
-     * `pnpm-workspace.yaml`, and checks them against the lockfile: an install
-     * that copies only `package.json` and the lockfile sees an empty setting and
-     * dies on ERR_PNPM_LOCKFILE_CONFIG_MISMATCH (exercism/website,
-     * discourse/discourse). `.npmrc` matters for the same reason, and a
-     * workspace needs every package manifest before pnpm can link at all.
+     * The install is rendered by the layer every Node recipe uses. It copies `pnpm-workspace.yaml`, `.npmrc` and
+     * every workspace manifest, which pnpm checks against the lockfile (ERR_PNPM_LOCKFILE_CONFIG_MISMATCH).
      */
     private function installLayer(): string
     {

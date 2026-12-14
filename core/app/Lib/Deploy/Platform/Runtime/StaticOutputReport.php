@@ -3,15 +3,9 @@
 namespace App\Lib\Deploy\Platform\Runtime;
 
 /**
- * What a static build actually left behind when the predicted `<output>/index.html` is not there.
- *
- * The failure line itself stays one sentence — Monitoring groups failures by it, so a file list in it would
- * split one problem into one group per project — and this report goes to the deploy log above it instead:
- * the files the build wrote, where the project keeps its own index.html, and what a static site needs.
- *
- * A project that builds its page into the output directory looks nothing like a project whose page is in the
- * checkout and whose build only compiles assets beside it, and an esbuild/tailwind project of the second kind
- * is what "Static build finished but dist/index.html is missing" most often is.
+ * What a static build actually left behind when the predicted `<output>/index.html` is not there: the files
+ * the build wrote, where the project keeps its own index.html, and what a static site needs. It goes to the
+ * deploy log, not the failure line, which stays one sentence because Monitoring groups failures by it.
  */
 final class StaticOutputReport
 {

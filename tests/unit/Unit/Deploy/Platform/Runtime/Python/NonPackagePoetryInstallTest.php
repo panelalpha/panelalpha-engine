@@ -7,18 +7,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A Poetry project in non-package mode is an application, not a package.
- *
- * `pip install .` asks poetry-core to build a wheel of the project itself, and
- * poetry-core refuses by design:
- *
- *   RuntimeError: Building a package is not possible in non-package mode.
- *
- * That was the install step of an entire family of apps — ActivityWatch
- * among them — and nothing about the project was wrong: only the "build
- * a distribution of the root" half of the install was impossible. The engine
- * now installs such a project with `poetry install --no-root`, which resolves
- * the lockfile and installs the dependencies while skipping the project.
+ * A Poetry project in non-package mode is an application, not a package: poetry-core refuses to build a wheel of it
+ * ("Building a package is not possible in non-package mode"), so it is installed with `poetry install --no-root`.
  */
 class NonPackagePoetryInstallTest extends TestCase
 {

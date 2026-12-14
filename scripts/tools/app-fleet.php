@@ -190,7 +190,7 @@ writeReport($stateDir, $state, $hosts);
 say(summaryLine($state));
 say("report: $stateDir/report.md");
 
-// ---------------------------------------------------------------- the loop
+// The loop
 
 function startDeploys(array &$hosts, array &$state, array $cfg, int $now): void
 {
@@ -489,7 +489,7 @@ function adoptExisting(array $hosts, array &$state, string $tag): void
     }
 }
 
-// ---------------------------------------------------------------- hosts
+// Hosts
 
 function loadHosts(string $file): array
 {
@@ -637,7 +637,7 @@ function taggedAccounts(array $h, string $tag): array
         fn ($p) => preg_match($pat, (string) ($p['email'] ?? '')) && !empty($p['username'])));
 }
 
-// ---------------------------------------------------------------- apps, state, report
+// Apps, state, report
 
 function loadApps(string $file): array
 {
@@ -746,7 +746,7 @@ function event(array &$a, string $msg): void
     $a['events'] = array_slice([...($a['events'] ?? []), date('Y-m-d H:i:s ') . $msg], -20);
 }
 
-// ---------------------------------------------------------------- transport
+// Transport
 
 function sshArgv(string $target): array
 {

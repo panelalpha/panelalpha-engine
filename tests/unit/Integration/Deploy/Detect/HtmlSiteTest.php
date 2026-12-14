@@ -7,16 +7,12 @@ use App\Lib\Deploy\Detect\PlaceholderPage;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A site of documents, and which document is its front page.
+ * A site of documents, and which document is its front page, including
+ * `home.html`, `about.html`, `contact.html` and a `css/` directory with no
+ * index.
  *
- * The case this exists for is the one nothing claimed: `home.html`,
- * `about.html`, `contact.html` and a `css/` directory, with no index. It used
- * to reach the fallback recipe and be buried under the engine's own "Project
- * not ready yet" page while every file it needed was already on disk.
- *
- * The other half of the class is the refusal. It is an allowlist, so what
- * needs asserting is that one stray program disqualifies a tree however much
- * HTML surrounds it.
+ * The refusal is an allowlist: one stray program disqualifies a tree however
+ * much HTML surrounds it.
  */
 class HtmlSiteTest extends TestCase
 {

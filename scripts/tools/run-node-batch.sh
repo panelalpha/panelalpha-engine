@@ -11,11 +11,8 @@
 #   run.status  one line per state change: `started`, `heartbeat`, `done`
 #   summary.md  written once, at the end, from the runner's summary.json
 #
-# `run.status` exists because a batch that wrote only `run.log` could not be
-# told apart from a batch that had died: an idle runner and a dead one both
-# leave the log unchanged. The heartbeat makes liveness a fact rather than an
-# inference -- and since a host reboot is exactly what killed the previous
-# batch, that distinction is the difference between waiting and wasting an hour.
+# The heartbeat in `run.status` tells an idle runner from a dead one; both
+# leave `run.log` unchanged.
 set -euo pipefail
 
 APPS="${1:?usage: run-node-batch.sh <apps.json> <outdir> [--parallel=N]}"

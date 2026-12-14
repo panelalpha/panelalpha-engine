@@ -110,14 +110,10 @@ class PanelAlphaThemeTest extends TestCase
     }
 
     /**
-     * Nothing is left on screen after Enter.
-     *
-     * The package settles an answered prompt into a one-line frame and leaves
-     * it there. `pae configure` is a menu an operator comes back to, so those
-     * settle into a transcript of how they navigated — a twenty-five row group
-     * list scrolling the menu off the top on every visit. `Prompt::render()`
-     * erases the previous frame before writing the new one, so an empty submit
-     * frame means the prompt vanishes and the next one draws in its place.
+     * Nothing is left on screen after Enter: `pae configure` is a menu an
+     * operator comes back to, so answered prompts must not pile up into a
+     * transcript. `Prompt::render()` erases the previous frame first, so an
+     * empty submit frame lets the next prompt draw in its place.
      */
     public function test_an_answered_prompt_leaves_nothing_behind(): void
     {

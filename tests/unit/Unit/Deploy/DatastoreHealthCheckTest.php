@@ -9,17 +9,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * An application that answers 200 while its database is down.
- *
- * This is the case the whole check exists for, and it is not hypothetical:
- * market-radar serves an SPA shell at `/` and reports its real condition at
- * `/api/health`, so every baseline check passed on a deploy whose MariaDB was
- * unreachable. The page was fine. The application was not.
- *
- * Docker had the answer and was already being asked -- `restartLoopCheck()`
- * runs `docker compose ps --format json --all` and reads one field out of it.
- * This reads `Health` from the same output, which a service populates only
- * when it declares a healthcheck of its own.
+ * An application that answers 200 while its database is down (market-radar serves an SPA shell at `/`). This reads
+ * `Health` from the `docker compose ps --format json --all` output `restartLoopCheck()` already uses; a service
+ * populates it only when it declares a healthcheck.
  */
 class DatastoreHealthCheckTest extends TestCase
 {
@@ -156,14 +148,8 @@ class DatastoreHealthCheckTest extends TestCase
     }
 
     /**
-     * A dependency that declares no healthcheck was invisible.
-     *
-     * `Health` is absent for a service with no `healthcheck:` block, and
-     * plenty of compose files have none — so a database that had exited or was
-     * restarting produced no verdict here. The restart-loop check did not
-     * cover it either: it returns early the moment any port answers. A
-     * dependency that died behind a login page that still renders was reported
-     * by neither, which is the shape this check exists for.
+     * `Health` is absent for a service with no `healthcheck:` block, and the restart-loop check returns as soon as any port
+     * answers, so an exited or restarting dependency is reported from its state instead.
      */
     public function test_a_dependency_with_no_healthcheck_is_still_reported(): void
     {

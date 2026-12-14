@@ -6,12 +6,8 @@ use App\Lib\Deploy\Port\ListeningSockets;
 use PHPUnit\Framework\TestCase;
 
 /**
- * What the container is actually listening on, read from /proc/net/tcp.
- *
- * The compose file says what the app was meant to serve; this says what it
- * does serve. They differ whenever an app ignores $PORT - anything built on
- * PocketBase, most Go binaries with a hardcoded default - and the result is
- * a deploy that reports success and answers 502.
+ * What the container listens on, read from /proc/net/tcp. It differs from the compose file when an app ignores $PORT
+ * (PocketBase-based apps, Go binaries with a hardcoded default).
  */
 class ListeningSocketsTest extends TestCase
 {

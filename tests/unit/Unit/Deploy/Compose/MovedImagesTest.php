@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Bitnami took its versioned tags off `bitnami/` and keeps them under `bitnamilegacy/`: a service on one runs it from
- * there, when Docker Hub no longer has it where the file says and has it where it went.
+ * there, when Docker Hub lacks it where the file says and has it where it went.
  */
 class MovedImagesTest extends TestCase
 {

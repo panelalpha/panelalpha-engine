@@ -115,12 +115,8 @@ class MountedNodeServiceTest extends TestCase
     }
 
     /**
-     * A start command that is a small script keeps its own control flow.
-     *
-     * Java's picks the runnable jar out of several and ends with its own
-     * `exec`. Prefixing another one turned it into `exec jar="$(ls …)"` and
-     * the container restart-looped on `sh: exec: jar=: not found`; and its
-     * `$jar` was eaten by compose interpolation before the shell saw it.
+     * A start command that is a small script keeps its own control flow: Java's picks the runnable jar and ends with its
+     * own `exec`, so a prefixed `exec` would break it, and its `$jar` must survive compose interpolation.
      */
     public function test_a_compound_start_command_is_not_given_a_second_exec(): void
     {

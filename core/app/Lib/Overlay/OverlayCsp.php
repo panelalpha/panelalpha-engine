@@ -3,23 +3,16 @@
 namespace App\Lib\Overlay;
 
 /**
- * Lets an overlay's own inline <script> and <style> elements past the site's
- * Content-Security-Policy: the proxy adds their sha256 hashes to the upstream
- * header, and nothing else. A policy with no `default-src` but `script-src`
- * `'self'` (Kanboard's) otherwise refuses the overlay's script outright.
+ * Lets an overlay's own inline <script> and <style> elements past the site's Content-Security-Policy: the proxy adds
+ * their sha256 hashes to the upstream header, and nothing else.
  *
- * The hash goes into the directive that governs the element (`script-src-elem`,
- * else `script-src`, else a new `script-src` copying `default-src`; the same
- * for styles). The header is left as it is where adding it would change what
- * the site allows: no policy at all, `'unsafe-inline'` without a nonce or hash
- * (a hash would switch it off for the site's own inline code), `'none'`,
- * several policies in one header. Not covered: a policy in a <meta> tag,
- * inline event handlers (they would need 'unsafe-hashes'), elements the
- * overlay's script creates later, Content-Security-Policy-Report-Only.
+ * The hash goes into the directive that governs the element (`script-src-elem`, else `script-src`, else a new
+ * `script-src` copying `default-src`; the same for styles). The header is left as it is where adding it would change
+ * what the site allows: no policy at all, `'unsafe-inline'` without a nonce or hash (a hash would switch it off for
+ * the site's own inline code), `'none'`, several policies in one header. Not covered: a policy in a <meta> tag,
+ * inline event handlers, elements the overlay's script creates later, Content-Security-Policy-Report-Only.
  *
- * Plain nginx `map`s, read once per answer: the variables are named after the
- * hashes, so vhosts with the same overlay define the same maps and different
- * overlays never share one (map variables are global to the http block).
+ * The nginx `map` variables are named after the hashes, since map variables are global to the http block.
  */
 final class OverlayCsp
 {

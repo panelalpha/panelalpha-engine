@@ -132,7 +132,7 @@ FAKE_CURL_FAIL=engine run nofetch -f
 check "a failed download exits 1" "1" "$?"
 check "a failed download leaves nothing" "0" "$(left nofetch)"
 
-# The bootstrap used to sit straight in $TMPDIR, where it ran any get.sh it found.
+# The bootstrap runs in its own directory, so a get.sh planted in $TMPDIR never runs.
 mkdir -p "$TMP/run-planted"
 printf 'touch "%s"\n' "$TMP/planted-ran" >"$TMP/run-planted/get.sh"
 run planted -f --background

@@ -7,12 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * Compose values written as shell expressions, resolved the way Compose
- * itself resolves them when nothing sets the variable.
- *
- * The engine reads a repo's compose file without a `.env` beside it, so
- * `${APP_PORT:-8090}:8000` has to become `8090:8000`. Leaving the expression
- * intact makes the whole mapping unparseable and the app unreachable.
+ * Compose values written as shell expressions, resolved as Compose does when nothing sets the variable: the engine
+ * reads a compose file without a `.env`, so `${APP_PORT:-8090}:8000` becomes `8090:8000`.
  */
 class EnvVarDefaultTest extends TestCase
 {
@@ -61,12 +57,8 @@ class EnvVarDefaultTest extends TestCase
     }
 
     /**
-     * Mailcow publishes its web ports as
-     * `${HTTPS_BIND:-}:${HTTPS_PORT:-443}:${HTTPS_PORT:-443}` -- an empty
-     * default meaning "no bind address unless you set one". The rule required
-     * one character, so the bind half stayed unresolved, the mapping split
-     * into four parts instead of three, and 80 and 443 were dropped. They are
-     * the only two ports the engine can actually proxy, and it saw neither.
+     * Mailcow publishes `${HTTPS_BIND:-}:${HTTPS_PORT:-443}:${HTTPS_PORT:-443}`: an empty default resolves to nothing, so
+     * the mapping keeps three parts and 80 and 443 are found.
      */
     public function test_an_empty_default_resolves_to_nothing(): void
     {

@@ -12,12 +12,11 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Deletes one backup: its objects from its store, then its row. It needs the row and its store only, never the
- * project, so a backup whose project was deleted goes the same way as any other. Everything under the backup's own
- * prefix goes in one call, and an object recorded outside it (a store whose prefix changed since) by its path.
+ * Deletes one backup: its objects from its store, then its row. It needs only the row and its store, so a backup
+ * whose project was deleted goes the same way. Objects recorded outside the backup's prefix are deleted by path.
  *
- * A store that refuses keeps the row, marked failed with the reason, so the delete can be asked again. A read-only store
- * is not asked: the delete is refused and the row stays as it was.
+ * A store that refuses keeps the row, marked failed, so the delete can be asked again. A read-only store is not asked:
+ * the delete is refused and the row stays as it was.
  */
 class StoredBackupRemoval
 {

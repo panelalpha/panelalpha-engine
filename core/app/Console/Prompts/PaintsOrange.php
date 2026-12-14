@@ -10,13 +10,9 @@ trait PaintsOrange
     private const ORANGE = "\e[38;5;215m";
 
     /**
-     * Orange wherever the default renderer asks for gray. Red (cancel) and
-     * yellow (error) mean something, so they pass through.
-     *
-     * An answered prompt draws nothing: `pae configure` is a menu the operator
-     * returns to, and settled frames pile up into a transcript of their
-     * navigation. `Prompt::render()` erases the previous frame first, so
-     * returning early leaves the prompt redrawing in one place.
+     * Orange wherever the default renderer asks for gray; red (cancel) and yellow (error) pass through. An
+     * answered prompt draws nothing, so the `pae configure` menu redraws in place instead of piling up settled
+     * frames.
      */
     protected function box(
         string $title,

@@ -6,7 +6,7 @@ use App\Models\User as ModelsUser;
 
 /**
  * What becomes of a project whose deploy did not finish, the one step the two deploy paths disagree on: DinD keeps
- * the project ({@see RetainProject}, ADR-0003), a template rolls it back ({@see RollBackProject}) so a retry can reuse the name.
+ * the project ({@see RetainProject}), a template rolls it back ({@see RollBackProject}) so a retry can reuse the name.
  */
 interface FailureDisposition
 {

@@ -10,18 +10,7 @@ use App\Models\Setting;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
-/**
- * What the shipper does with the spool, per response.
- *
- * Characterisation tests: the class had none, and its two longest methods are
- * the ones deciding whether a queued report is sent, kept for a retry, or
- * dropped for good. Getting that wrong either loses reports silently or
- * retries a rejected one until the disk fills, and neither shows up anywhere
- * except as a spool that never drains.
- *
- * Nothing here asserts the wire format — only which of those three things
- * happens, because that is the part a refactor can quietly invert.
- */
+/** Per response, whether a spooled report is sent, kept for a retry, or dropped for good (not the wire format). */
 class TelemetryShipperTest extends TestCase
 {
     private string $spoolDir;
@@ -314,12 +303,8 @@ class TelemetryShipperTest extends TestCase
     }
 
     /**
-     * The case the default monitoring host creates until it serves: nothing answers, ever.
-     *
-     * A counted failure would empty the spool after Spool::MAX_ATTEMPTS, so an
-     * engine pointed at a monitoring host that does not resolve yet would destroy every
-     * report it took. A deferral backs off instead, and the reports survive to
-     * be sent the day monitoring answers.
+     * An ingest that never answers defers instead of counting towards Spool::MAX_ATTEMPTS, so the reports survive until
+     * monitoring answers.
      */
     public function test_an_ingest_that_never_answers_never_drops_a_report(): void
     {

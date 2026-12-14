@@ -11,16 +11,13 @@ use App\System\Project\Dind\Source\GitRepository;
 use Tests\TestCase;
 
 /**
- * ADR-0001 #06 (D4) — `Dind::noteAppConfigOverwritesTracked()`'s guard
- * branches: no active deploy log, and an empty path list, must return without
- * ever reaching git.
+ * `Dind::noteAppConfigOverwritesTracked()`'s guard branches: no active deploy
+ * log, and an empty path list, return without ever reaching git.
  *
- * The "logs the exact 'App config overwrites tracked file <path>' line for a
- * path git actually tracks" case goes through a real, docker-wrapped shell
- * (the method always builds its own {@see GitRepository}),
- * so it is exercised end to end by the DinD verification suite
- * (AGENTS.md W11) rather than here; {@see DindGitRepositoryTest} covers the
- * underlying `trackedAmong()`/`hasRepository()` logic this method depends on.
+ * The logged line itself goes through a real, docker-wrapped shell (the
+ * method builds its own {@see GitRepository}), so it is not exercised here;
+ * {@see DindGitRepositoryTest} covers the `trackedAmong()`/`hasRepository()`
+ * logic it depends on.
  */
 class DindNoteAppConfigOverwritesTrackedTest extends TestCase
 {

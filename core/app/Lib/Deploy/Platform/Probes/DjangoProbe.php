@@ -18,7 +18,7 @@ final class DjangoProbe implements PlatformProbe
     }
 
     /**
-     * True for a project whose Python manifest is at the root (NetBox); a `manage.py` below a root that holds none
+     * True for a project whose Python manifest is at the root; a `manage.py` below a root that holds none
      * names the directory with the nearest manifest as `app_root`, and with no such directory there is nothing to build.
      *
      * @return bool|array{app_root: string}

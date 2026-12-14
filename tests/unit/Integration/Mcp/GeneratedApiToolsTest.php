@@ -378,7 +378,7 @@ class GeneratedApiToolsTest extends TestCase
      * Validator::validate() returns only the keys it has rules for. Without a
      * rule, a query or body parameter is silently dropped and the endpoint is
      * called without it -- which for a write operation means a 422 the model
-     * cannot act on. Regression: every tool with a body was broken this way.
+     * cannot act on.
      */
     public function test_declared_parameters_survive_validation(): void
     {

@@ -18,9 +18,8 @@ use Tests\Integration\Ssl\TestCertificates;
 
 /**
  * A wildcard rule on 443 names a certificate on the server, which certbot renews and an
- * administrator removes outside the engine. The rule kept naming it until some proxy rule
- * changed: nginx went on serving the old certificate, or failed to reload on a missing file.
- * The rules follow it now, and nginx reloads only when what a rule serves changed.
+ * administrator removes outside the engine. The rules follow it, and nginx reloads only when
+ * what a rule serves changed.
  */
 class ProxyRuleCertificateRefreshTest extends TestCase
 {

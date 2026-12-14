@@ -36,12 +36,8 @@ class EnvironmentReportTest extends ReportTestCase
     }
 
     /**
-     * Kutt's spelling. The words the other way round is the same idea, and a
-     * name this report does not know is a variable it cannot warn about: the
-     * report came back `files: []` for a 3045-byte `.example.env` whose
-     * eleventh line is `JWT_SECRET=`, and the deploy then restart-looped on
-     * `Missing environment variables: JWT_SECRET: undefined` -- the one
-     * variable that sank it, invisible in the report meant to name it.
+     * Kutt's spelling, `.example.env`: a name this report does not know is a
+     * file whose variables (Kutt's required `JWT_SECRET=`) it cannot warn about.
      */
     public function test_it_reads_the_example_env_spelling(): void
     {

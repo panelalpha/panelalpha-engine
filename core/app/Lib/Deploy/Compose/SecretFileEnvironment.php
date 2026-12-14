@@ -10,8 +10,6 @@ use App\Lib\Deploy\Sidecar\ServiceRole;
  * engine's credentials, connection settings and healthcheck all read the variable, and the official images
  * refuse it set both ways. A file the repository leaves out gets the value {@see SecretSourceFiles} writes. Only a
  * datastore's: any other service reads its file as written, and nothing of the engine's reads its variables.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class SecretFileEnvironment
 {

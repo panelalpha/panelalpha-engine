@@ -46,8 +46,7 @@ class ProjectContext
     }
 
     /**
-     * Everything in the project root, lowercased so a caller can ask for
-     * `gemfile` without knowing how the repository spelled it.
+     * Everything in the project root, lowercased so a caller can ask for `gemfile` whatever the spelling.
      *
      * @return array<string, true> lowercase basename => true
      */
@@ -69,8 +68,7 @@ class ProjectContext
     }
 
     /**
-     * scandir() that lists an unreadable directory as empty. The account owns
-     * its checkout and may chmod 700 anything in it; a walk skips it.
+     * scandir() that lists an unreadable directory as empty: the account may chmod 700 anything in its checkout.
      *
      * @return list<string>
      */
@@ -134,8 +132,7 @@ class ProjectContext
     }
 
     /**
-     * Parsed root composer.lock, cached for the run: several megabytes that three callers decode
-     * in one detection pass.
+     * Parsed root composer.lock, cached for the run: it can be several megabytes and is read by several callers.
      *
      * @return array<string, mixed>|null
      */
@@ -145,8 +142,7 @@ class ProjectContext
     }
 
     /**
-     * Any JSON file under the project root, decoded once per run; null for missing, unreadable
-     * and malformed alike, since no caller does anything different with the difference.
+     * Any JSON file under the project root, decoded once per run; null for missing, unreadable and malformed alike.
      *
      * @return array<string, mixed>|null
      */
@@ -192,8 +188,7 @@ class ProjectContext
     }
 
     /**
-     * Is there a root file whose name starts with "$stem." — next.config.js,
-     * next.config.mjs, next.config.ts, all of them?
+     * Is there a root file whose name starts with "$stem." (next.config.js, next.config.mjs, next.config.ts)?
      */
     public function hasConfigStem(string $stem): bool
     {
@@ -208,8 +203,8 @@ class ProjectContext
     }
 
     /**
-     * Contents of the first "$stem.*" file in $dir (the project root by
-     * default), '' when it exists but cannot be read, null when there is none.
+     * Contents of the first "$stem.*" file in $dir (the project root by default), '' when it exists but cannot
+     * be read, null when there is none.
      */
     public function configContents(string $stem, ?string $dir = null): ?string
     {

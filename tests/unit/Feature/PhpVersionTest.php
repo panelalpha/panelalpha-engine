@@ -50,8 +50,6 @@ class PhpVersionTest extends TestCase
             ]);
             $response->assertStatus(204);
 
-            // dump('version changed to ' . $version);
-
             $url = "https://{$domainName}";
             $response = Http::withOptions([
                 'verify' => false,
@@ -79,7 +77,6 @@ class PhpVersionTest extends TestCase
 
             $this->assertEquals(200, $response->status(), "URL: " . $url);
             $match = Str::startsWith($response->body(), $version);
-            // dump("domain {$domainName} PHP version " . $response->body() . " ==? " . $version);
             $this->assertTrue($match, "PHP version mismatch: " . $response->body() . " != " . $version);
         }
     }

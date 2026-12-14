@@ -14,9 +14,8 @@ use PHPUnit\Framework\TestCase;
  * database and cannot ask for one itself.
  *
  * Laravel reads its .env and a project shipping a compose file brings its
- * own; a PHP CMS has neither, so before this it deployed with
- * `DB_CONNECTION=sqlite` pointing at a file the image never created, and its
- * installer stopped at the database step with nothing to type in.
+ * own; a PHP CMS has neither, and without one its installer stops at the
+ * database step with nothing to type in.
  */
 class AppDatabaseManifestTest extends TestCase
 {

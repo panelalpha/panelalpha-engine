@@ -6,7 +6,7 @@ use InvalidArgumentException;
 
 /**
  * Names about to become part of a filesystem path or argv, under one rule that also refuses a trailing
- * newline (which `$` lets through) and names of only dots. No Laravel dependencies.
+ * newline (which `$` lets through) and names of only dots.
  */
 final class SafeName
 {

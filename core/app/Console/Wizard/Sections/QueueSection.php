@@ -15,13 +15,9 @@ use function Laravel\Prompts\text;
 use function Laravel\Prompts\warning;
 
 /**
- * How many `queue:work` processes core runs.
- *
- * One queue serves everything async on this engine -- deploys, backups,
- * staging -- so this is the only knob for how much of it runs at once.
- * Applies live through s6, no container recreate; see
- * {@see QueueWorkers} for why that works here and did not through the
- * container's own environment.
+ * How many `queue:work` processes core runs. One queue serves everything async (deploys, backups, staging), so
+ * this is the only concurrency knob. Applies live through s6 with no container recreate; see {@see
+ * QueueWorkers}.
  */
 class QueueSection implements Section
 {

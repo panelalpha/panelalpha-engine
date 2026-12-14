@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System;
 
+use App\Exceptions\AccountGoneException;
 use App\Exceptions\DockerErrorException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
@@ -79,6 +80,20 @@ class DockerFailureOfEitherRunnerTest extends TestCase
         $this->assertSame($dockers, $failure instanceof DockerErrorException, $failure::class);
         $this->assertSame($output, $failure->getMessage());
         $logger->finish(DeployLogger::STATUS_FAILED, 'done');
+    }
+
+    /** A delete that removes the account under a running call is told apart from a plain failure of the command. */
+    public function test_a_command_the_broker_refused_for_an_account_that_is_gone_is_its_own_failure(): void
+    {
+        foreach (["pa-root: refused: uid 1043 is no account\n", "pa-root: refused: 'shop' is no account\n"] as $output) {
+            $failure = $this->failureOf(fn () => (new FailingSystem($output))->exec(['docker', 'ps']));
+
+            $this->assertInstanceOf(AccountGoneException::class, $failure, $output);
+            $this->assertSame($output, $failure->getMessage());
+        }
+
+        $other = $this->failureOf(fn () => (new FailingSystem("pa-root: refused: path '/etc/x' is outside every root\n"))->exec(['docker', 'ps']));
+        $this->assertNotInstanceOf(AccountGoneException::class, $other);
     }
 
     private function failureOf(callable $run): \Exception

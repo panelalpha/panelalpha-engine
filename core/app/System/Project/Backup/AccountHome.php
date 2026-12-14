@@ -34,9 +34,8 @@ abstract class AccountHome
     }
 
     /**
-     * A createArchive request on the step's budget. A live site writes while tar reads it, so files that changed under
-     * tar are what it warned about, not a failure: the archive holds every other file, and those as they were read.
-     * Exit 1 counts as that only when tar alone spoke, as a wrapper like ionice exits 1 too without running tar.
+     * A createArchive request on the step's budget. Files a live site changed while tar read them are tar's warnings,
+     * not a failure. Exit 1 counts as that only when tar alone spoke, since a wrapper like ionice exits 1 too.
      *
      * @param  list<string>  $request
      * @return list<string> tar's warnings, none after a clean run

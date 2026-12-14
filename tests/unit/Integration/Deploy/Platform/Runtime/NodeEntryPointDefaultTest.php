@@ -7,11 +7,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * A recipe's `node index.js` default is a guess, and `package.json`'s `main`
- * is the answer.
- *
- * CNCjs declares `main: ./dist/cncjs/server-cli.js` and no `start` script, so
- * the guess was used verbatim and the container restarted for ever on
- * `Cannot find module '/app/index.js'`. CapRover is the same shape.
+ * is the answer: CNCjs declares `main: ./dist/cncjs/server-cli.js` and no
+ * `start` script, and CapRover is the same shape.
  */
 class NodeEntryPointDefaultTest extends TestCase
 {
@@ -62,14 +59,8 @@ class NodeEntryPointDefaultTest extends TestCase
 
     /**
      * `bin` outranks `main`, and the bin named after the package outranks the
-     * rest of the map.
-     *
-     * CNCjs's `main` exports a `launchServer` function and does nothing when
-     * run, while `bin/cncjs` is what starts the server — which is what this
-     * file's own docblock and the commit that added it both say. Picking the
-     * first JSON key instead gave `bin/cnc`, and only JSON key order decided
-     * it: a package whose extra CLI happens to sort first would have been
-     * started instead of its server.
+     * rest of the map: CNCjs's `main` only exports a `launchServer` function,
+     * `bin/cncjs` starts the server, and JSON key order would pick `bin/cnc`.
      */
     public function test_the_bin_named_after_the_package_outranks_main(): void
     {
@@ -99,12 +90,9 @@ class NodeEntryPointDefaultTest extends TestCase
     }
 
     /**
-     * A file that is really there beats a field that merely says something.
-     *
-     * The premise for replacing `node index.js` is "no start script *and no
-     * index.js*". A plain express app that has one and also carries a stale
-     * `main` — left from a package that no longer ships that file — booted
-     * before this default existed and got MODULE_NOT_FOUND after.
+     * A file that is really there beats a field that merely says something:
+     * `node index.js` is replaced only when there is no start script and no
+     * index.js, whatever a stale `main` names.
      */
     public function test_an_existing_index_js_is_not_replaced_by_a_stale_main(): void
     {

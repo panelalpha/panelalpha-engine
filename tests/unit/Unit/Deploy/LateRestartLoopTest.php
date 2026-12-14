@@ -8,12 +8,9 @@ use App\System\Project\Dind\AppHealth;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A container that answers once and then keeps restarting.
- *
- * MintHCM (CMD `start.sh; exec bash`, no TTY) answered 200, exited 0 a second
- * later and restarted 11 times in three minutes behind a 502, while the deploy
- * said "Deploy finished successfully". Snapshots are the account daemon's
- * inspect of each container, the fields the engine reads of that container.
+ * A container that answers once and then keeps restarting: MintHCM (CMD `start.sh; exec bash`, no TTY) answers 200,
+ * exits 0 a second later and restarts behind a 502. Snapshots are the account daemon's inspect of each container,
+ * limited to the fields the engine reads.
  */
 class LateRestartLoopTest extends TestCase
 {
@@ -136,7 +133,7 @@ class LateRestartLoopTest extends TestCase
         ];
 
         $this->assertSame('The application is restarting, not running.', AppHealth::restartLoopBetween([self::JUST_STARTED], $after, ['app'])['title']);
-        // Not knowing which service is the app keeps the old verdict.
+        // Not knowing which service is the app keeps the generic verdict.
         $db = [self::container('/project-db-1', 'db', 'restarting', 1, 4)];
         $this->assertSame('The application is restarting, not running.', AppHealth::restartLoopBetween(null, $db)['title']);
     }

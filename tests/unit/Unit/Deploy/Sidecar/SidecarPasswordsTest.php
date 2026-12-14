@@ -5,10 +5,7 @@ namespace Tests\Unit\Deploy\Sidecar;
 use App\Lib\Deploy\Sidecar\SidecarPasswords;
 use PHPUnit\Framework\TestCase;
 
-/**
- * A database sidecar nobody gave a password used to get `app`, for
- * the user and root alike.
- */
+/** A database sidecar nobody gave a password gets a derived one, not `app`, for the user and root alike. */
 class SidecarPasswordsTest extends TestCase
 {
     public function test_a_derived_password_is_not_app_and_differs_per_variable_and_account(): void

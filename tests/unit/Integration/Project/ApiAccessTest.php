@@ -740,7 +740,7 @@ PEM;
     }
 
     /**
-     * A URL with the port twice parses as no host at all, which used to make a
+     * A URL with the port twice parses as no host at all, which must not make a
      * trusted certificate for the name look like one it does not cover.
      */
     public function test_a_trusted_certificate_is_not_handed_over_when_the_reported_address_carries_the_port(): void

@@ -7,7 +7,7 @@ use App\Lib\Deploy\Platform\ProjectContext;
 
 /**
  * Frontends a Go program embeds but the checkout lacks (`pattern dist: no matching files found`); one
- * {@see frontendFor()} cannot match (a downloaded binary, a build driven elsewhere) is left to fail as before.
+ * {@see frontendFor()} cannot match (a downloaded binary, a build driven elsewhere) is left to fail.
  */
 final class GoEmbeddedFrontends
 {

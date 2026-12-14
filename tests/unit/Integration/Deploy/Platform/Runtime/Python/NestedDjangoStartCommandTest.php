@@ -8,25 +8,14 @@ use Tests\Support\TestNetwork;
 
 /**
  * NetBox, and the whole family of Django projects laid out the way
- * `django-admin startproject` writes them into a subdirectory.
+ * `django-admin startproject` writes them into a subdirectory: NetBox ships
+ * `netbox/manage.py` beside `netbox/netbox/wsgi.py`, with no `wsgi.py` at the
+ * repository root.
  *
- * The start command was not resolved at all: detection reported `deployable:
- * false`, "No start command could be worked out", and the deploy served the
- * PanelAlpha placeholder instead of the application. The reason was a
- * root-only search for `wsgi.py`.
- *
- * NetBox ships `netbox/manage.py` beside `netbox/netbox/wsgi.py` -- there is
- * no `wsgi.py` at the repository root and never was one -- so the root lookup
- * found nothing, no module was named, and the project fell through to the
- * last-resort server. `gunicorn` is a declared dependency in its
- * requirements.txt, so the server to import the module *was* there; only the
- * module was invisible.
- *
- * The fix is the search Django's own layout implies: the package directory
- * holding `wsgi.py` sits beside the `manage.py` that runs it, and the module is
- * named from where that package actually is -- `netbox.wsgi` with `netbox/` on
- * the import path, exactly what NetBox's own systemd unit passes
- * (`--pythonpath /opt/netbox/netbox netbox.wsgi`).
+ * The package directory holding `wsgi.py` sits beside the `manage.py` that
+ * runs it, and the module is named from where that package actually is --
+ * `netbox.wsgi` with `netbox/` on the import path, exactly what NetBox's own
+ * systemd unit passes (`--pythonpath /opt/netbox/netbox netbox.wsgi`).
  */
 class NestedDjangoStartCommandTest extends TestCase
 {
@@ -89,8 +78,8 @@ application = get_wsgi_application()
 PY;
 
     /**
-     * The exact layout and the exact failure: NetBox's `netbox/manage.py`
-     * beside `netbox/netbox/wsgi.py`, with gunicorn in requirements.txt.
+     * NetBox's layout: `netbox/manage.py` beside `netbox/netbox/wsgi.py`, with
+     * gunicorn in requirements.txt.
      *
      * `--pythonpath=netbox` is what makes `netbox.wsgi` importable at all --
      * the outer `netbox/` carries no `__init__.py`, so from the repository root

@@ -16,16 +16,9 @@ use function Laravel\Prompts\select;
 use function Laravel\Prompts\warning;
 
 /**
- * Ticking one token's scope on and off.
- *
- * The screens are the same whichever kind of token this is — a list of groups,
- * a list of what is inside one, a checkbox each. The words and the abilities
- * written are the {@see Scope}'s, and everything about the token the scope
- * does not own is left exactly as it was.
- *
- * Ticks accumulate against what is saved rather than being written as they are
- * made, so **Review and save** is one deliberate step, declining it returns to
- * the menu with the ticks intact, and leaving with unsaved ticks asks first.
+ * Ticking one token's scope on and off. The words and the abilities written are the {@see Scope}'s; everything
+ * else about the token is left as it was. Ticks accumulate against what is saved, so **Review and save** is one
+ * deliberate step, and leaving with unsaved ticks asks first.
  */
 class TokenScopeEditor
 {

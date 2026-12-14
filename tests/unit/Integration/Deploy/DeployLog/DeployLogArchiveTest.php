@@ -210,8 +210,7 @@ class DeployLogArchiveTest extends TestCase
 
     public function test_forgetting_an_account_with_a_dot_in_its_name_works(): void
     {
-        // Its own pattern here used to exclude dots, so a legitimate
-        // `acme.shop` was silently skipped and its logs stayed forever.
+        // A dotted username such as `acme.shop` is archived too.
         $username = 'archive.' . bin2hex(random_bytes(5));
         $this->usernames[] = $username;
         (new DeployStatus(new DeployLogPaths($username)))->write(['id' => 'x']);

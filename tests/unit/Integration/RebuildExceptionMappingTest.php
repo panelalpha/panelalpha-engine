@@ -11,23 +11,10 @@ use ReflectionMethod;
 use Tests\TestCase;
 
 /**
- * The rebuild was the one deploy entry point with no handler around its
- * pipeline call. `clone()` and the archive deploy both caught and translated
- * through a deploy problem (now `ProblemException::deploy()`); the two
- * rebuild calls did not, so
- * a rebuild whose compose dependency failed answered
- *
- *   HTTP 500
- *   {"message":"Server Error"}
- *
- * with no `problems[].code`, no `stage` and no `deploy_log_offset` — while
- * the deploy log for the same run already carried `status: failed` and
- * `dependency failed to start: container project-db-1`. The information
- * existed and never reached the response.
- *
- * A bare Server Error also reads as an engine fault, so the reasonable thing
- * to do on seeing it is report an outage rather than look at your own compose
- * file.
+ * A rebuild's pipeline failure is translated through `ProblemException::deploy()`,
+ * as `clone()` and the archive deploy are, so the response carries
+ * `problems[].code`, `stage` and `deploy_log_offset` rather than a bare
+ * `{"message":"Server Error"}` that reads as an engine fault.
  */
 class RebuildExceptionMappingTest extends TestCase
 {
@@ -156,11 +143,7 @@ class RebuildExceptionMappingTest extends TestCase
         $this->assertSame('cancelled', $logger->readLatest()['status'] ?? null);
     }
 
-    /**
-     * The plain JSON rebuild used to get no logger (only the stream opened
-     * one), so its failures could not say where they happened. The job and
-     * the stream both open it through the same call now.
-     */
+    /** The job and the stream open the deploy log through the same call, so failures say where they happened. */
     public function test_a_dind_rebuild_opens_its_deploy_log_whichever_way_it_runs(): void
     {
         $username = 'rblog' . bin2hex(random_bytes(3));
@@ -178,10 +161,7 @@ class RebuildExceptionMappingTest extends TestCase
         $logger->finish(DeployLogger::STATUS_SUCCESS);
     }
 
-    /**
-     * The gap itself: the controller no longer runs a deploy, so the streamed
-     * and the queued one both go through the one handler in ProjectRebuild.
-     */
+    /** The controller runs no deploy: the streamed and the queued one go through the handler in ProjectRebuild. */
     public function test_both_rebuild_paths_go_through_the_handler(): void
     {
         $controller = (string) file_get_contents(__DIR__ . '/../../../core/app/Http/Controllers/UserController.php');

@@ -3,16 +3,9 @@
 /**
  * Re-derive the engine's failure sentence for a batch run's captured log.
  *
- * A deploy-failed app's `deploy.log` holds the engine's *old* one-line verdict
- * as well as the build output it was derived from. When a rule or the selector
- * that feeds it is fixed, the recorded verdict is stale while the evidence is
- * not -- so the current `FailureOutput::select()` + `DeployFailureExplainer`
- * are run over the same bytes to say what the engine says today.
- *
- * This is a re-read, not a re-deploy: it can only restate the reason, never
- * change the verdict. An app that failed still failed. Use it to decide what
- * to label and what to re-test, and re-test anything whose new reason names a
- * fix that has since landed.
+ * Runs the current `FailureOutput::select()` + `DeployFailureExplainer` over a
+ * captured `deploy.log`, so a verdict recorded by an older engine can be
+ * restated. It restates the reason only; the verdict stays.
  *
  * Usage:
  *   php scripts/tools/app-support-reason.php <deploy.log> [<deploy.log> ...]
@@ -51,15 +44,9 @@ foreach (array_slice($argv, 1) as $file) {
 /**
  * The engine's own output, without this harness's lines.
  *
- * A `deploy.log` is two streams concatenated: the engine's deploy log (what
- * the engine wrote, which is what it ran `select()` over) and the batch
- * runner's own `[inspect]`/`[create]`/`[deploy]`/`[delete]` notes. Feeding
- * those to `select()` invents a failure out of harness chatter -- every such
- * line is non-noise text, so an app whose real cause sat more than the window
- * back got "`[inspect] status=200 ...`" reported as its reason.
- *
- * The engine's lines are the timestamped ones (`[2026-...]`) plus its own
- * raw output; the harness's are marked with a `[lowercase]` tag at the start.
+ * A `deploy.log` also holds the batch runner's `[inspect]`/`[create]`/... notes,
+ * which `select()` would take for a failure. The harness's lines start with a
+ * `[lowercase]` tag; the engine's are timestamped or raw output.
  */
 function self_batch_log_only(string $log): string
 {

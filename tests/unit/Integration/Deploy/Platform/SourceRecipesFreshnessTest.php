@@ -6,12 +6,9 @@ use App\Lib\Deploy\Platform\SourceRecipes;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A queue worker started before a recipe existed.
- *
- * `for()` read the new directory and detection named the recipe, while
- * `findById()` walked a list cached at worker start and returned null, so
- * EntrypointWriter wrote no entrypoint and every stage command was dropped.
- * No flush() here on purpose: a worker never calls it.
+ * A queue worker started before a recipe existed finds it by id too, not only
+ * through `for()`, so EntrypointWriter writes its entrypoint. No flush() here
+ * on purpose: a worker never calls it.
  */
 class SourceRecipesFreshnessTest extends TestCase
 {

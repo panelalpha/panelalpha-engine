@@ -18,7 +18,7 @@ use Tests\TestCase;
 
 /**
  * Tigase takes its Java release from a parent pom in its own repository, so
- * detection picked JDK 21 and javac refused `release 25`. The compile
+ * detection picks JDK 21 and javac refuses `release 25`. The compile
  * runs again on the catalogued JDK and the app is then run on it. The same
  * goes for a build that refuses 21 for an older JDK: an enforcer's range
  * (Ambari's [17,18)) or a Lombok built before 21 (hmdm-server's 1.18.20 on

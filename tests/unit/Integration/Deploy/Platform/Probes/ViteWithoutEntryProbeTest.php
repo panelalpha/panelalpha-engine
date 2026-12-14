@@ -7,8 +7,7 @@ use App\Lib\Deploy\Platform\Probes\ViteWithoutEntryProbe;
 
 /**
  * poxiao33/toSub2 keeps vite at its root for the page in web/, and starts as `node src/console-server.mjs`;
- * microsoft/haste has its Vite app in ui/. The Vite platform claimed both and `npx vite build` died on
- * `Could not resolve entry module "index.html"`.
+ * microsoft/haste has its Vite app in ui/. With no root index.html, neither is the Vite platform's.
  */
 class ViteWithoutEntryProbeTest extends ProbeTestCase
 {

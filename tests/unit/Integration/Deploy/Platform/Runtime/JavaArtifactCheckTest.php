@@ -12,12 +12,9 @@ use Symfony\Component\Process\Process;
 class JavaArtifactCheckTest extends TestCase
 {
     /**
-     * The build stage answers the same question before a container starts.
-     *
-     * hmislk/hmis is the shape of it: `mvn package` succeeds and writes
-     * `target/hmis.war`, the start command then finds no jar, the container
-     * restart-loops, and the deploy reports "the application is restarting,
-     * not running" with the real reason buried in the container output.
+     * The build stage answers the same question before a container starts: a
+     * `mvn package` that writes only `target/hmis.war` (hmislk/hmis) is refused
+     * there, not left to restart-loop with the reason buried in its output.
      */
     public function test_a_build_that_produced_only_a_war_is_refused_at_the_build_stage(): void
     {

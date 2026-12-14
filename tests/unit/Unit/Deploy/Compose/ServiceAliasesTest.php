@@ -8,14 +8,9 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * The names the generated `app` answers to, so a proxy the engine kept can
- * still find the application it was written to front.
- *
- * The file's application service is dropped and replaced by a build under the
- * name `app`; a sibling that reaches it by its old name inside its own nginx
- * config — not through `depends_on`, which is the only reference we can
- * rewrite — dies with `host not found in upstream`. Bolt, CTFd, Offen and
- * Bitpoll all deploy a stack shaped exactly like that.
+ * The names the generated `app` answers to, so a kept proxy that reaches the dropped application service by its old
+ * name inside its own nginx config (not through `depends_on`, which can be rewritten) still finds it. Bolt, CTFd,
+ * Offen and Bitpoll deploy stacks shaped like that.
  */
 class ServiceAliasesTest extends TestCase
 {

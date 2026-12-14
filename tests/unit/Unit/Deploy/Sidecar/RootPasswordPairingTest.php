@@ -7,23 +7,9 @@ use App\Lib\Deploy\Sidecar\SidecarCredentials;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The username of one account with the password of another.
- *
- * Each credential was resolved independently, first match in the
- * environment's own order. MySQL is where that breaks: a service declaring
- * `MYSQL_ROOT_PASSWORD`, `MYSQL_USER` and `MYSQL_PASSWORD` describes *two*
- * accounts, and which password came back depended on which line Docker
- * happened to list first.
- *
- * Kanboard's upstream compose lists the root one first. The engine built
- * `mysql://kanboard:secret@db:3306/kanboard` -- the application's username
- * with the administrator's password -- and the site served
- *
- *     Internal Error: SQLSTATE[HY000] [1045] Access denied for user 'kanboard'
- *
- * as HTTP 200, on a deploy reported `success` with `health_healthy: true`.
- * Upstream's own file is internally consistent; the engine broke it while
- * rewriting it.
+ * The username of one account with the password of another. A service declaring `MYSQL_ROOT_PASSWORD`, `MYSQL_USER`
+ * and `MYSQL_PASSWORD` describes two accounts, so the password is paired with its user rather than taken in the
+ * environment's order (Kanboard's compose lists the root one first).
  */
 class RootPasswordPairingTest extends TestCase
 {

@@ -5,22 +5,8 @@ namespace Tests\Unit\Apis;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Every collaborator under `.../Project/Dind/` that takes the Dind facade must
- * import it.
- *
- * The namespace is a trap. These classes live in
- * `App\System\Project\Dind`, and the class they are handed is
- * `App\System\Project\Dind` - the parent namespace, not a member
- * of this one. An unimported `Dind` type-hint therefore resolves to
- * `...\Dind\Dind`, which does not exist, and PHP raises a TypeError only when
- * the method is actually called.
- *
- * That is why it needs a test rather than review: the file parses, static
- * analysis of an unresolvable hint is easy to miss, and nothing fails until a
- * real deploy reaches that collaborator. ProjectFiles shipped without the
- * import and every PHP-strategy deploy - Laravel, Grav, Matomo, WordPress -
- * died with a 500 that named no file the reader would think to look in.
- * SystemAppConfigSource had already done the same thing once.
+ * Every collaborator under `.../Project/Dind/` that takes the Dind facade imports it: an unimported `Dind` hint resolves
+ * to the nonexistent `App\System\Project\Dind\Dind`, and PHP raises the TypeError only when the method runs.
  */
 class DindCollaboratorTypeHintsTest extends TestCase
 {

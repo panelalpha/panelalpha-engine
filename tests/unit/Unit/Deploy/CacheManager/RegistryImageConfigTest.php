@@ -5,10 +5,7 @@ namespace Tests\Unit\Deploy\CacheManager;
 use App\Lib\Deploy\CacheManager\RegistryImageConfig;
 use PHPUnit\Framework\TestCase;
 
-/**
- * Reading an image's declared ports from a registry, without pulling it: what
- * sidecar classification uses now that the host no longer pulls on a deploy's behalf.
- */
+/** Reading an image's declared ports from a registry without pulling it, for sidecar classification. */
 class RegistryImageConfigTest extends TestCase
 {
     private const CACHE = 'http://panelalpha-cache-registry:5000';

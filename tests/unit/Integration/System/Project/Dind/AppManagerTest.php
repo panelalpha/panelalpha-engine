@@ -205,8 +205,7 @@ class AppManagerTest extends TestCase
 
     /**
      * The README promises the engine will not call a command `info` does not
-     * list. It used to run anyway and return the script's unknown-action
-     * output as if it had worked.
+     * list.
      */
     public function test_a_command_info_does_not_list_is_refused(): void
     {

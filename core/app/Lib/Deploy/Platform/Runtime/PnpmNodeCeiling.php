@@ -48,7 +48,7 @@ final class PnpmNodeCeiling
         return (string) PnpmMajor::forProject($package, $projectDir);
     }
 
-    /** A bare major installs that major's newest release, which for 8 is past the fix. */
+    /** A bare major installs that major's newest release, which for 8 is past {@see FIRST_FIXED}. */
     private static function failsOnNewNode(string $pnpm): bool
     {
         if (ctype_digit($pnpm)) {

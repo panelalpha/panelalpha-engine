@@ -13,13 +13,9 @@ use Tests\Support\TestNetwork;
 
 /**
  * `expect.path` and `expect.json`: asking an API where it states its own
- * condition, and reading a document rather than a page.
- *
- * The case these exist for is market-radar: an SPA shell at `/`, its real
- * condition at `/api/health`, and every baseline check passing on a deploy
- * whose database was unreachable. So the load-bearing tests here are that a
- * check can be asked about another path at all, and that a body which is not
- * JSON fails a check that demanded JSON.
+ * condition (an SPA shell at `/`, its real state at `/api/health`), and
+ * reading a document rather than a page. A body that is not JSON fails a
+ * check that demanded JSON.
  */
 class PathAndJsonChecksTest extends TestCase
 {
@@ -120,11 +116,8 @@ class PathAndJsonChecksTest extends TestCase
     }
 
     /**
-     * A path the caller never fetched is a failure, not a skip.
-     *
-     * This is the regression guard for the original bug in a different
-     * costume: a check that silently stops checking is worse than one that
-     * reports it could not.
+     * A path the caller never fetched is a failure, not a skip: a check that
+     * silently stops checking is worse than one that reports it could not.
      */
     public function test_a_check_whose_path_was_not_fetched_fails_with_the_reason(): void
     {

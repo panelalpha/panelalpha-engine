@@ -10,10 +10,7 @@ use Symfony\Component\Console\Exception\InvalidOptionException;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
-/**
- * The selection preamble and the per-project loop that eleven commands used to
- * write out for themselves.
- */
+/** The project selection and per-project loop the fleet commands share. */
 class ProjectFleetCommandTest extends TestCase
 {
     use InMemoryDatabase;

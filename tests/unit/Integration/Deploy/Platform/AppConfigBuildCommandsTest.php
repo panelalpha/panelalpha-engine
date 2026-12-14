@@ -14,13 +14,13 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * An app config's `stage: build` commands never ran.
+ * An app config's `stage: build` commands are what runs.
  *
  * AppConfig strips `commands` from the manifest it describes, and the host
  * build reads only the decision's `install_command` / `build_command`, which
  * are projections of the manifest's own build stage. SPIP's recipe restates
  * `composer-install` without `--no-plugins` because its layout plugin places
- * ecrire/; the deploy ran the stock command instead.
+ * ecrire/.
  */
 class AppConfigBuildCommandsTest extends TestCase
 {

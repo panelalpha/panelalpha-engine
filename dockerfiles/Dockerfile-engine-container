@@ -1,20 +1,9 @@
 # The "host" the engine is installed into, for CI and local development.
 #
-# On a real deployment the engine owns a machine: it drives that machine's
-# Docker daemon, writes its sysctls, sets up the firewall, and starts one sysbox
-# container per hosting account. This image is that machine, packaged — a
-# systemd container that runs its own Docker daemon and is started with
-# `--runtime=sysbox-runc`, so everything above it happens inside.
-#
-# systemd is deliberate. The engine's core container runs with `pid: host` and
-# reaches the host through `nsenter --target 1 --all`; with systemd as pid 1
-# that call lands somewhere real. A plain command as pid 1 would give it a
-# process that owns none of the host state it expects.
-#
-# The one thing that cannot happen inside: installing Sysbox. Its sysbox-fs and
-# sysbox-mgr are host daemons, and sysbox-in-sysbox is unsupported upstream, so
-# account containers here run privileged instead — confined by *this*
-# container's user namespace, and so still powerless on the real host. See
+# A systemd container with its own Docker daemon, started with
+# `--runtime=sysbox-runc`. systemd as pid 1 because core reaches the host
+# through `nsenter --target 1 --all`. Sysbox cannot nest, so account containers
+# here run privileged, confined by this container's user namespace. See
 # docs/engine-container.md.
 FROM ubuntu:24.04
 

@@ -20,24 +20,18 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Str;
 
 /**
- * Warm the host image cache so no customer deploy pays a first-use penalty,
- * then publish it to panelalpha-cache-registry, where accounts pull from.
+ * Warm the host image cache so no customer deploy pays a first-use penalty, then publish it to
+ * panelalpha-cache-registry, which accounts pull from. The account image is warmed first on every host, outside
+ * the budget, and is never published.
  *
- * The account image is warmed on every host first, outside the budget, and is
- * never published.
+ * `--refresh` (the weekly schedule) also rebuilds or re-pulls what is already here, one image at a time, then
+ * keeps only the catalogue and operator images ({@see OperatorImage}) in the registry, garbage-collected under
+ * a lock deploy-time pushes also take. A run without it removes nothing.
  *
- * `--refresh` (the weekly schedule) also rebuilds or re-pulls what is already
- * here, one image at a time, so the registry never holds anything older than a
- * week, and then keeps only the catalogue and operator images ({@see OperatorImage}):
- * other tags are removed and garbage-collected under a lock deploy-time pushes also take.
- * A run without it, such as the one an install or an update starts, removes nothing.
- *
- * What may be warmed and in what order comes from `config/core/images.yaml`;
- * what is, from `DEPLOY_PREWARM_IMAGES` (`pae configure prewarm`, empty by
- * default). Disk is the binding constraint on a VPS, so the plan is cut off by
- * a budget and a reserve, and both are enforced against measurements rather than estimates:
- * an image's download size decides whether to attempt it, and the free space
- * it actually consumed decides whether to attempt the next one.
+ * What may be warmed and in what order comes from `config/core/images.yaml`; what is, from
+ * `DEPLOY_PREWARM_IMAGES` (`pae configure prewarm`, empty by default). Disk is the binding constraint, so a
+ * budget and a reserve cut the plan, enforced on measurements: an image's download size decides whether to
+ * attempt it, the space it actually took whether to attempt the next.
  */
 class PrewarmImages extends Command
 {
@@ -413,14 +407,9 @@ class PrewarmImages extends Command
     }
 
     /**
-     * Warm each selected image, stopping on the first one the host cannot
-     * afford.
-     *
-     * Both limits are checked against the filesystem rather than against the
-     * plan: free space is re-read before every item, and what an image cost is
-     * the space that actually disappeared when it landed. The download sizes
-     * that shaped the plan are compressed and understate the cost by roughly
-     * three times, so a budget enforced on them would overspend silently.
+     * Warm each selected image, stopping at the first one the host cannot afford. Free space is re-read before
+     * every item and an image's cost is the space it actually took: the compressed download sizes understate it
+     * about threefold.
      *
      * @param  list<array<string, mixed>>  $selected
      * @return array{int, int} images warmed and images that failed
@@ -476,17 +465,10 @@ class PrewarmImages extends Command
     }
 
     /**
-     * What each image the plan might warm is expected to cost, keyed by ref.
-     *
-     * Two measurements, never an estimate. A pull is asked of our registries,
-     * then of its own.
-     * A build has no manifest until it exists, so it is priced at whatever an
-     * earlier image of the same repository actually took on this host -- a
-     * previous PHP base under an older recipe date is the same image with a
-     * different extension list, and its size is the honest answer.
-     *
-     * Anything neither measurement reaches is absent from the result, which
-     * {@see HostPrewarmPlan::select()} treats as "warm it, uncharged".
+     * What each image the plan might warm is expected to cost, keyed by ref: a pull by its manifest (our
+     * registries, then its own), a build by what an earlier image of the same repository takes on this host.
+     * Anything neither reaches is absent, which {@see HostPrewarmPlan::select()} treats as "warm it,
+     * uncharged".
      *
      * @param  list<array<string, mixed>>  $catalog
      * @param  list<string>  $present
@@ -537,12 +519,9 @@ class PrewarmImages extends Command
     }
 
     /**
-     * The largest image already on the host under the same repository, which
-     * is the closest thing to a measurement of what building $ref will cost.
-     *
-     * Largest rather than newest: `docker images` gives no ordering worth
-     * trusting here, and over-stating the cost of a build only makes the plan
-     * stop one image earlier than it had to.
+     * The largest image already on the host under the same repository, the closest measurement of what building
+     * $ref costs. Largest because `docker images` gives no ordering worth trusting, and overstating only stops
+     * the plan one image early.
      *
      * @param  array<string, int>  $onDisk
      */
@@ -608,23 +587,9 @@ class PrewarmImages extends Command
     }
 
     /**
-     * Give up current images we can rebuild, when the host is under its
-     * reserve and only then.
-     *
-     * Everything {@see dropStaleBaseImages()} removes is obsolete and its
-     * removal costs nothing. This removes images that are still perfectly
-     * good, so it asks a harder question: the disk is short, these can all be
-     * rebuilt from the catalogue, which do we least mind rebuilding?
-     *
-     * Least mind is the same ranking the warm plan spends by, and an image the
-     * catalog does not rank at all -- a variant built on demand for one
-     * account -- goes first. Dropping stops the moment the reserve is met, so
-     * mild pressure gives up one variant rather than a whole PHP set.
-     *
-     * Only ever touches images the catalogue says we build. A pulled upstream
-     * image is somebody else's to keep, and deleting it here would just make
-     * the next deploy pull it again from a registry that still has it -- the
-     * space is real but the trade is worse.
+     * Give up current images we can rebuild, only while the host is under its reserve. The warm plan's ranking
+     * decides the order (an unranked on-demand variant goes first) and dropping stops once the reserve is met.
+     * Only images the catalogue says we build: a pulled upstream image would just be pulled again.
      *
      * @param  list<string>  $present
      * @param  list<string>  $runtimes
@@ -668,12 +633,9 @@ class PrewarmImages extends Command
     }
 
     /**
-     * What each present image costs on disk, keyed by ref.
-     *
-     * `docker images` prints human sizes and has no raw-byte format, so they
-     * come back through the same parser the --budget option uses. A size that
-     * will not parse is dropped rather than guessed at: an image of unknown
-     * cost must not be chosen for deletion on the strength of a zero.
+     * What each present image costs on disk, keyed by ref. `docker images` has no raw-byte format, so sizes go
+     * through the --budget parser; one that does not parse is dropped, so an image of unknown cost is never
+     * deleted as if it cost nothing.
      *
      * @param  list<string>  $present
      * @return array<string, int>
@@ -753,13 +715,9 @@ class PrewarmImages extends Command
     }
 
     /**
-     * Remove images we built that a current recipe would no longer produce,
-     * before measuring the budget - they are dead weight and their space is
-     * exactly what the new build needs.
-     *
-     * Every runtime the catalogue says the engine builds for, not just PHP:
-     * Ruby's bases accumulate one per distinct apt package set and nothing
-     * used to remove any of them.
+     * Remove images we built that a current recipe would not produce, before measuring the budget: their space
+     * is what the new build needs. Covers every runtime the catalogue builds for, not just PHP (Ruby bases
+     * accumulate one per apt package set).
      *
      * @param  list<string>  $present
      * @return list<string> $present minus what was removed

@@ -6,13 +6,8 @@ use App\Lib\Deploy\DeployLog\ProcessOutput;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Subprocess output arriving in whatever chunks the pipe had, turned into
- * whole log lines.
- *
- * Symfony Process hands over reads that routinely end mid-line, so a chunk
- * boundary in the middle of a composer error would otherwise split it into
- * two half-sentences in the customer's log - or, worse, split a connection
- * string so neither half looks like one to the sanitiser.
+ * Subprocess output arriving in whatever chunks the pipe had, turned into whole log lines, so a chunk boundary cannot
+ * split an error in two or split a connection string past the sanitiser.
  */
 class ProcessOutputTest extends TestCase
 {

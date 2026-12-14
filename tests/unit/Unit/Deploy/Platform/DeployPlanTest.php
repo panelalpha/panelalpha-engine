@@ -10,12 +10,8 @@ use App\Lib\Deploy\Platform\StageScript;
 use PHPUnit\Framework\TestCase;
 
 /**
- * What a deploy request is allowed to say about the commands it wants, and
- * what the entrypoint does with it.
- *
- * The rule under test throughout: a stage the request names is replaced whole,
- * a stage it does not name keeps its defaults, and those two are told apart by
- * whether the key is present — not by whether the list has anything in it.
+ * What a deploy request may say about its commands. A stage the request names is replaced whole, a stage it does not
+ * name keeps its defaults, and the two are told apart by whether the key is present, not by whether the list is empty.
  */
 class DeployPlanTest extends TestCase
 {

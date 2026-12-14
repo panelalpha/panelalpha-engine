@@ -6,17 +6,7 @@ use App\Lib\Deploy\DetectAppPort;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
-/**
- * Unit tests for DetectAppPort.
- *
- * Covers the public API (detectPrimaryPort / detectAllPorts) and the
- * private heuristics indirectly via end-to-end YAML fixtures. The class
- * has no Laravel dependencies, so this test extends the plain PHPUnit
- * TestCase — no app boot required.
- *
- * Each test writes a small YAML document to a temp file in setUp()
- * and unlinks it in tearDown(), so the suite is hermetic and parallel-safe.
- */
+/** detectPrimaryPort / detectAllPorts, with the private heuristics reached through YAML fixtures. */
 class DetectAppPortTest extends TestCase
 {
     private string $composePath = '';
@@ -40,7 +30,7 @@ class DetectAppPortTest extends TestCase
         file_put_contents($this->composePath, $yaml);
     }
 
-    // ---- basic shapes ----------------------------------------------------
+    // basic shapes
 
     public function test_detects_single_host_port_string(): void
     {
@@ -115,11 +105,11 @@ YAML);
         $this->assertSame([8080], $result['all']);
     }
 
-    // ---- env-var default resolution -------------------------------------
+    // env-var default resolution
 
     public function test_resolves_env_var_default_with_colon(): void
     {
-        // The exact failure mode from the bug report: "${APP_PORT:-8090}:8000"
+        // "${APP_PORT:-8090}:8000"
         $this->writeCompose(<<<YAML
 services:
   app:
@@ -163,7 +153,7 @@ YAML);
         $this->assertSame(7000, $result['primary']);
     }
 
-    // ---- internal-port filtering -----------------------------------------
+    // internal-port filtering
 
     public function test_filters_postgres_by_container_port(): void
     {
@@ -252,7 +242,6 @@ YAML);
 
     public function test_keeps_app_port_alongside_postgres(): void
     {
-        // The exact scenario from the bug report.
         $any = TestNetwork::ANY;
         $this->writeCompose(<<<YAML
 services:
@@ -292,10 +281,8 @@ YAML);
     }
 
     /**
-     * Port 7000 used to be in INTERNAL_SERVICE_PORTS (Cassandra). The list
-     * is intentionally restricted to ports that don't collide with popular
-     * web/app port ranges, so this regression test locks in the new
-     * behaviour: a non-DB image binding on 7000 must be kept.
+     * INTERNAL_SERVICE_PORTS leaves out ports that collide with popular web/app
+     * ranges, so a non-DB image binding on 7000 is kept.
      */
     public function test_keeps_port_7000_when_image_is_not_a_database(): void
     {
@@ -311,11 +298,7 @@ YAML);
         $this->assertSame([7000, 7001], $result['all']);
     }
 
-    /**
-     * Port 8086 used to be in INTERNAL_SERVICE_PORTS (InfluxDB). Same
-     * rationale as the 7000/7001 case: 8086 is a popular web/admin port
-     * and must not be filtered out for non-DB services.
-     */
+    /** 8086 is a popular web/admin port too, so it is kept for a non-DB service. */
     public function test_keeps_port_8086_when_image_is_not_a_database(): void
     {
         $this->writeCompose(<<<YAML
@@ -331,8 +314,7 @@ YAML);
 
     public function test_filters_cassandra_by_image_name_with_port_7000(): void
     {
-        // The image-name fallback must still catch Cassandra even though
-        // port 7000 is no longer in INTERNAL_SERVICE_PORTS.
+        // The image-name fallback still catches Cassandra on port 7000.
         $this->writeCompose(<<<YAML
 services:
   cassandra:
@@ -357,7 +339,7 @@ YAML);
         $this->assertSame([], $result['all']);
     }
 
-    // ---- expose section ---------------------------------------------------
+    // expose section
 
     public function test_expose_section_is_parsed(): void
     {
@@ -386,7 +368,7 @@ YAML);
         $this->assertSame([], $result['all']);
     }
 
-    // ---- error / edge cases ----------------------------------------------
+    // error / edge cases
 
     public function test_handles_missing_compose_file(): void
     {
@@ -424,7 +406,7 @@ YAML);
         $this->assertSame(['all' => [], 'refused' => []], $result);
     }
 
-    // ---- multiple services / sort order ----------------------------------
+    // multiple services / sort order
 
     public function test_prefers_preferred_port_when_multiple_detected(): void
     {

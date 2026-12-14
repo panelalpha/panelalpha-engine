@@ -8,35 +8,10 @@ use App\System\Project\Dind\ProjectEnvironment;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A `.env.example` copied to `.env` beats the image's own ENV.
- *
- * The generated compose names `.env` in `env_file:`, and a compose
- * `env_file` value outranks an image's `ENV`. So for an image that ships
- * working defaults and a repository that ships a template full of blanks,
- * the blanks win — the engine prefers a developer's fill-in-the-blanks file
- * to the image author's real answer.
- *
- * Homarr is the case. Its image ships `ENV DB_URL=/appdata/db/db.sqlite`; its
- * `.env.example` says `DB_URL=FULL_PATH_TO_YOUR_SQLITE_DB_FILE`. The copy was
- * byte-identical to the template and the container ran with the blank:
- *
- *   - `run.sh` migrated from /app and *succeeded* into a 364544-byte file
- *     literally named FULL_PATH_TO_YOUR_SQLITE_DB_FILE
- *   - the Next.js standalone server chdir's to its own directory, so it
- *     opened a different, 0-byte one
- *   - `no such table: session`, 1026 restarts in 35 minutes, byte-identical
- *     502 — behind a deploy reported successful
- *
- * This is the opposite of an empty `.env`: not a bare `${VAR}` collapsing to
- * "", but a non-empty value that was never meant to be one.
- *
- * The second-order case is worse than the crash, and is the reason the
- * repeated-character rule is here: the same template sets
- * `SECRET_ENCRYPTION_KEY` to 64 zeroes, which is valid 32-byte hex, so
- * Homarr's own validation accepts it. An app whose blanks happened to be
- * individually harmless would have encrypted every stored integration
- * credential under a value published in a public repository, with nothing
- * failing anywhere to say so.
+ * A `.env.example` copied to `.env` beats the image's own ENV, because a compose `env_file` value outranks it. So
+ * placeholder values are dropped: Homarr's `DB_URL=FULL_PATH_TO_YOUR_SQLITE_DB_FILE` would override the image's working
+ * `ENV DB_URL=...`. The repeated-character rule exists because the same template sets `SECRET_ENCRYPTION_KEY` to 64
+ * zeroes, valid hex that Homarr accepts, which would encrypt stored credentials under a publicly known key.
  */
 class EnvExampleBlanksTest extends TestCase
 {
@@ -192,9 +167,8 @@ class EnvExampleBlanksTest extends TestCase
     }
 
     /**
-     * cookout's `.env.example` lists every variable it reads, `PATH=` and `HOME=` among them, empty. Copied to `.env`
-     * and loaded through `env_file:`, the container started with an empty PATH and runc could not find node's
-     * `docker-entrypoint.sh` ("executable file not found in $PATH"), so the deploy failed at the start.
+     * cookout's `.env.example` lists every variable it reads, `PATH=` and `HOME=` among them, empty. Loaded through
+     * `env_file:`, an empty PATH would stop runc finding node's `docker-entrypoint.sh`.
      */
     public function test_an_empty_process_variable_is_left_to_the_image(): void
     {

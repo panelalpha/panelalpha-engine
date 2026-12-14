@@ -6,21 +6,8 @@ use App\Lib\Deploy\Platform\Runtime\Ruby\Gemfile;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A gem in the Gemfile is not a gem in the image.
- *
- * The image is built with `BUNDLE_WITHOUT="development:test"` -- in
- * ruby.yaml and in the Dockerfile template -- so a gem declared only in one
- * of those groups is named in the Gemfile and installed nowhere.
- *
- * Redmine puts `gem 'puma'` inside `group :test`. The engine asked only
- * "does the Gemfile mention puma", chose it as the start command, and the
- * container answered
- *
- *     bundler: command not found: puma
- *     Install missing gem executables with `bundle install`
- *
- * ten times in the deploy log, exit 127, restarting forever. Picking a
- * server to exec is exactly the decision that needs the stricter question.
+ * A gem in the Gemfile is not a gem in the image: the image is built with `BUNDLE_WITHOUT="development:test"`, so a
+ * server gem declared only in one of those groups (Redmine's `gem 'puma'` in `group :test`) is not chosen to start.
  */
 class RubyServerGroupTest extends TestCase
 {

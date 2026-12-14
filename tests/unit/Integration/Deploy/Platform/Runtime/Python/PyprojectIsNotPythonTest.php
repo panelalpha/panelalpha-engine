@@ -13,11 +13,8 @@ use PHPUnit\Framework\TestCase;
  *
  * Detection reaches the Python platform through python.yaml, and reaches
  * Railpack through `RuntimeRegistry::anyRecognises()`, which asks every
- * runtime whether it recognises the project. `PythonRuntime::resolve()` used
- * to answer yes whenever a pyproject.toml existed, so the same false positive
- * that claimed Dolibarr for the Python platform also claimed it for Railpack
- * -- two doors into one wrong answer, and fixing only the manifest would have
- * left the second open.
+ * runtime, `PythonRuntime::resolve()` included, whether it recognises the
+ * project.
  */
 class PyprojectIsNotPythonTest extends TestCase
 {

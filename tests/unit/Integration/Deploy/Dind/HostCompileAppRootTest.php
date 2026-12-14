@@ -19,9 +19,7 @@ use Tests\Support\LocalRoot;
 /**
  * The PHP frontend build reads the application's package.json, not the
  * checkout's. Group Office keeps package.json, composer.json and vendor/
- * under www/ (`app_root: www`); reading the root found no package.json and
- * skipped the build without a word, and every page then died on a missing
- * theme stylesheet.
+ * under www/ (`app_root: www`), where the root has no package.json.
  */
 class HostCompileAppRootTest extends TestCase
 {

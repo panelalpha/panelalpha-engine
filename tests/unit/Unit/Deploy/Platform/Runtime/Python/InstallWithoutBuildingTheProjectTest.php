@@ -7,22 +7,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * An application is not a distribution: install what it depends on, not what
- * it is.
- *
- * Every failure this covers is the same build backend being asked to produce
- * a wheel of a project that is not a package. setuptools refuses a flat root
- * with sibling packages ("Multiple top-level packages discovered"), hatchling
- * refuses a PEP 621 project with no version, and a root that is only
- * configuration refuses to have a project at all. None of those projects is
- * wrong -- none of them is a library -- and all of them still have to get
- * their dependencies.
- *
- * The rule: read the resolution the project committed (uv.lock, poetry.lock)
- * or the requirement list (requirements.txt) and install that, and build the
- * project itself only when a project is actually declared and either no lock
- * states its dependencies or its uv lock sits beside a build backend -- the
- * cases where a console entry point can exist.
+ * An application is not a distribution: install what it depends on, not what it is. setuptools refuses a flat root
+ * with sibling packages, hatchling a PEP 621 project with no version, and a configuration-only root has no project.
+ * Install the committed resolution (uv.lock, poetry.lock) or requirements.txt, and build the project itself only when
+ * one is declared and either no lock states its dependencies or its uv lock sits beside a build backend, the cases
+ * where a console entry point can exist.
  */
 class InstallWithoutBuildingTheProjectTest extends TestCase
 {
@@ -47,7 +36,7 @@ class InstallWithoutBuildingTheProjectTest extends TestCase
 
     /**
      * Screenly/Anthias depends on nothing itself and keeps Django in a `server` group, which a plain sync, installing only
-     * `dev`, left out: the app died with `No module named 'django'`.
+     * `dev`, leaves out.
      */
     public function test_a_uv_project_with_its_runtime_in_a_server_group_installs_that_group(): void
     {
@@ -93,8 +82,7 @@ class InstallWithoutBuildingTheProjectTest extends TestCase
 
     /**
      * ajslater/codex names `uv_build` as its backend, and its `bin/manage.py`
-     * imports the `codex` package: without the project installed every deploy
-     * died with `ModuleNotFoundError: No module named 'codex'`.
+     * imports the `codex` package, so the project itself is installed.
      */
     public function test_a_uv_project_with_a_build_backend_installs_itself(): void
     {
@@ -160,15 +148,9 @@ class InstallWithoutBuildingTheProjectTest extends TestCase
     }
 
     /**
-     * A pyproject holding only tool configuration or a `[build-system]` has no
-     * project in it to install. Dolibarr, Frigate, Mail-in-a-Box and Mailu all
-     * reach the Python platform through such a file, and `pip install .` on it
-     * dies in setuptools with
-     *
-     *   configuration error: `project` must contain ['version'] properties
-     *
-     * The venv is still made, because the start command -- the placeholder
-     * included -- runs through `.venv/bin/python`.
+     * A pyproject holding only tool configuration or a `[build-system]` has no project to install (Dolibarr, Frigate,
+     * Mail-in-a-Box, Mailu); `pip install .` on it fails in setuptools. The venv is still made, because the start command,
+     * the placeholder included, runs through `.venv/bin/python`.
      */
     public function test_a_pyproject_with_no_project_and_no_dependencies_only_creates_the_venv(): void
     {
@@ -266,11 +248,7 @@ class InstallWithoutBuildingTheProjectTest extends TestCase
         $this->assertStringNotContainsString('uv sync', $command);
     }
 
-    /**
-     * A Poetry application in non-package mode is still the `poetry install
-     * --no-root` case -- the lockfile decides, not uv, and the fix that
-     * shipped first is not displaced by this one.
-     */
+    /** A Poetry application in non-package mode is still the `poetry install --no-root` case: the lockfile decides, not uv. */
     public function test_non_package_poetry_still_wins_over_everything_below_it(): void
     {
         $poetry = "[tool.poetry]\nname = \"activitywatch\"\nversion = \"0.14.0\"\npackage-mode = false\n";

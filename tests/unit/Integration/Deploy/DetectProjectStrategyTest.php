@@ -780,20 +780,11 @@ class DetectProjectStrategyTest extends TestCase
 
     /**
      * github.com/kresusapp/kresus: a server-rendered app whose front end is
-     * built by Vite.
-     *
-     * It has `vite` *and* `express` with `typeorm`, a `start` of
-     * `node bin/kresus.js`, and its own `build:server`/`build:prod` scripts.
-     * Vite ranks above express (890 against 888) because the ordinary Vite
-     * project -- an SPA with no server at all -- would otherwise never be
-     * reached here. With both present the order is wrong, and the deploy went
-     * down the static path and died on
-     *
-     *     Static build finished but dist/index.html is missing
-     *
-     * kresus writes `build/client/index.html`: its vite.config sets
-     * `root: './client'` and `outDir: '../build/client'`, so `dist` never
-     * existed.
+     * built by Vite, with `express`, `typeorm`, a `start` of
+     * `node bin/kresus.js` and its own `build:server`/`build:prod` scripts.
+     * Vite ranks above express (890 against 888) for the plain Vite SPA, so
+     * with both present the static path must not win: kresus writes
+     * `build/client/index.html`, never `dist/`.
      */
     public function test_a_vite_app_with_a_server_is_not_the_static_recipe(): void
     {
@@ -1366,7 +1357,7 @@ YAML
     }
 
     /**
-     * The generated script, not a one-line stub. Detection reads it now: a
+     * The generated script, not a one-line stub. Detection reads it: a
      * file called `manage.py` is only evidence when it says it is Django's, or
      * when the project is laid out like a Django project.
      */
@@ -1384,11 +1375,9 @@ YAML
 
     /**
      * `django-admin startproject` run inside a subdirectory is one of Django's
-     * two standard layouts — NetBox ships `netbox/manage.py`. Detection used to
-     * ask for a `manage.py` at the repository root only, so these projects fell
-     * through to the generic `python` platform, which has no `migrate` and no
-     * `collectstatic`: the site came up against an unmigrated database with no
-     * static files, answered 200, and was reported healthy.
+     * two standard layouts (NetBox ships `netbox/manage.py`). The generic
+     * `python` platform has no `migrate` and no `collectstatic`, so such a site
+     * would answer 200 against an unmigrated database with no static files.
      */
     public function test_django_below_the_root_is_still_django(): void
     {
@@ -1814,9 +1803,7 @@ YAML
     /**
      * Dolibarr (Dolibarr/dolibarr @ develop) is a PHP application: `htdocs/`
      * and a `composer.json.disabled`, and a root pyproject.toml whose only
-     * job is codespell configuration. `{"file": "pyproject.toml"}` matched the
-     * name, so detection reported "Python", the start command fell through to
-     * the placeholder, and the app was served the engine's own page.
+     * job is codespell configuration.
      *
      * The excerpt below keeps the decisive part of the real file: a
      * `[build-system]` naming a Python backend and several `[tool.*]` tables,
@@ -1947,10 +1934,9 @@ YAML
     }
 
     /**
-     * The case that sent three deploys to a placeholder page: the dind template
-     * seeds its own index.html, and StaticEntry serves the engine's placeholder
-     * as a last resort, so a site whose only other file was index.php deployed
-     * as a static document and never ran PHP.
+     * The dind template seeds its own index.html, and StaticEntry serves the
+     * engine's placeholder as a last resort, so a site whose only other file is
+     * index.php must still run PHP.
      */
     public function test_php_wins_over_the_engine_placeholder_index(): void
     {
@@ -2031,7 +2017,6 @@ YAML
         $this->assertTrue(true, 'a php-plain project needs no composer.json');
     }
 
-    // -------------------------------------------------------------------------
     // The Node platform: a package.json with no framework in it.
     //
     // Node was the one runtime the engine recognises with no platform of its
@@ -2039,7 +2024,6 @@ YAML
     // mise inside a builder image rather than run on the Node image already on
     // the host. These pin both halves of fixing that: it claims a plain
     // project, and it claims nothing that belongs to someone else.
-    // -------------------------------------------------------------------------
 
     public function test_a_plain_node_project_resolves_to_the_node_runtime(): void
     {

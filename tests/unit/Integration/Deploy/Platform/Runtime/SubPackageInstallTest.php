@@ -8,8 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Fallomai/openui builds with `bun run --cwd client build` and jasonkneen/agent-simulator with `cd web-app && bun run build`;
- * the sub-package has its own dependencies, which the root install never reached, and the build died with
- * `tsc: command not found`.
+ * the sub-package has its own dependencies, which the root install does not reach (`tsc: command not found`).
  */
 class SubPackageInstallTest extends TestCase
 {

@@ -10,7 +10,7 @@ final class GitHistoryUse
 {
     /**
      * Manifest files read at the context root, and what in each means "reads git": setuptools-scm tags, a
-     * gemspec's `git ls-files`, Mage targets running git from Go (Vikunja's `exec.Command("git", …)`).
+     * gemspec's `git ls-files`, Mage targets running git from Go (`exec.Command("git", …)`).
      */
     private const MANIFEST_SIGNALS = [
         'pyproject.toml' => '/setuptools[_-]scm|hatch-vcs|versioningit|dunamai|poetry-dynamic-versioning/i',
@@ -38,7 +38,7 @@ final class GitHistoryUse
     private const JS_GIT_CALL = '/(?<![\w-])git(\s+-[cC]\s+\S+)*\s+('.self::HISTORY_SUBCOMMANDS.')\b'
         .'|[\'"`]git[\'"`]\s*,\s*\[\s*[\'"`](?:'.self::HISTORY_SUBCOMMANDS.')[\'"`]/';
 
-    /** Bundler configs that often bake the commit in: Stremio Web's runs `git rev-parse HEAD`. */
+    /** Bundler configs that often bake the commit in with `git rev-parse HEAD`. */
     private const JS_BUILD_CONFIGS = [
         'webpack.config.js', 'webpack.config.cjs', 'webpack.config.mjs', 'webpack.config.ts',
         'vite.config.js', 'vite.config.mjs', 'vite.config.ts', 'vite.config.mts',
@@ -90,7 +90,7 @@ final class GitHistoryUse
 
     /**
      * A bundler config, a package.json script the build runs, or a script file those run (and its imports)
-     * calling git: Companion's postinstall runs tools/build_writefile.mts, whose ./lib.mts runs `git rev-parse`.
+     * calling git.
      *
      * @param  callable(string): ?string  $read
      */

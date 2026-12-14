@@ -107,9 +107,8 @@ function runAndParseToken(file: string, args: string[]): string | undefined {
 }
 
 /**
- * Mints a token with artisan on this machine. Used when `bun run test` runs on
- * the engine itself — SSH to root@localhost is the common way that "automatic"
- * setup used to fail.
+ * Mints a token with artisan on this machine, for `bun run test` on the engine
+ * itself, where SSH to root@localhost often fails.
  */
 export function mintTokenLocal(tokenName = 'api-tests'): string | undefined {
   return (

@@ -8,13 +8,9 @@ use App\Lib\Deploy\Template\TemplateLoader;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Reading the shipped deploy resources.
- *
- * They are files rather than heredocs so an editor highlights them and a
- * reviewer diffs them, and they resolve relative to this package rather than
- * through resource_path() so the generators stay testable without booting the
- * app. The failure worth being loud about is a missing one: a template that
- * silently read as empty would produce a Dockerfile with a hole in it.
+ * Reading the shipped deploy resources. They are files, not heredocs, so editors highlight them and reviewers diff
+ * them, and they resolve relative to this package so the generators stay testable without booting the app. A missing
+ * one fails loudly rather than reading as empty.
  */
 class TemplateLoaderTest extends TestCase
 {

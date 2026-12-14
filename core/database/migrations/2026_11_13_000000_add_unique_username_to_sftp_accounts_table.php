@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * An SFTP login is unique on the host, and now the database says so. Concurrent creates could store one login more
+ * An SFTP login is unique on the host, and the database enforces it. Concurrent creates could store one login more
  * than once, each row a logins.conf line with its own password. Of each such group the row with the lowest id stays:
  * the first created, and the one every lookup by name (update, delete, kill-sessions) has been acting on. The rest go.
  * Names are grouped by the column's own collation, the equality the unique index enforces.

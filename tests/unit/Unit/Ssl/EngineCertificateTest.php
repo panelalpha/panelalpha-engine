@@ -8,10 +8,8 @@ use App\System\Filesystem;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Domain::create() asks whether the engine certificate already covers the
- * project name before it mkdirs public_html. After filesystem moved off
- * System, covering() called methods that no longer exist — an Error, not an
- * Exception — so the pipeline never reached createDomainRootDir.
+ * Domain::create() asks whether the engine certificate already covers the project name before it creates public_html;
+ * covering() must work on the current filesystem API.
  */
 class EngineCertificateTest extends TestCase
 {

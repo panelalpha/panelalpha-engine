@@ -205,7 +205,7 @@ final class ServiceLimits
     /**
      * The `CIRCLE_NODE_TOTAL` for a host build container of this size: Next.js runs that many less one page
      * data and static generation workers, else one per host CPU less one (`os.cpus()` ignores the container),
-     * and every worker inherits the build's `--max-old-space-size`. Eleven of them were OOM-killed at 8 GB.
+     * and every worker inherits the build's `--max-old-space-size`.
      *
      * @param  mixed  $memoryLimit
      */

@@ -6,16 +6,9 @@ use App\Lib\Deploy\Sidecar\CredentialNames;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Reading a datastore's credentials from the shape of its variable names.
- *
- * POSTGRES_USER, MYSQL_USER, INFLUXDB_USER and CLICKHOUSE_USER are one
- * pattern - a prefix naming the engine, a suffix naming the role - and
- * reading it that way is what lets an engine nobody catalogued still hand
- * over its username, password and database.
- *
- * The distinction that has to hold is server versus client: a service told
- * DATABASE_HOST is connecting to a database, not being one, and wiring an app
- * up to itself is a stack that starts and then cannot reach its data.
+ * Reading a datastore's credentials from the shape of its variable names: POSTGRES_USER, MYSQL_USER, INFLUXDB_USER and
+ * CLICKHOUSE_USER are a prefix naming the engine and a suffix naming the role, so an uncatalogued engine still hands
+ * over its credentials. A service told DATABASE_HOST is a client of a database, not one.
  */
 class CredentialNamesTest extends TestCase
 {
@@ -68,7 +61,7 @@ class CredentialNamesTest extends TestCase
     public function test_the_longer_suffix_wins(): void
     {
         // _ROOT_PASSWORD has to be matched before _PASSWORD, or the prefix
-        // comes out as MYSQL_ROOT and the engine is no longer recognisable.
+        // comes out as MYSQL_ROOT and the engine is not recognised.
         $found = CredentialNames::extract(['MYSQL_ROOT_PASSWORD' => 'pw']);
 
         $this->assertSame('MYSQL', $found['prefix']);
@@ -135,9 +128,8 @@ class CredentialNamesTest extends TestCase
     public function test_the_same_role_twice_is_still_one_role(): void
     {
         // _PASSWORD and _PASS name the same thing, as do _USER and _USERNAME.
-        // Counting spellings rather than roles let one role satisfy the
-        // two-role rule, so a client naming a credential twice was read as
-        // the server for an engine called after its own prefix.
+        // Roles are counted, not spellings, so a client naming one credential
+        // twice is not read as the server for an engine named after its prefix.
         $this->assertSame([], CredentialNames::serverPrefixes(['ACME_PASSWORD', 'ACME_PASS']));
         $this->assertSame([], CredentialNames::serverPrefixes(['ACME_USER', 'ACME_USERNAME']));
     }

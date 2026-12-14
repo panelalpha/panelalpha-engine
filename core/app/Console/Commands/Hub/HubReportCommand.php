@@ -15,7 +15,7 @@ use Illuminate\Support\Sleep;
 
 /**
  * Every minute: report to PanelAlpha Connect when the interval the Hub asked for has passed, at a second of the minute
- * fixed by this engine's id so engines spread out. A connection made before push existed upgrades itself first.
+ * fixed by this engine's id so engines spread out. A legacy pull connection upgrades itself first.
  */
 class HubReportCommand extends Command
 {

@@ -13,21 +13,9 @@ use Tests\Support\LocalRoot;
 use Tests\Support\TestNetwork;
 
 /**
- * Ticket 04: port detection has to read the run file the engine generated
- * (ADR-0001), not a client-owned compose file that happens to sit beside it
- * -- reading the wrong one would realign a port from stale or foreign
- * content, or silently do nothing where it should have acted.
- *
- * The fixtures below put a *different*, deliberately mismatched port at the
- * neighbouring client path: if `alignIfNeeded()` ever read that file instead
- * of the run file, the mismatch it saw would not match the sockets given
- * here, sending it down the realignment-write path -- which also calls
- * {@see \App\Lib\Deploy\Telemetry\Telemetry::signal()}, itself dependent on
- * a bootstrapped Laravel container this bare PHPUnit process does not
- * provide. So a wrong read here does not pass quietly; it errors loudly.
- * The case actually driven -- the run file's declared port already matches
- * what is being served -- resolves before that call and needs no Laravel
- * bootstrap.
+ * Port detection reads the run file the engine generated, not a client-owned compose file beside it. The client path
+ * holds a mismatched port: reading it would take the realignment path, whose Telemetry::signal() call needs a Laravel
+ * container this bare PHPUnit process lacks, so a wrong read errors loudly.
  */
 class AppPortAlignmentTest extends TestCase
 {
@@ -176,15 +164,8 @@ class AppPortAlignmentTest extends TestCase
     }
 
     /**
-     * The headline promise: detection reads the engine's own run file, not a
-     * same-directory client compose file, even when both exist.
-     *
-     * The run file declares the port that is actually served (4321); the
-     * client file beside it declares a different one (5555) that the sockets
-     * below do not serve. Reading the client file by mistake would see a
-     * mismatch, attempt a realignment write, and hit the Telemetry call this
-     * test cannot support -- so a passing, non-throwing run with no write is
-     * only possible if the run file, not the client file, was read.
+     * Detection reads the engine's run file (4321, the served port), not the client compose file beside it (5555); a
+     * passing run with no write is only possible if the run file was read.
      */
     public function test_it_reads_the_run_file_not_the_client_compose_file(): void
     {

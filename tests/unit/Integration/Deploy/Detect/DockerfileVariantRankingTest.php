@@ -6,14 +6,9 @@ use App\Lib\Deploy\Detect\DockerfileFinder;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which Dockerfile gets built when a repository ships several.
- *
- * Variants used to be offered in directory order, so the winner was whatever
- * the filesystem happened to list first. Seven apps in the September support
- * batch built something the project never meant to run as its server --
- * Dockerfile.client instead of Dockerfile.server.production, Dockerfile.heroku
- * instead of docker/Dockerfile -- and the deploy reported a successful build
- * of the wrong image.
+ * Which Dockerfile gets built when a repository ships several: the server's
+ * (Dockerfile.server.production over Dockerfile.client, docker/Dockerfile over
+ * Dockerfile.heroku), never whichever the filesystem lists first.
  */
 class DockerfileVariantRankingTest extends TestCase
 {

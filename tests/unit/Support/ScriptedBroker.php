@@ -94,9 +94,15 @@ final class ScriptedBroker
         return $values;
     }
 
+    /** Output is kept base64: json_encode() refuses bytes that are not UTF-8, and the whole answer would be lost with it. */
     private function save(): void
     {
-        file_put_contents($this->dir.'/answers.json', json_encode($this->answers));
+        $encoded = array_map(static fn (array $answers): array => array_map(static fn (array $answer): array => [
+            'stdout' => base64_encode($answer['stdout']),
+            'stderr' => base64_encode($answer['stderr']),
+            'write' => $answer['write'] === null ? null : base64_encode($answer['write']),
+        ] + $answer, $answers), $this->answers);
+        file_put_contents($this->dir.'/answers.json', json_encode($encoded, JSON_THROW_ON_ERROR));
     }
 
     private static function script(string $dir): string
@@ -125,10 +131,10 @@ final class ScriptedBroker
                     }
                 }
                 if (\$answer['write'] !== null && \$values !== []) {
-                    file_put_contents((string) end(\$values), \$answer['write']);
+                    file_put_contents((string) end(\$values), base64_decode(\$answer['write']));
                 }
-                fwrite(STDOUT, \$answer['stdout']);
-                fwrite(STDERR, \$answer['stderr']);
+                fwrite(STDOUT, base64_decode(\$answer['stdout']));
+                fwrite(STDERR, base64_decode(\$answer['stderr']));
                 exit(\$answer['exit']);
             }
             exit(0);

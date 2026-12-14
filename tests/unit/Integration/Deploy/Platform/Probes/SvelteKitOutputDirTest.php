@@ -7,8 +7,8 @@ use App\Lib\Deploy\Platform\Probes\SvelteKitOutputDir;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * The directory nginx serves a SvelteKit static build from. leaningtech/browsercode gives adapter-static
- * `pages: 'dist'`, and its site was served from an empty build/ that answered 403.
+ * The directory nginx serves a SvelteKit static build from: leaningtech/browsercode gives adapter-static
+ * `pages: 'dist'`.
  */
 class SvelteKitOutputDirTest extends ProbeTestCase
 {

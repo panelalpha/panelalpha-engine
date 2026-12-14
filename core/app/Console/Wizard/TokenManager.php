@@ -19,16 +19,9 @@ use function Laravel\Prompts\text;
 use function Laravel\Prompts\warning;
 
 /**
- * The tokens of one kind: listing them, minting one, narrowing it, revoking
- * and deleting.
- *
- * One class for both kinds, because the lifecycle is identical and only the
- * words differ — which matters more than saving the duplication. A section
- * that manages assistants should never mention the API and vice versa: an
- * operator who came to mint a token for their deploy script is not being asked
- * to have an opinion about assistants, and a menu that asks anyway is a menu
- * that gets answered wrong. So the kind is fixed when this is constructed and
- * nothing below offers the other one.
+ * The tokens of one kind: listing them, minting one, narrowing it, revoking and deleting. One class for both
+ * kinds, as the lifecycle is identical; the kind is fixed at construction, so a section never offers the other
+ * one.
  */
 class TokenManager
 {

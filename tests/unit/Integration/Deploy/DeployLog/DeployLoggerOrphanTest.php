@@ -11,11 +11,9 @@ use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
- * A deploy whose process died before finish() wrote its status: a queue
- * worker lost to a core restart (warpgate), a synchronous archive deploy
- * killed by a host OOM after it had logged "Deploy failed" (komga). Both
- * read `running` for good, and a client polling for a terminal status
- * waited forever.
+ * A deploy whose process died before finish() wrote its status (a queue
+ * worker lost to a core restart, an archive deploy killed by a host OOM) must
+ * not read `running` for good.
  *
  * Dropping the logger stands in for the dead process: its destructor
  * releases the deploy lock, as the kernel does for a killed one.

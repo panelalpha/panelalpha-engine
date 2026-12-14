@@ -8,10 +8,7 @@ use Illuminate\Http\Response;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
-/**
- * The client address Laravel works out. PmaSso used to decide on it and now
- * checks the TCP peer instead (PmaSsoTest); rate limits still key on it.
- */
+/** The client address Laravel works out; rate limits key on it, while PmaSso checks the TCP peer (PmaSsoTest). */
 class ClientAddressTest extends TestCase
 {
     protected function tearDown(): void
@@ -23,9 +20,9 @@ class ClientAddressTest extends TestCase
     public function test_a_public_client_cannot_claim_an_internal_address(): void
     {
         // The engine's nginx appends the true peer to X-Forwarded-For, so the
-        // rightmost entry is the one that counts. TrustProxies no longer trusts
-        // all of RFC-1918, so a caller inside it cannot prepend a second
-        // address and have Laravel believe it.
+        // rightmost entry is the one that counts. TrustProxies does not trust all
+        // of RFC-1918, so a caller inside it cannot prepend a second address and
+        // have Laravel believe it.
         $request = $this->throughTrustProxies($this->requestFrom(TestNetwork::routable(8), TestNetwork::private(5).', '.TestNetwork::routable(8)));
 
         $this->assertSame(TestNetwork::routable(8), $request->ip());

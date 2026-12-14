@@ -6,17 +6,8 @@ use App\Lib\Deploy\Telemetry\Telemetry;
 use Tests\TestCase;
 
 /**
- * `POST /bug-reports` over HTTP.
- *
- * The capture itself is covered by {@see BugReportCaptureTest}; what is left
- * here is the part only the endpoint decides — that a refusal comes back as a
- * status a client can branch on rather than as a 200 with a sad message in it,
- * and that a report filed against a real account really does arrive carrying
- * that account's inspection.
- *
- * Runs against the dind account AppUsersCreateUserTest deploys, because a bug
- * report needs a real application to inspect. Skipped with it when GIT_REPO is
- * not set.
+ * `POST /bug-reports` over HTTP: a refusal is a status a client can branch on, and a report on a real account carries
+ * that account's inspection. Needs the dind account AppUsersCreateUserTest deploys (GIT_REPO).
  *
  * @depends Tests\Feature\AppUsersCreateUserTest::test_create_git_repo_user
  */

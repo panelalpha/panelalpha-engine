@@ -7,7 +7,7 @@ use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Platform\StageScript;
 
 /**
- * The `<Dockerfile>.dockerignore` BuildKit reads instead of the context's own (ADR-0001): the project's rules
+ * The `<Dockerfile>.dockerignore` BuildKit reads instead of the context's own: the project's rules
  * unchanged, then the engine's files, `.git` and an empty `.env`, which miss the cache or leak secrets.
  */
 final class BuildContextIgnore

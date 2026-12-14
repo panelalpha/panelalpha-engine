@@ -7,14 +7,8 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The coercions every package-file reader repeats.
- *
- * These files are written by hand and are wrong constantly: a `license` that
- * is a string in one project and a list in the next, an `author` that is
- * sometimes an object, a `version` someone set to the integer 1. Six readers
- * each defending themselves would be six copies of this, and the fifth copy
- * is where the fatal lives - in a code path that runs against every
- * repository a customer points at us.
+ * The coercions every package-file reader shares. Hand-written package files are often wrong: a `license` that is a
+ * string or a list, an `author` that is sometimes an object, a `version` that is the integer 1.
  */
 class ReadsPackageFilesTest extends TestCase
 {

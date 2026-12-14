@@ -11,8 +11,8 @@ use PHPUnit\Framework\TestCase;
  * entrypoint runs it, with a stand-in `php` that records what it was asked.
  *
  * The engine puts APP_KEY into .env, which compose loads as env_file. A
- * key:generate after that rewrote the file under the running app, so the
- * first restart after the first deploy came back on another key.
+ * key:generate after that would rewrite the file under the running app, and
+ * the first restart would come back on another key.
  */
 class LaravelKeyGenerateTest extends TestCase
 {

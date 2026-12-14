@@ -9,9 +9,8 @@ use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
- * SSO tokens are single-use. Redemption used to select the row and then mark or
- * delete it, so two concurrent requests could both pass the select and both get
- * the app session cookie or a set of MySQL credentials.
+ * SSO tokens are single-use: two concurrent redemptions cannot both get the
+ * app session cookie or a set of MySQL credentials.
  */
 class SsoTokenRedemptionTest extends TestCase
 {

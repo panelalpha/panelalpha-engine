@@ -7,16 +7,9 @@ use App\System\Services\Webserver\NginxProxy;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A vhost whose domain no longer exists must not be left on disk.
- *
- * `rebuildDomainConfigs()` only ever wrote the vhosts of the domains still in
- * the database, so a conf belonging to a deleted account was neither rewritten
- * nor removed -- the loop did not know it existed. The leftover names a
- * certificate that went with the account, one vhost naming a missing file makes
- * `nginx -t` fail, and nginx then refuses to reload at all: every site on the
- * host serves the webserver's own 404 page while each deploy still reports
- * itself reachable through the webserver. Two such confs were found on the test
- * host, both from accounts the deploy harness had deleted.
+ * A vhost whose domain does not exist is not left on disk: it names a
+ * certificate that went with the account, and one vhost naming a missing file
+ * makes `nginx -t` fail, so nginx refuses to reload at all.
  */
 class WebserverPruneDomainsTest extends TestCase
 {

@@ -13,9 +13,8 @@ use Tests\TestCase;
 
 /**
  * Whether reports are sent is the one thing in this section that lives in the
- * database; the rest is env. An engine whose database is unreachable used to
- * take the whole section down with it, where the sibling sections say which
- * half is unavailable and carry on.
+ * database; the rest is env. With the database unreachable the section says
+ * which half is unavailable and shows the rest, as the sibling sections do.
  */
 class TelemetrySectionTest extends TestCase
 {

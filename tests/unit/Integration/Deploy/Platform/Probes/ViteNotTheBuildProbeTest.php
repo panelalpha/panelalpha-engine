@@ -7,8 +7,8 @@ use App\Lib\Deploy\Platform\Probes\ViteNotTheBuildProbe;
 
 /**
  * fluxer keeps `vite` in its root devDependencies for vitest and runs
- * `cargo run -p fluxer-dev -- build` as its root build. The Vite platform
- * claimed it and the host compile died on `sh: 1: cargo: not found`.
+ * `cargo run -p fluxer-dev -- build` as its root build, so it is not the
+ * Vite platform's.
  */
 class ViteNotTheBuildProbeTest extends ProbeTestCase
 {

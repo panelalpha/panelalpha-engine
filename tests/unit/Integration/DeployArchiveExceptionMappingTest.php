@@ -7,10 +7,9 @@ use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 /**
- * The archive deploy used to re-throw a bare \Exception on any failure that
- * wasn't already an \InvalidArgumentException, which propagated as a raw,
- * message-less 500 instead of the ProblemException the rest of the deploy
- * pipeline uses. This exercises the one helper every deploy path builds it with.
+ * An archive deploy failure becomes the ProblemException the rest of the
+ * deploy pipeline uses, through the one helper every deploy path builds it
+ * with, not a message-less 500.
  */
 class DeployArchiveExceptionMappingTest extends TestCase
 {

@@ -6,7 +6,7 @@ use App\Lib\Helper;
 
 /**
  * The name for a project nobody named: the repository, else the domain's first label, else the recipe,
- * else "app"; whether it is free is {@see Helper::generateUsernameFrom()}'s question. No Laravel dependencies.
+ * else "app"; whether it is free is {@see Helper::generateUsernameFrom()}'s question.
  */
 final class ProjectName
 {

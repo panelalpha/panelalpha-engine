@@ -6,9 +6,8 @@ use App\Lib\Deploy\DetectProjectStrategy;
 use PHPUnit\Framework\TestCase;
 
 /**
- * An mkdocs.yml is the site of a repository with nothing else to serve: httpx and pydantic got the Python recipe's
- * "did not start" placeholder, mkdocs itself its CLI as the server, and pi-hole/docs `npm start`, which ran
- * `mkdocs serve` in Node's image. A Python web app, or another language's program, keeps its own recipe.
+ * An mkdocs.yml is the site of a repository with nothing else to serve (httpx, pydantic, mkdocs itself,
+ * pi-hole/docs). A Python web app, or another language's program, keeps its own recipe.
  */
 class MkDocsDetectionTest extends TestCase
 {

@@ -20,13 +20,12 @@ final class ServeCommand
 
     /**
      * `exec` starting any statement: the recipe hands over itself after a guard such as Rust's `[ -x … ] || exit 1;`,
-     * which a prefixed `exec` would replace with `[`, restart-looping silently (Komodo).
+     * which a prefixed `exec` would replace with `[`, restart-looping silently.
      */
     private const EXECS_ITSELF = '/(^|[;&|]\s*)exec\s/';
 
     /**
-     * A top-level `&&`, `||`, `;` or pipe: `exec` binds to the first command and would drop the rest, as the Python
-     * fallback's `mkdir … && python -m http.server` did.
+     * A top-level `&&`, `||`, `;` or pipe: `exec` binds to the first command and would drop the rest.
      */
     private const HAS_CHAIN = '/(\&\&|\|\||;|(?<!\|)\|(?!\|))/';
 

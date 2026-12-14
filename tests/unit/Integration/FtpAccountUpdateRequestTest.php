@@ -7,12 +7,9 @@ use Illuminate\Http\Request;
 use Tests\TestCase;
 
 /**
- * getQuota() always returns a concrete int or null and can't tell "the
- * caller didn't send quota/unlimited_quota" from "the caller explicitly
- * asked for a 0-byte quota" -- before this fix, the controller called
- * getQuota() unconditionally, so a password-only update silently zeroed
- * the account's quota on every call. quotaProvided() exists to let the
- * controller keep the existing quota when neither field was sent.
+ * getQuota() cannot tell "quota/unlimited_quota not sent" from "a 0-byte
+ * quota asked for"; quotaProvided() lets the controller keep the existing
+ * quota on a password-only update.
  */
 class FtpAccountUpdateRequestTest extends TestCase
 {

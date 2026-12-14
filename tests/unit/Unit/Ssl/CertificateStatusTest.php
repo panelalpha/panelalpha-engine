@@ -6,13 +6,8 @@ use App\Lib\Ssl\CertificateStatus;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The certificate facts a caller reports a finished deploy from.
- *
- * The case this exists for: every project domain on a stock engine gets a
- * certificate the engine signs itself, and the parsed certificate said so only
- * by having the same common name in its issuer as in its subject. A caller
- * that did not make that comparison wrote "issued SSL" for a certificate no
- * browser accepts.
+ * The certificate facts a caller reports a finished deploy from. The engine signs project certificates itself on a stock
+ * engine, which shows only as the issuer's common name matching the subject's, so a self-signed one is not "issued SSL".
  */
 class CertificateStatusTest extends TestCase
 {

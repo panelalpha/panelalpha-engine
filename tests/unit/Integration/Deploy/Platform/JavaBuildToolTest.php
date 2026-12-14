@@ -7,13 +7,10 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * A repository carrying both build files must resolve to one build tool for
- * everything: the image, the build command and the start command.
- *
- * It did not. `java-gradle` outranked `java` on priority, so the commands came
- * from Gradle, while JavaRuntime checks pom.xml first, so the image came from
- * Maven. spring-petclinic ships both — it compiled with mvn into `target/` and
- * then restart-looped on `PANELALPHA: no runnable jar in build/libs`.
+ * A repository carrying both build files (spring-petclinic) must resolve to
+ * one build tool for everything: the image, the build command and the start
+ * command. `java-gradle` outranks `java` on priority, while JavaRuntime checks
+ * pom.xml first.
  */
 class JavaBuildToolTest extends TestCase
 {

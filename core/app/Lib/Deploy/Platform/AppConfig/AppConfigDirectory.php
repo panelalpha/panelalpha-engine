@@ -29,8 +29,7 @@ final class AppConfigDirectory
     public const FILES = 'files';
 
     /**
-     * The app config this directory holds, or null when it holds nothing the engine
-     * reads.
+     * The app config this directory holds, or null when it holds nothing the engine reads.
      *
      * @param  bool  $requireConfig  for the engine's own tree, where a directory without a
      *                               `panelalpha.yaml` is a half-written recipe. A repository's own directory is

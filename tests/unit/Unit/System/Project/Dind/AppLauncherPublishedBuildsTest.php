@@ -7,10 +7,10 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * A project that publishes the image it builds names it next to `build:` with
- * `pull_policy: missing`, as the engine's own stack does. `up --build` built it
- * anyway, on every deploy, and tagged the local build with the registry's name;
- * the deploy now pulls those services first and starts them without a build when
- * the registry has the tag. Which services count is publishedBuilds().
+ * `pull_policy: missing`, as the engine's own stack does. `up --build` would
+ * build it anyway, so the deploy pulls those services first and starts them
+ * without a build when the registry has the tag. Which services count is
+ * publishedBuilds().
  */
 class AppLauncherPublishedBuildsTest extends TestCase
 {

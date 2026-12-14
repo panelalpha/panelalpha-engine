@@ -9,10 +9,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * afaneca/myfin on GO!: `db` (mysql:8.4) checks `mysqladmin ping --silent`, over the socket. Hardened,
- * the CPU-capped `db` got a 60s start period, so Docker probed every 5s and caught the temporary
- * `--skip-networking` server the image runs while it initialises: `db` turned healthy, `myfin-api`
- * ran `prisma migrate deploy` against `db:3306` while nothing listened there and failed with P1001.
+ * afaneca/myfin's `db` (mysql:8.4) checks `mysqladmin ping --silent` over the socket. Probed every 5s during its start
+ * period, that passes against the temporary `--skip-networking` server the image runs while it initialises, before
+ * anything listens on `db:3306`; so the ping goes over TCP.
  */
 class MysqlPingOverTcpTest extends TestCase
 {

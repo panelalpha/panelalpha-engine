@@ -114,9 +114,8 @@ class CoalescingTest extends DeployHookTestCase
 
     /**
      * A deploy killed before finish() -- an OOM, a worker timeout -- leaves
-     * latest.json saying `running` forever, but the kernel drops its lock.
-     * Reading the status alone parked every later push behind a finish()
-     * that was never coming.
+     * latest.json saying `running` forever, but the kernel drops its lock,
+     * so the status alone does not say a deploy runs.
      */
     public function test_a_status_left_running_by_a_dead_deploy_does_not_count_as_running(): void
     {

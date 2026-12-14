@@ -10,13 +10,8 @@ use App\Lib\Deploy\Platform\PlatformRegistry;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The contract the shipped check files have to keep.
- *
- * Auto-inclusion is what makes this test necessary rather than tidy. A group
- * is picked up by every manifest with that runtime -- nine for nginx, fifteen
- * for php -- so a check with a typo in its explainer name, or one whose id
- * does not match its filename, is silently wrong in nine places and shows up
- * as a health report that quietly asks one question fewer than it claims.
+ * The contract the shipped check files keep. A group is picked up by every manifest with that runtime, so a typo in an
+ * explainer name or an id that does not match its filename is silently wrong in many places.
  */
 class ShippedChecksTest extends TestCase
 {
@@ -139,17 +134,9 @@ class ShippedChecksTest extends TestCase
     }
 
     /**
-     * The groups that exist, named rather than assumed. Meant to be edited:
-     * adding a directory should make this fail, and the edit is the record
-     * that the group arrived.
-     *
-     * `compose` and `dockerfile` are deliberately absent, and it is the same
-     * fact twice: they are the two runtimes whose recipe the engine did not
-     * write, so there is nothing about the response that only they could
-     * produce. Everything that breaks them -- a stock server page, a
-     * directory listing, a dev server, an unreachable sidecar -- is evidence
-     * that reads identically whoever built the image, and lives in the
-     * baseline where every runtime is asked it.
+     * The groups that exist, named rather than assumed: adding a directory makes this fail, and the edit records it.
+     * `compose` and `dockerfile` are absent on purpose: the engine did not write their recipe, so whatever breaks them
+     * reads the same whoever built the image and lives in the baseline.
      */
     public function test_the_groups_that_exist_are_the_ones_built_so_far(): void
     {

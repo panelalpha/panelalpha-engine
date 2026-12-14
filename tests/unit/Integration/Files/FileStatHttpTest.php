@@ -13,10 +13,9 @@ use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
- * The controller checked file_exists() itself, as the engine's PHP user, before
- * stat ran as the account; a file in a directory only the account can enter
- * was a 404. The file layer answers now, as the account, and stat and exists
- * refuse a link out of the home like every other file operation.
+ * The file layer answers stat and exists as the account, so a file in a
+ * directory only the account can enter is found, and both refuse a link out of
+ * the home like every other file operation.
  */
 class FileStatHttpTest extends TestCase
 {

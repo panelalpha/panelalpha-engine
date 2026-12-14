@@ -11,9 +11,7 @@ use App\Lib\Deploy\Platform\Runtime\RuntimeRegistry;
 use App\Lib\Deploy\Platform\Runtime\RustRuntime;
 use PHPUnit\Framework\TestCase;
 
-/**
- * Version resolution, now owned by the runtimes rather than the recipes.
- */
+/** Version resolution, owned by the runtimes rather than the recipes. */
 class RuntimeResolutionTest extends TestCase
 {
     private string $tmpDir;
@@ -96,9 +94,8 @@ class RuntimeResolutionTest extends TestCase
     }
 
     /**
-     * Aimeos: `^8.1` with no lock resolved to 8.1, and the fresh `composer
-     * update` then failed on laravel/framework ^13, which needs 8.3. Without a
-     * lock the default minor wins whenever the constraint allows it.
+     * Without a lock the default minor wins whenever the constraint allows it:
+     * Aimeos's `^8.1` resolves to laravel/framework ^13, which needs 8.3.
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('locklessPhpConstraints')]
     public function test_a_project_without_a_lock_gets_the_default_minor_its_floor_allows(string $constraint, string $expected): void
@@ -146,23 +143,12 @@ class RuntimeResolutionTest extends TestCase
     }
 
     /**
-     * A lock that contradicts itself cannot be trusted about its own platform.
-     *
+     * A lock that contradicts itself cannot be trusted about its own platform:
      * egroupware pins every package under `--ignore-platform-reqs`, so its lock
-     * says 8.2 while it locked packages requiring 8.4. Building on 8.4 and
-     * letting the install resolve against 8.2 was the original failure — 22
-     * problems, deploy failed — and taking the lock's 8.2 fixed that by
-     * building on 8.2 instead.
-     *
-     * But a contradiction also relaxes the install with
-     * `--ignore-platform-req=php`, so those 8.4 packages were then installed
-     * anyway and the application ran on 8.2: a green deploy on an interpreter
-     * its own dependencies had said no to, failing later at runtime instead of
-     * loudly at install. With the relaxation doing the work, the image should
-     * be the one the packages accept.
-     *
-     * So the relaxation stays and the version comes from the constraints,
-     * which include the locked packages' own `require.php`.
+     * says 8.2 while it locked packages requiring 8.4. The install is relaxed
+     * with `--ignore-platform-req=php`, and the version comes from the
+     * constraints, which include the locked packages' own `require.php`, so
+     * the app does not run on an interpreter its dependencies refuse.
      */
     public function test_a_self_contradicting_lock_does_not_decide_the_version(): void
     {
@@ -278,11 +264,6 @@ class RuntimeResolutionTest extends TestCase
         ]), '8.3'));
     }
 
-    /**
-     * Previously an unparseable constraint read as "compatible with
-     * everything" and selected the *oldest* PHP the engine ships — the less
-     * we understood, the older the runtime we picked.
-     */
     public function test_an_unparseable_php_constraint_falls_back_to_the_default_not_the_oldest(): void
     {
         $this->write('composer.json', json_encode(['require' => ['php' => 'lol']]));
@@ -383,12 +364,7 @@ class RuntimeResolutionTest extends TestCase
         );
     }
 
-    /**
-     * Regression: the Rust start command reads the binary name out of
-     * Cargo.toml, and the helper that does it was left behind when the recipe
-     * classes were retired. Nothing exercised it, so the break only showed up
-     * on a real Cargo.toml.
-     */
+    /** The Rust start command reads the binary name out of Cargo.toml. */
     public function test_rust_start_command_uses_the_crate_binary_name(): void
     {
         $this->write('Cargo.toml', "[package]\nname = \"my-api\"\n");
@@ -585,7 +561,7 @@ class RuntimeResolutionTest extends TestCase
     {
         // `--locked` is right when the lock is good and fatal when it is a
         // little stale, which is common: Komodo's carries two dependency
-        // entries its manifests no longer reference, and cargo stops with
+        // entries its manifests do not reference, and cargo stops with
         // "cannot update the lock file ... because --locked was passed"
         // before compiling anything.
         $this->write('Cargo.lock', "# lock\n");

@@ -172,9 +172,9 @@ class DeployKeyTest extends DeployHookTestCase
     }
 
     /**
-     * The scan used to run against any name the host pattern accepted, so a
-     * tenant could make core open connections to internal addresses and time
-     * the answer. Numeric IPv4 forms PHP does not resolve are refused too.
+     * The scan does not run against internal addresses, so a tenant cannot
+     * make core open connections to them and time the answer. Numeric IPv4
+     * forms PHP does not resolve are refused too.
      *
      * @return array<string, array{string}>
      */

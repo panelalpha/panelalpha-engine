@@ -123,7 +123,7 @@ class DeploymentWiringTest extends TestCase
         $this->assertSame('rebuildFromSource', $reflection->getName());
 
         // The mechanics the DinD path would use refuse a template project, so
-        // reaching them at all is the regression this guards.
+        // a template deploy must never reach them.
         $mechanics = new TemplateDeployMechanics($project);
         try {
             $mechanics->syncHostingForSourceRebuild(null);

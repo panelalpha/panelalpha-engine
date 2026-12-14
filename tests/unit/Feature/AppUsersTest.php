@@ -7,9 +7,7 @@ use Tests\Attributes\SetsCache;
 use Tests\TestCase;
 
 /**
- * Tests for the app user management endpoints (GET/POST/DELETE/PUT/POST).
- * Requires a running dind user whose git_repo is set to the value of the
- * GIT_REPO environment variable.  All tests are skipped when GIT_REPO is empty.
+ * App user endpoints, against a dind user whose git_repo is GIT_REPO; skipped when GIT_REPO is empty.
  *
  * @depends Tests\Feature\ApiTokenTest::test_create_api_token
  * @depends Tests\Feature\AppUsersCreateUserTest::test_create_git_repo_user
@@ -22,10 +20,6 @@ class AppUsersTest extends TestCase
             $this->markTestSkipped('GIT_REPO env var is not set');
         }
     }
-
-    // ------------------------------------------------------------------
-    // list
-    // ------------------------------------------------------------------
 
     public function test_list_app_users(): void
     {
@@ -40,10 +34,6 @@ class AppUsersTest extends TestCase
             '*' => ['id', 'username', 'role'],
         ]]);
     }
-
-    // ------------------------------------------------------------------
-    // add
-    // ------------------------------------------------------------------
 
     #[SetsCache('app_user')]
     public function test_add_app_user(): void
@@ -123,10 +113,6 @@ class AppUsersTest extends TestCase
         $response->assertStatus(422);
     }
 
-    // ------------------------------------------------------------------
-    // created user appears in list
-    // ------------------------------------------------------------------
-
     /**
      * @depends Tests\Feature\AppUsersTest::test_add_app_user
      */
@@ -143,10 +129,6 @@ class AppUsersTest extends TestCase
         $ids = array_column($response->json('data') ?? [], 'id');
         $this->assertContains($appUserId, $ids, 'Newly created app user not found in list');
     }
-
-    // ------------------------------------------------------------------
-    // reset password
-    // ------------------------------------------------------------------
 
     /**
      * @depends Tests\Feature\AppUsersTest::test_add_app_user
@@ -176,10 +158,6 @@ class AppUsersTest extends TestCase
         ]);
         $response->assertStatus(422);
     }
-
-    // ------------------------------------------------------------------
-    // sso
-    // ------------------------------------------------------------------
 
     /**
      * @depends Tests\Feature\AppUsersTest::test_add_app_user

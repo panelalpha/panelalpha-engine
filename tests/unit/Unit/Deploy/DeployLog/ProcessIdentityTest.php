@@ -6,13 +6,8 @@ use App\Lib\Deploy\DeployLog\ProcessIdentity;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Telling one process from the next one that reused its pid.
- *
- * A cancel request kills the pid recorded in latest.json. Between the deploy
- * writing that pid and somebody pressing cancel, the process may have exited
- * and the kernel handed the number to something else - so the start time is
- * recorded alongside it and checked before any signal is sent. Without that
- * check, cancelling a finished deploy kills whatever now holds the number.
+ * Telling one process from the next one that reused its pid: a cancel checks the start time recorded with the pid in
+ * latest.json, so cancelling a finished deploy cannot kill whatever now holds the number.
  */
 class ProcessIdentityTest extends TestCase
 {

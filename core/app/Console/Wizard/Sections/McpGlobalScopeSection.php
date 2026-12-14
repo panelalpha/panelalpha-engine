@@ -29,8 +29,6 @@ use function Laravel\Prompts\warning;
  * The operator ticks commands, one checkbox each, and
  * {@see ToolExposure::selecting()} works out which env variables carry the
  * decision. The ceiling is not a tick: it limits what any ticked command may do.
- *
- * Documented in full in docs/internal/mcp.md.
  */
 class McpGlobalScopeSection implements Section
 {

@@ -3,9 +3,9 @@
 #
 # A host build runs the customer's install and build scripts (npm postinstall,
 # composer, cargo build.rs) in a container on the *host* daemon. On the default
-# bridge that container reached the engine API on the bridge gateway and the
-# public address, the host's private network and 169.254.169.254. Builds need
-# the internet for their registries and nothing else, so on this network:
+# bridge it would reach the engine API, the host's private network and
+# 169.254.169.254. Builds need the internet for their registries and nothing
+# else, so on this network:
 #   - anything addressed to the host itself is refused (INPUT),
 #   - anything routed to a private, link-local or reserved range is refused,
 #     which covers core, the shared MySQL and every other container, including

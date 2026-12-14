@@ -10,7 +10,7 @@ use Mockery;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FakeWordPressSite;
 
-/** The reader waits only for a WordPress that cannot say yet whether it is installed, and no longer than its bound. */
+/** The reader waits only for a WordPress that cannot say yet whether it is installed, and only up to its bound. */
 class WordPressReaderTest extends TestCase
 {
     private const array DATABASE_DOWN = ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: Error establishing a database connection.'];

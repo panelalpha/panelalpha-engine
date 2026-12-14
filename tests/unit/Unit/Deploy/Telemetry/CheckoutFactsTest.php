@@ -7,13 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\CheckoutFactsFixtures;
 
 /**
- * Reading the repository off the disk instead of out of the account record.
- *
- * Two halves, both worth having. The scripted runner pins what the class does
- * with each answer git can give -- including the ones a broken checkout gives,
- * which is the case this runs in. The real-repository test pins the answers
- * themselves: every assertion below about `--is-shallow-repository` or
- * `%H %ct` is a guess about git's output format until an actual git prints it.
+ * Reading the repository off the disk instead of out of the account record. The scripted runner covers each answer git
+ * can give, including a broken checkout's; the real-repository test confirms git's actual output format.
  */
 class CheckoutFactsTest extends TestCase
 {

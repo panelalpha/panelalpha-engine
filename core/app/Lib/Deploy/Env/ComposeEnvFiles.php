@@ -48,7 +48,7 @@ final class ComposeEnvFiles
     }
 
     /**
-     * Add $overridesFile as the last `env_file` of every service already loading `.env` (ADR-0001 D3).
+     * Add $overridesFile as the last `env_file` of every service already loading `.env`.
      * Idempotent: an entry already there is moved to the end. A service that loads it in place of `.env` (a recipe's
      * app service, {@see addLast()}) keeps it as it is.
      *

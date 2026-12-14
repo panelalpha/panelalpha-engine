@@ -7,22 +7,11 @@ use App\System\Project\Dind\Generation\NextGeneration;
 use Illuminate\Support\Facades\Log;
 
 /**
- * The containers of the account's compose project that still hold a host port
- * the new version publishes, and that made its start fail with "Bind for
- * 0.0.0.0:<port> failed: port is already allocated".
- *
- * The port cannot be chosen freely: the site's proxy rules, its health checks
- * and the port detection all name it, and every account has a Docker of its own
- * where the same port is meant to be free. What fails instead is a container
- * the engine left running: one of a service the run file dropped, the second
- * copy of a redeploy that never went away (project `<name>-next`), or one a
- * person started by hand. Docker counts it as publishing the port, so every
- * retry fails the same way. The project's own ones are removed here and the
- * start is tried once more. A stopped container holds no port at all.
- *
- * A container this project does not own is never removed: an account may hold
- * one a person started by hand, and {@see holderOf()} names it in the failure
- * instead.
+ * The containers of the account's compose project that still hold a host port the new version publishes, failing
+ * its start with "port is already allocated": a service the run file dropped, a redeploy's leftover `<name>-next`
+ * copy, or one started by hand. The port itself is fixed (proxy rules, health checks and detection name it), so
+ * the project's own holders are removed and the start is tried once more. A container this project does not own
+ * is never removed; {@see holderOf()} names it in the failure instead.
  */
 final class PortBlockers
 {

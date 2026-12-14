@@ -11,11 +11,8 @@ import {
 /**
  * `tools/list` against `core/app/Mcp/tool-names.php`.
  *
- * The map is the client-facing contract: an assistant picks a tool by name, and
- * a renamed or dropped tool breaks saved prompts and allow-lists silently —
- * nothing in the REST suite notices, because the route it wraps still answers.
- * Reading the map from the repository rather than copying it here is what makes
- * this a parity check instead of a second list to keep in sync.
+ * The map is the client-facing contract: a renamed or dropped tool breaks saved
+ * prompts and allow-lists silently. Read from the repository, not copied here.
  *
  * Exposure is configurable (`MCP_TOOLSETS`, `MCP_TOOLS`, `MCP_PERMISSION_MODE`),
  * so an operator can legitimately serve a subset. Set

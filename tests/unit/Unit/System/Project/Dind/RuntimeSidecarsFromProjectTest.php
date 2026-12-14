@@ -8,18 +8,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\RuntimeSidecarsFromProjectFixtures;
 
 /**
- * Ticket 04: a recipe repo (framework/Dockerfile/Railpack strategy, not the
- * compose strategy) that ships its own local-dev compose file -- a Postgres
- * sidecar beside an `app` service built from the repo's own root, Sail-
- * or Symfony-Docker-shaped.
- *
- * {@see RuntimeSidecars::runtimeSidecarsFromProject()} only ever *reads*
- * that file through {@see ProjectFiles::read()} to harvest its backing
- * services; nothing in this class writes anything, which is what makes the
- * three promises here (no stray stash file, the sidecar survives, the
- * client's own compose file is untouched) hold simultaneously -- proven here
- * by driving the real method rather than asserting the absence of a write
- * by reading the source.
+ * A recipe repo (framework/Dockerfile/Railpack strategy) that ships its own local-dev compose file with a Postgres
+ * sidecar. {@see RuntimeSidecars::runtimeSidecarsFromProject()} only reads that file through {@see ProjectFiles::read()},
+ * so no stash file appears, the sidecar survives and the client's file is untouched; the real method is driven.
  */
 class RuntimeSidecarsFromProjectTest extends TestCase
 {

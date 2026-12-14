@@ -125,23 +125,12 @@ def index_outdir(outdir):
     return found
 
 
-# Verdicts that state no conclusion about the app and must not be resumed on.
-#
-# `deploy-timeout` is written when our own poll window closed while the task
-# still read `running` — a host restart, an OOM kill, a stalled worker. Nothing
-# was learned about the app, so treating it as a result is how a reboot
-# permanently hides an app from the batch. The others are the same kind of
-# non-answer: we never got far enough to observe the application.
+# Verdicts that state no conclusion about the app (the run never got far enough
+# to observe it) and must not be resumed on.
 UNFINISHED_VERDICTS = frozenset({
     "deploy-timeout",
-    # A task the engine cancelled states nothing about the app. It means the
-    # work stopped without a verdict -- the worker was killed mid-deploy
-    # (`docker restart` of core, a host reboot, an OOM), or a person called
-    # cancel. Recording it as `deploy-failed` reads as "this app does not work"
-    # and hides it from every later run.
-    #
-    # A queue container restart interrupts deploys mid-clone and leaves them
-    # `deploy=cancelled`, which is not a fact about the app.
+    # A cancelled task (worker killed, host rebooted, or a person cancelled)
+    # says nothing about the app.
     "deploy-cancelled",
     "inspect-failed",
     "create-failed",
@@ -253,21 +242,10 @@ def write_report_md(rec, logtext, path):
         "## Failure evidence",
         "",
     ]
-    # The engine's task.error is empty on this engine (the rollback has
-    # already deleted the account and its per-line log), so the only copy of
-    # what went wrong is the failure line the pipeline itself logged:
-    # `Deploy failed: <first line>` followed by whatever the failing command
-    # printed. Take that block rather than only lines that start with a known
-    # error prefix -- a Yarn `➤ YN0000:` and the Python traceback under
-    # `error: subprocess-exited-with-error` are the failure, and neither
-    # begins with anything worth listing.
-    #
-    # Cut at the tail marker. The engine appends the last 150 lines of the
-    # deploy log *after* the "Deploy failed:" line, under
-    # `Last 150 lines of the deploy log (the rollback deletes it):` (see
-    # App\Lib\Task\DeployLogTail), so a fixed 30-line window put 30 lines of
-    # Maven `[INFO]` noise under a headline that a since-fixed selector had
-    # got wrong. The block ends where the engine says it ends.
+    # The rollback deletes the account and its log, so the only copy of the
+    # failure is the `Deploy failed: <first line>` block the pipeline logged.
+    # Take the whole block (failure output rarely has a known prefix), cut at
+    # the "Last 150 lines of the deploy log" tail the engine appends after it.
     all_lines = logtext.splitlines()
     evidence = []
     if rec.get("error"):
@@ -321,10 +299,7 @@ def cleanup_orphans(email, outdir, keep):
 
 def test_app(app, outdir, timeout_s, keep, email=DEFAULT_EMAIL, memory_limit=None):
     slug = slugify(app["title"])
-    # A retest overwrites result.json in place. What the earlier run found is
-    # kept under `previous` so a report can say "was X, now Y" rather than
-    # losing it — a deploy-failed from an engine defect since fixed otherwise
-    # reads as if the app had never been tested.
+    # A retest overwrites result.json; the earlier result is kept under `previous`.
     appdir = os.path.join(outdir, slug)
     previous = read_result(os.path.join(appdir, "result.json"))
     os.makedirs(appdir, exist_ok=True)
@@ -384,9 +359,8 @@ def test_app(app, outdir, timeout_s, keep, email=DEFAULT_EMAIL, memory_limit=Non
 
     # 2. create (also retried on transient clone 504s — a failed deploy is rolled back server-side)
     suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=4))
-    # Account names have a length limit the slug no longer respects; the cap
-    # here is about the username, not about identifying the app. `slug` stays
-    # full-length and is what every artifact and the resume check use.
+    # Account names have a length limit; `slug` stays full-length and is what
+    # every artifact and the resume check use.
     username = (slug[:11] + suffix)
     t0 = time.time()
     st, body = 0, None
@@ -397,14 +371,8 @@ def test_app(app, outdir, timeout_s, keep, email=DEFAULT_EMAIL, memory_limit=Non
             "git_repo": app["repo"],
             "git_branch": branch,
         }
-        # An account with no memory_limit is uncapped, and a build is not
-        # bounded by the runtime limits ServiceHardener applies. One tenant's
-        # `rustc` (7.9GB RSS) or `next build` (6.3GB) then triggers the
-        # kernel's *global* OOM killer, which took out core mid-run and turned
-        # 341 apps into `inspect failed: HTTP 0` -- recorded as real verdicts
-        # for repositories that were never even reached. Capped, an oversized
-        # build dies alone (CONSTRAINT_MEMCG) and the app gets an honest
-        # "needs more memory than the account has" instead.
+        # Uncapped, one oversized build triggers the host's global OOM killer,
+        # which can take core down; capped, it dies alone.
         if memory_limit:
             create_body["memory_limit"] = memory_limit
         st, body = api("POST", "/projects", create_body, timeout=300)
@@ -456,11 +424,8 @@ def test_app(app, outdir, timeout_s, keep, email=DEFAULT_EMAIL, memory_limit=Non
         tst, tbody = api("GET", f"/tasks/{task_id}", timeout=60)
         tdata = tbody.get("data", tbody) if isinstance(tbody, dict) else {}
         status = tdata.get("status", "unknown")
-    # Our poll window closing is not a verdict about the app. Ask the engine
-    # once more whether the job is really over: a deploy with a 20-minute build
-    # legitimately needs longer than --timeout, and recording that as
-    # `deploy-timeout` -- which resume then treats as a finished test -- both
-    # misreports a working app and hides it from every later run.
+    # The poll window closing is not a verdict: ask the engine once more
+    # whether the job is really over (a long build may outlast --timeout).
     if status in ("running", "queued", "unknown"):
         for _ in range(3):
             time.sleep(20)
@@ -478,11 +443,8 @@ def test_app(app, outdir, timeout_s, keep, email=DEFAULT_EMAIL, memory_limit=Non
     }
     wl(f"[deploy] status={status} seconds={rec['deploy']['seconds']}")
     say(slug, f"deploy finished: {status} in {rec['deploy']['seconds']}s")
-    # The task's own error field carries the condensed failure message even
-    # after the rollback deletes the per-line log. It has to be fetched
-    # *before* it can be announced: the say() used to sit above this block and
-    # read rec["deploy"]["error"], which is not set until the fetch below, so
-    # the one-line failure summary never printed on any run.
+    # The task's own error field keeps the condensed failure message even after
+    # the rollback deletes the per-line log; fetch it before announcing it.
     if status == "failed":
         tst, tbody = api("GET", f"/tasks/{task_id}", timeout=60)
         tdata = tbody.get("data", tbody) if isinstance(tbody, dict) else {}
@@ -560,16 +522,10 @@ def test_app(app, outdir, timeout_s, keep, email=DEFAULT_EMAIL, memory_limit=Non
         rec["verdict"] = "deploy-failed"
         if rec["deploy"].get("timed_out"):
             rec["verdict"] = "deploy-timeout"
-        # A cancelled task is not a failed deploy. The engine's reconciler sets
-        # `cancelled` for work that stopped without a verdict, so treating it as
-        # a conclusion about the app both misreports a working app and exempts
-        # it from every later run. {@see UNFINISHED_VERDICTS}
+        # A cancelled task is not a failed deploy (see UNFINISHED_VERDICTS).
         elif rec["deploy"].get("status") == "cancelled":
             rec["verdict"] = "deploy-cancelled"
-        # A failed deploy is rolled back, account and deploy-log included, so
-        # there is nothing for step 5 to fetch. Say so explicitly: the 304 of
-        # 305 deploy-failed apps that have no deploy-log.json otherwise look
-        # like a fetch that was skipped rather than one that could not succeed.
+        # A failed deploy is rolled back with its deploy-log; say so explicitly.
         rec["deploy_log_unavailable"] = {"status": None, "reason": "account rolled back"}
 
     # 5. delete this app's account. Orphan cleanup (accounts left behind by
@@ -660,12 +616,7 @@ def main():
                 old = read_result(os.path.join(args.outdir, slug, "result.json"))
             if old and old.get("verdict"):
                 if is_unfinished(old):
-                    # `deploy-timeout` (and anything else that means "we never
-                    # learned the answer") is not a result, it is a missing
-                    # one. Resuming on it makes the absence permanent: a host
-                    # reboot at 15:34 left clyocloud/notthre/depay recorded as
-                    # deploy-timeout, and the next run skipped all three as
-                    # already tested. Retest them.
+                    # An unfinished verdict is a missing result: retest it.
                     say(None, f"--- RETEST {slug} (unfinished: {old['verdict']})")
                 else:
                     say(None, f"--- DONE {slug} ({old['verdict']})")

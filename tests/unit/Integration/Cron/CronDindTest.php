@@ -87,7 +87,6 @@ class CronDindTest extends TestCase
             ->assertJsonValidationErrors('service');
     }
 
-    /** The list used to read the crontab and answered 500 before the deploy created the account. */
     public function test_listing_on_a_container_project_before_its_first_deploy_is_empty(): void
     {
         $this->user('dind');

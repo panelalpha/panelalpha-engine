@@ -25,9 +25,7 @@ class VaultHelpTest extends VaultTestCase
 
     public function test_an_unknown_type_falls_back_to_the_default_help(): void
     {
-        // Deliberately not a type that has a file. This used to be
-        // `cloudflare_api_token`, which then grew one -- the test kept passing
-        // by accident only until it did.
+        // Deliberately not a type that has a file.
         $html = SecretVaultEntry::help('some_other_secret');
 
         // No heading: the card's own title is the heading.

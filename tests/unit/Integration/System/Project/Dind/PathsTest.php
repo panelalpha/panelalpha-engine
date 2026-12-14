@@ -124,9 +124,7 @@ class PathsTest extends TestCase
         );
     }
 
-    /**
-     * D8 says "compose or PAEMD" — COMPOSE alone is not the whole rule.
-     */
+    /** The client override is layered for compose or PAEMD, not COMPOSE alone. */
     public function test_compose_files_layers_the_client_override_for_paemd_too(): void
     {
         $dind = $this->dindProject('faye', Strategies::PAEMD);
@@ -210,7 +208,7 @@ class PathsTest extends TestCase
     /**
      * composeStackIn() (used by CopyVolumes for a staging clone,
      * a directory that is not the account's own appDir()) layers the same
-     * way as composeFiles() (D8) — the run file (or the project's own, before
+     * way as composeFiles() — the run file (or the project's own, before
      * one exists) first, then the client override for compose/PAEMD, then the
      * engine override whenever present.
      */

@@ -34,8 +34,8 @@ use Tests\TestCase;
 
 /**
  * A host build from detection to its serving side: the prepare writes the predicted compose, one build runs, and what it
- * wrote decides what is served. A Next.js build that exported was served by a second recipe after a second build; a
- * SvelteKit build whose adapter-node detection read as adapter-static was served by nginx with no page to serve.
+ * wrote decides what is served: a Next.js build that exported needs no second build, and a SvelteKit adapter-node
+ * build is not served by nginx as static pages.
  */
 class HostBuildServingTest extends TestCase
 {

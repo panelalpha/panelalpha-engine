@@ -22,14 +22,6 @@ class CleanupDisconnectedDomains extends Command
     public function handle(): int
     {
         try {
-            // $webservers = [
-            //     'apache',
-            //     'nginx',
-            //     'nginx-proxy',
-            //     'litespeed',
-            //     'openlitespeed',
-            // ];
-
             $system = app(System::class);
             $webserver = $system->webserver();
             $webDomains = $webserver->listDomains();

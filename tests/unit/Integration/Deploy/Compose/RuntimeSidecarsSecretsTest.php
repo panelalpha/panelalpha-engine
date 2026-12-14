@@ -138,7 +138,7 @@ class RuntimeSidecarsSecretsTest extends TestCase
 
     /**
      * Compose refuses a service naming a secret it cannot fill: an unset `environment:`, an `external:` one outside
-     * Swarm, or a `content:` (a config's source, not a secret's). The database no longer reads it, and nothing else does.
+     * Swarm, or a `content:` (a config's source, not a secret's). Settled, the database does not read it and nothing else does.
      */
     #[DataProvider('unfilledSources')]
     public function test_a_settled_secret_only_the_database_read_is_declared_and_mounted_nowhere(string $declaration): void

@@ -12,8 +12,7 @@ use Symfony\Component\Yaml\Yaml;
 final class NodeRuntime implements Runtime
 {
     /**
-     * Majors the engine seeds into accounts, oldest first — the compiled-in
-     * fallback for the catalogue's `versions`.
+     * Majors the engine seeds into accounts, oldest first; the fallback for the catalogue's `versions`.
      *
      * @var list<int>
      */
@@ -33,18 +32,12 @@ final class NodeRuntime implements Runtime
 
     private const SERVER_ENTRIES = ['server.js', 'server.ts', 'server/index.js', 'server/index.ts'];
 
-    /**
-     * What `npm run` would have put on PATH, for a build script run without
-     * it (see {@see nginxAssetBuildCommand()}): the package's own, wherever it
-     * is built, as a site below its repository's root (mocha's docs/) is.
-     */
+    /** What `npm run` puts on PATH, for a build script run without it ({@see nginxAssetBuildCommand()}). */
     public const NODE_MODULES_BIN_PATH = 'export PATH="$PWD/node_modules/.bin:$PATH"';
 
     /**
-     * The variant a project compiling a dependency gets: the same Debian release and major, without `-slim`,
-     * carrying the python3, make and g++ `node-gyp rebuild` needs, the git a build script stamps a revision
-     * with, the bzip2 `tar jxf` unpacks phantomjs-prebuilt's archive with, and the curl a declared start script
-     * waits for its database with ({@see DeclaredStartCommand::needsFullImage()}).
+     * The non-slim variant of the same release and major: it carries python3, make, g++, git, bzip2 and curl
+     * for node-gyp, revision stamping, PhantomJS archives and start scripts ({@see DeclaredStartCommand::needsFullImage()}).
      */
     public const TOOLCHAIN_VARIANT = 'bookworm';
 
@@ -69,12 +62,8 @@ final class NodeRuntime implements Runtime
     ];
 
     /**
-     * Packages whose install downloads the PhantomJS binary as a `.tar.bz2` and unpacks it with `tar jxf`, which
-     * needs the system `bzip2` the slim image has not.
-     *
-     * `phantomjs-prebuilt` is what reaches for it directly (`phantomjs` is its own deprecated predecessor), and a
-     * project usually gets it in through a wrapper -- `html-pdf`, `phantom` -- so {@see needsBzip2()} reads the
-     * lockfile as well as the manifest: a wrapper is not a name this list could finish enumerating.
+     * Packages whose install unpacks the PhantomJS `.tar.bz2` with `tar jxf`, which needs the system `bzip2` the
+     * slim image lacks. Wrappers (`html-pdf`, `phantom`) pull them in, so {@see needsBzip2()} reads the lockfile too.
      *
      * @var list<string>
      */
@@ -84,8 +73,7 @@ final class NodeRuntime implements Runtime
     ];
 
     /**
-     * Build-config stems whose contents might run git; read, since a name says nothing (fluidd's git call
-     * is in `vite.config.inject-version.ts`).
+     * Build-config stems whose contents might run git; read, since the file name says nothing.
      *
      * @var list<string>
      */
@@ -103,11 +91,8 @@ final class NodeRuntime implements Runtime
     ];
 
     /**
-     * Packages whose install downloads a browser and unpacks it with the system `unzip`, which the slim image
-     * has not. Puppeteer's own dependency on the optional `yauzl` makes the extractor disappear without a
-     * trace, and its postinstall then fails on "no zip archiver is available" -- naming neither the program
-     * nor the image. Only the archiver puppeteer uses falls back to `unzip`; playwright and electron bring
-     * their own JS one and are not listed here.
+     * Packages whose install unpacks a downloaded browser with the system `unzip` when the optional `yauzl` is
+     * missing; the slim image lacks it. Playwright and electron bring their own extractor.
      *
      * @var list<string>
      */
@@ -240,8 +225,7 @@ final class NodeRuntime implements Runtime
     }
 
     /**
-     * The one entry point for "which Node does this project get": a second copy once seeded one image and ran
-     * another.
+     * The single answer to "which Node does this project get", so seeding and running use the same image.
      *
      * @param  array<string, mixed>  $package  an already-parsed package.json, when the caller has one
      */
@@ -280,15 +264,7 @@ final class NodeRuntime implements Runtime
 
     /**
      * Does installing this project unpack a browser with the system `unzip`, which the host compile's slim
-     * image lacks?
-     *
-     * `@puppeteer/browsers` extracts a downloaded Chrome with `unzip` and only falls back to its optional
-     * `yauzl`, so a tree where that optional package did not land fails the install of a browser the build
-     * never uses: Claude-of-Tanks, a Vite frontend whose puppeteer is a test-only devDependency, failed three
-     * deploys at `running` on "Extraction failed: no zip archiver is available".
-     *
-     * Only a direct declaration counts, the rule {@see declaresGitAtBuildDependency()} settled on: it costs a
-     * full image pull only where the project itself asks for the download.
+     * image lacks? Only a direct declaration counts, so the full image is pulled only where the project asks for it.
      *
      * @param  array<string, mixed>  $package  an already-parsed package.json, when the caller has one
      */
@@ -309,16 +285,8 @@ final class NodeRuntime implements Runtime
 
     /**
      * Does installing this project unpack a PhantomJS binary with the system `bzip2`, which the host compile's
-     * slim image lacks?
-     *
-     * `phantomjs-prebuilt`'s postinstall shells out to `tar jxf` on the 22 MB Linux archive. The slim image has
-     * `tar` and no `bzip2`, so the install dies with "Phantom installation failed ... Error extracting archive",
-     * and the only line naming the program sits fourteen lines into npm's block -- past the twelve a deploy
-     * reports -- so neither the user nor the engine's own rules ever see `bzip2`.
-     *
-     * The manifest rarely says it either: projects declare the wrapper (`html-pdf` depends on
-     * `phantomjs-prebuilt`), so the lockfile's tree is read too. That costs a full image pull exactly where the
-     * tree installs the downloader, and nothing on the projects that do not.
+     * slim image lacks? The install error never names `bzip2`, and projects usually declare only a wrapper,
+     * so the lockfile's tree is read too.
      *
      * @param  array<string, mixed>  $package  an already-parsed package.json, when the caller has one
      */
@@ -413,10 +381,7 @@ final class NodeRuntime implements Runtime
     private const GIT_GLOBAL_OPTION =
         '(?:-[cC]\s*\S+|--(?:git-dir|work-tree|exec-path|namespace)=\S+|--no-pager|--bare|-[pP])';
 
-    /**
-     * Does a dependency resolve over git, so `npm install` clones before any script runs? tine's
-     * `git+ssh://` dependencies failed with `git dep preparation failed`.
-     */
+    /** Does a dependency resolve over git, so `npm install` clones before any script runs? */
     private static function installsFromGit(ProjectContext $context, array $dependencies): bool
     {
         foreach (['dependencies', 'devDependencies', 'optionalDependencies'] as $section) {
@@ -443,12 +408,12 @@ final class NodeRuntime implements Runtime
         return false;
     }
 
-    /** A git source as a lockfile records it: npm's `git+ssh://`, yarn's `….git#<sha>` (grocy), pnpm's `type: git`. */
+    /** A git source as a lockfile records it: npm's `git+ssh://`, yarn's `….git#<sha>`, pnpm's `type: git`. */
     private const GIT_IN_LOCKFILE = '~git\+|git://|\.git#|\btype: git\b~';
 
     /**
      * A dependency value npm or yarn fetches by cloning: a git URL or host prefix, an https URL to a `.git`
-     * repository (grocy's), or the bare `owner/repo` GitHub shorthand.
+     * repository, or the bare `owner/repo` GitHub shorthand.
      */
     private static function isGitSpec(string $spec): bool
     {
@@ -541,10 +506,7 @@ final class NodeRuntime implements Runtime
         return $resolves('4') && ! $resolves('5');
     }
 
-    /**
-     * $build, run with OpenSSL's legacy provider when the project in
-     * $projectDir builds with webpack 4.
-     */
+    /** $build, run with OpenSSL's legacy provider when the project builds with webpack 4. */
     public static function withLegacyOpenssl(string $build, string $projectDir): string
     {
         if (trim($build) === '' || $projectDir === '' || ! self::needsLegacyOpenssl(ProjectContext::at($projectDir))) {
@@ -555,8 +517,7 @@ final class NodeRuntime implements Runtime
     }
 
     /**
-     * Does the parsed package.json name node-gyp anywhere — as a dependency,
-     * or in a script that runs it?
+     * Does the parsed package.json name node-gyp as a dependency or in a script?
      *
      * @param  array<string, mixed>  $package
      */
@@ -680,9 +641,6 @@ final class NodeRuntime implements Runtime
         return false;
     }
 
-    /**
-     * Is $token exactly one of {@see NATIVE_DEPENDENCIES}?
-     */
     private static function isNativeName(string $token): bool
     {
         foreach (self::NATIVE_DEPENDENCIES as $name) {
@@ -805,8 +763,8 @@ final class NodeRuntime implements Runtime
 
     /**
      * The declared version, raised to the oldest major the toolchain runs on: always a pinned pnpm 11's and
-     * `devEngines.runtime`'s, a direct dependency's `engines.node` when the project declared nothing (Angular 22) or
-     * declared alternatives that allow it (`^20.19.0 || ^22.12.0 || >=24.0.0` with a locked Angular CLI 22, svg-path-editor).
+     * `devEngines.runtime`'s, a direct dependency's `engines.node` when the project declared nothing or
+     * declared alternatives that allow it (`^20.19.0 || ^22.12.0 || >=24.0.0` with a locked Angular CLI 22).
      *
      * @param  array<string, mixed>  $package  an already-parsed package.json
      * @return array{0: string, 1: string, 2: ?string} raw constraint, source, resolved major
@@ -877,10 +835,8 @@ final class NodeRuntime implements Runtime
     }
 
     /**
-     * The Node `devEngines.runtime` asks for. pnpm 10.14+ installs that Node itself (`node@runtime:`) and runs every
-     * lifecycle script with it, so the image must be able to start it: Node 25+ needs libatomic1, which only the
-     * official images of those majors carry (`node:22-bookworm-slim` running a downloaded Node 26 exits 127).
-     * A floor, not a declaration: it raises the image to that major and never lowers what the project declared.
+     * The Node `devEngines.runtime` asks for, as a floor. pnpm 10.14+ runs lifecycle scripts with that Node, and
+     * Node 25+ needs libatomic1, which only the official images of those majors carry.
      *
      * @param  array<string, mixed>  $package
      * @return array{0: string, 1: string}|null
@@ -1163,7 +1119,7 @@ final class NodeRuntime implements Runtime
     }
 
     /**
-     * A bun project runs in bun's image, which has no npx or npm: a recipe's `npx next start` default crash-looped there.
+     * A bun project runs in bun's image, which has no npx or npm, so a recipe's `npx` start cannot run there.
      *
      * @param  array<string, mixed>  $resolved
      * @return array<string, mixed>
@@ -1179,8 +1135,8 @@ final class NodeRuntime implements Runtime
     }
 
     /**
-     * A recipe's `node index.js` default pointed at the declared entry point (CNCjs), but only when no index.js
-     * exists: a stale library `main` beside a real index.js got MODULE_NOT_FOUND. {@see SpaApiServe} fronts an API-only server.
+     * A recipe's `node index.js` default pointed at the declared entry point, only when no index.js exists, since
+     * a library `main` beside a real index.js can be stale. {@see SpaApiServe} fronts an API-only server.
      *
      * @param  array<string, mixed>  $resolved  the decision `finalizeWith` produced
      * @param  array<string, mixed>  $package  parsed package.json
@@ -1232,7 +1188,7 @@ final class NodeRuntime implements Runtime
     }
 
     /**
-     * `bin` (a program you run; CNCjs's `main` only exports), else `main`, both possibly built later, so only
+     * `bin` (a program you run; a `main` may only export), else `main`, both possibly built later, so only
      * their shape is checked; else a server file that exists.
      */
     private static function entryPoint(array $package, ProjectContext $context): ?string
@@ -1254,7 +1210,7 @@ final class NodeRuntime implements Runtime
 
     /**
      * The `bin` path for the package itself, string or map: the entry named after the package, not the first
-     * by JSON key order, else the first (CNCjs declares only `cnc`).
+     * by JSON key order, else the first.
      *
      * @param  array<string, mixed>  $package
      */
@@ -1368,19 +1324,8 @@ final class NodeRuntime implements Runtime
 
     /**
      * The app built through the repository's turbo task graph, when that graph is the only thing that
-     * builds the workspace packages it imports.
-     *
-     * GROWI (`github.com/growilabs/growi`): `apps/app` imports
-     * `@growi/core` and friends, which are `workspace:` dependencies whose package.json points at
-     * `dist/index.cjs` — written by their own `build`. The root package.json has no `build` script, so
-     * the recipe fell back to `next build` inside `apps/app`; Next loads `next.config.ts` before any
-     * build step, that file imports `@growi/core`, and the deploy dies on
-     * `Cannot find module '/app/apps/app/node_modules/@growi/core/dist/index.cjs'`. The repo's own
-     * `apps/app/turbo.json` declares `build` depending on `^build` and on its generated styles, so the
-     * filtered turbo build is what the repository itself runs (`pnpm run app:build`).
-     *
-     * Only engaged when a workspace dependency's declared entry files are all missing — otherwise the
-     * framework default is left alone.
+     * builds the workspace packages it imports (their `dist/` entry files are all missing from the checkout).
+     * A plain `next build` would load a config importing those unbuilt packages and fail.
      *
      * @param  array<string, mixed>  $partial
      */
@@ -1588,7 +1533,7 @@ final class NodeRuntime implements Runtime
 
     /**
      * Static HTML for nginx: `build-only`, else `build`, whose typecheck prefixes are dropped and the rest run with
-     * node_modules/.bin exported, since a `PATH=… cmd` prefix reaches only the first command (reveal.js).
+     * node_modules/.bin exported, since a `PATH=… cmd` prefix reaches only the first command.
      *
      * @param  array<string, mixed>  $scripts
      * @param  array<string, mixed>  $partial
@@ -1616,9 +1561,6 @@ final class NodeRuntime implements Runtime
         return '';
     }
 
-    /**
-     * Drop leading typechecker commands from a `build` script body.
-     */
     public static function stripTypecheckPrefix(string $script): string
     {
         $script = trim($script);

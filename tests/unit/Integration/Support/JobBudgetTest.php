@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 /**
  * One job budget, and every cap below it. A job's `$timeout`
- * SIGKILLs its worker, so an inner command capped at the same value was killed
+ * SIGKILLs its worker, so an inner command capped at the same value would die
  * with no cleanup.
  */
 class JobBudgetTest extends TestCase

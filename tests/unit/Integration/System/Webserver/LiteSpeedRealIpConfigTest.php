@@ -10,8 +10,8 @@ use Tests\TestCase;
 /**
  * Which peer (Open)LiteSpeed believes about the visitor's address. Left out, both believe X-Forwarded-For from any of
  * their own addresses, so a request made on the server itself could name any visitor as PHP's REMOTE_ADDR, and the
- * server-level accessControl that marks a trusted peer is the FIRST one in the file. A setting named `useIpInProxy`
- * was written before; neither server reads that key.
+ * server-level accessControl that marks a trusted peer is the FIRST one in the file. Neither server reads a key
+ * named `useIpInProxy`.
  */
 class LiteSpeedRealIpConfigTest extends TestCase
 {

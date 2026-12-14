@@ -80,7 +80,7 @@ final class SourceCheckFailed extends RuntimeException
         );
     }
 
-    /** The source serves only the retired wordpress-migrator, which this engine no longer talks to. */
+    /** The source serves only the retired wordpress-migrator, which this engine does not talk to. */
     public static function pluginOutdated(): self
     {
         return new self(

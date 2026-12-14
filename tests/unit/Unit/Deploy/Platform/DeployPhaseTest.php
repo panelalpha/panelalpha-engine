@@ -7,12 +7,8 @@ use App\Models\User as ModelsUser;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which lifecycle phase a boot belongs to.
- *
- * The container cannot work this out for itself: a marker file inside the
- * image is wiped by the next rebuild, and nothing else in there distinguishes
- * a first deploy from a redeploy. Only the engine knows, from the account's
- * deploy history, and it says so through PA_DEPLOY_PHASE.
+ * Which lifecycle phase a boot belongs to. A marker file inside the image is wiped by the next rebuild, so only the
+ * engine knows from the deploy history, and it passes PA_DEPLOY_PHASE.
  */
 class DeployPhaseTest extends TestCase
 {

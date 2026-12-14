@@ -36,8 +36,8 @@ final class StageResolver
     }
 
     /**
-     * The manifest's commands, then the app config's; an app config command with a manifest
-     * command's id replaces it rather than running beside it.
+     * The manifest's commands, then the app config's; an app config command with a manifest command's id
+     * replaces it.
      *
      * @param  list<PlatformCommand>  $manifest
      * @param  list<PlatformCommand>  $own

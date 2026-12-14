@@ -6,8 +6,6 @@ namespace App\Lib\Deploy\Detect;
  * The stage a repository Dockerfile should be built to. Docker builds the last stage, and a Dockerfile that ends
  * in its development stage then deploys a dev server: karlomikus/vue-salt-rim ends `FROM oven/bun:1 AS dev` with
  * `bun run dev` after its `prod` nginx stage, and the site answered Vite's 403 instead of the app.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class DockerfileStages
 {

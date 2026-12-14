@@ -9,12 +9,9 @@ use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * The phpMyAdmin SSO exchange answers only the phpMyAdmin container.
- *
- * "Any private address" used to be the rule, and every tenant container sits
- * on the same Docker network as core, so every tenant qualified. The sender now
- * has to be one of `services.phpmyadmin.sso_sources`, resolved per request so a
- * recreated container's new address is picked up.
+ * The phpMyAdmin SSO exchange answers only the phpMyAdmin container. Tenant containers share core's Docker
+ * network, so a private address is not enough: the sender must be one of `services.phpmyadmin.sso_sources`,
+ * resolved per request so a recreated container's new address is picked up.
  */
 class PmaSso
 {

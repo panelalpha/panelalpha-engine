@@ -103,14 +103,13 @@ class JsPackageManager
             }
         }
 
-        // Only pnpm reads a pnpm-workspace.yaml, and a repository that gitignores its lockfiles still commits one
-        // (certd/certd): installed with npm, its workspaces' dev dependencies trip npm's strict peer resolution.
+        // Only pnpm reads a pnpm-workspace.yaml; a repository that gitignores its lockfiles still commits one,
+        // and npm's strict peer resolution fails on its workspaces.
         if (isset($files['pnpm-workspace.yaml'])) {
             return 'pnpm';
         }
 
-        // A Bun project that gitignores bun.lock (tealios/errata: `"build": "bun install --frozen-lockfile && vite
-        // build"`): npm's fresh install refuses the peer ranges bun accepts (ERESOLVE), and its build runs bun anyway.
+        // A Bun project that gitignores bun.lock: npm refuses the peer ranges bun accepts (ERESOLVE).
         if (self::asksForBun($package)) {
             return 'bun';
         }
@@ -120,7 +119,7 @@ class JsPackageManager
 
     /**
      * Both a Bun lockfile and package-lock.json, and nothing that asks for Bun: a template's leftover
-     * Bun lockfile (Lovable commits one and documents `npm install`).
+     * Bun lockfile.
      *
      * @param  array<string, true>  $files
      * @param  array<string, mixed>  $package
@@ -358,8 +357,7 @@ class JsPackageManager
 
     /**
      * The script with its git-hook installers cut out, or null when nothing runnable is left. Only the hook
-     * commands go: `prisma generate && npx simple-git-hooks` keeps `prisma generate`, which a whole-script
-     * delete took with it (marumie's Prisma client was never generated, so `next build` failed type check).
+     * commands go: `prisma generate && npx simple-git-hooks` keeps `prisma generate`.
      */
     public static function stripGitHookInstallerScript(string $script, bool $sourcePresent = false): ?string
     {
@@ -494,8 +492,8 @@ class JsPackageManager
     }
 
     /**
-     * The repository-file matcher, only where the file is absent. It loops every match: inspecting only the
-     * first kept `node node_modules/foo/build.js && node scripts/y.js`.
+     * The repository-file matcher, only where the file is absent. It checks every match, so
+     * `node node_modules/foo/build.js && node scripts/y.js` is still caught.
      */
     private static function localScriptRule(bool $sourcePresent): string
     {
@@ -575,12 +573,8 @@ class JsPackageManager
     private const LOCAL_DEPENDENCY_PREFIXES = ['file:', 'link:', 'portal:'];
 
     /**
-     * A dependency that is a path in the repository rather than a registry entry — a vendored tarball
-     * (`file:vendor/schway.tgz`) or a sibling directory.
-     *
-     * The manager reads that path during the install itself, so an install from the manifests alone stops at
-     * ENOENT: jit declared `"schway": "file:vendor/schway-1.0.0-rc.2-39194f7.tgz"` and bun answered
-     * `error: ENOENT extracting tarball from schway`.
+     * A dependency that is a path in the repository rather than a registry entry (a vendored tarball or a
+     * sibling directory). The install reads it, so an install from the manifests alone fails with ENOENT.
      *
      * @param  array<string, mixed>  $package
      */
@@ -661,7 +655,7 @@ class JsPackageManager
 
     /**
      * Whether package.json `pnpm` or pnpm-workspace.yaml sets a build policy, which the flag must not override:
-     * pnpm 10 aborts on the conflict, and HedgeDoc's `better-sqlite3: false` was overridden.
+     * pnpm 10 aborts on the conflict.
      *
      * @param  array<string, mixed>  $package
      */
@@ -757,7 +751,7 @@ class JsPackageManager
     }
 
     /**
-     * Whether the install's lifecycle scripts or $build call `php` or `composer` (selfoss's postinstall), through
+     * Whether the install's lifecycle scripts or $build call `php` or `composer`, through
      * the scripts they run and, with $read, the gulpfile or Gruntfile they use and literal workspace members.
      *
      * @param  array<string, mixed>  $package
@@ -783,7 +777,7 @@ class JsPackageManager
 
     /**
      * Whether $build calls `bun` or `bunx` itself, or through the scripts it runs: then a Node image, which has
-     * no bun, can only fail with `bun: not found` (kanna's `build` is `bun run build:client && …`).
+     * no bun, can only fail with `bun: not found`.
      *
      * @param  array<string, mixed>  $package
      */
@@ -826,7 +820,7 @@ class JsPackageManager
     }
 
     /**
-     * A shell command in a string of a visited runner's config: OSPOS's gulp task runs `composer licenses`.
+     * A shell command in a string of a visited runner's config, such as a gulp task running `composer`.
      *
      * @param  callable(string): ?string  $read
      */
@@ -930,7 +924,7 @@ class JsPackageManager
 
     /**
      * Build/start for a workspace: `<kind>:<slug>`, then the root script (a bare `turbo build` gets `--filter`),
-     * else the framework default, run in the workspace, where its binary is installed (Teable's root has none).
+     * else the framework default, run in the workspace, where its binary is installed.
      *
      * @param  array<string, mixed>  $scripts
      * @param  array<string, mixed>  $partial
@@ -1038,9 +1032,8 @@ class JsPackageManager
 
     /**
      * One workspace package built through the repository's turbo task graph: its own `build` task, plus
-     * whatever that task declares it depends on (`^build`, generators) — turbo orders them, a bare
-     * `next build` cannot. GROWI's `apps/app/turbo.json` is the shape: `build` depends on `^build` and on
-     * the app's own generated styles, while its root package.json has no `build` script at all.
+     * whatever that task declares it depends on (`^build`, generators); turbo orders them, a bare
+     * `next build` cannot.
      */
     public static function turboWorkspaceBuild(string $pm, string $filter): string
     {
@@ -1114,7 +1107,7 @@ class JsPackageManager
     }
 
     /**
-     * A script is present only when it exists and is a non-empty string.
+     * A script counts only when it is a non-empty string.
      *
      * @param  array<string, mixed>  $scripts
      */
@@ -1162,7 +1155,7 @@ class JsPackageManager
 
     /**
      * Where the frontend build runs: the root `build` script, else the first declared workspace with one
-     * (Firefly III's v2), else null; `workspace` is '' for the root.
+     * else null; `workspace` is '' for the root.
      *
      * @param  array<string, mixed>  $package  the root package.json, decoded
      * @param  callable(string): ?array<string, mixed>  $packageAt  workspace path => its package.json, or null

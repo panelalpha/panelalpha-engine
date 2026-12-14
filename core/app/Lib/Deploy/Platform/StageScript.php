@@ -186,7 +186,7 @@ final class StageScript
 
     /**
      * Resolved for this project rather than through the overrides: those are keyed by the platform serve's id,
-     * and a recipe serve sharing that id ran the package.json default instead of its own.
+     * and a recipe serve sharing that id would get the package.json default instead of its own.
      *
      * @return list<string>
      */

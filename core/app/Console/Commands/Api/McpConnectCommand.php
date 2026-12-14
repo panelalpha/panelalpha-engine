@@ -97,12 +97,9 @@ class McpConnectCommand extends Command
     }
 
     /**
-     * Whether a prompt can be answered here at all.
-     *
-     * `Laravel\Prompts\select()` does not fail without a terminal: it returns its
-     * default. So an installer, a pipe or a `--no-interaction` run would silently
-     * mint a token for the first agent instead of saying which agents exist.
-     * `--bare` exists to be scripted, so it never asks either.
+     * Whether a prompt can be answered here. `Laravel\Prompts\select()` returns its default without a terminal,
+     * so a pipe or `--no-interaction` run would mint a token for the first agent. `--bare` is for scripts and
+     * never asks.
      */
     public function canAsk(): bool
     {

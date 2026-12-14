@@ -34,7 +34,7 @@ test.describe('main domain changes', () => {
         (await api.getUser(mover.username)).data.domain,
         'the rejected change must not have taken effect'
       ).toBe(mover.domain);
-      // Refused before the rename started: it used to save the new domain row first.
+      // Refused before the rename starts, so no new domain row is saved.
       const moverDomains = (await api.listUserDomains(mover.username)).data.map((d) => d.domain);
       expect(moverDomains, 'the old main domain is still listed').toContain(mover.domain);
       expect(moverDomains, 'the occupied domain was not added').not.toContain(occupant.domain);

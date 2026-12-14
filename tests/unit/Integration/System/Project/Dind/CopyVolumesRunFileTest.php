@@ -15,17 +15,10 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
 /**
- * Ticket 04: {@see DindCopyVolumesTest} never references the run-file name,
- * so nothing proved a volume-prepare pass targets the hardened run file
- * (ADR-0001) rather than the client's own compose file once one exists.
- *
- * {@see CopyVolumes::prepareVolumes()} builds its command through
- * {@see Paths::composeStackIn()} -- the same run-file-aware
- * chooser {@see \Tests\Integration\System\Project\Dind\PathsTest::test_compose_command_for_directory_uses_the_run_file_once_it_exists()}
- * already proves picks the run file over the client's -- so this closes the
- * one remaining question: that the call site actually reaches it, on a real
- * temp filesystem rather than a `sudo test -f` stub that cannot tell files
- * apart.
+ * A volume-prepare pass targets the hardened run file rather than
+ * the client's own compose file once one exists: {@see CopyVolumes::prepareVolumes()}
+ * reaches {@see Paths::composeStackIn()}, checked on a real temp filesystem
+ * rather than a `sudo test -f` stub that cannot tell files apart.
  */
 class CopyVolumesRunFileTest extends TestCase
 {

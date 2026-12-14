@@ -44,9 +44,7 @@ while [ "${#NEW_PASSWORD}" -lt 12 ]; do
 done
 NEW_PASSWORD=${NEW_PASSWORD:0:12}
 
-# Stop running DB
 echo "Stopping $CONTAINER_NAME"
-# docker stop "$CONTAINER_NAME" >/dev/null
 docker compose -f "$ENGINE_DIR/docker-compose.yml" stop "$CONTAINER_NAME"
 
 # Start temporary server with auth bypass

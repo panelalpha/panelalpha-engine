@@ -6,26 +6,12 @@ use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Lib\Apis\PanelAlpha;
 
 /**
- * PanelAlpha Monitoring: where an engine reports what it did.
+ * PanelAlpha Monitoring: where an engine reports what it did (deploy reports, recovered signals, bug reports).
+ * Separate from {@see PanelAlphaConnect}, which the engine calls to get something done: the two are deployed
+ * and reached apart, and an install may have one without the other.
  *
- * Metrics and telemetry — deploy reports, recovered signals, bug reports —
- * all of which are observations about this installation. Separate from the
- * Connect ({@see PanelAlphaConnect}): Connect is an
- * *integration* the engine calls to get something done (a WithoutDNS name
- * created, a licence resolved), and this is a sink the engine talks at. They
- * are two services, deployed apart, reachable apart, and an install may
- * reasonably have one and not the other.
- *
- * They used to be one variable, on the theory that "everything an engine
- * sends goes to the same host". That was wrong about the deployment and it
- * cost the telemetry a release: reports were addressed to Connect, which does
- * not serve the ingest and answers 405.
- *
- * Emptying the variable is a supported answer, not a misconfiguration: it
- * means "report nowhere". Building a bare path out of it would post the
- * engine's telemetry at whatever host a relative URL happened to resolve to,
- * so an unset value yields an empty string and every caller is expected to
- * check for one.
+ * An empty value means "report nowhere": it yields an empty string, which every caller checks, rather than a
+ * relative URL that would post telemetry to whatever host it resolved to.
  */
 final class PanelAlphaMonitoring
 {

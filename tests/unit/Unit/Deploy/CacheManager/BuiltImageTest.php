@@ -9,12 +9,8 @@ use App\Lib\Deploy\CacheManager\RubyBaseImage;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Recognising our own images, and what follows from getting it wrong.
- *
- * Nothing publishes `panelalpha/*`. A tag the engine does not recognise as its
- * own is handed to the pull path, 404s on Docker Hub, and ends at a pull
- * inside the account's nested NAT — 25 minutes and a dead deploy. So these are
- * not shape tests; each one stands for a failure mode.
+ * Nothing publishes `panelalpha/*`, so a tag not recognised as our own goes to the pull path, 404s on Docker Hub and
+ * stalls the deploy in a pull inside the account's nested NAT.
  */
 class BuiltImageTest extends TestCase
 {
@@ -34,11 +30,8 @@ class BuiltImageTest extends TestCase
     }
 
     /**
-     * The bug this class was written for.
-     *
-     * Ruby's mounted path freezes `panelalpha/ruby:…` as the deploy image, and
-     * the only thing that decided "ours" was PhpBaseImage's own prefix — so
-     * Ruby's base went to the registry ladder every time.
+     * Ruby's mounted path freezes `panelalpha/ruby:…` as the deploy image, so "ours" is not only PhpBaseImage's
+     * prefix; otherwise Ruby's base goes to the registry ladder.
      */
     public function test_a_ruby_base_is_ours(): void
     {
@@ -77,9 +70,7 @@ class BuiltImageTest extends TestCase
         $this->assertNull(BuiltImage::sourceImage(PhpBaseImage::repository()));
     }
 
-    // -------------------------------------------------------------------------
     // Variants: ours, reclaimable, and deliberately not rebuildable
-    // -------------------------------------------------------------------------
 
     public function test_a_variant_is_ours_and_names_the_same_upstream(): void
     {
@@ -121,16 +112,11 @@ class BuiltImageTest extends TestCase
         $this->assertSame('php:8.3-pale-moon', BuiltImage::sourceImage($tag));
     }
 
-    // -------------------------------------------------------------------------
     // Retention
-    // -------------------------------------------------------------------------
 
     /**
-     * The bug: `…-paFP-xEX` does not end in `-paFP`, so the old suffix check
-     * called every current variant superseded. Each prewarm run deleted the
-     * imagick base, and each account wanting imagick then paid the ~36s
-     * compile the variant exists to prevent — until the next run deleted the
-     * rebuilt one again.
+     * `…-paFP-xEX` does not end in `-paFP`, yet it is a current variant; reading it as superseded would make each
+     * prewarm run delete the imagick base and force the compile the variant exists to prevent.
      */
     public function test_a_current_variant_is_not_stale(): void
     {
@@ -173,9 +159,7 @@ class BuiltImageTest extends TestCase
         );
     }
 
-    // -------------------------------------------------------------------------
     // Reclaim under pressure
-    // -------------------------------------------------------------------------
 
     public function test_nothing_is_reclaimed_while_the_reserve_is_met(): void
     {

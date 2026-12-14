@@ -79,7 +79,7 @@ class DindProjectEnvironmentTest extends TestCase
         $this->assertSame('Demo', $env['APP_NAME']);
         $this->assertStringStartsWith('base64:', $env['APP_KEY']);
 
-        // An archive's .env left from a deploy before this fix: empty, untracked.
+        // An archive's .env left by an earlier deploy: empty, untracked.
         file_put_contents($this->projectDir . '/.env', "APP_KEY=\n");
         $this->forcedEnvironment($this->dindModel(['deploy_strategy' => 'laravel']), tracked: false)->apply();
         $this->assertSame($env['APP_KEY'], $this->vars((string) file_get_contents($this->projectDir . '/.env'))['APP_KEY']);
@@ -519,7 +519,7 @@ class DindProjectEnvironmentTest extends TestCase
     }
 
     /**
-     * ADR-0001 D3: a tracked `.env` is the client's. The overrides go to
+     * A tracked `.env` is the client's. The overrides go to
      * `.env.panelalpha` instead, attached only to the service whose own
      * `env_file` already loads `.env` -- not the database sidecar, which
      * never did.
@@ -620,8 +620,8 @@ class DindProjectEnvironmentTest extends TestCase
     }
 
     /**
-     * The pre-ADR-0001 behaviour: an untracked `.env` (or no git at all) is
-     * still merged in place, and no `.env.panelalpha` is created.
+     * An untracked `.env` (or no git at all) is merged in place, and no
+     * `.env.panelalpha` is created.
      */
     public function test_untracked_env_is_merged_as_before(): void
     {
@@ -1020,7 +1020,7 @@ class DindProjectEnvironmentTest extends TestCase
         $this->assertSame('0644', $this->mode('.env'));
     }
 
-    /** Merging env_vars into a .env a hook made 0600 used to rewrite it 0644. */
+    /** Merging env_vars into a .env a hook made 0600 keeps it 0600. */
     public function test_rewriting_env_never_widens_its_mode(): void
     {
         file_put_contents($this->projectDir . '/.env', "ADMIN_PASS=from-the-hook\n");

@@ -7,16 +7,8 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Str;
 
 /**
- * The inventory: what is stored, never the values.
- *
- * No option prints a secret, and there is deliberately no command that can:
- * the vault's whole point is that a pasted value goes to the code that needs
- * it and nowhere else. What this answers is the question an operator
- * actually has -- what is in here, what is it for, and which row do I delete.
- *
- * `purpose` is the column that earns its place. `type` is a category, and
- * three entries can all be `git_token`; since the secret can never be read
- * back, the purpose is the only thing that says which one is which.
+ * The inventory: what is stored, never the values; no command prints a secret. `purpose` tells entries of one
+ * `type` apart, since the secret cannot be read back.
  */
 class VaultSecretListCommand extends Command
 {

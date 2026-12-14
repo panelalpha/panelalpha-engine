@@ -13,13 +13,9 @@ use App\Lib\Deploy\Platform\Runtime\PhpRuntime;
 use PHPUnit\Framework\TestCase;
 
 /**
- * What replaced the generated PHP Dockerfile.
- *
- * The old `PhpDockerfileTest` asserted the shape of a file the engine no
- * longer writes. These are the invariants that took its place: that no
- * Dockerfile is produced, that the compose file the engine writes instead is
- * still recognisable as its own on the next detect pass, and that a deploy
- * pulls one image rather than a build's worth.
+ * A PHP deploy on the mounted runtime: no Dockerfile is produced, the compose
+ * file the engine writes instead is still recognisable as its own on the next
+ * detect pass, and a deploy pulls one image rather than a build's worth.
  */
 class PhpMountedRuntimeTest extends TestCase
 {
@@ -70,11 +66,8 @@ class PhpMountedRuntimeTest extends TestCase
 
     /**
      * A deploy resolves one tag, and it is the shared base rather than the
-     * official image that base is built from.
-     *
-     * PHP used to answer with the official tag and have the substitution done
-     * by a preload special case, so the recipe named one image and the account
-     * ran another. It goes through the same door as every other runtime now.
+     * official image that base is built from, so the recipe names the image
+     * the account runs.
      */
     public function test_the_recipe_names_the_shared_base_a_php_project_runs_on(): void
     {

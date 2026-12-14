@@ -482,7 +482,7 @@ class EngineUpdateTest extends TestCase
         $this->assertFalse((new EngineUpdate($this->system($fs)))->latest()['failed']);
     }
 
-    /** The updater died without writing an exit code: its pid no longer answers kill -0. */
+    /** The updater died without writing an exit code: its pid does not answer kill -0. */
     public function test_a_run_whose_process_is_gone_without_an_exit_code_is_failed(): void
     {
         $fs = new FakeUpdateFilesystem();

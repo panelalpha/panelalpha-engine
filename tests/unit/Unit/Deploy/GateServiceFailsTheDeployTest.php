@@ -6,27 +6,10 @@ use App\System\Project\Dind\AppLauncher;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A gate service that fails must fail the deploy.
- *
- * `docker compose up -d` runs without `--wait`, so it returns as soon as
- * containers are created and started and does not care what exit code a
- * one-shot service produces. A service that runs, refuses, and exits 1
- * therefore left `up -d` exiting 0 and the deploy reported successful.
- *
- * Manticore with the authentication its gate exists to require switched off:
- * `ready` prints its refusal and exits 1, `up -d` exits 0, the rebuild endpoint
- * returns success, and the account is published with an unauthenticated,
- * writable search engine on it. The failure is silent in the worst direction —
- * the thing the gate exists to prevent is exactly what ships.
- *
- * A gate is the only mechanism a recipe has to assert a post-condition
- * before the account goes live, and several rely on one: Manticore,
- * Baikal, Mattermost, Dolibarr.
- *
- * This is the narrower of the two fixes the issue offers. `--wait` also
- * waits on health checks, so it would start delaying or failing deploys that
- * pass today — worth measuring against real projects first, and not needed
- * here, because the exit codes are already there to read.
+ * A gate service that fails must fail the deploy. `docker compose up -d` runs without `--wait` and ignores a one-shot
+ * service's exit code, so the exit codes are read instead. A gate is how a recipe asserts a post-condition before the
+ * account goes live (Manticore's authentication, Baikal, Mattermost, Dolibarr). `--wait` is not used: it also waits on
+ * health checks, which would change deploys that pass.
  */
 class GateServiceFailsTheDeployTest extends TestCase
 {
@@ -119,8 +102,7 @@ class GateServiceFailsTheDeployTest extends TestCase
 
     /**
      * A gate that decides after a few seconds is still `running` when `up -d`
-     * returns. Measured: a Manticore gate with `sleep 8` before its refusal
-     * exited 1 eight seconds after the deploy was reported successful.
+     * returns, as a Manticore gate with `sleep 8` before its refusal is.
      */
     public function test_a_gate_still_running_is_waited_for(): void
     {

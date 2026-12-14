@@ -123,12 +123,9 @@ class ProjectGitTest extends TestCase
     }
 
     /**
-     * A bare `git init` has no remote history. Before this fix, connecting
-     * over an existing (e.g. previously deployed) directory reported
-     * connected:true with 0 branches and 0 commits until a separate
-     * `git_pull(strategy:force)` -- whose `clean -fd` could then delete an
-     * untracked file the directory already had. connect() must sync on its
-     * own, without that destructive step.
+     * A bare `git init` has no remote history, so connect() over an existing
+     * directory syncs on its own, without a forced pull's `clean -fd` that
+     * could delete an untracked file the directory already had.
      */
     public function test_connect_on_empty_dir_fetches_and_syncs_from_origin(): void
     {
@@ -291,7 +288,7 @@ class ProjectGitTest extends TestCase
         }
     }
 
-    /** The docs promise a 422 here too; push used to commit and push anyway. */
+    /** The docs promise a 422 here too. */
     public function test_push_blocked_on_deploy_managed_checkout(): void
     {
         $model = $this->dindModel();

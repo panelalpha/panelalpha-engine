@@ -6,10 +6,10 @@ use skoerfgen\ACMECert\ACME_Exception;
 use skoerfgen\ACMECert\ACMECert;
 
 /**
- * ACMECert that sends a refused request once. On a `rateLimited` answer with a Retry-After the library sent the same
- * request again at once, waiting only when the wait was under five minutes: Let's Encrypt's weekly limits name hours,
- * so every refused order was a second refused new-order. The refusal is a {@see RateLimited} with the authority's
- * retry time instead, for the caller to wait on. A stale nonce is still retried once, as the library does.
+ * ACMECert that sends a refused request once. On a `rateLimited` answer the library resends the request, waiting for
+ * the Retry-After only when it is under five minutes, and Let's Encrypt's weekly limits name hours, so the resend is
+ * refused too. The refusal is a {@see RateLimited} with the authority's retry time instead, for the caller to wait on.
+ * A stale nonce is still retried once, as the library does.
  */
 final class AcmeClient extends ACMECert
 {

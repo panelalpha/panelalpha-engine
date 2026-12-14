@@ -7,13 +7,8 @@ use App\Lib\Deploy\Detect\PhpExtensionAvailability;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Extensions a project needs that its image will not have.
- *
- * ownCloud is the case: `source_inspect` reported `deployable: true` while
- * holding both halves of the answer -- the project's `ext-*` and the image it
- * had resolved itself -- and the deploy then failed in the dependency stage on
- * "requires PHP extension ext-memcached … but it is missing from your system".
- * Two deploys were destroyed finding out what one comparison could say.
+ * Extensions a project needs that its image will not have (ownCloud's `ext-memcached`), so `source_inspect` does not
+ * report `deployable: true` for a deploy that fails in the dependency stage.
  */
 class PhpExtensionAvailabilityTest extends TestCase
 {
@@ -40,7 +35,7 @@ class PhpExtensionAvailabilityTest extends TestCase
         );
     }
 
-    /** memcached is in the baked set now, which is what unblocked ownCloud. */
+    /** memcached is in the baked set (ownCloud needs it). */
     public function test_memcached_is_available(): void
     {
         $this->assertSame(

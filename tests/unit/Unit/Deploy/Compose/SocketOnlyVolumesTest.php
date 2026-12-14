@@ -7,17 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * A service whose only mount was the Docker socket.
- *
- * The socket is stripped from every kept compose service, which is right --
- * handing a tenant the host's daemon is handing them the host. What was wrong
- * is what it left behind: an empty PHP array, which dumps as `volumes: {  }`,
- * a map rather than a sequence. Compose then refuses the entire file with
- * `services.traefik.volumes must be a array`, and the deploy fails on a file
- * the engine wrote itself, before any build starts.
- *
- * PhotoPrism found it: its traefik service mounts the socket and nothing else,
- * and upstream's compose.yaml is valid — the invalid YAML was ours.
+ * A service whose only mount was the Docker socket: once the socket is stripped, an empty `volumes` must be removed,
+ * since it dumps as a map (`volumes: {  }`) and Compose refuses the file. PhotoPrism's traefik service has this shape.
  */
 class SocketOnlyVolumesTest extends TestCase
 {

@@ -6,9 +6,8 @@ use App\Lib\Deploy\DetectProjectStrategy;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Sites a generator builds are built and served from its output folder: hugoDocs was a Go program (`no Go files in
- * /app`), poole/lanyon a folder of raw Liquid tags, and Gatsby, Docusaurus and v8.dev ran their `start` script, a dev
- * server on localhost or an unrouted port, so `/` answered 502.
+ * Sites a generator builds (hugoDocs, poole/lanyon, Gatsby, Docusaurus, v8.dev) are built and served from its output
+ * folder, not run as a Go program, served as raw Liquid tags, or started as a dev server on localhost.
  */
 class SiteGeneratorDetectionTest extends TestCase
 {

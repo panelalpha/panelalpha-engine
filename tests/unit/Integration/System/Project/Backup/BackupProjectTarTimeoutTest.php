@@ -13,9 +13,9 @@ use Tests\Support\HostCommand;
 use Tests\Support\LocalRoot;
 
 /**
- * `ProjectFiles::archive()` and `extract()` ran `tar`
- * through `execOnHost()`'s 600 s default, so a ~/project of tens of GB was
- * killed mid-tar. They must pass the job's long budget.
+ * `ProjectFiles::archive()` and `extract()` run `tar` with the job's long
+ * budget, not `execOnHost()`'s 600 s default, which a ~/project of tens of GB
+ * outlasts.
  *
  * That budget is shared with the other backup and restore steps, so a step is
  * capped at what is left of one deadline, not at the full window.

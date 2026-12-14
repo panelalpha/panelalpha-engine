@@ -7,22 +7,12 @@ use App\Lib\Deploy\Telemetry\Telemetry;
 use Illuminate\Console\Command;
 
 /**
- * File a bug about a deployed app, from the box it is running on.
+ * File a bug about a deployed app from the box it runs on, with no API token needed: the console half of `POST
+ * /bug-reports`.
  *
- * The console half of `POST /bug-reports`, and the surface that matters most:
- * the person who notices an app is wrong is usually the one SSHed into the
- * machine at the time, and asking them to go and find an API token first is how
- * a report turns into no report.
- *
- * The project is required, and everything expensive about the report is
- * gathered from it here: what the engine detects the application to be, a live
- * probe of every port it publishes, its last deploy, and the tail of that
- * deploy's log. What is left for a human is the two things only they know —
- * what went wrong, and what should have happened instead.
- *
- * `--dry-run` prints the report and sends nothing, for the same reason
- * `telemetry:show` exists: nobody should have to take the engine's word for
- * what it is about to say about their customers.
+ * The report gathers what the engine detects the application to be, a live probe of every port it publishes,
+ * its last deploy and that deploy's log tail; the person adds what went wrong and what should have happened.
+ * `--dry-run` prints the report and sends nothing.
  */
 class TelemetryBugReportCommand extends Command
 {
@@ -154,12 +144,8 @@ class TelemetryBugReportCommand extends Command
     }
 
     /**
-     * What the probe found, in the words the health report itself uses.
-     *
-     * `healthy` and `serving` answer different questions and the summary keeps
-     * both: something can answer on every port and still be serving the
-     * engine's own placeholder page, which is exactly the bug most worth
-     * filing.
+     * What the probe found, in the health report's words. Keeps both `healthy` and `serving`: an app can answer
+     * on every port and still serve the engine's placeholder page.
      *
      * @param  array<string, mixed>  $report
      */

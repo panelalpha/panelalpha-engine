@@ -3,12 +3,10 @@
 #
 #   bash scripts/retire-dockerhub-mirror.sh [path/to/.env]
 #
-# registry-proxy replaced it on the same host port, 127.0.0.1:5001. Its key is
-# gone from docker-compose.yml, so a plain `docker compose up -d` leaves the old
-# container holding the port and registry-proxy crash-loops, and `down -v`
-# never removes its cache volume, which nothing bounds. An .env naming
-# the old profile would start no proxy at all. Idempotent: install, update and
-# uninstall all run it.
+# registry-proxy uses the same host port, 127.0.0.1:5001, which the old
+# container would keep holding; `down -v` would never remove its cache volume,
+# and an .env naming the old profile would start no proxy at all. Idempotent:
+# install, update and uninstall all run it.
 set -u
 
 if ! command -v docker >/dev/null 2>&1; then

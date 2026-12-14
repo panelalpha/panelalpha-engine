@@ -8,12 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * The ladder, without a database or a network.
- *
- * What is checked here is the *order* and what each rung is called, because
- * that is the part a caller depends on: a project that comes back with
- * source `panelalpha_direct` is telling the caller its address is self-signed,
- * and a project on `local` is telling it nobody can open the site at all.
+ * The domain ladder, without a database or a network: its order and rung names are what a caller depends on
+ * (`panelalpha_direct` means a self-signed address, `local` means nobody can open the site).
  */
 class DomainPlanTest extends TestCase
 {
@@ -113,11 +109,8 @@ class DomainPlanTest extends TestCase
     }
 
     /**
-     * The zone is DNS and nothing else: it resolves whatever address the label
-     * spells, at any depth and private ranges included. So a host on a LAN
-     * gets a name every other machine on that LAN can open, where `.local`
-     * would have answered for nobody -- the engine registers no mDNS.
-     * panelalpha.online is the rung a private address really does lose, since
+     * The zone is DNS only and resolves whatever address the label spells, private ranges included, so a LAN host gets a
+     * name the LAN can open (the engine registers no mDNS). panelalpha.online is the rung a private address loses, since
      * the proxy has to reach the host from the internet.
      */
     public function test_a_private_address_still_gets_a_direct_name(): void

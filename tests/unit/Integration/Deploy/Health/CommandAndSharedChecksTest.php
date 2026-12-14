@@ -13,18 +13,13 @@ use Tests\Support\TestNetwork;
 /**
  * The `command` group, and the checks that belong to no runtime at all.
  *
- * The division is the point. A runtime group exists when that runtime
- * produces evidence nothing else can — PHP's error markup, Express's
- * `Cannot GET /`, the entry document nginx was pointed at. `compose` and
- * `dockerfile` produce none, because the engine did not write their recipe
- * and so has nothing specific to assert about the result; what breaks them is
- * a stock server page, a directory listing, a dev server or an unreachable
- * sidecar, and every one of those reads identically whoever built the image.
- * Those live in the baseline, where every runtime is asked them.
- *
- * The framework checks in `command` are the exception: Django's DisallowedHost
- * page reads the same whoever built the image, so compose and dockerfile
- * borrow that group. Each is guarded by `when: file:`.
+ * A runtime group exists when that runtime produces evidence nothing else can
+ * (PHP's error markup, Express's `Cannot GET /`). `compose` and `dockerfile`
+ * produce none; what breaks them (a stock server page, a directory listing, a
+ * dev server, an unreachable sidecar) lives in the baseline every runtime is
+ * asked. The framework checks in `command` (Django's DisallowedHost page) read
+ * the same whoever built the image, so compose and dockerfile borrow that
+ * group, each check guarded by `when: file:`.
  */
 class CommandAndSharedChecksTest extends TestCase
 {
@@ -67,7 +62,7 @@ class CommandAndSharedChecksTest extends TestCase
         return null;
     }
 
-    // ---- command -----------------------------------------------------
+    // command
 
     /**
      * The first thing a Django project does after a successful deploy, at a
@@ -149,7 +144,7 @@ class CommandAndSharedChecksTest extends TestCase
         $this->assertSame('framework_default', $report['serving']);
     }
 
-    // ---- the checks that belong to no runtime -------------------------
+    // the checks that belong to no runtime
 
     /**
      * The gap that moved this out of the node group: a Next.js project in a

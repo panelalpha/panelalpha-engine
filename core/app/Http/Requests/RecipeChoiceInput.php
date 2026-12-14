@@ -8,18 +8,9 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 /**
- * The `recipe` field, turned into the choice the deploy will follow.
- *
- * The companion to {@see DeployPlanInput}, one question earlier: a plan says
- * what this deploy runs, a recipe says which of the engine's recipes it runs
- * *from*. Every endpoint that starts a deploy accepts both, in the same shape
- * and with the same words for a rejection.
- *
- * Only the shape is checked here. Whether the engine has a recipe by that name
- * is settled by {@see PlatformSelector}, from the same
- * registry that would answer the question during a deploy — a validation rule
- * listing the ids would be a second copy of that list, to fall behind the first
- * the next time somebody adds a manifest.
+ * The `recipe` field, turned into the choice the deploy will follow: which of the engine's recipes it runs
+ * from, where {@see DeployPlanInput} says what it runs. Only the shape is checked here; whether the recipe
+ * exists is settled by {@see PlatformSelector}, from the same registry the deploy uses.
  */
 final class RecipeChoiceInput
 {

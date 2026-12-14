@@ -6,14 +6,9 @@ use App\Lib\Deploy\Sidecar\SidecarDialects;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The catalogue of what the engine knows about other people's vocabularies.
- *
- * Everything else about a compose service is derived from the file and the
- * image. Three things cannot be - the URL scheme an ecosystem answers to, the
- * driver name a framework knows it by, and which ports no web application
- * serves on - so they live as data. These tests hold the reader of that data
- * to its contract, including the part operators depend on: an unlisted engine
- * still deploys, it just gets no connection URL.
+ * The catalogue of what cannot be derived from a compose file or image: the URL scheme an ecosystem answers to, the
+ * driver name a framework knows it by, and which ports no web application serves on. An unlisted engine still deploys;
+ * it just gets no connection URL.
  */
 class SidecarDialectsTest extends TestCase
 {

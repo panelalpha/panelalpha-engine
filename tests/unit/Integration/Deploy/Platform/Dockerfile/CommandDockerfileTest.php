@@ -82,8 +82,8 @@ class CommandDockerfileTest extends TestCase
 
     public function test_the_staged_entrypoint_is_installed_rather_than_a_start_command(): void
     {
-        // ENTRYPOINT, not CMD, and the script branches on the deploy phase -
-        // which is why migrations no longer run on every container restart.
+        // ENTRYPOINT, not CMD, and the script branches on the deploy phase,
+        // so migrations do not run on every container restart.
         $dockerfile = $this->render(['image' => 'python:3.12']);
 
         $this->assertStringContainsString('ENTRYPOINT ["/panelalpha-entrypoint.sh"]', $dockerfile);
@@ -107,8 +107,8 @@ class CommandDockerfileTest extends TestCase
     }
 
     /**
-     * Memtly.Core's csproj runs `npm ci` during publish; the SDK image has no
-     * Node, so the build died with MSB3073 / exit 127.
+     * Memtly.Core's csproj runs `npm ci` during publish, and the SDK image has
+     * no Node.
      */
     public function test_a_build_needing_node_gets_it_copied_into_the_build_stage(): void
     {
@@ -139,8 +139,8 @@ class CommandDockerfileTest extends TestCase
     }
 
     /**
-     * Ranger's antrun step runs python3, which maven:3.9-eclipse-temurin-21 does not carry; the
-     * deploy died on `Cannot run program "python3"`. The layer sits before the source is copied,
+     * Ranger's antrun step runs python3, which maven:3.9-eclipse-temurin-21 does not carry. The
+     * layer sits before the source is copied,
      * so a rebuild of the same project reuses it.
      */
     public function test_a_build_that_runs_python3_installs_it_before_the_source_is_copied(): void

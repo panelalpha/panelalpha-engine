@@ -14,9 +14,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * A crontab entry is one line. A line break in the command made the cron
- * library throw after validation had passed (a 500), and one in a schedule
- * field was written through and split the entry into two crontab lines.
+ * A crontab entry is one line. The cron library throws on a line break in
+ * the command, and one in a schedule field would split the entry in two.
  */
 class CronLineBreakTest extends TestCase
 {

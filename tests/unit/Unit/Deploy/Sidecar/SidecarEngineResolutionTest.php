@@ -348,11 +348,7 @@ class SidecarEngineResolutionTest extends TestCase
         $this->assertTrue(SidecarEngine::isBackingService('store', $siblings['store'], [], $siblings));
     }
 
-    /**
-     * The point of the whole redesign: a datastore nobody has catalogued is
-     * still a datastore. It used to be dropped, and the project deployed with
-     * no database at all.
-     */
+    /** A datastore nobody has catalogued is still a datastore and is kept. */
     public function test_an_unknown_datastore_is_kept_even_though_it_is_on_no_list(): void
     {
         $siblings = [

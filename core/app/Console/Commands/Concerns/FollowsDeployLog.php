@@ -8,15 +8,11 @@ use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * A command that runs a deploy in its own process prints the deploy log as the
- * pipeline writes it: DeployLogStream is process-local, so the command
- * subscribes to the same lines the NDJSON API stream carries -- no polling,
- * no second process, and nothing to miss between reads.
+ * Prints the deploy log as the pipeline writes it, subscribed to the process-local DeployLogStream, so nothing
+ * is polled or missed.
  *
- * `--quiet-deploy` turns it off; `--verbose` adds the dim subprocess output,
- * which is the build's own stdout and runs to thousands of lines. Under
- * `--json` the log goes to stderr, so a caller that captures stdout still gets
- * nothing but the JSON.
+ * `--quiet-deploy` turns it off; `--verbose` adds the subprocess output. Under `--json` the log goes to stderr,
+ * so stdout carries only the JSON.
  */
 trait FollowsDeployLog
 {

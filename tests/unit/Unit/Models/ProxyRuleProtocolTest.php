@@ -38,9 +38,8 @@ class ProxyRuleProtocolTest extends TestCase
     }
 
     /**
-     * A deploy measured the app port over TLS and kept it; the next deploy passes https again
-     * (the project remembers it) and the rule keeps it. Only when the probe no longer finds TLS
-     * does a measured https go back to http -- a measurement never outlives the next one.
+     * A deploy measured the app port over TLS and kept it; the next deploy passes https again (the project remembers it)
+     * and the rule keeps it. Only when the probe stops finding TLS does a measured https go back to http.
      */
     public function test_a_measured_https_follows_the_probe(): void
     {

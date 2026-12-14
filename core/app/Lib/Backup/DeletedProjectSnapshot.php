@@ -11,15 +11,11 @@ use App\System\Services\Mysql;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * What a project was, taken before it is deleted and kept on each of its kept backups, so the backup can later be
- * restored into a new project the way restore-into restores one of a live project: `deleted_project` holds the
- * document, `mysql_password_hashes` the hash each MySQL user signs in with.
+ * What a project was before its delete, kept on each of its kept backups so restore-into can later restore it into a
+ * new project: `deleted_project` holds the document, `mysql_password_hashes` the hash each MySQL user signs in with.
  *
- * The rows are kept as stored: the project's `details` keep their secrets sealed with the engine's APP_KEY (the
- * environment variables, the login a recipe generated, the application database password), and the password hashes
- * sit under the `encrypted` cast, so a changed APP_KEY leaves both unreadable. The values restore-into derives from
- * the live project, and what it asks the MySQL server about each of the project's users (how it signs in and what it
- * is granted), are kept beside them, read the same way it reads them.
+ * The rows are kept as stored (secrets sealed with APP_KEY, hashes under the `encrypted` cast), so a changed APP_KEY
+ * leaves both unreadable. What restore-into reads from the live project and the MySQL server is kept beside them.
  */
 final class DeletedProjectSnapshot
 {

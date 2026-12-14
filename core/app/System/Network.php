@@ -283,8 +283,8 @@ class Network
     }
 
     /**
-     * No NAT translates an address on docker0, a Docker bridge or a veth, so a map from one was stored by the
-     * discovery from before uplinks were told apart, and binding the sites through it puts them on that bridge.
+     * No NAT translates an address on docker0, a Docker bridge or a veth, so a stored map from one is stale, and
+     * binding the sites through it puts them on that bridge.
      *
      * @param  list<string>  $dockerIps
      * @return list<Ipv4NatMap>

@@ -22,8 +22,7 @@ use ReflectionMethod;
 
 /**
  * A `vault:<key>` is resolved for every secret field, not only git_token and
- * env_vars. It used to be stored as the literal string `vault:<key>` -- long
- * enough to pass a min:8 rule -- so the credential silently became that text.
+ * env_vars: the literal `vault:<key>` is long enough to pass a min:8 rule.
  */
 class VaultSecretFieldTest extends VaultTestCase
 {

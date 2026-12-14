@@ -84,10 +84,8 @@ final class ProvisionCutoverTest extends TestCase
 
         $this->assertFileDoesNotExist($appRoot . '/System/Project/EnvironmentRebuild.php');
 
-        // The template fallback used to be written out at each call site, which
-        // is what this checked for by name. It now lives once on the aggregate;
-        // the callers just ask for a rebuild. DeploymentWiringTest covers the
-        // branch itself.
+        // The template fallback lives once on the aggregate and callers ask for a
+        // rebuild; DeploymentWiringTest covers the branch itself.
         $this->assertStringContainsString('function rebuildFromSource(', $source);
         $this->assertStringContainsString('prepareLinuxIsolation', $source);
 

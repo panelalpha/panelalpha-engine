@@ -7,16 +7,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The nginx config a site of documents is served by.
- *
- * Two things are worth asserting. The first is that it is not the single-page
- * config: a site of pages that answers every wrong URL with its front page
- * turns a 404 into a page saying the wrong thing, quietly.
- *
- * The second is the entry path. It comes out of a customer's repository and
- * goes into a config file, so a filename is a filename and anything that
- * could be read as nginx syntax is dropped rather than escaped -- serving
- * index.html, which is where this started and never worse.
+ * The nginx config a site of documents is served by. It is not the single-page config, which would answer every wrong
+ * URL with the front page. The entry path comes from a customer's repository, so anything that could be read as nginx
+ * syntax is dropped rather than escaped, falling back to index.html.
  */
 class StaticSiteNginxConfigTest extends TestCase
 {

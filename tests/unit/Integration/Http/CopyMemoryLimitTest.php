@@ -15,7 +15,7 @@ use Tests\TestCase;
 
 /**
  * A project created with the default memory limit stores the ceiling of that moment, 23934 MB on a host whose MemTotal
- * read 24446 MB; MemTotal now reads 24346 MB, so the ceiling is 23834 MB. Every copy still goes ahead, at that ceiling.
+ * read 24446 MB; with MemTotal at 24346 MB the ceiling is 23834 MB. Every copy still goes ahead, at that ceiling.
  */
 class CopyMemoryLimitTest extends TestCase
 {

@@ -70,18 +70,13 @@ foreach (['curl', 'json'] as $ext) {
 }
 
 /**
- * The scenario.
- *
- * Every expectation below was resolved with the engine's own code against a
- * clone of the repository, not guessed — re-derive any line with:
+ * The scenario. Every expectation comes from the engine itself; re-derive with:
  *
  *   php -r 'require "core/vendor/autoload.php";
  *           print_r(App\Lib\Deploy\Inspect\AppInspector::inspect($argv[1])["application"]);' <dir>
  *
- * `runtime` is written as "<id> <version>" and is checked against the
- * toolchain the engine reports for the repository, so a base-image change or
- * an upstream bump to composer.json shows up as a preflight warning rather
- * than as an unexplained jump in build time.
+ * `runtime` ("<id> <version>") is checked against the toolchain the engine
+ * reports, so an upstream version bump shows up as a preflight warning.
  */
 const FIXTURES = [
     [
@@ -90,13 +85,9 @@ const FIXTURES = [
         'repo' => 'https://github.com/matomo-org/matomo',
         'branch' => '6.x-dev',
         'strategy' => 'php',
-        // The PHP 8.1 half of the PHP set, and not by accident: Matomo
-        // declares `>=8.1.0`, and the engine takes the LOWEST minor that
-        // satisfies every constraint, so this is php 8.1 whatever anyone
-        // wishes. Kept as the 8.1 datapoint rather than fought with — 8.1 is
-        // also the lowest-priority base image in the host's prewarm plan, so
-        // it is the minor most likely to show a cold base-image cost.
-        // MATOMO_REPO/MATOMO_BRANCH point it at a fork if you want it on 8.3.
+        // Matomo declares `>=8.1.0` and the engine takes the lowest minor that
+        // satisfies it, so this is the php 8.1 datapoint. MATOMO_REPO and
+        // MATOMO_BRANCH point it at a fork.
         'runtime' => 'php 8.1',
         'env' => [],
         'repo_env' => 'MATOMO_REPO',
@@ -107,8 +98,7 @@ const FIXTURES = [
         'name' => 'laravel',
         'user' => 'laravel',
         'repo' => 'https://github.com/laravel/laravel',
-        // 12.x requires ^8.2 and would deploy on php 8.2. The 13.x branch
-        // requires ^8.3, which is what this scenario is asked to measure.
+        // 13.x requires ^8.3 (12.x would deploy on php 8.2).
         'branch' => '13.x',
         'strategy' => 'laravel',
         'runtime' => 'php 8.3',
@@ -119,22 +109,15 @@ const FIXTURES = [
         'name' => 'grav',
         'user' => 'grav',
         'repo' => 'https://github.com/getgrav/grav',
-        // Grav develops on `develop`; it is the repository's default branch,
-        // named here so the fixture cannot silently change branch under us.
+        // The default branch, named so the fixture cannot change branch silently.
         'branch' => 'develop',
         'strategy' => 'php',
-        // ^8.3 in composer.json, and composer.lock narrows nothing below it:
-        // the second PHP 8.3 application, on the plain `php` platform rather
-        // than a framework, so 8.3 is covered by two different code paths.
+        // The second PHP 8.3 app, on the plain `php` platform rather than a framework.
         'runtime' => 'php 8.3',
         'env' => [],
-        // The stock recipe deploys Grav and the site answers HTTP 500 — `Theme
-        // 'quark2' does not exist`. Grav's git repository ships `user/themes`
-        // and `user/plugins` EMPTY; the theme and the error/problems plugins
-        // are fetched by `bin/grav install`, which no platform recipe knows to
-        // run. Naming the build stage here replaces it, so composer install has
-        // to be restated: a stage given in the request takes over that stage
-        // entirely.
+        // Grav's repository ships user/themes and user/plugins empty; `bin/grav
+        // install` fetches them. A build stage given in the request replaces the
+        // recipe's, so composer install is restated.
         'stages' => [
             'build' => [
                 [
@@ -159,9 +142,7 @@ const FIXTURES = [
         'strategy' => 'nextjs',
         'runtime' => 'node 20',
         'env' => [],
-        // Deliberately the heavy half of the Node pair: yarn install plus a
-        // real `next build`. A pair of trivial apps measures the engine's
-        // fixed costs twice and its build path not at all.
+        // The heavy half of the Node pair: yarn install plus a real `next build`.
         'note' => 'yarn --frozen-lockfile + next build; needs no external service.',
     ],
     [
@@ -182,11 +163,8 @@ const FIXTURES = [
         'strategy' => 'express',
         'runtime' => 'node 22',
         'env' => [],
-        // The light end of the Node set, and the one with no build step at
-        // all: its manifest's build command is gated on the project declaring
-        // a `build` script and this repository declares none. That makes it
-        // the case that proves a mounted deploy does not depend on a build
-        // having produced an output directory.
+        // No `build` script, so no build step: a mounted deploy must not depend
+        // on a build output directory.
         'note' => 'npm install only, no build; engines.node pins 22.',
     ],
     [
@@ -197,8 +175,7 @@ const FIXTURES = [
         'strategy' => 'go',
         'runtime' => 'go 1.27',
         'env' => [],
-        // Compiles to `./app` inside the project, which is why Go needed
-        // nothing language-specific to run from a mounted directory.
+        // Compiles to `./app` inside the project.
         'note' => 'go build -o app ./...; serves on the platform port.',
     ],
     [
@@ -209,10 +186,8 @@ const FIXTURES = [
         'strategy' => 'java',
         'runtime' => 'java 17',
         'env' => [],
-        // The heavyweight of the set: `mvn package` was 106.7s of a 124.3s
-        // build in the older battery. Its jar lands in target/, and its start
-        // command globs for it -- which is why the mounted service runs the
-        // command through a shell.
+        // The heaviest build of the set. The start command globs for the jar in
+        // target/, so the mounted service runs it through a shell.
         'note' => 'mvn -B -DskipTests package; java -jar target/*.jar.',
     ],
     [
@@ -222,11 +197,8 @@ const FIXTURES = [
         'branch' => 'main',
         'strategy' => 'django',
         'runtime' => 'python 3.12',
-        // Without this the app serves a 500: its STORAGES uses whitenoise's
-        // manifest storage, and `{% static %}` on the index page has no
-        // manifest until collectstatic runs. DEBUG resolves the static URL
-        // unhashed instead. ALLOWED_HOSTS already contains 127.0.0.1, which
-        // is the Host the engine's health probe sends.
+        // whitenoise's manifest storage has no manifest until collectstatic
+        // runs, so `{% static %}` answers 500; DEBUG resolves the URL unhashed.
         'env' => ['ENVIRONMENT' => 'development'],
         'note' => 'sqlite, no external service.',
     ],
@@ -237,17 +209,10 @@ const FIXTURES = [
         'branch' => 'main',
         'strategy' => 'python',
         'runtime' => 'python 3.12',
-        // main.py ends in uvicorn.run(host='0.0.0.0', port=8000), which is the
-        // port the python platform manifest publishes. An app that binds
-        // 127.0.0.1 or another port would deploy and never answer.
+        // main.py binds 0.0.0.0:8000, the port the python platform publishes.
         'env' => [],
-        // The stock recipe deploys it and every request is a 500 — `TypeError:
-        // unhashable type: 'dict'` out of Jinja. The repository calls
-        // `templates.TemplateResponse('index.html', {...})`, the argument order
-        // Starlette 0.47 removed, and its requirements.txt pins nothing, so a
-        // fresh pip install gets the version that refuses it. Upstream rot, not
-        // an engine fault — constrained here rather than forked, and the
-        // constraint is visible in the report.
+        // The repository uses the TemplateResponse argument order Starlette 0.47
+        // removed and pins nothing, so Starlette is constrained here.
         'stages' => [
             'build' => [
                 [
@@ -262,12 +227,9 @@ const FIXTURES = [
 ];
 
 /**
- * The four measurements, and what each one is actually asking.
- *
- * They differ by exactly one thing each, which is the only way the numbers
- * mean anything: mode 2 minus mode 1 is what prewarming the host saves, mode 3
- * minus mode 2 is what the caches save, and mode 4 is the floor — what a
- * container costs to start when nothing has to be fetched, installed or built.
+ * The four measurements, each differing from the previous by one thing: mode 2
+ * minus mode 1 is what prewarming saves, mode 3 minus mode 2 what the caches
+ * save, and mode 4 is the cost of a bare container start.
  *
  * @var array<string, array{title: string, what: string, has: string, lacks: string}>
  */
@@ -301,7 +263,7 @@ const MODES = [
 /** Line offset large enough that a poll never carries the log body back. */
 const NO_LINES_OFFSET = 1000000000;
 
-// ---------------------------------------------------------------- arguments
+// Arguments
 
 $opts = [
     'url' => getenv('PA_API_URL') ?: '',
@@ -386,7 +348,7 @@ if ($fixtures === []) {
     exit(2);
 }
 
-// ------------------------------------------------------------------- client
+// Client
 
 /**
  * @param array<string, mixed>|null $body
@@ -426,8 +388,7 @@ function request_options(string $method, ?array $body, int $timeoutSec): array
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_TIMEOUT => $timeoutSec,
         CURLOPT_CONNECTTIMEOUT => 15,
-        // A speed test that dies on a self-signed certificate measures
-        // nothing. The engine is addressed by IP as often as by name.
+        // The engine is often addressed by IP, with a self-signed certificate.
         CURLOPT_SSL_VERIFYPEER => false,
         CURLOPT_SSL_VERIFYHOST => 0,
         CURLOPT_HTTPHEADER => [
@@ -445,8 +406,7 @@ function request_options(string $method, ?array $body, int $timeoutSec): array
 
 /**
  * Start a request without waiting for it, so the deploy log can be polled
- * while the deploy that writes it is still running. `POST /projects` does not
- * return until the application answers; on a cold Matomo that is minutes.
+ * while the deploy runs (`POST /projects` returns only once the app answers).
  *
  * @param array<string, mixed>|null $body
  * @return array{multi: CurlMultiHandle, handle: CurlHandle, started: float}
@@ -515,16 +475,12 @@ function message(mixed $body): string
     return substr(is_string($body) ? $body : '', 0, 300);
 }
 
-// ------------------------------------------------------------- the measuring
+// The measuring
 
 /**
- * Watch one deploy from the outside: the request that started it, the log it
- * writes while it runs, and the timings the engine computed once it stopped.
- *
- * Two clocks are kept on purpose. `client_seconds` is what the API caller
- * waited for, including request queueing and the engine's own bookkeeping;
- * `server.total_seconds` is what the deploy itself took. When they disagree
- * by more than a second or two, the gap is the engine, not the build.
+ * Watch one deploy from the outside: the request, the log it writes, and the
+ * timings the engine computed once it stopped. `client_seconds` is what the
+ * caller waited; `server.total_seconds` is what the deploy took.
  *
  * @param array{multi: CurlMultiHandle, handle: CurlHandle, started: float} $call
  * @return array<string, mixed>
@@ -585,9 +541,8 @@ function watch_deploy(string $username, array $call, ?string $previousLogId, int
         }
 
         if ($response !== null && $finalLog === null && $elapsed > 15) {
-            // The request came back and no log of this run ever appeared:
-            // either the endpoint refused it, or this project is not a dind
-            // project and never writes one.
+            // No log of this run appeared: the request was refused, or this is
+            // not a dind project.
             break;
         }
 
@@ -609,9 +564,7 @@ function watch_deploy(string $username, array $call, ?string $previousLogId, int
     }
     finish_async($call);
 
-    // One last read, after the deploy stopped: this is the response that
-    // carries the build breakdown, which the engine only computes for a
-    // finished deploy (or on ?build_timings=1, which costs a whole-log scan).
+    // The engine computes the build breakdown only for a finished deploy.
     $final = api('GET', "/projects/{$username}/deploy-log?offset=" . NO_LINES_OFFSET, null, 120);
     $finalEntry = is_array($final['body']) ? data($final['body']) : null;
     if (is_array($finalEntry) && ($finalEntry['status'] ?? 'none') !== 'none') {
@@ -645,19 +598,10 @@ function current_log_id(string $username): ?string
 }
 
 /**
- * Drop the host image a deploy of this runtime would otherwise reuse, so the
- * next deploy pays to build it. Mode 1, and the one thing here the REST API
- * cannot do: image state belongs to the host's Docker daemon, and the engine
- * exposes no endpoint that touches it.
- *
- * The pattern is derived from the toolchain the preflight resolved, so an
- * account on php 8.1 does not disturb the 8.3 base another test needs. PHP and
- * Ruby have a PanelAlpha-built shared base; Node, Python, Go and Rust use the
- * stock upstream image, and for those "not prewarmed" means the host has no
- * copy to seed into the account.
- *
- * Returns what it ran and what it removed, for the report — a measurement that
- * changed the host has to say so.
+ * Drop the host image a deploy of this runtime would reuse, so the next deploy
+ * builds it (mode 1). Runs over SSH: the REST API cannot change host images.
+ * Only the resolved toolchain's image is dropped. Returns what it ran and
+ * removed, for the report.
  *
  * @return array<string, mixed>
  */
@@ -674,9 +618,7 @@ function unprewarm(string $sshTarget, string $runtimeId, string $version, bool $
         return ['skipped' => "no known base image for runtime '{$runtimeId}'"];
     }
 
-    // Listed first, then removed by exact reference: a `docker rmi` driven by
-    // a grep over a format string is only as safe as the anchor on the
-    // pattern, and this one runs on somebody's production host.
+    // Listed first, then removed by exact reference: this may run on a production host.
     $list = sprintf(
         'docker images --format %s | grep -E %s',
         escapeshellarg('{{.Repository}}:{{.Tag}}'),
@@ -692,14 +634,8 @@ function unprewarm(string $sshTarget, string $runtimeId, string $version, bool $
         $removed[$image] = trim((string) shell_exec($rmi . ' 2>&1'));
     }
 
-    // Removing the tag is not enough to make the next build a real one:
-    // BuildKit keeps the layers, so the second app benchmarked on a given PHP
-    // minor rebuilds its base from cache in seconds. Pruning the host's build
-    // cache is what makes mode 1 mean "never built".
-    //
-    // Safe to prune here because tenant application builds run inside each
-    // account's own DinD daemon, not this one — the host's BuildKit cache
-    // holds the shared base images and nothing a customer owns.
+    // Removing the tag leaves BuildKit's layers, so the base would rebuild from
+    // cache. Safe to prune: tenant builds run in each account's own DinD daemon.
     $pruned = null;
     if ($deep) {
         $prune = sprintf('ssh -o BatchMode=yes %s %s', escapeshellarg($sshTarget), escapeshellarg('docker builder prune -af'));
@@ -721,13 +657,8 @@ function unprewarm(string $sshTarget, string $runtimeId, string $version, bool $
 }
 
 /**
- * What the public URL does, from wherever this script is running.
- *
- * `GET /projects/{u}/app/health` probes 127.0.0.1 inside the container, which
- * is the right check for "did the application boot" and says nothing about the
- * path a visitor takes: DNS, the host's proxy, TLS, and the vhost the deploy
- * wrote. This is that second question, and only that — it is not part of any
- * deploy timing.
+ * What the public URL does, from wherever this script runs: DNS, the host's
+ * proxy, TLS and the vhost, which the in-container health probe does not see.
  *
  * @return array<string, mixed>
  */
@@ -740,9 +671,7 @@ function public_check(string $domain): array
         CURLOPT_NOBODY => false,
         CURLOPT_TIMEOUT => 30,
         CURLOPT_CONNECTTIMEOUT => 10,
-        // A freshly created domain has no certificate of its own yet, and
-        // "the site is up but the cert is not" is a different finding from
-        // "the site is down". Record the verdict, do not fail on it.
+        // A fresh domain has no certificate yet: record the verdict, do not fail on it.
         CURLOPT_SSL_VERIFYPEER => false,
         CURLOPT_SSL_VERIFYHOST => 0,
         CURLOPT_FOLLOWLOCATION => false,
@@ -763,14 +692,11 @@ function public_check(string $domain): array
     ];
 }
 
-// ------------------------------------------------------------------ printing
+// Printing
 
 /**
  * One line for what answered: `8000 http HTTP 200 in 0.01s`, per port.
- *
- * `healthy: null` means the application publishes no port to probe, which is
- * not the same as a port that stayed silent — the report keeps them apart and
- * so does this.
+ * `healthy: null` means no port to probe, not a silent port.
  */
 function health_summary(mixed $report): string
 {
@@ -798,19 +724,10 @@ function health_summary(mixed $report): string
 }
 
 /**
- * The phases a deploy is made of, in order, with what each one actually does
- * and how its steps are recognised.
- *
- * The engine's own `phases` block answers "how long"; it does not answer "of
- * what". A 315-second `Starting application` milestone is the build, the
- * image export and the app booting in one line, and those are three different
- * people's problems. So every milestone the pipeline logs is assigned to a
- * phase here, and each phase prints its own steps underneath it.
- *
- * `patterns` are matched in order against the milestone text; the first phase
- * that claims a line owns it. Anything nothing claims lands in `other`, which
- * is printed rather than dropped — a phase model that silently loses time is
- * worse than no phase model.
+ * The phases a deploy is made of, in order. One engine milestone can span the
+ * build, the image export and the boot, so every milestone is assigned here.
+ * `patterns` match in order and the first phase wins; unmatched lines land in
+ * `other`, which is printed rather than dropped.
  *
  * @var array<string, array{what: string, patterns: list<string>}>
  */
@@ -846,15 +763,8 @@ const PHASE_MODEL = [
         ],
     ],
     'deploy-files' => [
-        // Named for the last thing it logs, which is not the same as what it
-        // spends its time on. Between `Using default environment variables` and
-        // the next line the pipeline writes, a Node deploy spends 13s with the
-        // host image present and 35s without it — the difference being a
-        // `docker pull` of node:20-bookworm-slim that is never logged, by a
-        // line that then reports the image as coming "from host cache". Any
-        // phase model built on the log inherits that blind spot, so this one
-        // says so out loud rather than presenting the whole window as file
-        // writing.
+        // Named for the last thing it logs; the window also holds an unlogged
+        // `docker pull` of the stock image when the host has none.
         'what' => 'writing the Dockerfile, compose file and environment — plus whatever else runs before the next logged line',
         'patterns' => [
             '/environment variables/i',
@@ -901,9 +811,6 @@ const PHASE_MODEL = [
     ],
 ];
 
-/**
- * Which phase a milestone belongs to.
- */
 function phase_of(string $step): string
 {
     foreach (PHASE_MODEL as $name => $phase) {
@@ -934,21 +841,9 @@ function layer_role(string $command): string
 }
 
 /**
- * Did this deploy pay to *build* the shared base image, or only to load one
- * the host already had?
- *
- * This is the difference between measurement mode 1 and mode 2, and it is not
- * a flag anyone passes — it is a fact about the host at the moment of the run,
- * so it is read back out of the log rather than assumed.
- *
- * There are three states, not two, and the third is a trap: `docker rmi`
- * removes the image *tag* and leaves BuildKit's layer cache untouched, so the
- * second app to be benchmarked on a given PHP minor rebuilds its base image
- * from cached layers in seconds and looks like a cheap no-prewarm deploy. A
- * base built with 0 layers cached takes minutes; the same base "built" again on
- * the same minor takes seconds with most layers cached. Same log line, two
- * completely different measurements — so the layer cache decides the wording,
- * not the log line alone.
+ * Whether this deploy built the shared base image, rebuilt it from cached
+ * layers, or loaded one the host had, read from the log. The layer cache
+ * decides between the first two: both log the same line.
  *
  * @param list<array<string, mixed>> $timeline
  * @param array<string, mixed> $build
@@ -981,9 +876,7 @@ function prewarm_verdict(array $timeline, array $build = []): string
     return match (true) {
         $sawBuild => 'base image BUILT from source during this deploy (host had neither the image nor its layers)',
         $sawLoad => 'base image loaded from the host (host was prewarmed)',
-        // Not the same as "this recipe has no base image": a rebuild does not
-        // reload one it already has, and saying "stock image recipe" here
-        // would be a claim about the recipe made from the absence of a line.
+        // A rebuild does not reload a base it already has; no line says nothing about the recipe.
         default => 'no base-image step in this run (already in the account, or a recipe that uses a stock image)',
     };
 }
@@ -1044,13 +937,8 @@ function print_timings(?array $timings): array
         $charged += (float) ($seconds ?? 0);
     }
 
-    // BuildKit layers are always *inside* some other phase, so listing them as
-    // a phase of their own means subtracting them from wherever they ran. That
-    // is not always `boot`: an app image is built inside the compose-up
-    // window, but the shared base image is built inside `base-image`, and on a
-    // deploy that has to build the base those layers are the extension
-    // compile, not the app. Charging the wrong phase makes the model sum past
-    // the deploy total — which is what the `accounted` line below is for.
+    // BuildKit layers run inside another phase (compose-up for the app image,
+    // `base-image` for the shared base), so they are subtracted from that one.
     $within = null;
     if ($buildSeconds > 0) {
         foreach (['boot', 'base-image'] as $candidate) {
@@ -1062,15 +950,11 @@ function print_timings(?array $timings): array
         if ($within !== null) {
             $buckets[$within]['seconds'] = max(0.0, $buckets[$within]['seconds'] - $buildSeconds);
         }
-        // With no phase big enough to have contained them, the layers are
-        // still worth listing — but claiming their seconds on top of a total
-        // that already includes them is not. Shown at zero, itemised below.
+        // No phase could have contained them: listed at zero, itemised below.
         $buckets['build'] = ['seconds' => $within === null ? 0.0 : $buildSeconds, 'steps' => [], 'within' => $within];
     }
 
-    // Recomputed rather than adjusted: moving the build out of `boot` must not
-    // change the total, and the only way to be sure of that is to add the
-    // buckets back up after the move.
+    // Recomputed so moving the build out of `boot` cannot change the total.
     $charged = 0.0;
     foreach ($buckets as $bucket) {
         $charged += $bucket['seconds'];
@@ -1086,9 +970,7 @@ function print_timings(?array $timings): array
     $report = [];
     foreach ($order as $name) {
         if (!isset($buckets[$name])) {
-            // Absent, not zero: a compose deploy pulls no base image, and
-            // printing 0s there would read as "instant" rather than "did not
-            // happen".
+            // Absent, not zero: a compose deploy pulls no base image.
             continue;
         }
         $seconds = round($buckets[$name]['seconds'], 1);
@@ -1110,10 +992,7 @@ function print_timings(?array $timings): array
         $report[$name] = ['seconds' => $seconds, 'what' => $what, 'steps' => []];
 
         foreach ($buckets[$name]['steps'] as $step) {
-            // The compose-up milestone is charged the whole window including
-            // the build, but the phase above it has had the build subtracted.
-            // Printing the raw number under a smaller total reads as an error
-            // unless it says why it is bigger.
+            // The milestone includes the build the phase total has subtracted.
             $note = ($name === 'boot' && $buildSeconds > 0 && (float) ($step['seconds'] ?? 0) > $seconds)
                 ? sprintf('   ← includes the %ss build listed above', round($buildSeconds, 1))
                 : '';
@@ -1125,10 +1004,7 @@ function print_timings(?array $timings): array
             );
             $report[$name]['steps'][] = $step;
 
-            // A single milestone charged many seconds is a window the pipeline
-            // went quiet in, not a step that took that long. Saying so is the
-            // difference between "writing files took 35s" and "35s passed and
-            // nothing was logged" — only one of which is a finding.
+            // A long milestone is a window with nothing logged, not one slow step.
             if ($name !== 'build' && (float) ($step['seconds'] ?? 0) >= 5.0 && count($buckets[$name]['steps']) === 1) {
                 printf(
                     "                   ↑ the pipeline logged nothing for these %ss; the work in this window is invisible\n",
@@ -1186,7 +1062,7 @@ function print_timings(?array $timings): array
     return ['phases' => $report, 'prewarm' => $verdict];
 }
 
-// ---------------------------------------------------------------------- run
+// Run
 
 $run = [
     'started_at' => date('c'),
@@ -1233,8 +1109,8 @@ foreach ($fixtures as $fixture) {
 
     printf("== %s (%s) %s%s\n", $name, $username, $fixture['repo'], $fixture['branch'] !== '' ? " @{$fixture['branch']}" : '');
 
-    // -- preflight: what will the engine make of this repository, and at what
-    //    toolchain version? Costs a shallow clone on the host and no deploy.
+    // Preflight: what the engine makes of this repository, and at what
+    // toolchain version. A shallow clone on the host, no deploy.
     $payload = ['source' => $fixture['repo'], 'type' => 'git'];
     if ($fixture['branch'] !== '') {
         $payload['branch'] = $fixture['branch'];
@@ -1309,10 +1185,7 @@ foreach ($fixtures as $fixture) {
         continue;
     }
 
-    // Modes 1 and 2 create the project; modes 3 and 4 need one that already
-    // exists. So an existing account is a conflict for the first pair and a
-    // prerequisite for the second, and asking for `--modes=rebuild` on an
-    // account that is there must not be refused as a name clash.
+    // Modes 1 and 2 create the project; modes 3 and 4 need an existing one.
     $creates = in_array('noprewarm', $modes, true) || in_array('cold', $modes, true);
     $existing = api('GET', "/projects/{$username}", null, 60);
 
@@ -1336,11 +1209,8 @@ foreach ($fixtures as $fixture) {
         printf("   deleted existing project (HTTP %d, %.1fs)\n", $delete['status'], $delete['seconds']);
     }
 
-    // The create payload is identical for modes 1 and 2 — the difference is
-    // entirely in what the host has before the request, which is the point.
-    // No `template`: the endpoint rejects a request carrying both, and a
-    // project with a `git_repo` is set to the dind template by the engine
-    // itself. Saying it twice is a 422, not a clarification.
+    // Same payload for modes 1 and 2. No `template`: a `git_repo` implies the
+    // dind template, and sending both is a 422.
     $body = [
         'username' => $username,
         'email' => $username . '@speed-test.invalid',
@@ -1359,19 +1229,16 @@ foreach ($fixtures as $fixture) {
         $body['env_vars'] = $fixture['env'];
     }
     if (($fixture['stages'] ?? []) !== []) {
-        // Commands this deploy runs, per stage. Applies to this request only —
-        // nothing is stored, so a later deploy without it is back on the
-        // platform's defaults. Named in the report so an overridden schedule
-        // is never mistaken for the recipe's own.
+        // Applies to this request only; named in the report so an override is
+        // never mistaken for the recipe's own commands.
         $body['stages'] = $fixture['stages'];
         printf("   stages   overridden for this deploy: %s\n", implode(', ', array_keys($fixture['stages'])));
     }
 
     $failed = false;
 
-    // -- mode 1: no prewarm. The host loses its base image for this runtime,
-    //    so the deploy has to build it; the account is then thrown away so
-    //    mode 2 starts from the same place, minus that one difference.
+    // Mode 1: no prewarm. The host drops its base image for this runtime; the
+    // account is then deleted so mode 2 starts from the same place.
     if (in_array('noprewarm', $modes, true) && !$failed) {
         echo "   " . MODES['noprewarm']['title'] . " — " . MODES['noprewarm']['what'] . "\n";
         $dropped = unprewarm((string) $opts['unprewarm'], $wantRuntime, (string) ($gotVersion ?? $wantVersion), $flags['unprewarm-deep']);
@@ -1394,17 +1261,14 @@ foreach ($fixtures as $fixture) {
             $failed = true;
         }
 
-        // Mode 2 needs a fresh account. Deleting here is not the "measure warm
-        // by redeploying" trap — that trap is using a delete to measure a
-        // rebuild. This is deliberately re-measuring a first deploy.
+        // Mode 2 measures a first deploy again, so it needs a fresh account.
         if (!$failed || !$flags['keep']) {
             $wipe = api('DELETE', "/projects/{$username}", null, 900);
             printf("      account removed for the next mode (HTTP %d, %.1fs)\n", $wipe['status'], $wipe['seconds']);
         }
     }
 
-    // -- mode 2: cold with prewarm. Account creation, clone, detect, base
-    //    image load, dependency install, build, boot.
+    // Mode 2: cold with prewarm.
     if (in_array('cold', $modes, true) && !$failed) {
         echo "   " . MODES['cold']['title'] . " — " . MODES['cold']['what'] . "\n";
         $call = start_async('POST', '/projects', $body, $timeout + 120);
@@ -1420,8 +1284,7 @@ foreach ($fixtures as $fixture) {
     }
 
     if ($failed) {
-        // Everything below needs a deployed application. Keep the account for
-        // inspection unless the caller asked for a clean host.
+        // Keep the account for inspection unless the caller asked for a clean host.
         if (!$flags['keep']) {
             api('DELETE', "/projects/{$username}", null, 900);
         }
@@ -1430,7 +1293,7 @@ foreach ($fixtures as $fixture) {
         continue;
     }
 
-    // -- what the engine believes it deployed, next to what the files say.
+    // What the engine believes it deployed, next to what the files say.
     $projectInspect = api('GET', "/projects/{$username}/inspect", null, 300);
     $projectReport = is_array($projectInspect['body']) ? data($projectInspect['body']) : null;
     $result['deployment'] = is_array($projectReport) ? ($projectReport['deployment'] ?? null) : null;
@@ -1439,8 +1302,7 @@ foreach ($fixtures as $fixture) {
         printf("      drift    %s\n", json_encode($result['drift'], JSON_UNESCAPED_SLASHES));
     }
 
-    // -- does it answer? The engine probes 127.0.0.1 inside the container, so
-    //    this needs no DNS and no certificate.
+    // The engine probes 127.0.0.1 inside the container: no DNS, no certificate.
     $health = api('GET', "/projects/{$username}/app/health", null, 120);
     $healthReport = is_array($health['body']) ? data($health['body']) : null;
     $result['health'] = $healthReport;
@@ -1454,9 +1316,7 @@ foreach ($fixtures as $fixture) {
         $failures[] = "{$name}: application did not answer its health probe";
     }
 
-    // The visitor's view, when the project has a domain that resolves. Not a
-    // deploy timing: it is reported next to one so a site that deployed
-    // perfectly and is unreachable from outside cannot be mistaken for a pass.
+    // The visitor's view, so a site unreachable from outside is not taken for a pass.
     if ($opts['domain-suffix'] !== '') {
         $project = api('GET', "/projects/{$username}", null, 60);
         $projectData = data($project['body'] ?? null);
@@ -1474,19 +1334,12 @@ foreach ($fixtures as $fixture) {
         }
     }
 
-    // -- mode 3: rebuild in place. The production cache path. Deleting and
-    //    redeploying instead would destroy the account's BuildKit cache and
-    //    measure a first deploy twice.
+    // Mode 3: rebuild in place, the production cache path.
     if (in_array('rebuild', $modes, true)) {
         echo "   " . MODES['rebuild']['title'] . " — " . MODES['rebuild']['what'] . "\n";
         $previous = current_log_id($username);
-        // The same stage overrides the create used. `stages` applies to the
-        // request that carries it and is not stored, so a rebuild without it
-        // runs the platform's default commands — which is a different build,
-        // and measured as a cache miss that says nothing about the cache.
-        // Observed exactly that: fastapi's cold install carried a version pin
-        // and its rebuild did not, so `pip install` re-ran and the ratio read
-        // 0.222 for a reason that had nothing to do with caching.
+        // `stages` is not stored, so the rebuild repeats the create's overrides
+        // to build the same thing.
         $rebuildBody = ($fixture['stages'] ?? []) !== [] ? ['stages' => $fixture['stages']] : [];
         $call = start_async('POST', "/projects/{$username}/rebuild", $rebuildBody, $timeout + 120);
         $warm = watch_deploy($username, $call, $previous, $timeout);
@@ -1503,8 +1356,7 @@ foreach ($fixtures as $fixture) {
         }
     }
 
-    // -- mode 4: restart. Container boot with no build at all. Compare it
-    //    against itself over time, not against a bare `docker compose up`.
+    // Mode 4: restart, a container boot with no build.
     if (in_array('restart', $modes, true)) {
         echo "   " . MODES['restart']['title'] . " — " . MODES['restart']['what'] . "\n";
         $restart = api('POST', "/projects/{$username}/containers/action", ['action' => 'restart'], $timeout);
@@ -1543,7 +1395,7 @@ $run['host']['metrics_after'] = data($metricsAfter['body'] ?? null);
 $run['finished_at'] = date('c');
 $run['failures'] = $failures;
 
-// ------------------------------------------------------------------ summary
+// Summary
 
 echo str_repeat('=', 118), "\n";
 echo "THE FOUR MEASUREMENTS (seconds of deploy time, as the engine recorded them)\n\n";

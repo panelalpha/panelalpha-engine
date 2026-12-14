@@ -7,18 +7,12 @@ use App\System\Privileged;
 use GuzzleHttp\Client;
 
 /**
- * The Docker Hub login registry-proxy pulls with.
+ * The Docker Hub login registry-proxy pulls with. Every Docker Hub pull on this host goes through
+ * panelalpha-registry-proxy, so this one login sets the rate limit for the whole engine. It lives only in
+ * `REGISTRY_PROXY_USERNAME/PASSWORD` in compose's `.env`, which core sees through its /opt/panelalpha mount.
  *
- * Every Docker Hub pull on this host goes through panelalpha-registry-proxy:
- * account daemons and the host daemon both mirror to it. So this one login
- * decides the rate limit for the whole engine, and it is the only place a Hub
- * credential should live: `REGISTRY_PROXY_USERNAME/PASSWORD` in the engine's
- * compose `.env`, which core sees at the same path through its /opt/panelalpha
- * mount.
- *
- * A pull-through proxy serves anything its login can read to every account,
- * private repositories included, which is why a login is checked for those
- * before it is saved.
+ * A pull-through proxy serves anything its login can read to every account, so a login is checked for private
+ * repositories before it is saved.
  */
 final class DockerHubLogin
 {

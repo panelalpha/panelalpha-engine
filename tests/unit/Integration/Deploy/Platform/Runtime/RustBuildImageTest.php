@@ -18,16 +18,13 @@ use Tests\Support\RustBuildImageFixtures;
  *     rust:1-slim-bookworm  g++ MISSING   pkg-config MISSING
  *                           no openssl headers                  no libssl.so
  *
- * A host compile runs as the account, so `RustRuntime::systemPackages()` --
- * which wants to apt-get `build-essential pkg-config libssl-dev` -- cannot
- * install any of it. Every crate with a build script that probes for a
- * compiler, a header or a library therefore fails, and says so about the
- * crate: `rust-librocksdb-sys` for want of libclang, `openssl-sys` for want of
- * the headers, `glib-sys`, `libsodium-sys`, `libduckdb-sys` the same way.
+ * A host compile runs as the account, so `RustRuntime::systemPackages()`
+ * (`build-essential pkg-config libssl-dev`) cannot be installed, and every
+ * crate whose build script probes for a compiler, a header or a library
+ * (`openssl-sys`, `rust-librocksdb-sys`, `libsodium-sys`, ...) fails.
  *
- * The catalogue can point the runtime somewhere else, and when an operator has
- * done that the compile has to follow -- guessing the other way would compile
- * in an image the app does not run in, which is the bug this exists to avoid.
+ * When the catalogue points the runtime at another image, the compile follows
+ * it, so it never compiles in an image the app does not run in.
  */
 class RustBuildImageTest extends TestCase
 {

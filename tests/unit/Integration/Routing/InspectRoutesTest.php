@@ -10,13 +10,11 @@ use Tests\TestCase;
 /**
  * One question, one word.
  *
- * "What would this deploy as" is asked two ways — of a repository or a path,
- * which no account owns yet, and of a project that already has files. They ran
- * through the same detection and returned the same fields under two different
- * names: `/source/inspect` against `/source-inspection`, `subdirectory`
- * against `path`. These pin the rename, and pin the older spellings still
- * answering, because a deprecation that quietly stops working is just a break
- * with a nicer name.
+ * "What would this deploy as" is asked two ways -- of a repository or a path,
+ * which no account owns yet, and of a project that already has files -- through
+ * the same detection under the same names. The older spellings still answer,
+ * because a deprecation that quietly stops working is just a break with a
+ * nicer name.
  */
 class InspectRoutesTest extends TestCase
 {

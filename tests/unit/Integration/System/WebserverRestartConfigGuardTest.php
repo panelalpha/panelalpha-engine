@@ -12,15 +12,10 @@ use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
- * A restart is the one webserver path with no fallback.
- *
- * sites-http crash-looped, and every operation that reaches into it
- * answered 422 `container is restarting`. A reload is not the cause -- a master
- * handed an unusable config keeps serving the one it booted with. A *restart*
- * is: the container exits on the `[emerg]` and loops under `restart: always`.
- * On the app-nginx image, a vhost naming a certificate that went with a deleted
- * account takes it down with `cannot load certificate`, which is the breakage
- * `pruneDomainConfigs()` exists to remove.
+ * A restart is the one webserver path with no fallback: a reload keeps the
+ * config the master booted with, but a restarted container exits on the
+ * `[emerg]` and loops under `restart: always` (on the app-nginx image, a vhost
+ * naming a removed certificate is enough).
  *
  * So every path that restarts the container tests the config first -- the
  * queued one included, where the broker runs the test next to the restart. The
@@ -106,11 +101,7 @@ class WebserverRestartConfigGuardTest extends TestCase
         ];
     }
 
-    /**
-     * The bug this file missed the first time: the guard sat on the reload
-     * branch, and the branch that restarts the container -- the only one that
-     * can crash-loop it -- went out unguarded.
-     */
+    /** The branch that restarts the container is the one that can crash-loop it, so it is guarded too. */
     public function test_the_queued_rebind_restart_asks_for_the_job_that_tests_the_config_first(): void
     {
         $commands = [];

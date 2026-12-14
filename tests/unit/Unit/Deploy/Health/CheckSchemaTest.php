@@ -8,20 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * The schema an editor validates a check file against, and the parser that
- * reads it, have to be the same vocabulary.
- *
- * Nothing tied them together, and the drift was real rather than theoretical:
- * `expect` gained `path` and `json` in the parser and the schema was updated
- * beside it, but nothing would have failed if it had not been. Worse, the
- * shipped check files were never validated at all -- so a `$schema` reference
- * pointing at a file that does not exist, which is what a recipe's first check
- * shipped with, went unnoticed until it was read by eye.
- *
- * The same shape {@see \Tests\Integration\Deploy\Platform\SourceRecipeTest} already
- * uses for the manifest schemas: the lists are asserted equal, so adding a key
- * to one and forgetting the other is a failing test rather than a silent
- * divergence.
+ * The schema an editor validates a check file against and the parser that reads it share one vocabulary: the lists
+ * are asserted equal, as {@see \Tests\Integration\Deploy\Platform\SourceRecipeTest} does for the manifest schemas.
  */
 class CheckSchemaTest extends TestCase
 {
@@ -113,13 +101,9 @@ class CheckSchemaTest extends TestCase
     }
 
     /**
-     * Every shipped check file names a schema that exists.
-     *
-     * A `$schema` in the first line is the whole of what an editor obeys, and a
-     * wrong one is invisible: the file parses, the engine reads it, and only
-     * the person editing it loses completion and validation without knowing.
-     * A recipe's first check shipped with `../_schema.json`, which resolves to
-     * nothing from `sources/<host>/<owner>/<repo>/checks/<group>/`.
+     * Every shipped check file names a schema that exists: a wrong `$schema` is invisible, since the file still parses and
+     * only the editor loses completion. `../_schema.json` resolves to nothing from
+     * `sources/<host>/<owner>/<repo>/checks/<group>/`.
      */
     public function test_every_check_file_names_a_reference_that_resolves(): void
     {

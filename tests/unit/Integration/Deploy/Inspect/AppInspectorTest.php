@@ -7,13 +7,9 @@ use App\Lib\Deploy\Inspect\AppInspector;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The inspection endpoint's report, built from a temp directory.
- *
- * The class has no Laravel dependencies, so this extends the plain PHPUnit
- * TestCase. What is worth asserting is not that detection works — that is
- * DetectProjectStrategyTest's job and this calls the same code — but that the
- * report says the same thing the deploy would do, and that it never carries a
- * value out of an .env file.
+ * The inspection endpoint's report, built from a temp directory: it says what
+ * the deploy would do (detection itself is DetectProjectStrategyTest's job),
+ * and never carries a value out of an .env file.
  */
 class AppInspectorTest extends TestCase
 {

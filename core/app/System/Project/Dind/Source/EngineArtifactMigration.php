@@ -12,7 +12,7 @@ use App\System\Project\Dind\Paths;
 use Closure;
 
 /**
- * One-off cleanup into the ADR-0001 layout: a reserved run file, no stashes, the client's files back as git has
+ * One-off cleanup into the current checkout layout: a reserved run file, no stashes, the client's files back as git has
  * them. Never restarts a container: the compose project name does not depend on the file names it moves.
  */
 final class EngineArtifactMigration

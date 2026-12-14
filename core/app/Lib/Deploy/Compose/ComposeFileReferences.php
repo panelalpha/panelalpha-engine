@@ -5,8 +5,6 @@ namespace App\Lib\Deploy\Compose;
 /**
  * A compose file's top-level `secrets:` and `configs:`, and which of them its services name: a service keeps
  * its `secrets: [db_password]` only while the file still declares `db_password`.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class ComposeFileReferences
 {

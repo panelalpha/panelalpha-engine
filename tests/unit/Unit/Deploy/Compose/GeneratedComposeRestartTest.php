@@ -9,14 +9,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 use Tests\Support\TestNetwork;
 
-/**
- * Every compose file the engine generates must survive a restart.
- *
- * Docker's own default is `restart: no`, so a generator that forgets the key
- * produces an app that comes up on the deploy that created it and never
- * again. It is invisible until the host reboots — which is exactly how it was
- * found: static sites stayed down while every other platform's came back.
- */
+/** Every generated compose file sets a restart policy; Docker's default `restart: no` leaves the app down after a host reboot. */
 class GeneratedComposeRestartTest extends TestCase
 {
     public function test_a_generator_that_says_nothing_still_gets_a_policy(): void

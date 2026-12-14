@@ -11,8 +11,6 @@ use App\Lib\Deploy\Port\EnvVarDefault;
  * The checkout belongs to the account's uid; an image that drops to its own
  * user (stringer's uid 1000) cannot write a file it is handed, though it works
  * on a workstation where the developer happens to be uid 1000 too.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class WritableProjectBinds
 {

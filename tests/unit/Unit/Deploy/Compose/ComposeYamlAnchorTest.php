@@ -7,15 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * Compose files Docker reads and Symfony does not.
- *
- * Lychee declares an anchor on a line of its own. Docker accepts the file —
- * it is the project's own, and it works — while Symfony's parser rejects it
- * with "Mapping values are not allowed in multi-line blocks". That exception
- * came back from `project_create` verbatim, and the rollback deleted the
- * deploy log before anyone could see why.
- *
- * The rescue is a fallback, never a rewrite of a file that already parses.
+ * Compose files Docker reads and Symfony's parser does not, such as Lychee's anchor on a line of its own ("Mapping
+ * values are not allowed in multi-line blocks"). The rescue is a fallback, never a rewrite of a file that parses.
  */
 class ComposeYamlAnchorTest extends TestCase
 {
@@ -101,14 +94,7 @@ class ComposeYamlAnchorTest extends TestCase
         }
     }
 
-    /**
-     * Baserow writes the anchor with a comment after it. The rescue's regex
-     * was anchored end-of-string, so the line did not match, the rescue never
-     * fired, and `project_create` refused the repo with "The compose file in
-     * this project could not be read as YAML" -- for a file declaring nine
-     * services. An anchor with something said about it is still an anchor
-     * alone on its line.
-     */
+    /** Baserow writes the anchor with a comment after it; that is still an anchor alone on its line. */
     public function test_an_anchor_with_a_trailing_comment_is_still_rescued(): void
     {
         $yaml = "x-backend-variables:\n"

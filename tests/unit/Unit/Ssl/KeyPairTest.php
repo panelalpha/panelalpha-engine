@@ -6,16 +6,9 @@ use App\Lib\Ssl\KeyPair;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A certificate and a key that do not belong together are a mismatch nginx
- * will not report.
- *
- * `nginx -t` passes, nginx starts, nothing is logged, and then every TLS
- * handshake is refused with `SSL alert number 40`. On `crt/server.cert` that
- * takes the whole control-plane API on :2011 down, which reads as a network
- * fault.
- *
- * The PEMs are generated in the test rather than committed: a private key in
- * the repository is a secret in the repository, even a throwaway one.
+ * A certificate and a key that do not belong together pass `nginx -t`, and then every TLS handshake fails with
+ * `SSL alert number 40`; on `crt/server.cert` that takes the API on :2011 down. The PEMs are generated in the test,
+ * since a private key in the repository is a secret in the repository.
  */
 final class KeyPairTest extends TestCase
 {

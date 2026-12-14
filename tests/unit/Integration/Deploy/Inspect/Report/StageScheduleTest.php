@@ -120,8 +120,8 @@ class StageScheduleTest extends ReportTestCase
     }
 
     /**
-     * `before` is the one thing an app config could not previously say. A licence
-     * check or a config file the build is about to read has to run first, and
+     * A `before` command (a licence check, a config file the build is about to
+     * read) has to run first, and
      * the schedule has to order them the way the generated script will.
      */
     public function test_a_before_command_is_scheduled_ahead_of_the_platforms(): void

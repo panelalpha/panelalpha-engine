@@ -7,7 +7,7 @@ use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
 
 /**
  * First-boot command from the project itself (a Composer/npm-style `setup` script or `bin/setup`), run
- * once behind a marker file so bootstrapping needs no framework recipe. No Laravel dependencies.
+ * once behind a marker file so bootstrapping needs no framework recipe.
  */
 class ProjectSetup
 {

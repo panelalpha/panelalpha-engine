@@ -319,15 +319,9 @@ export async function waitForSiteHttpReady(
 /**
  * Fetches a hosted site, reporting a transport failure as what it means.
  *
- * `APIRequestContext.get` throws on a connection error, so a site that is not
- * being served at all surfaces as `connect ECONNREFUSED <ip>:443` — the raw
- * transport error, with no hint that the webserver has stopped answering for
- * that address. On 2026-09-17 six specs failed that way at once from a single
- * cause, and each one had to be traced back by hand.
- *
- * Whatever the caller was asserting, "nothing is listening" is the more
- * important fact, so it is said plainly and the original error is kept as the
- * cause.
+ * `APIRequestContext.get` throws a bare `connect ECONNREFUSED <ip>:443` when
+ * nothing serves the site; this says so plainly and keeps the original error
+ * as the cause.
  */
 export async function fetchSite(
   httpClient: APIRequestContext,

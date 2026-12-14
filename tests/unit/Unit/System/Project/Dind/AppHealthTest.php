@@ -24,7 +24,7 @@ class AppHealthTest extends TestCase
         $this->assertStringContainsString('-ge 2', $script);
         $this->assertStringContainsString('sleep 1', $script);
         // Loopback inside the account container: never the domain, never the
-        // proxy. The path is a variable now, because the probe follows a
+        // proxy. The path is a variable, because the probe follows a
         // relative redirect to reach the page a visitor actually lands on --
         // but the host it dials never moves off loopback.
         $this->assertStringContainsString('"$scheme://' . TestNetwork::LOOPBACK . ':$2$path"', $script);
@@ -43,8 +43,7 @@ class AppHealthTest extends TestCase
 
     /**
      * Firefly III answers `/` with `Location: https://<loopback>:8000/login`
-     * -- absolute, and loopback. A probe that only followed `Location: /login`
-     * reported 302 for that site, and the login page behind it was the 500.
+     * -- absolute, and loopback -- and the login page behind it is what fails.
      */
     public function test_probe_script_follows_an_absolute_redirect_only_when_it_is_local(): void
     {
@@ -208,14 +207,6 @@ class AppHealthTest extends TestCase
     }
 
     /**
-     * What reaches `deployment_warnings`, and what deliberately does not.
-     *
-     * The severity is the whole point: an account still showing its welcome
-     * page because nothing has been deployed into it is a warning and belongs
-     * in the log. Marking every empty account partial would teach everyone to
-     * ignore the field.
-     */
-    /**
      * chatbot-ui, home-information, mafl: up, answering 500, and the reason
      * only in `docker logs`. A 5xx is what pastes the container output.
      */
@@ -234,6 +225,7 @@ class AppHealthTest extends TestCase
         $this->assertFalse(AppHealth::sawServerError([]));
     }
 
+    /** A welcome-page warning stays in the log; marking every empty account partial would make the field noise. */
     public function test_only_error_severity_checks_become_deploy_warnings(): void
     {
         $details = [
@@ -275,11 +267,7 @@ class AppHealthTest extends TestCase
         $this->assertSame(['check' => 'no-service-unreachable'], $warnings[1]->facts);
     }
 
-    /**
-     * The case that used to be asked on the create path alone: for as long as
-     * the rebuild path had its own copy of this rule, a redeploy that left an
-     * application answering on nothing reported a clean success.
-     */
+    /** A redeploy that leaves an application answering on no port is a warning, on the rebuild path as on create. */
     public function test_an_application_answering_on_no_port_is_a_warning_by_itself(): void
     {
         $details = [
@@ -306,10 +294,7 @@ class AppHealthTest extends TestCase
         $this->assertSame([], self::sentences(AppHealth::servingWarnings($details)));
     }
 
-    /**
-     * The app answers 200 inside the account, and visitors get the
-     * webserver's 502. That deploy used to end green with one warn line.
-     */
+    /** The app answers 200 inside the account while visitors get the webserver's 502: a warning. */
     public function test_an_edge_gateway_error_over_an_answering_app_is_a_warning(): void
     {
         $details = fn (string $verdict, ?int $edge, ?int $app = 200): array => [
@@ -580,8 +565,8 @@ class AppHealthTest extends TestCase
     }
 
     /**
-     * The outage this check exists for: both ends answered 200, and the domain
-     * was serving another project entirely. Only the bytes tell them apart.
+     * Both ends can answer 200 while the domain serves another project
+     * entirely; only the bytes tell them apart.
      */
     public function test_two_matching_status_codes_are_not_enough(): void
     {
@@ -853,13 +838,8 @@ class AppHealthTest extends TestCase
     }
 
     /**
-     * Nextcloud and ownCloud stamp a fresh CSRF token into every response, so
-     * two identical local requests already differ. Hashing one and comparing
-     * it to the edge reported healthy sites as unreachable -- observed on both
-     * on a live host, each answering a plain 200 at the origin.
-     *
-     * When the application cannot reproduce its own bytes the body is not
-     * evidence, so only the status is compared.
+     * Nextcloud and ownCloud stamp a fresh CSRF token into every response, so two identical local requests differ; when
+     * the application cannot reproduce its own bytes, only the status is compared with the edge.
      */
     public function test_an_application_that_varies_its_own_body_is_still_reachable(): void
     {

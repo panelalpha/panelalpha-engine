@@ -180,10 +180,7 @@ class ProvisionChecksTest extends TestCase
         $this->assertSame([], $this->checks($env)->problems($this->request()));
     }
 
-    /**
-     * The reason these were batched: a caller with two mistakes used to need
-     * two round trips to learn about both.
-     */
+    /** A caller with several mistakes learns about all of them in one round trip. */
     public function test_every_problem_is_reported_in_one_pass(): void
     {
         $env = new FakeProvisionEnvironment();

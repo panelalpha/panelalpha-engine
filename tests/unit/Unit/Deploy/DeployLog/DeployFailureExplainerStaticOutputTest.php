@@ -7,9 +7,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * A static build that wrote its page into several directories (cloudflare/cloudflare-os: a workspace whose root
- * `build` compiles every package) has no single site to serve, which GenericServe refuses to guess; the failure said
- * only that dist/index.html was missing. A build that wrote none is left alone, since the deploy log names what it
- * did write.
+ * `build` compiles every package) has no single site to serve, which GenericServe refuses to guess; the failure says
+ * so rather than only that dist/index.html is missing. A build that wrote none is left alone.
  */
 class DeployFailureExplainerStaticOutputTest extends TestCase
 {

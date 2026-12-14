@@ -8,7 +8,7 @@ use App\Lib\Deploy\Platform\ProjectContext;
 
 /**
  * A composer.json that is only Packagist metadata: a library requiring no package, in a project with no PHP of
- * its own to serve (SVG-edit, a Vite SPA, was built as PHP and served a 403).
+ * its own to serve, so the project is not built as PHP.
  */
 final class ComposerMetadataOnlyProbe implements PlatformProbe
 {

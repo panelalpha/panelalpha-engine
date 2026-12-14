@@ -10,13 +10,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * The text a failure sentence is built from.
- *
- * A host build prints thousands of lines, most of them advisory, and the whole
- * stream used to be handed over -- so the headline was whichever recognised
- * line came first. That was an npm deprecation warning: galette, glpi and
- * octobercms all reported "npm warn deprecated <package>" as the cause of a
- * build that had failed somewhere else entirely.
+ * The text a failure sentence is built from. A host build prints thousands of mostly advisory lines, so an early
+ * recognised line such as "npm warn deprecated <package>" (galette, glpi, octobercms) must not become the headline.
  */
 class FailureOutputTest extends TestCase
 {
@@ -152,13 +147,8 @@ class FailureOutputTest extends TestCase
     }
 
     /**
-     * A failure nobody has a rule for still has to lead somewhere useful, so
-     * the window of the last attempt is kept rather than nothing.
-     *
-     * The bound that keeps an earlier stage out is the window, not a tail
-     * inside it: 80 non-noise lines back is "this attempt", and cutting
-     * further than that is what threw away the only line worth reading — see
-     * the Composer case below.
+     * A failure no rule covers keeps the window of the last attempt (80 non-noise lines back), not a shorter tail, which
+     * can cut away the only useful line (see the Composer case below).
      */
     public function test_an_unrecognised_failure_keeps_the_window_of_the_last_attempt(): void
     {
@@ -173,19 +163,9 @@ class FailureOutputTest extends TestCase
     }
 
     /**
-     * The case the tail cut in half.
-     *
-     * Composer announces a platform failure with `Your requirements could not
-     * be resolved` / `Problem 1` / `- … requires ext-zstd … missing from your
-     * system`, none of which matches a CAUSE pattern — and then prints a fixed
-     * boilerplate tail: "To enable extensions, verify …", one line per loaded
-     * ini, and two lines of advice. A six-line tail is exactly that
-     * boilerplate, so the explainer was handed text with no cause in it and
-     * the customer read a list of .ini paths.
-     *
-     * Asserted through {@see DeployFailureExplainer}, because the contract
-     * that matters is not what `select()` returns but whether what it returns
-     * still explains the failure.
+     * Composer's platform failure (`Your requirements could not be resolved` / `Problem 1` / `- … requires ext-zstd …`)
+     * matches no CAUSE pattern and is followed by a fixed boilerplate tail of ini paths and advice, so a short tail holds
+     * no cause. Asserted through {@see DeployFailureExplainer}: what matters is whether the selection still explains it.
      */
     public function test_a_composer_platform_failure_still_explains_itself(): void
     {
@@ -212,13 +192,8 @@ class FailureOutputTest extends TestCase
     }
 
     /**
-     * BuildKit's own error line is the cause, not progress.
-     *
-     * `#N ERROR:` was in the noise list, so it was dropped before the explainer
-     * saw it and the sentence came from the layer banner above it. hitkeep is
-     * the case: its whole failure is one line -- the Dockerfile names an image
-     * tag that does not exist -- while the reported headline was
-     * "Image project-hitkeep Building".
+     * BuildKit's `#N ERROR:` line is the cause, not progress noise: hitkeep's whole failure is that one line (an image tag
+     * that does not exist), not the layer banner above it.
      */
     public function test_a_buildkit_error_line_leads(): void
     {
@@ -353,11 +328,8 @@ class FailureOutputTest extends TestCase
     }
 
     /**
-     * Docker compose logs in logfmt, and its own notices are not the failure.
-     *
-     * `compose up` opens with `level=warning msg="The \"IMAGE\" variable is not
-     * set..."`, which the selector recognised as ordinary text and led with,
-     * while the line that says why sits directly beneath it:
+     * Docker compose's own logfmt notices (`level=warning msg="The \"IMAGE\" variable is not set..."`) are not the
+     * failure; the line beneath says why:
      *
      *   foodsoft  -> service "foodsoft" has neither an image nor a build
      *                context specified: invalid compose project
@@ -413,22 +385,9 @@ class FailureOutputTest extends TestCase
     }
 
     /**
-     * The `maven:` image's entrypoint is a decoy, and Maven's own failure is
-     * the cause.
-     *
-     * The engine compiles Java on the *host*, as the account. The image's HOME
-     * is /root, so its entrypoint cannot create the directory it wants and says
-     * so -- and then says the same thing itself, in the line above, as `Can not
-     * write to /root/.m2/copy_reference_file.log ... Carrying on ...`. Being
-     * the first cause-looking line in a reactor build, the mkdir won the
-     * selector while the real failure sat thousands of lines later: in
-     * openmeetings's 1381-line deploy log the selected region opened on a
-     * compose banner and Maven's `[ERROR] Failed to execute goal
-     * org.apache.rat:...` was never reached.
-     *
-     * {@see DeployFailureExplainer} already documents this decoy -- "twelve
-     * Java apps were once filed under it" -- so this asserts the selector
-     * agrees with the explainer instead of re-introducing it.
+     * The `maven:` image's entrypoint cannot create its directories under HOME=/root when the engine compiles Java on the
+     * host as the account, and says so before Maven's real `[ERROR] Failed to execute goal ...` (openmeetings). The
+     * selector agrees with {@see DeployFailureExplainer}, which treats the same line as a decoy.
      */
     public function test_a_maven_entrypoint_mkdir_does_not_lead_past_the_goal_failure(): void
     {
@@ -508,16 +467,8 @@ class FailureOutputTest extends TestCase
     }
 
     /**
-     * The host build's own plumbing is not the failure.
-     *
-     * A Go host compile runs as the account, so `apk add git` cannot open its
-     * log and prints `ERROR: Unable to open log: Permission denied` -- and then
-     * is ignored, which is why {@see GoRuntime::buildCommand()} wraps it in
-     * `|| true`. Being the first non-noise line after "Compiling application on
-     * host", it became the headline for a dozen Go and Python apps while the
-     * real failure was the line directly beneath it (stash, anubis, beszel,
-     * dropserver, ech0, lura, mediamtx, photoprism, plugnmeet, pomerium,
-     * prometheus, recipya, screego, traefik, outline-server).
+     * A Go host compile runs as the account, so `apk add git` prints `ERROR: Unable to open log: Permission denied` and is
+     * ignored ({@see GoRuntime::buildCommand()} wraps it in `|| true`); the real failure is the line beneath it.
      */
     public function test_the_host_builds_own_log_error_does_not_lead(): void
     {
@@ -583,8 +534,8 @@ OUT;
 
     /**
      * `docker compose up -d` on a stack whose datastore never turned healthy,
-     * captured from Compose on Docker 29.8.1 and trimmed. rero-ils was
-     * reported by the layer downloads above the one line that said why.
+     * captured from Compose on Docker 29.8.1 and trimmed (rero-ils): the one
+     * line that says why sits below the layer downloads.
      */
     public const COMPOSE_UNHEALTHY_DEPENDENCY = <<<'OUT'
          Image postgres:17-alpine Pulling 
@@ -790,7 +741,6 @@ OUT;
         $this->assertSame('only stdout', FailureOutput::fromStreams('', 'only stdout'));
     }
 
-    /** Rust's best-effort `apt-get update` as the account, wrapped in `|| true`. */
     /**
      * technomancy-dev/00 on a Debian 11 base: apt says why above `#8 ERROR:`, and
      * the region started at that line, so the deploy read "A build step failed".
@@ -843,6 +793,7 @@ OUT;
         );
     }
 
+    /** Rust's best-effort `apt-get update` as the account, wrapped in `|| true`. */
     public function test_apt_lists_permission_line_is_noise(): void
     {
         $this->assertSame('', FailureOutput::select(
@@ -1061,9 +1012,8 @@ NPMUSAGE;
     }
 
     /**
-     * flexisip (CentOS 7 base) and publify (selma's bindgen): the cause is in
-     * the failed step's own output above `#N ERROR:`, which is where the
-     * region used to start, so both read "A build step failed".
+     * flexisip (CentOS 7 base) and publify (selma's bindgen): the cause is in the failed step's own output above
+     * `#N ERROR:`, so the region starts there.
      *
      * @return array<string, array{string, string, string}>
      */
@@ -1125,12 +1075,9 @@ NPMUSAGE;
     }
 
     /**
-     * InsightFlare (tanstack-start, Engine 2.3.0): pnpm installed the project, the project's own `build` script refused to run
-     * because it is a Cloudflare-only one, and pnpm ended with `ELIFECYCLE`. Nothing announced the failure, so the window was the
-     * whole install summary and the deploy reported `+ maplibre-gl 6.15.0` -- the packages it had just installed -- as the reason.
-     *
-     * The output is this deploy's build log, unchanged apart from the install listing cut short, with pnpm's thin spaces (U+2009)
-     * around ELIFECYCLE as it prints them.
+     * InsightFlare (tanstack-start): pnpm installed the project, its Cloudflare-only `build` script refused to run, and pnpm
+     * ended with `ELIFECYCLE`; the cause is the failed script, not the install listing above it. The output is the real
+     * build log with the listing cut short, keeping pnpm's thin spaces (U+2009) around ELIFECYCLE.
      */
     public function test_a_failed_package_script_leads_not_the_install_listing(): void
     {
@@ -1232,8 +1179,8 @@ NPMUSAGE;
 
     /**
      * parsec-cloud, as Cargo prints it: `libdbus-sys`'s build script echoes twenty-odd
-     * `cargo:rerun-if-env-changed=` directives before pkg-config's answer. The region kept only those, so the stored
-     * sentence was "its build script failed"; without them it reaches the probe, and the explainer names crate and library.
+     * `cargo:rerun-if-env-changed=` directives before pkg-config's answer; the region reaches past them to the probe,
+     * so the explainer names crate and library.
      */
     public function test_a_rust_build_script_region_reaches_past_cargos_directives_to_its_stderr(): void
     {
@@ -1316,8 +1263,7 @@ NPMUSAGE;
     }
 
     /**
-     * chirpstack: cargo's `could not compile` was the first cause in the window, so the region and the
-     * telemetry signature were the summary and the `dwell_time_400ms` warnings cargo printed after it. The error is rustc's,
+     * chirpstack: cargo's `could not compile` summary and the warnings after it are not the cause. The error is rustc's,
      * forty lines up: the `#[derive(RustEmbed)]` folder `../ui/build`, a frontend build output the repository does not hold.
      */
     public function test_rustcs_error_leads_over_cargos_summary_and_the_warnings_after_it(): void

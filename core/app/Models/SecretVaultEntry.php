@@ -9,24 +9,17 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 
 /**
- * One paste-slot for a secret the API caller does not want to send.
+ * One paste-slot for a secret the API caller does not want to send. An agent creates an entry
+ * (`vault_secret_create`) and gets back a paste URL and the reference `vault:<key>`; the customer pastes the
+ * secret; an API call that sends `vault:<key>` in the matching field uses the secret in its place.
  *
- * An agent creates an entry (`vault_secret_create`), gets back a paste URL
- * and the reference `vault:<key>`, the customer pastes the secret into the
- * form, and an API call that sends `vault:<key>` in the matching request field
- * uses the secret in its place.
+ * Only `ref_hash` (sha-256) of the URL token is stored, so a database dump holds no live form links. `ref_key`
+ * is random, so a token that may not list the vault cannot spend an entry by counting ids.
  *
- * The paste URL carries a random token of which only `ref_hash` (sha-256) is
- * stored, so a database dump contains no live form links. The reference is
- * `vault:<ref_key>`, a random key given to every entry when it is created, so
- * a token that may not list the vault cannot spend an entry by counting ids.
- *
- * `scope` says where the secret may be used. A `project` entry belongs to the
- * first project it is given to (`project`) and is refused everywhere else; a
- * `global` entry may be used by any project that names it. There can be any
- * number of either per type -- `purpose` tells them apart. The paste link
- * closes after an hour; the secret expires only if it was created with an
- * expiry (`expires_at`), and is then refused and purged.
+ * `scope` says where the secret may be used: a `project` entry belongs to the first project it is given to, a
+ * `global` one to any project that names it; `purpose` tells entries of one type apart. The paste link closes
+ * after an hour; the secret expires only if created with an expiry (`expires_at`), and is then refused and
+ * purged.
  *
  * @property int $id
  * @property string $ref_hash
@@ -82,10 +75,7 @@ class SecretVaultEntry extends Model
     public const TYPE_ENCRYPTION_KEY = 'encryption_key';
 
     /**
-     * The types that ship with a help file of their own. Anything else is
-     * still a valid type -- the form falls back to the default help -- but
-     * a type listed here without its file would show the fallback while
-     * claiming otherwise, so the list and the files keep each other honest.
+     * The types that ship with a help file of their own; any other type gets the default help.
      *
      * @var list<string>
      */

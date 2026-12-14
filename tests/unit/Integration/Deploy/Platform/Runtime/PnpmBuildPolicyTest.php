@@ -42,14 +42,9 @@ class PnpmBuildPolicyTest extends TestCase
     }
 
     /**
-     * HedgeDoc's, verbatim, comment and all. pnpm 11 renamed the setting to
-     * `allowBuilds`, and knowing only pnpm 10's spellings meant not seeing a
-     * policy that was plainly there.
-     *
-     * The flag overrode `better-sqlite3: false`, node-gyp ran anyway, and the
-     * build died on `Could not find any Python installation to use` in
-     * node:24-bookworm-slim, which has none -- the exact outcome the comment
-     * beside that line exists to avoid.
+     * HedgeDoc's, verbatim, comment and all: pnpm 11 spells the setting
+     * `allowBuilds`, and the flag must not override its `better-sqlite3: false`
+     * (node:24-bookworm-slim has no Python for node-gyp).
      */
     public function test_flag_is_dropped_for_pnpm_11_allow_builds(): void
     {

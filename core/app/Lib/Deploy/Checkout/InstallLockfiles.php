@@ -4,7 +4,7 @@ namespace App\Lib\Deploy\Checkout;
 
 /**
  * The lockfiles an install writes into a checkout that ships none, by the manifest beside it: the engine's own output,
- * since only a repository that tracks one owns it (ADR-0001).
+ * since only a repository that tracks one owns it.
  */
 final class InstallLockfiles
 {

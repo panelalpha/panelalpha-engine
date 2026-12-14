@@ -10,8 +10,8 @@ use Laravel\Mcp\Response;
 use Tests\TestCase;
 
 /**
- * Binary and streamed responses return false from getContent(), so a
- * download over MCP used to come back as 200 {data: null}.
+ * Binary and streamed responses return false from getContent(), so a download
+ * over MCP is handled apart from JSON.
  */
 class ApiToolFileResponseTest extends TestCase
 {

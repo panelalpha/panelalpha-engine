@@ -6,10 +6,7 @@ use App\Lib\Deploy\Source\GitRepoInput;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/**
- * The matrix three endpoints used to disagree about. One table, asserted
- * once, is what keeps them aligned.
- */
+/** One table of git repository inputs, asserted once, keeps the three endpoints that accept them aligned. */
 class GitRepoInputTest extends TestCase
 {
     #[DataProvider('acceptedProvider')]
@@ -60,7 +57,7 @@ class GitRepoInputTest extends TestCase
             'bare self-hosted host' => ['https://git.internal/', 'git_repo_incomplete'],
             'a forge account is not a repository' => ['https://github.com/vvolv', 'git_repo_incomplete'],
             'embedded credentials' => ['https://user:pw@github.com/o/r.git', 'git_repo_embedded_credentials'],
-            // This used to become https://vvolv/market-radar, "Could not reach vvolv".
+                        // Not https://vvolv/market-radar.
             'owner/repo shorthand' => ['vvolv/market-radar', 'git_repo_shorthand'],
         ];
     }

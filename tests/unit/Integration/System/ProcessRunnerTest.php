@@ -111,7 +111,7 @@ class ProcessRunnerTest extends TestCase
     }
 
     /**
-     * The point of the narrowing: a collaborator can now be given a fake that
+     * The point of the narrowing: a collaborator can be given a fake that
      * is a few lines, instead of a subclass of a 48-method facade.
      */
     public function test_a_narrowed_collaborator_accepts_a_small_fake(): void

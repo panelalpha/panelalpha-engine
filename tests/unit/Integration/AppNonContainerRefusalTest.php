@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 /**
  * Every app/* endpoint refuses a classic project, and the refusal names the
- * operation that was asked for: app_info used to be told about user management.
+ * operation that was asked for.
  */
 class AppNonContainerRefusalTest extends TestCase
 {

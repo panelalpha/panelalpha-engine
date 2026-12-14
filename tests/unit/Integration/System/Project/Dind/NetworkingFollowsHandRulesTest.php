@@ -13,14 +13,10 @@ use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * Hand-made proxy rules to a container project have to follow the app to a new
- * port whether or not the old version was running. A running redeploy moves
- * them in {@see \App\System\Project\Dind\Generation\RouteSwitch::follow()};
- * when nothing was running no routing snapshot is taken, so `routeTo()` is the
- * only place left to move them, and the main domain's generated pair is not
- * enough.
- *
- * issue #826
+ * Hand-made proxy rules to a container project follow the app to a new port
+ * whether or not the old version was running. A running redeploy moves them in
+ * {@see \App\System\Project\Dind\Generation\RouteSwitch::follow()}; when
+ * nothing was running, `routeTo()` is the only place left to move them.
  */
 class NetworkingFollowsHandRulesTest extends TestCase
 {

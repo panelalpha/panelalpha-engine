@@ -8,17 +8,9 @@ use App\Lib\Deploy\Platform\Strategies;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which build flag `docker compose up` gets, per strategy.
- *
- * `up` on its own builds only when the image is missing. On a redeploy the
- * account's inner daemon still holds last deploy's image, so a strategy that
- * generates a Dockerfile has to ask for a rebuild explicitly or the account
- * keeps serving the previous commit — with a green deploy and nothing in the
- * log to say otherwise.
- *
- * The inverse matters too: strategies whose image is built elsewhere (railpack
- * builds it with buildx; nginx and Nitro serve prebuilt output) must be told
- * *not* to build, or compose tries to build a service that has no context.
+ * Which build flag `docker compose up` gets, per strategy. `up` alone builds only when the image is missing, so a
+ * strategy that generates a Dockerfile asks for a rebuild, or a redeploy keeps serving the previous commit. Strategies
+ * whose image is built elsewhere (railpack via buildx; nginx and Nitro serve prebuilt output) are told not to build.
  */
 class ComposeUpFlagsTest extends TestCase
 {
@@ -133,10 +125,9 @@ class ComposeUpFlagsTest extends TestCase
     }
 
     /**
-     * nginx reads its config once, at start. A static archive redeploy from
-     * about.html to home.html wrote a new panelalpha.nginx.conf (a new inode,
-     * after `rsync --delete` removed the old one); the container that `up`
-     * left running kept `try_files /about.html` and answered 404.
+     * nginx reads its config once, at start, and a redeploy writes a new
+     * panelalpha.nginx.conf (a new inode after `rsync --delete`), so a
+     * container `up` left running would keep serving the old `try_files`.
      */
     public function test_an_nginx_served_site_must_replace_its_container(): void
     {

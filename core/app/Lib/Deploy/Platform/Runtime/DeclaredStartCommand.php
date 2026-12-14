@@ -9,8 +9,6 @@ use App\Lib\Deploy\Platform\TomlTable;
  * The start command a project names for a hosting platform, which says how it runs in production better than its
  * `start` script does: Railway's config as code (`railway.json`, then `railway.toml`, `[deploy] startCommand`), then
  * `nixpacks.toml` (`[start] cmd`), then a Procfile's `web:` line, the order Railway itself reads them in.
- *
- * tinykit, for one, starts the PocketBase it keeps its data in only from its railway.toml's script.
  */
 final class DeclaredStartCommand
 {

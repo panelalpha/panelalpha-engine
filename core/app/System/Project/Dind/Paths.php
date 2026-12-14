@@ -17,7 +17,7 @@ final class Paths
 {
     /**
      * Compose's own name for a layer the client ships over the base file. Layered only for the compose and
-     * PAEMD strategies (D8): no recipe author meant a generated stack to sit under one.
+     * PAEMD strategies; no recipe author meant a generated stack to sit under one.
      */
     public const CLIENT_OVERRIDE_FILENAME = 'docker-compose.override.yml';
 
@@ -33,14 +33,14 @@ final class Paths
         return $this->project->homeDirPath().'/project';
     }
 
-    /** The compose file the engine runs — ADR-0001: never a name the client may own. */
+    /** The compose file the engine runs: never a name the client may own. */
     public function composeFile(): string
     {
         return $this->appDir().'/'.EngineArtifacts::RUN_COMPOSE;
     }
 
     /**
-     * The compose file the project brings: an app config's `replace`-mode file first (D2), else the
+     * The compose file the project brings: an app config's `replace`-mode file first, else the
      * project's own by conventional name, or null when it ships none.
      */
     public function existingComposeFile(): ?string
@@ -132,7 +132,7 @@ final class Paths
     }
 
     /**
-     * The files compose is invoked with, in layering order (D8): the run file, the client's override under
+     * The files compose is invoked with, in layering order: the run file, the client's override under
      * the compose and PAEMD strategies only, then the engine's override from an app config.
      *
      * @return list<string>
@@ -177,7 +177,7 @@ final class Paths
     }
 
     /**
-     * Whether the client's own `docker-compose.override.yml` is layered (D8):
+     * Whether the client's own `docker-compose.override.yml` is layered:
      * only when the run file is derived from the client's compose file.
      */
     private function layersClientOverride(): bool
@@ -283,7 +283,7 @@ final class Paths
     }
 
     /**
-     * The same layering as composeFiles() (D8), for the compose file found in $appDir.
+     * The same layering as composeFiles(), for the compose file found in $appDir.
      *
      * @return list<string>
      */

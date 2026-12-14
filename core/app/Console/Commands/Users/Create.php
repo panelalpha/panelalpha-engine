@@ -26,15 +26,9 @@ use Illuminate\Console\Command;
 use Illuminate\Validation\ValidationException;
 
 /**
- * The CLI twin of POST /users, and what the one-line installer
- * (`installer.sh --repo …`) calls once the engine is up. Every detail is
- * optional: the account name, the domain and the template are generated from
- * the repository, so `pae project:create --repo owner/repo` is a whole install.
- *
- * The synchronous create on purpose -- the deploy runs in this process, so the
- * command exits when the application is actually live and its exit code says
- * whether it is. A queued create would hand back a task id and leave the
- * caller polling.
+ * The CLI twin of POST /users, which the one-line installer (`installer.sh --repo …`) calls. Every detail is
+ * optional, so `pae project:create --repo owner/repo` is a whole install. Synchronous: the command exits when
+ * the application is live, and its exit code says whether it is.
  */
 class Create extends Command
 {

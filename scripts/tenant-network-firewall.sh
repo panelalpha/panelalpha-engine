@@ -35,15 +35,12 @@
 # --prefix prints the prefix --create would pick, from `network <cidr>` lines on stdin.
 #
 # --create makes the network when it is missing, on the first /16 of
-# 10.200-10.219, then of the shared address space 100.64-100.127 (for hosts
-# that route all of 10.0.0.0/8, such as UpCloud's utility network), that
-# nothing on the host uses (routes, addresses, Docker networks), and records
-# it as TENANT_NETWORK_PREFIX in .env, which
-# docker-compose.yml reads. A prefix already in .env is used as it is, and
-# refused if it overlaps. --restart-docker is for the installers only: it
-# restarts Docker once when a firewall flush (moving a host off CSF) left it
-# unable to create networks.
-# The root broker runs this script too, and restarting Docker there would stop it.
+# 10.200-10.219, then of 100.64-100.127 (for hosts that route all of
+# 10.0.0.0/8), that nothing on the host uses, and records it as
+# TENANT_NETWORK_PREFIX in .env. A prefix already in .env is used as it is, and
+# refused if it overlaps. --restart-docker is for the installers only (never the
+# root broker, which Docker's restart would stop): it restarts Docker once when
+# a firewall flush left it unable to create networks.
 #
 # panelalpha-tenant-guard (--install-units) runs --boot before every Docker start, all ports unbound;
 # the root broker's tenant-network service then binds them.
@@ -326,18 +323,12 @@ iptables -C OUTPUT -o "$BRIDGE" -j ACCEPT 2>/dev/null ||
 iptables -t nat -C POSTROUTING -s "$SUBNET" ! -o "$BRIDGE" -j MASQUERADE 2>/dev/null ||
     iptables -t nat -A POSTROUTING -s "$SUBNET" ! -o "$BRIDGE" -j MASQUERADE
 
-# Each port of the bridge speaks only as the container Docker put
-# on it. The rules above judge IP headers, and an account holding its own
-# network namespace (any --privileged container of its own) can announce
-# another member's address: ARP for sites-db's took other accounts' MySQL
-# connections, ARP for an account's moved the host's neighbour entry and with
-# it the proxy's traffic for that site. ARP never reaches iptables at all.
-#
-# An nft table of the bridge family sees every frame entering from a port,
-# before it is switched, and accepts ARP and IPv4 only when the port, the
-# frame's MAC and the sender address are the triple Docker attached; anything
-# else from a port, IPv6 included, is dropped. Frames the host sends do not
-# pass this hook. A container not bound yet is cut off until the broker binds it.
+# Each port of the bridge speaks only as the container Docker put on it: an
+# account with its own network namespace could otherwise ARP for another
+# member's address (sites-db's, or another account's), and ARP never reaches
+# iptables. A bridge-family nft table accepts ARP and IPv4 from a port only for
+# the port/MAC/address triple Docker attached and drops everything else, IPv6
+# included. A container not bound yet is cut off until the broker binds it.
 if command -v nft >/dev/null 2>&1; then
     # Only the broker's lines replace the sets; any other run flushes the rules and keeps them.
     bindings=

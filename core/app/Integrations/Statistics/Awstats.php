@@ -281,9 +281,8 @@ class Awstats implements Statistics
     }
 
     /**
-     * SIDER rows are: URL, pages, bandwidth, entry, exit.
-     * Pages are the view count. The next field is bytes, which is what a
-     * prefix match on BEGIN_SIDER_404 used to surface as "visits".
+     * SIDER rows are: URL, pages, bandwidth, entry, exit. Pages are the view
+     * count; the next field is bytes. BEGIN_SIDER_404 is a different section.
      *
      * @return list<array{label: string, visits: int}>
      */
@@ -484,8 +483,8 @@ class Awstats implements Statistics
         }
 
         $this->ensureDirectories();
-        // A fixed name was left behind holding up to a year of logs, and once
-        // a root run had created it the scheduled www-data run could not write it.
+        // A unique name: a fixed one could be left holding up to a year of logs, and
+        // once a root run had created it the scheduled www-data run could not write it.
         $merged = tempnam(sys_get_temp_dir(), 'pa-awstats-merge-');
         if ($merged === false) {
             throw new \RuntimeException('Could not create a temporary file for the merged access logs');

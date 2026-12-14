@@ -110,16 +110,9 @@ class ServerMetricsControllerTest extends TestCase
     }
 
     /**
-     * The queries no longer contain any driver-specific SQL (NOW() - INTERVAL,
-     * FROM_UNIXTIME/UNIX_TIMESTAMP), so there's nothing MySQL-flavored left to
-     * verify against a live server. These assert the SQL text the controller's
-     * query-builder chains produce under the MySQL grammar via ->toSql(),
-     * which is pure string building and never opens a PDO connection -- so no
-     * live MySQL server is needed or contacted. lastHourAveragesQuery() and
-     * rawMetricsQuery() are the exact builders the controller executes; only
-     * pretend()-style *execution* would require a real driver (it escapes
-     * bindings through PDO::quote() even under pretend), which is why we stop
-     * at toSql() instead.
+     * The queries hold no driver-specific SQL, so the controller's own builders
+     * are checked with ->toSql() under the MySQL grammar, which needs no PDO
+     * connection (pretend() would still quote through PDO).
      */
     public function test_last_hour_averages_builds_portable_sql_on_mysql_grammar(): void
     {

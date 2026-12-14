@@ -120,10 +120,7 @@ test.describe('PHP version switching', () => {
     }
   });
 
-  /**
-   * Switching several times in quick succession used to leave stale lsphp
-   * workers behind, so some requests were still answered by an older binary.
-   */
+  /** No request may still be answered by an older lsphp binary. */
   test('rapid successive switches leave no stale workers', async ({
     api,
     anonymousRequest,

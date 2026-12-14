@@ -131,7 +131,7 @@ class VaultSecretCommandsTest extends VaultTestCase
         $this->assertNull(SecretVaultEntry::query()->find($entry->id));
     }
 
-    /** confirm() answers no without a terminal, so this used to print "Left alone." and exit 0. */
+    /** confirm() answers no without a terminal, which must not read as a choice to keep the entry. */
     public function test_delete_without_a_terminal_or_force_is_refused_and_keeps_the_entry(): void
     {
         [$entry] = $this->entry(['secret' => 'ghp_pasted']);

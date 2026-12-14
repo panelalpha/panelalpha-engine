@@ -7,12 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * The `ports:` entry of a generated compose file, and the one edit the engine
- * is allowed to make to it.
- *
- * The published side is what proxy rules and firewall openings were built
- * around. Moving it to fix a mismatch that lives entirely inside the
- * container would break both, so only the container side ever changes.
+ * The `ports:` entry of a generated compose file. Proxy rules and firewall openings are built around the published side,
+ * so only the container side ever changes.
  */
 class PublishedPortTest extends TestCase
 {

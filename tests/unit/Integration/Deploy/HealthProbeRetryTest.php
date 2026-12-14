@@ -6,12 +6,9 @@ use App\System\Project\Dind\AppHealth;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which answers the port probe keeps waiting on.
- *
- * An image that runs its own proxy in front of the app (Pingvin Share X:
- * Caddy) binds the port at once and answers 502 until the backend is up. The
- * probe used to retry only on 000, so it stopped at the first 502 and failed
- * the deploy seconds before the app came up.
+ * Which answers the port probe keeps waiting on: an image that runs its own
+ * proxy in front of the app (Pingvin Share X: Caddy) binds the port at once
+ * and answers 502 until the backend is up.
  *
  * Runs the generated script against a fake `curl` that answers a scripted
  * sequence of codes, one per call.

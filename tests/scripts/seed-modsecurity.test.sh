@@ -2,11 +2,9 @@
 #
 #   bash tests/scripts/seed-modsecurity.test.sh
 #
-# The regression this guards: config/modsecurity was seeded with `cp -Rn`, so
-# a ruleset file another build left on a host stayed there unnoticed, and a
-# shipped rule the operator had switched off came back enabled on every update.
-# And: no shipped rule file was ever overwritten, so a host kept a rule's old,
-# wider version after every update that fixed it.
+# Seeding config/modsecurity reports ruleset files that differ or are not
+# shipped, keeps a switched-off rule off, and brings a copy an earlier release
+# shipped up to the shipped version while keeping operator edits.
 
 set -uo pipefail
 

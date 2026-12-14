@@ -8,13 +8,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * How a compose service is recognised as a datastore, and what settings the
- * application is then handed.
- *
- * The cases here are the ones that were getting it wrong: an image pinned by
- * digest used to produce an unrecognisable family, and the service name "db"
- * then decided it was MySQL — so a pinned Postgres reached the app as a MySQL
- * on port 3306 with invented credentials.
+ * How a compose service is recognised as a datastore, and what settings the application is handed: an image pinned by
+ * digest still yields its family, so a pinned Postgres named "db" is not taken for MySQL.
  */
 class SidecarEngineTest extends TestCase
 {

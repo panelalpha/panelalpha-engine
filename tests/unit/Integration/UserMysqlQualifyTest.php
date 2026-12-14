@@ -8,9 +8,8 @@ use Tests\TestCase;
 /**
  * mysql_user_create/mysql_database_create add the account's prefix when a
  * caller sends a short name, but the stored value -- and every other MySQL
- * endpoint's lookup -- is always the full prefixed name. Before this fix,
- * mysql_privileges_get/set, mysql_user_change_password and their siblings
- * 404'd on the short name, undocumented in their MCP schemas.
+ * endpoint's lookup -- is always the full prefixed name, so the other endpoints
+ * (mysql_privileges_get/set, mysql_user_change_password, ...) qualify it too.
  */
 class UserMysqlQualifyTest extends TestCase
 {

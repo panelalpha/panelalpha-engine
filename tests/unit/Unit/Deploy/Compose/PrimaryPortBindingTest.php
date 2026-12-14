@@ -61,9 +61,8 @@ class PrimaryPortBindingTest extends TestCase
     }
 
     /**
-     * zeroclaw publishes its gateway on loopback through an env-var default. Adding `42617:42617` next to that
-     * entry asked Docker to bind one host port twice, and the deploy died with `failed to bind host port
-     * the loopback address on 42617: address already in use` on a fresh account.
+     * zeroclaw publishes its gateway on loopback through an env-var default; adding `42617:42617` next to that
+     * entry would bind one host port twice (`address already in use`).
      */
     public function test_a_loopback_publish_of_the_primary_port_loses_its_address_instead_of_being_published_twice(): void
     {

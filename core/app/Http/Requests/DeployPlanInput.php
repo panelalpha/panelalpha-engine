@@ -10,19 +10,12 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 /**
- * The `stages` field, turned into the plan the deploy will follow.
+ * The `stages` field, turned into the plan the deploy will follow. Every endpoint that starts a deploy accepts
+ * and rejects it the same way. It is not a validation rule, so the manifest grammar ({@see
+ * PlatformCommand::fromArray}) stays the one definition of a legal command.
  *
- * Every endpoint that starts a deploy accepts the same field, in the same
- * shape, and rejects it in the same words — a caller who learned it from one
- * endpoint has learned it everywhere. It is deliberately not a validation rule
- * on each FormRequest: what makes a command legal is the manifest grammar
- * ({@see PlatformCommand::fromArray}), and restating
- * that grammar in Laravel rules would give two definitions of the same thing,
- * to disagree with each other later.
- *
- * The plan is not stored anywhere. It belongs to the request that sent it, so
- * it goes into the request-scoped {@see DeployPlanContext} and is gone with
- * the response — deploy again without it and the platform's defaults are back.
+ * The plan is not stored: it lives in the request-scoped {@see DeployPlanContext}, so a deploy without it gets
+ * the platform's defaults back.
  */
 final class DeployPlanInput
 {

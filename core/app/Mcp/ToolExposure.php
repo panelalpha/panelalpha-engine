@@ -93,12 +93,9 @@ class ToolExposure
     }
 
     /**
-     * The same configuration, selecting exactly these tools.
-     *
-     * Three settings express one tick state; which to use is about what reads
-     * best in `.env`. A fully ticked group is its name, an empty one its
-     * absence, and a partial one whichever is shorter — group plus exceptions,
-     * or its tools one by one. Ceiling and regex denylist pass through.
+     * The same configuration, selecting exactly these tools in whichever form reads best in `.env`: a fully
+     * ticked group is its name, an empty one its absence, a partial one group plus exceptions or its tools one
+     * by one, whichever is shorter. Ceiling and regex denylist pass through.
      *
      * @param  array<int, string>  $names
      */

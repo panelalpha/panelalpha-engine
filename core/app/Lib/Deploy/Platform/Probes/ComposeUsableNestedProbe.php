@@ -10,7 +10,7 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * A usable compose file in one of {@see NestedCompose::DIRECTORIES} (zoraxy's docker/), for a repository nothing
+ * A usable compose file in one of {@see NestedCompose::DIRECTORIES} (such as docker/), for a repository nothing
  * else claims; the root probe's filters, applied as the file reads from the root. Yields `compose_path` or false.
  */
 final class ComposeUsableNestedProbe implements PlatformProbe
@@ -42,7 +42,7 @@ final class ComposeUsableNestedProbe implements PlatformProbe
     }
 
     /**
-     * Any other top-level directory, when it is the only one holding a usable file (autobase's console/); two make it a guess.
+     * Any other top-level directory, when it is the only one holding a usable file; two make it a guess.
      *
      * @return false|array{compose_path: string}
      */
@@ -72,7 +72,7 @@ final class ComposeUsableNestedProbe implements PlatformProbe
     }
 
     /**
-     * Top-level directories outside the list, less those named for tests, examples, docs or a dev setup (huly's `ws-tests/`).
+     * Top-level directories outside the list, less those named for tests, examples, docs or a dev setup (`ws-tests/`).
      *
      * @return list<string>
      */

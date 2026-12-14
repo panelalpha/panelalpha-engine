@@ -31,10 +31,7 @@ class StageScriptTest extends TestCase
         ]);
     }
 
-    /**
-     * The defect the stage split exists to fix: a migration that used to sit
-     * in the CMD string ran on every restart and every crash-loop retry.
-     */
+    /** A migration in the CMD string would run on every restart and every crash-loop retry. */
     public function test_a_migration_runs_on_install_and_upgrade_but_never_on_a_plain_start(): void
     {
         $script = StageScript::render($this->manifest([
@@ -214,11 +211,10 @@ class StageScriptTest extends TestCase
         $this->assertSame(['composer-install', 'package-discover', 'asset-publish'], $ids($laravel->stage(PlatformStage::BUILD)));
         $this->assertSame(['key-generate', 'migrate'], $ids($laravel->stage(PlatformStage::INSTALL)));
         $this->assertSame(['migrate'], $ids($laravel->stage(PlatformStage::UPGRADE)));
-        // No `serve` among the declared commands any more: a PHP manifest
-        // says where its document root is and the image knows how to serve
-        // it, so the serve command is supplied rather than written out.
+        // No `serve` among the declared commands: a PHP manifest says where
+        // its document root is and the image knows how to serve it.
         // storage-link on every start: a redeploy re-clones the checkout and
-        // drops the public/storage symlink; install alone ran it once.
+        // drops the public/storage symlink.
         $this->assertSame(['storage-link', 'optimize'], $ids($laravel->stage(PlatformStage::START)));
         $this->assertNotNull($laravel->serveCommand());
         $this->assertSame(PhpBaseImage::SERVE_PATH, $laravel->serveCommand()->run);

@@ -8,20 +8,15 @@ use Tests\Support\SystemPackagesFixtures;
 use Tests\Support\TestNetwork;
 
 /**
- * What a Python image needs installed before pip can build anything.
- *
- * The case that made this necessary: a Django project with `psycopg2-binary` in
- * requirements.txt died on `Error: pg_config executable not found` — pip had no
- * wheel for that interpreter, fell back to the C source, and python:3.12-slim
- * has neither a compiler nor libpq headers.
+ * What a Python image needs installed before pip can build anything: with no
+ * wheel for the interpreter, `psycopg2-binary` falls back to the C source, and
+ * python:3.12-slim has neither a compiler nor libpq headers.
  */
 class SystemPackagesTest extends TestCase
 {
     use SystemPackagesFixtures;
 
-    // -------------------------------------------------------------------------
     // How the application is started
-    // -------------------------------------------------------------------------
 
     /**
      * A Flask quickstart's app.py ends in a bare

@@ -23,19 +23,12 @@ use Illuminate\Http\JsonResponse;
 use OpenApi\Attributes as OA;
 
 /**
- * Read an application without deploying it.
+ * Read an application without deploying it, from a repository URL, a hosting project's files, or a bare
+ * `github.com/owner/repo`. A directory on this server is refused: it would read anything core can.
  *
- * Three kinds of source answer the same question — what is this, what does it
- * listen on, what does it need — and they are the three a caller actually has:
- * a repository URL, a hosting project already holding files, and a bare
- * `github.com/owner/repo` somebody pasted. A directory on this server is
- * refused: it would read anything core can.
- *
- * The answer comes from the deploy pipeline's own detection, so it is a
- * prediction of the deploy rather than a second opinion about it. For a
- * project that has already deployed it is also a comparison: the account
- * carries a frozen snapshot of what the last deploy decided, and the interesting
- * part is where that no longer matches the files on disk.
+ * The answer comes from the deploy pipeline's own detection, so it predicts the deploy. For a deployed project
+ * it also compares against the snapshot of what the last deploy decided, showing where the files on disk
+ * differ.
  */
 class SourceInspectionController extends Controller
 {

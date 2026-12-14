@@ -7,9 +7,8 @@ use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Flowplan on a GO! host: "It may use the project's memory limit or the server's build memory, whichever is
- * lower" reached GO! and Monitoring without the figure, as the `Image build memory` line was hundreds of build lines
- * above the tail they keep. The sentence now ends with the figure the build had.
+ * "It may use the project's memory limit or the server's build memory, whichever is lower" ends with the figure the
+ * build had, since the `Image build memory` line is far above the tail that reports keep.
  */
 class ImageBuildMemoryFigureTest extends TestCase
 {

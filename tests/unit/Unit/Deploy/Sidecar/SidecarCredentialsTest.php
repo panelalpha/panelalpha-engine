@@ -9,13 +9,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * Unit tests for SidecarCredentials.
- *
- * The class has no Laravel dependencies, so this test extends the plain
- * PHPUnit TestCase — no app boot required. Engine data (ports, drivers,
- * schemes) comes from the real resources/sidecars/dialects.php catalogue,
- * so these tests double as a check that postgres/redis stay wired the way
- * the rest of the deploy pipeline expects.
+ * Engine data (ports, drivers, schemes) comes from the real resources/sidecars/dialects.php catalogue, so these also
+ * check that postgres/redis stay wired the way the deploy pipeline expects.
  */
 class SidecarCredentialsTest extends TestCase
 {

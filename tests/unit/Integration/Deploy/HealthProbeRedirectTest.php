@@ -7,13 +7,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * What the port probe reports when the landing page is one redirect away.
- *
- * The probe fetched `/` and stopped. Firefly III answers `/` with a 302 to
- * `/login` and `/login` with a 500, so the probe saw a 302, called it healthy,
- * and `app_health_check` returned twelve passing checks on a site that served
- * an error page to every visitor. An application can pass every check while
- * serving nothing usable; this is the half of that a status code can catch.
+ * What the port probe reports when the landing page is one redirect away:
+ * Firefly III answers `/` with a 302 to `/login` and `/login` with a 500, and
+ * the 500 is what counts.
  *
  * Runs the generated script against a real server rather than asserting on its
  * text: the script is shell, and what matters is what it does.
@@ -132,13 +128,10 @@ class HealthProbeRedirectTest extends TestCase
     }
 
     /**
-     * Firefly III's exact shape, and the one the relative-only version of this
-     * probe still missed: it builds the Location from the request host and
-     * answers `/login` as an https URL on loopback. Absolute, but the same
-     * port -- so it is followed, and the 500 behind it is what gets reported.
-     *
-     * The scheme it names is deliberately not adopted: the port dialled here
-     * is the container's own server, which speaks plain http.
+     * Firefly III's exact shape: it builds the Location from the request host
+     * and answers `/login` as an https URL on loopback. Absolute, but the same
+     * port, so it is followed and the 500 behind it is reported. The scheme is
+     * not adopted: the port dialled here is the container's own plain http.
      */
     public function test_an_absolute_redirect_back_to_the_same_port_is_followed(): void
     {
@@ -186,8 +179,8 @@ class HealthProbeRedirectTest extends TestCase
 
     /**
      * Django's ALLOWED_HOSTS, Laravel's TrustHosts, Phorge's site URIs: the app
-     * refuses any Host it was not configured for. Probed by its loopback
-     * address it answered 400/500 while its domain served fine.
+     * refuses any Host it was not configured for, so a probe by its loopback
+     * address would read 400/500 while its domain serves fine.
      */
     public function test_it_asks_with_the_project_domain_as_host(): void
     {
@@ -207,7 +200,7 @@ class HealthProbeRedirectTest extends TestCase
     }
 
     /**
-     * An app that builds its redirect from the request host now names the
+     * An app that builds its redirect from the request host names the
      * domain. That is still this container, so it is followed -- over
      * loopback -- and the 500 behind it is what gets reported.
      */

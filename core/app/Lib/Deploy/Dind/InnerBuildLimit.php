@@ -6,7 +6,7 @@ use App\Lib\Deploy\Template\Template;
 
 /**
  * Argv holding an image build in an account's daemon to the host build ceiling and first in line for the OOM
- * killer: BuildKit's RUN steps sit below {@see CGROUP} at dockerd's -500 score, so the app was killed first.
+ * killer: BuildKit's RUN steps sit below {@see CGROUP} at dockerd's -500 score, so the app would be killed first.
  */
 final class InnerBuildLimit
 {

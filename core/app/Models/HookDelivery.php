@@ -109,17 +109,10 @@ class HookDelivery extends Model
     }
 
     /**
-     * Drop everything beyond the newest {@see KEEP_HISTORY} accepted and the
-     * newest {@see KEEP_REJECTED} rejected deliveries of one hook. Called
-     * once, right after a new row is inserted, so a hook's history never
-     * grows without bound while every delivery still gets its moment as the
-     * newest row before ageing out.
-     *
-     * Two windows, so a flood of requests without the secret only ever
-     * displaces its own kind. And a delivery that still has work coming --
-     * the hook's pending one, or one queued or dispatched whose job has not
-     * written a result yet -- is never dropped, whatever its age: its job
-     * would find no row and the push would vanish without a trace.
+     * Drop everything beyond the newest {@see KEEP_HISTORY} accepted and {@see KEEP_REJECTED} rejected
+     * deliveries of one hook, right after a new row is inserted. Two windows, so a flood of requests without
+     * the secret only displaces its own kind. A delivery with work still coming (the hook's pending one, or one
+     * whose job has not written a result) is never dropped, or its push would vanish without a trace.
      */
     public static function pruneOldest(int $hookId, int $keep = self::KEEP_HISTORY, int $keepRejected = self::KEEP_REJECTED): void
     {

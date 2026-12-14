@@ -35,9 +35,8 @@ class ServingImagesTest extends TestCase
 
     /**
      * When the images cannot be held, nothing is noted, so a later rollback
-     * cannot start the previous version. The failure has to say so, with its
-     * reason, in the deploy log -- otherwise the rollback only reports "its
-     * checkout or images are no longer kept" and hides the cause.
+     * cannot start the previous version. The failure says so, with its
+     * reason, in the deploy log, which the rollback's own message does not.
      */
     public function test_the_read_failure_is_logged_with_its_reason(): void
     {

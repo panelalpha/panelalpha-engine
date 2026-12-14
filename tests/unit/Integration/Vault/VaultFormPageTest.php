@@ -131,8 +131,7 @@ class VaultFormPageTest extends VaultTestCase
     }
 
     /**
-     * This used to offer a second paste that replaced the first. A stored
-     * secret is now final -- replacing one means deleting the entry -- so the
+     * A stored secret is final (replacing one means deleting the entry), so the
      * page says so instead of showing a field.
      */
     public function test_a_filled_entry_refuses_instead_of_offering_to_replace(): void

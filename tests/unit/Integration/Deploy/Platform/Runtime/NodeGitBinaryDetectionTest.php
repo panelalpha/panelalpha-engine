@@ -7,24 +7,14 @@ use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which Node projects need git in their image.
+ * Which Node projects need git in their image: the slim image has no git, and
+ * the host-compile path cannot apt-get one.
  *
- * The slim image has no git, and the host-compile path cannot apt-get one, so
- * getting this wrong is a failed deploy. It failed in two ways at once on tine:
- *
- *   the detector required the subcommand to follow `git` immediately, so
- *   `git -C /app submodule update` did not match -- and `-C` and
- *   `-c safe.directory=` are the engine's *own* idiom, spelled twice in
- *   System/Project/Git.php, so a recipe author who copies how the engine
- *   invokes git writes exactly the form it could not see;
- *
- *   and ten of tine's dependencies resolve to `git+ssh://` in
- *   npm-shrinkwrap.json, so npm clones before any script of the project's own
- *   runs. No script mentions git at all.
- *
- * Either way the build died as `npm error syscall spawn git` /
- * `git dep preparation failed` -- a message naming npm, not the missing
- * binary and not the image.
+ * Two shapes need it: `git -C /app submodule update` (`-C` and
+ * `-c safe.directory=` are the engine's own idiom in System/Project/Git.php),
+ * and dependencies that resolve to `git+ssh://` in npm-shrinkwrap.json, which
+ * npm clones before any script of the project's own runs. The failure
+ * (`npm error syscall spawn git`) names npm, not the missing binary.
  */
 class NodeGitBinaryDetectionTest extends TestCase
 {

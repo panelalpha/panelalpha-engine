@@ -57,8 +57,7 @@ YAML
             $this->assertSame('512m', $result['services']['mysql']['mem_limit']);
             $this->assertSame('%', $result['services']['mysql']['environment']['MYSQL_ROOT_HOST']);
             // The catalogue's healthcheck reaches the service. Its exact
-            // shape is MysqlHealthcheckTest's subject -- asserting the literal
-            // here made a deliberate fix to it read as a regression.
+            // shape is MysqlHealthcheckTest's subject.
             $this->assertSame('CMD-SHELL', $result['services']['mysql']['healthcheck']['test'][0]);
             $this->assertStringContainsString(
                 'ping',

@@ -7,9 +7,9 @@ use App\Lib\Deploy\Compose\ComposeHarden;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A service's `extends:` was left untouched, so the extended
- * service's privileged/host-network/docker.sock keys were merged in by Compose
- * after the hardener had run and passed straight into the account.
+ * A service's `extends:` is resolved before hardening; otherwise Compose would
+ * merge the extended service's privileged/host-network/docker.sock keys in
+ * after the hardener ran.
  */
 class ComposeExtendsTest extends TestCase
 {

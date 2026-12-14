@@ -7,11 +7,8 @@ use Tests\TestCase;
 
 /**
  * FileManager::stat() runs `stat` as a bare argv array via `docker compose
- * exec` -- there is no shell anywhere in that chain to strip quotes. A
- * quoted --printf value used to come out with literal `"` characters stuck
- * to the first and last fields (file_name, create_time). This exercises the
- * real `stat` binary directly (no docker/FileManager plumbing needed) to
- * prove the fixed, unquoted format string parses cleanly.
+ * exec`, with no shell to strip quotes, so the --printf format is unquoted.
+ * This runs the real `stat` binary to show the format parses cleanly.
  */
 class FileManagerStatFormatTest extends TestCase
 {

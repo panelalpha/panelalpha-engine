@@ -18,10 +18,8 @@ use Tests\TestCase;
 
 /**
  * The vhost a deploy writes is on disk before the host webserver is asked to reload it, so a proxy that is down
- * must not fail the deploy: it picks the config up when it comes back. A deploy that answered `service
- * "sites-http" is not running` was reported as a failed app deploy ("Install, build or crash") although nothing
- * was wrong with the application, and the app was never started, because publishDomain() runs before
- * startApplication().
+ * must not fail the deploy: it picks the config up when it comes back. publishDomain() runs before
+ * startApplication(), so a `service "sites-http" is not running` must not stop the app from starting.
  */
 class DomainHostReloadTest extends TestCase
 {

@@ -10,7 +10,7 @@ use Tests\Support\AccountUserFilesFixtures;
 
 /**
  * The PHP container runs as the bare account uid, which the base image does
- * not know: posix_getpwuid() returned false and Passbolt died on boot.
+ * not know, so posix_getpwuid() needs passwd entries (Passbolt fails on boot without one).
  */
 class AccountUserFilesTest extends TestCase
 {

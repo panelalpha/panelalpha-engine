@@ -93,21 +93,21 @@ final class PlatformManifest
         public readonly array $commandsFrom,
         public readonly ?string $database,
         /**
-         * The application's own root inside the repository, '' when they are the same directory: phpBB ships its application in
-         * phpBB/ with only build tooling at the top, and everything below would otherwise be invisible.
+         * The application's own root inside the repository, '' when they are the same directory (an application kept in a
+         * subdirectory with only build tooling at the top).
          */
         public readonly string $appRoot,
         public readonly string $docroot,
         /**
          * `--build-arg` values a repository's own Dockerfile needs, by arg name, literals, never templates. Not `--target`, which stops
-         * the build there: Kimai's `apache` stage would lack `/opt/kimai`, while its `ARG BASE` reaches later `FROM ${BASE}-base` stages.
+         * the build at that stage and skips what later stages add, while an `ARG` reaches every `FROM ${ARG}` stage.
          *
          * @var array<string, string>
          */
         public readonly array $buildArgs,
         /**
-         * Debian packages baked into this app's own PHP base variant — ffmpeg for a video
-         * site. Allowlisted by `PhpBaseImage::SYSTEM_PACKAGES`; `runtime: php` only.
+         * Debian packages baked into this app's own PHP base variant, such as ffmpeg.
+         * Allowlisted by `PhpBaseImage::SYSTEM_PACKAGES`; `runtime: php` only.
          *
          * @var list<string>
          */
@@ -118,8 +118,8 @@ final class PlatformManifest
          */
         public readonly string|false|null $frontendBuild,
         /**
-         * The login the application is seeded with: the engine generates the
-         * values, keeps them on the project and writes them into the account.
+         * The login the application is seeded with: the engine generates the values, keeps them on the project
+         * and writes them into the account.
          */
         public readonly ?CredentialSpec $credentials,
         public readonly array $detect,
@@ -131,8 +131,8 @@ final class PlatformManifest
          */
         public readonly array $checks,
         /**
-         * Shipped checks this application answers wrongly by design, each with the reason, reported as skipped rather than run
-         * (Apaxy's product is a directory listing, which `_baseline/no-directory-listing` exists to fail).
+         * Shipped checks this application answers wrongly by design (a directory-listing app and
+         * `_baseline/no-directory-listing`), each with the reason, reported as skipped rather than run.
          *
          * @var list<array{check: string, reason: string, covered_by: ?string}>
          */
@@ -167,10 +167,7 @@ final class PlatformManifest
      * a strategy: Astro builds to static HTML or to a Node server, with different rules and commands but one identity downstream.
      *
      * @param  array<string, mixed>  $raw  decoded manifest JSON
-     * @param  bool  $requireDetect  false for a recipe that is looked up rather
-     *                               than detected — {@see SourceRecipes}, where the path the file
-     *                               sits at is the rule and a `detect` block would be a second,
-     *                               contradictable answer to a question already settled
+     * @param  bool  $requireDetect  false for a recipe looked up by path rather than detected ({@see SourceRecipes})
      *
      * @throws ManifestException
      */
@@ -710,8 +707,7 @@ final class PlatformManifest
     }
 
     /**
-     * Commands belonging to one stage, in manifest order, with the serve command last
-     * regardless of where it was written.
+     * Commands belonging to one stage, in manifest order, with the serve command last.
      *
      * @return list<PlatformCommand>
      */
@@ -734,9 +730,7 @@ final class PlatformManifest
      * This manifest in the shape the deploy pipeline reads; the commands are projections of the staged ones. Probe output goes
      * first, so it supplies what the manifest could not know but not its identity; the resolvers run last, on the merged probes.
      *
-     * @param  array<string, mixed>  $probeData  what the probes found while this manifest
-     *                                           was matched — the workspace a Next app lives in, the Dockerfile a repo
-     *                                           shipped.
+     * @param  array<string, mixed>  $probeData  what the probes found while this manifest was matched
      * @return array<string, mixed>
      */
     public function describe(ProjectContext $context, array $probeData = []): array

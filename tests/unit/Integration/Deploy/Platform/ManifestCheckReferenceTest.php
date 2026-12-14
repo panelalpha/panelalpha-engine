@@ -8,19 +8,9 @@ use App\Lib\Deploy\Platform\SourceRecipes;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A `check:` reference is validated where it is written, not where it is used.
- *
- * Nothing used to check it, and the failure mode was silent in the worst
- * possible direction. `CheckRegistry::resolve()` throws on a reference no
- * check answers to, `CheckRunner::for()` propagates that, and
- * `AppHealth::runChecks()` catches `Throwable` and returns `serving: unknown,
- * checks: []` — so one typo in a recipe deleted the entire health section of
- * every deploy of that application, and a deploy with no failed checks read as
- * a healthy one.
- *
- * A source recipe is where this matters most: an operator editing
- * `.panelalpha/panelalpha.yaml` is one keystroke from disabling every check on
- * their project and had no way to tell.
+ * A `check:` reference is validated where it is written, not where it is used:
+ * `AppHealth::runChecks()` catches the resolve error and returns no checks, so
+ * one typo would silently drop the whole health section of every deploy.
  */
 class ManifestCheckReferenceTest extends TestCase
 {
@@ -77,7 +67,6 @@ class ManifestCheckReferenceTest extends TestCase
         $this->assertSame(['node'], $manifest->checks);
     }
 
-    /** The regression this exists for: a typo is refused, not silently fatal. */
     public function test_a_typo_in_a_check_id_is_refused_at_load(): void
     {
         $this->expectException(ManifestException::class);
@@ -169,7 +158,7 @@ class ManifestCheckReferenceTest extends TestCase
         $this->assertSame($recipe . '/checks', SourceRecipes::checksDirectory($recipe));
 
         // A recipe with no checks of its own answers null, so the health check
-        // reads the shipped tree exactly as it did before this existed.
+        // reads the shipped tree.
         mkdir($this->dir . '/bare', 0777, true);
         $this->assertNull(SourceRecipes::checksDirectory($this->dir . '/bare'));
     }

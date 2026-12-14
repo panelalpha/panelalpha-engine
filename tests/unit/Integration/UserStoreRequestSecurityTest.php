@@ -57,7 +57,7 @@ class UserStoreRequestSecurityTest extends TestCase
         return Validator::make($payload, $request->rules());
     }
 
-    // ---- `name` is an alias for `username` ------------------------------
+    // `name` is an alias for `username`
 
     /**
      * Every other client calls the field `name`. The MCP tool maps it to
@@ -143,12 +143,9 @@ class UserStoreRequestSecurityTest extends TestCase
         $this->assertSame('shop4a2f', $request->input('username'));
     }
 
-    // ---- `git_repo` is a repository, not merely a URL -------------------
+    // `git_repo` is a repository, not merely a URL
 
-    /**
-     * The incident this replaced `url` for: "The git repo must be a valid
-     * URL." -- true, and silent about the URL the engine could have named.
-     */
+    /** The refusal names the URL the engine can use, not only "The git repo must be a valid URL." */
     public function test_an_ssh_remote_is_refused_with_the_https_spelling(): void
     {
         $problem = $this->firstProblem([
@@ -175,7 +172,7 @@ class UserStoreRequestSecurityTest extends TestCase
         $this->assertStringContainsString('create its deploy key', $errors['git_repo'][0]);
     }
 
-    /** `url` used to wave these through, to fail at clone minutes later. */
+    /** Refused at the request rather than failing at clone minutes later. */
     #[DataProvider('uncloneableProvider')]
     public function test_what_cannot_be_cloned_is_refused_at_the_request(string $repo, string $code): void
     {
@@ -218,7 +215,7 @@ class UserStoreRequestSecurityTest extends TestCase
         $this->assertSame('email_email', $problem['code']);
     }
 
-    // ---- Every problem says what was expected, under the caller's field name
+    // Every problem says what was expected, under the caller's field name
 
     /** "The username format is invalid." named neither the field sent nor the format. */
     public function test_a_bad_name_is_one_problem_that_states_the_format(): void
@@ -277,7 +274,7 @@ class UserStoreRequestSecurityTest extends TestCase
         $this->assertArrayHasKey('expected', $problem);
     }
 
-    /** The CLI expands owner/repo; the API used to make it https://owner/repo. */
+    /** The CLI expands owner/repo; the API refuses it rather than make it https://owner/repo. */
     public function test_owner_repo_shorthand_is_refused_with_the_github_url(): void
     {
         $problem = $this->firstProblem(['name' => 'shop', 'git_repo' => 'vvolv/market-radar']);
@@ -288,7 +285,7 @@ class UserStoreRequestSecurityTest extends TestCase
         $this->assertArrayNotHasKey('retryable', $problem);
     }
 
-    // ---- `git_token` is checked only when one was sent ------------------
+    // `git_token` is checked only when one was sent
 
     /**
      * A bad paste and a bad permission both come back from the forge as

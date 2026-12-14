@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Tiki: index.php and dozens of PHP entry points at the root, composer.json.dist
  * instead of composer.json, and a Vite build that writes assets into the PHP
- * tree. The Vite platform claimed it and failed on a missing dist/index.html.
+ * tree. It is a PHP application, not the Vite platform's.
  */
 class VitePhpFrontControllerTest extends TestCase
 {

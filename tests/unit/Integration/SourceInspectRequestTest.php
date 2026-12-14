@@ -12,13 +12,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * Inspect and create, asked the same question. They used to disagree on every
- * interesting repository URL, so an agent that inspected a source and then
- * created a project from it got two answers to one question.
+ * Inspect and create, asked the same question, give the same answer for every
+ * repository URL.
  */
 class SourceInspectRequestTest extends TestCase
 {
-    /** The regression test for the whole exercise: one string, one verdict. */
+    /** One string, one verdict. */
     #[DataProvider('repositoryProvider')]
     public function test_inspect_and_create_agree_on_a_repository(string $repo, ?string $code): void
     {
@@ -76,7 +75,7 @@ class SourceInspectRequestTest extends TestCase
         ];
     }
 
-    /** Something that is none of the three now fails with a code, not a bare sentence. */
+    /** Something that is none of the three fails with a code, not a bare sentence. */
     public function test_an_unrecognisable_source_is_reported_with_a_code(): void
     {
         $problem = $this->inspectProblem(['source' => 'not a source at all!!']);
@@ -94,7 +93,7 @@ class SourceInspectRequestTest extends TestCase
         $this->assertNotContains('/home/myapp/project', $problem['examples']);
     }
 
-    /** `path` mapped any readable server directory, so the API no longer accepts it. */
+    /** `path` would map any readable server directory, so the API does not accept it. */
     public function test_type_path_is_refused(): void
     {
         $request = SourceInspectRequest::create('/api/source/inspect', 'POST', [
@@ -124,7 +123,7 @@ class SourceInspectRequestTest extends TestCase
         $this->assertSame('https://example.com/not/a/repo', $request->validated()['source']);
     }
 
-    // ---- the token rules travel too -------------------------------------
+    // the token rules travel too
 
     public function test_inspect_runs_the_same_token_shape_checks_as_create(): void
     {
@@ -160,12 +159,11 @@ class SourceInspectRequestTest extends TestCase
         $this->assertSame('https://github.com/o/r', $request->validated()['source']);
     }
 
-    // ---- the resolver carries the problem too ---------------------------
+    // the resolver carries the problem too
 
     /**
      * assertCloneable is reached by callers that never went through the
-     * request, and used to flatten the problem to its sentence -- losing the
-     * suggestion on the way out.
+     * request, and keeps the problem's suggestion for them.
      */
     public function test_the_resolver_refuses_ssh_with_the_suggestion_intact(): void
     {
@@ -202,7 +200,7 @@ class SourceInspectRequestTest extends TestCase
         $this->assertSame('project_unreadable', $problem['code']);
     }
 
-    // ---- the shape that actually ships ----------------------------------
+    // the shape that actually ships
 
     /**
      * The contract: `message` unchanged for clients reading it today,

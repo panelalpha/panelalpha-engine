@@ -70,16 +70,12 @@ class BundlerSpaProbeTest extends ProbeTestCase
         $this->assertFalse($this->evaluate(['scripts' => $scripts]));
     }
 
-    // ---- a build with no start script at all -----------------------------
+    // a build with no start script at all
 
     /**
      * github.com/kiwiirc/kiwiirc: `build` is `vue-cli-service build` and there
-     * is no `start`.
-     *
-     * Requiring a start script to recognise a static SPA meant this repo was
-     * never claimed here. It fell to Railpack, which built a Node image whose
-     * package.json has no start script to run -- so the container
-     * restart-looped and served nothing, instead of the built SPA on nginx.
+     * is no `start`, so it is served as the built SPA on nginx rather than as a
+     * Node image with no start script to run.
      */
     public function test_a_build_with_no_start_script_is_a_static_spa(): void
     {
@@ -117,11 +113,10 @@ class BundlerSpaProbeTest extends ProbeTestCase
      *     "build": "tsc",
      *     "bubo":  "node dist/index.js"
      *
-     * No `start`, no framework -- and no `index.html` anywhere, because what it
-     * builds is a script. It reaches this branch now that a missing `start` is
-     * no longer a refusal, and the entry document is what tells the two apart:
-     * claiming it produced `Static build finished but dist/index.html is
-     * missing`, failing a deploy that Railpack runs.
+     * No `start`, no framework and no `index.html` anywhere, because what it
+     * builds is a script. The missing entry document tells it apart; claiming
+     * it would end in `Static build finished but dist/index.html is missing`,
+     * though Railpack deploys it.
      */
     public function test_a_typescript_cli_with_no_entry_document_is_not_claimed(): void
     {

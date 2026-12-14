@@ -8,20 +8,8 @@ use App\Lib\Deploy\Compose\ServiceLimits;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The project's own memory limit reaches the containers inside it.
- *
- * `memory_limit` on an account already capped the account's *own* container
- * and stopped there, so raising it did nothing for the application running
- * inside — every compose service was pinned to a hard-coded 512m regardless.
- *
- * Wekan is what that cost: OOM-killed every 3.8 seconds, `OOMKilled: true`,
- * exit 137, restarting indefinitely, on a host with 5.9 GB free and an
- * account with no limit set at all. There was no setting anywhere that could
- * have changed it.
- *
- * Handing the same figure to several services is not additive: the account's
- * own container carries that limit too, so it is a parent cgroup and the sum
- * inside cannot exceed it.
+ * The project's own memory limit reaches the compose services inside it rather than a fixed 512m. Handing the same
+ * figure to several services is not additive: the account's own container carries that limit as their parent cgroup.
  */
 class AccountMemoryLimitTest extends TestCase
 {
@@ -38,14 +26,8 @@ class AccountMemoryLimitTest extends TestCase
     }
 
     /**
-     * A service never gets the whole account budget. The account's own
-     * container carries the same limit, and dockerd, the sidecars and the
-     * page cache for all of them live inside it — so an application handed
-     * 100% is one that can starve the daemon supervising it.
-     *
-     * With Wekan at 2048 MB before this, the app never touched its own ceiling
-     * (`memory.events: max 0`) while the account cgroup sat at exactly
-     * 2147491840 bytes with 2500 reclaim events.
+     * The account's own container carries the same limit, and dockerd, the sidecars and their page cache live inside it,
+     * so an application handed 100% can starve the daemon supervising it.
      */
     public function test_a_service_never_gets_the_whole_account_budget(): void
     {

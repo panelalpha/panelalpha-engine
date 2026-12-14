@@ -79,12 +79,8 @@ class DeployCompose
     }
 
     /**
-     * The nginx that serves a project directory as it stands. The config is
-     * mounted because the image default serves only `index.html`, and the sites
-     * that reach this recipe have a differently named front page. A missing mount
-     * source would make Docker create a directory where nginx expects a file. It loads `.env`
-     * as the other recipes do, where the deploy writes the account's variables; optional, since the
-     * welcome page of an account with no sources is written without one.
+     * The nginx that serves a project directory as it stands. The config is mounted because the image default
+     * serves only `index.html`. `.env` is optional, as an account with no sources gets its welcome page without one.
      */
     public static function staticNginx(): string
     {

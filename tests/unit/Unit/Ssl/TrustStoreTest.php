@@ -6,10 +6,7 @@ use App\Lib\Ssl\CertificateStatus;
 use App\Lib\Ssl\TrustStore;
 use PHPUnit\Framework\TestCase;
 
-/**
- * The difference between "signed by somebody" and "signed by somebody anyone
- * trusts", which `status: trusted` used to miss.
- */
+/** The difference between "signed by somebody" and "signed by somebody anyone trusts", for `status: trusted`. */
 class TrustStoreTest extends TestCase
 {
     private const IN_DATE = ['not_before' => 1, 'not_after' => 4102444800];

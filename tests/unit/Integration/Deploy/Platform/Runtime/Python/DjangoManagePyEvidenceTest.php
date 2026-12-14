@@ -15,14 +15,9 @@ use PHPUnit\Framework\TestCase;
  *     from fastapi import APIRouter, File, Security, UploadFile
  *     router = APIRouter(route_class=DishkaRoute)
  *
- * Nothing about it is Django, and it does not mention Django once. Detection
- * keyed on the filename claimed the repo as Django anyway, so the deploy ran
- * `migrate` and `runserver` -- and the ASGI application was never started. The
- * build succeeded and the site served nothing.
- *
  * Django's own `manage.py` is generated, and always carries at least one of
  * the same handful of lines: the settings module it configures, the runner it
- * calls, or the import either needs. That is the evidence the search uses now.
+ * calls, or the import either needs. That is the evidence the search uses.
  */
 class DjangoManagePyEvidenceTest extends TestCase
 {
@@ -71,7 +66,7 @@ class DjangoManagePyEvidenceTest extends TestCase
         return $dir;
     }
 
-    // ---- what Django actually writes ------------------------------------
+    // what Django actually writes
 
     /** Django's own template for `django-admin startproject`. */
     private const MANAGE_PY = <<<'PY'
@@ -138,7 +133,7 @@ PY;
         }
     }
 
-    // ---- what is not ------------------------------------------------
+    // what is not
 
     /**
      * bitcart's file, as it really is. The name is the only thing it shares
@@ -195,7 +190,7 @@ PY,
         $this->assertNull(PythonRuntime::djangoManageDir($dir));
     }
 
-    // ---- the two have to agree ----------------------------------------
+    // the two have to agree
 
     /**
      * A decoy in a subdirectory does not stop a real Django project at the
@@ -224,12 +219,9 @@ PY,
     }
 
     /**
-     * The start command agrees with detection.
-     *
-     * This is the reason the check lives in `managePyDirs()` rather than in
-     * the probe: `manageCommand()` resolves its script through the same walk,
-     * so a repo the probe now declines can no longer be handed a
-     * `manage.py runserver` command built from a decoy.
+     * The start command agrees with detection: the check lives in
+     * `managePyDirs()`, the walk `manageCommand()` also uses, so a repo the
+     * probe declines is never handed a `manage.py runserver` built from a decoy.
      */
     public function testTheStartCommandDoesNotResolveToADecoy(): void
     {

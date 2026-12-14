@@ -95,7 +95,7 @@ class EnvFile
 
     /**
      * A quoted value and what follows it on the line when that is only blanks and a comment, as Compose's
-     * dotenv reads `LOG_RETENTION='14'   # days`: `14`, where OpenAlgo got `'14'` and failed its int().
+     * dotenv reads `LOG_RETENTION='14'   # days`: `14`, not `'14'`.
      *
      * @return array{0: string, 1: string}|null the quote, the text between the quotes
      */

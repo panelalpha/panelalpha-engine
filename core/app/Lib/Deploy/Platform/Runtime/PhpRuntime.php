@@ -13,8 +13,7 @@ use App\Lib\Deploy\Platform\ProjectContext;
 final class PhpRuntime implements Runtime
 {
     /**
-     * The compiled-in fallback for the minors the engine publishes images for,
-     * oldest first. `minors()` prefers the catalogue.
+     * The fallback for the minors the engine publishes images for, oldest first; `minors()` prefers the catalogue.
      */
     public const MINORS = ['8.1', '8.2', '8.3', '8.4', '8.5'];
 
@@ -28,8 +27,8 @@ final class PhpRuntime implements Runtime
     public const DEFAULT_MINOR = '8.3';
 
     /**
-     * The minors a project may resolve to, oldest first — load-bearing, since
-     * `requirementFor()` takes the *first* minor satisfying every constraint.
+     * The minors a project may resolve to, oldest first: `requirementFor()` takes the first minor satisfying
+     * every constraint.
      *
      * @return list<string>
      */
@@ -63,8 +62,7 @@ final class PhpRuntime implements Runtime
     }
 
     /**
-     * The one entry point for "which PHP does this project get", from its
-     * composer files alone.
+     * The single answer to "which PHP does this project get", from its composer files alone.
      */
     public static function imageFor(?string $composerJson, ?string $composerLock = null): string
     {
@@ -101,7 +99,7 @@ final class PhpRuntime implements Runtime
 
     /**
      * The lowest minor all constraints allow; without a lock the default when allowed, since `composer update`
-     * takes the newest releases (Aimeos's `^8.1` beside laravel/framework ^13 needs 8.3).
+     * takes the newest releases, which may need more than the project's floor.
      *
      * @param  list<string>  $constraints
      */
@@ -189,7 +187,7 @@ final class PhpRuntime implements Runtime
     }
 
     /**
-     * The minor the lock states, published or not, which `composer install` applies (htmly pins 7.2).
+     * The minor the lock states, published or not, which `composer install` applies.
      * `8.2`, `8.2.0` and `8.2.7` are one minor; `>=8.2` is left to the constraint path.
      */
     private static function lockedPhpMinors(?string $composerLock): ?string
@@ -208,7 +206,7 @@ final class PhpRuntime implements Runtime
     }
 
     /**
-     * Whether a lock states a platform a package it pinned rejects (after `--ignore-platform-reqs`, egroupware),
+     * Whether a lock states a platform a package it pinned rejects (as after `--ignore-platform-reqs`),
      * taken as-is: a pin outside our catalogue is where that is most likely.
      */
     public static function lockedPhpContradicted(?string $composerLock): bool
@@ -301,8 +299,8 @@ final class PhpRuntime implements Runtime
     }
 
     /**
-     * Names the file that decided the version: `require.php` alone, narrowed
-     * by composer.lock, or composer.lock via a locked dependency.
+     * Names the file that decided the version: `require.php` alone, narrowed by composer.lock, or composer.lock
+     * via a locked dependency.
      */
     private static function sourceFor(?string $composerJson, ?string $composerLock): string
     {
@@ -326,8 +324,8 @@ final class PhpRuntime implements Runtime
     }
 
     /**
-     * Composer constraints encountered in the root manifest and locked runtime
-     * packages. The selected PHP minor must satisfy all recognised constraints.
+     * Composer constraints in the root manifest and locked runtime packages; the selected minor must satisfy all
+     * recognised ones.
      *
      * @return list<string>
      */
@@ -593,8 +591,7 @@ final class PhpRuntime implements Runtime
     }
 
     /**
-     * `8.3`, `8.3.0` and `8` padded to major.minor.patch for `version_compare()`.
-     * Public because `Images` selects a base image tag from the same strings.
+     * `8.3`, `8.3.0` and `8` padded to major.minor.patch for `version_compare()`; `Images` uses it too.
      */
     public static function normalizePhpVersion(string $version): string
     {

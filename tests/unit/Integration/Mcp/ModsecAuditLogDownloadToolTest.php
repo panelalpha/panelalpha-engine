@@ -7,10 +7,9 @@ use ReflectionMethod;
 use Tests\TestCase;
 
 /**
- * The download tool returned only the first window of the file and could not
- * page: the endpoint's OpenAPI response had no `format: binary`, so the
- * generator never marked it `returnsFile()` and the offset/length arguments
- * (and their validation rules) were left out entirely.
+ * The download tool pages through the file: the endpoint's OpenAPI response
+ * has `format: binary`, so the generator marks it `returnsFile()` with the
+ * offset/length arguments and their validation rules.
  */
 class ModsecAuditLogDownloadToolTest extends TestCase
 {

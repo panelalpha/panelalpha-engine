@@ -5,7 +5,7 @@ namespace App\Lib\Deploy\Platform\Runtime;
 use App\Lib\Deploy\AccountHomeRead;
 
 /**
- * Whether a Java build runs python3 (Ranger's `generate-version-annotation` antrun step), which neither the Maven nor
+ * Whether a Java build runs python3 (an antrun step running a script), which neither the Maven nor
  * the Gradle image carries; every other Java build is left alone.
  */
 final class JavaPythonTooling

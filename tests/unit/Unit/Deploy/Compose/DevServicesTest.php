@@ -6,13 +6,8 @@ use App\Lib\Deploy\Compose\DevServices;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Services that exist for a developer's workstation and have no place in a
- * deployment.
- *
- * A mail catcher in production swallows every outgoing email silently; a Vite
- * dev server serves unbundled sources and holds a websocket open forever; a
- * tunnel publishes the account to the internet. All of them start cleanly,
- * which is what makes them worth recognising here rather than in an incident.
+ * Services that exist for a developer's workstation and have no place in a deployment: a mail catcher swallows every
+ * outgoing email, a Vite dev server serves unbundled sources, a tunnel publishes the account. All of them start cleanly.
  */
 class DevServicesTest extends TestCase
 {

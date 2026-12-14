@@ -24,24 +24,12 @@ use function Laravel\Prompts\text;
 use function Laravel\Prompts\warning;
 
 /**
- * The address this engine answers on, and the certificate it answers with.
+ * The address this engine answers on, and the certificate it answers with: `APP_URL`, the address handed to
+ * every assistant and API client; `cert_domain`, the name the engine's certificate is issued for and new
+ * project sites are named under; and the certificate, which has to cover the name in `APP_URL`.
  *
- * Three settings that are one errand, and are otherwise three unconnected
- * places:
- *
- *  - `APP_URL` is the address handed to every assistant and API client. An
- *    engine that has not been told its own address prints setup commands that
- *    cannot work, and they fail on somebody else's machine.
- *  - `cert_domain` is the name the engine's certificate is issued for — and
- *    not only that: new project sites are named under it, so changing it moves
- *    where sites live.
- *  - The certificate itself, which has to cover the name in `APP_URL` or
- *    every client refuses the connection it was just told to make.
- *
- * Whatever is configured, the header reports what is **actually served** on
- * the address, read off the wire. Those drift — a renewal certbot wrote but
- * the webserver has not picked up looks fine in every file and wrong to every
- * client — and the served one is what the question is about.
+ * The header reports what is actually served on the address, read off the wire: a renewal the webserver has not
+ * picked up looks fine in every file.
  */
 class EngineAddressSection implements Section
 {
@@ -522,12 +510,8 @@ class EngineAddressSection implements Section
     }
 
     /**
-     * A stored setting, or null when the database is not there.
-     *
-     * `cert_domain` lives in the settings table while `APP_URL` is env, so a
-     * database that is down takes half this section with it. Half is worth
-     * keeping: the address is the thing most likely to be wrong, and it is
-     * the half that does not need a database.
+     * A stored setting, or null when the database is not there; `APP_URL` is env, so the address still works
+     * without it.
      */
     private function setting(string $key): ?string
     {

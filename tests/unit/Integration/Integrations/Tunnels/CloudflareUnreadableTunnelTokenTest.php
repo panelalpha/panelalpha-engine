@@ -66,7 +66,6 @@ class CloudflareUnreadableTunnelTokenTest extends TestCase
         Log::shouldHaveReceived('warning')->withArgs(fn (string $m): bool => str_contains($m, 'cannot be decoded'));
     }
 
-    /** A token that was never stored is still looked up by name, as before. */
     public function test_a_missing_tunnel_token_is_still_looked_up(): void
     {
         Http::fake(['*' => Http::response(['success' => false, 'errors' => [['code' => 1, 'message' => 'nope']]], 403)]);

@@ -3,26 +3,13 @@
 #
 #   scripts/tools/sync-engine.sh root@<host> [--check]
 #
-# The engine's `core` is bind-mounted (`./core -> /var/www/html`), so files
-# land in the running container the moment they are copied -- no rebuild, no
-# restart. php-fpm picks up changed PHP on the next request, which is what
-# makes iterating on the engine against a live host cheap. Queue workers keep
-# the code they booted with until `php artisan queue:restart`.
+# `core` is bind-mounted into the container, so php-fpm serves changed PHP on
+# the next request; queue workers need `php artisan queue:restart`.
 #
-# Excluded, and why:
-#   vendor/      installed by the image; the host has no composer
-#   node_modules/
-#   core/storage/ a docker *volume* (`core-storage`), so anything written here
-#                 is shadowed by the volume and syncing it achieves nothing
-#   .git/        the deployed tree is not a git checkout
-#   logs/
-#   users/       runtime output -- one directory per hosted account, created by
-#   webserver-config/  the engine as it deploys. Root-owned locally (the test
-#   crt/  data/  pureftpd/  containers wrote them), so rsync fails on them, and
-#                 the remote host generates its own. These hold TLS keys, ssh
-#                 host keys and FTP state -- per-host secrets that must not be
-#                 copied between hosts even when they are readable. None is
-#                 engine source.
+# Excluded: vendor/ and node_modules/ (installed by the image), core/storage/
+# (a docker volume shadows it), .git/, and per-host runtime state (logs/,
+# users/, webserver-config/, crt/, data/, pureftpd/, ssh host keys) that holds
+# secrets which must not be copied between hosts.
 set -euo pipefail
 
 REMOTE="${1:?usage: sync-engine.sh root@HOST [--check]}"
@@ -48,8 +35,7 @@ EXCLUDES=(
   --exclude='.env-core'
 )
 
-# --check reports what differs without writing. Used to answer "is the host
-# actually running what I think it is" before trusting a measurement.
+# --check reports what differs without writing.
 if [[ "$CHECK" == '--check' ]]; then
   echo "=== differences on $REMOTE (no changes written) ==="
   rsync -rlptn --itemize-changes "${EXCLUDES[@]}" "$ENGINE_DIR/" "$REMOTE:$DEST/" \
@@ -61,8 +47,7 @@ fi
 echo "=== syncing $ENGINE_DIR -> $REMOTE:$DEST ==="
 rsync -rlpt --info=stats2 "${EXCLUDES[@]}" "$ENGINE_DIR/" "$REMOTE:$DEST/"
 
-# The files the recent engine fixes live in. Verified by checksum because a
-# silent rsync failure would otherwise be read as "the fix did not work".
+# Verified by checksum because rsync can fail silently.
 echo
 echo "=== checksums (local vs remote) ==="
 STATUS=0

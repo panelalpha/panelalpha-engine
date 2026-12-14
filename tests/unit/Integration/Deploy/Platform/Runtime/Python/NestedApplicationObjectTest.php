@@ -11,8 +11,7 @@ use Tests\Support\TestNetwork;
  *
  * Decade-qiu/CookHero (`app/main.py`), databrickslabs/lakemeter-oss (`backend/app/main.py`) and
  * dualverse-ai/station (`web_interface/app.py`) declare uvicorn or gunicorn and are started as
- * `uvicorn app.main:app` from the root, yet served the placeholder with "No start command could be
- * worked out": only root modules and Django's layout were searched.
+ * `uvicorn app.main:app` from the root.
  */
 class NestedApplicationObjectTest extends TestCase
 {

@@ -6,17 +6,9 @@ use App\Lib\Deploy\Sidecar\ServiceRole;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which service in a compose file is the application, and which are the
- * things it depends on.
- *
- * The class asks this way round on purpose. The earlier version asked "is
- * this one of the datastores I know?" and dropped everything else, so a
- * project built on SurrealDB or QuestDB deployed with no database at all.
- *
- * The two questions have opposite defaults, and the tests are grouped to keep
- * that visible: isKnownDatastore() defaults to no, because a wrong yes
- * filters the app's own port and leaves the site unreachable; isBacking()
- * defaults to yes, because a wrong no drops the database.
+ * Which compose service is the application and which are its dependencies. The class asks "is this the app?" so an
+ * uncatalogued datastore (SurrealDB, QuestDB) is kept. The two questions have opposite defaults: isKnownDatastore()
+ * says no, because a wrong yes filters the app's own port; isBacking() says yes, because a wrong no drops the database.
  */
 class ServiceRoleTest extends TestCase
 {
@@ -200,14 +192,8 @@ class ServiceRoleTest extends TestCase
     }
 
     /**
-     * A one-shot job is not the application, even though it shares the app's
-     * image — which is exactly how dpaste's `migration` presents itself.
-     *
-     * Left out of this answer, both services claim to be the app: the mounts
-     * and environment the deploy carries are then read off whichever came
-     * first, and dpaste's job mounts the project at /app and carries no
-     * DATABASE_URL while its app carries the URL and mounts the database
-     * volume. The replacement then starts with no database.
+     * A one-shot job sharing the app's image (dpaste's `migration`) is not the application; otherwise the mounts and
+     * environment carried to the replacement are read off whichever service came first.
      */
     public function test_a_job_sharing_the_app_image_is_not_the_application(): void
     {

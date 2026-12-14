@@ -77,12 +77,6 @@ class LighthouseController extends Controller
             'summary' => 'boolean|nullable',
         ]);
 
-        // if (empty($params['url'])) {
-        //     throw ValidationException::withMessages([
-        //         '`url` parameter is required',
-        //     ]);
-        // }
-
         $url = $params['url'];
         $desktop = ! empty($params['desktop_preset']);
         $localResolve = empty($params['no_local_resolve']);

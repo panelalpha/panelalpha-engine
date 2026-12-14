@@ -16,9 +16,8 @@ use Tests\Support\TestNetwork;
 final class LoopbackPublishedPortTest extends TestCase
 {
     /**
-     * The point of the rewrite: Gokapi published only to loopback, so the scan
-     * found nothing and detection fell back to a platform default port that
-     * nothing was listening on.
+     * Gokapi publishes only to loopback; the rewritten port is what the scan
+     * finds, not a platform default nothing listens on.
      */
     public function testTheRewrittenPortIsVisibleToTheScan(): void
     {

@@ -6,10 +6,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
 /**
- * This engine's connection to a PanelAlpha Connect account. There is at most
- * one: a new connection replaces it, a disconnect deletes it. A push connection
- * reports to the Hub; a pull one, made before push existed, is called by it
- * until it upgrades itself.
+ * This engine's connection to a PanelAlpha Connect account; at most one, replaced by a new connection and
+ * deleted on disconnect. A push connection reports to the Hub; a legacy pull one is called by it until it
+ * upgrades itself.
  *
  * @property int $id
  * @property ?string $connection_id

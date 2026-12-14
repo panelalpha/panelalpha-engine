@@ -12,7 +12,7 @@ use App\System\Project\Git as ProjectGit;
 use App\System\Project\Git\CheckoutRedeploy;
 
 /**
- * A Deploy-managed checkout is force-pulled, the repository being the truth, and rebuilt (ADR-0001 keeps our files);
+ * A Deploy-managed checkout is force-pulled, the repository being the truth, and rebuilt (the engine's files are kept);
  * a Site Git checkout is only fast-forwarded, since `clean -fd` would delete the files the server owns there.
  */
 class GitCheckoutSync implements CheckoutSync

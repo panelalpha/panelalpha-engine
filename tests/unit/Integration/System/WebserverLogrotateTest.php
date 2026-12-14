@@ -8,10 +8,9 @@ use Tests\TestCase;
 class WebserverLogrotateTest extends TestCase
 {
     /**
-     * The postrotate named a compose service `webserver` that no longer
-     * exists, so the webserver never reopened its logs: it kept writing into
-     * the rotated file, which statistics did not read. The broker's
-     * rootbroker.logrotation reopens them in sites-http.
+     * Unless the webserver reopens its logs it keeps writing into the rotated
+     * file, which statistics do not read. The broker's rootbroker.logrotation
+     * reopens them in sites-http.
      */
     public function test_postrotate_reopens_logs_in_sites_http_which_the_webserver_compose_file_defines(): void
     {

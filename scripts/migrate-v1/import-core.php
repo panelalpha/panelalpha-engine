@@ -5,7 +5,7 @@
  * Run inside the core container: php import-core.php <dir of <table>.json files>
  *
  * Rows keep their ids, so domains, databases and tokens still point at their account. A column 2.x
- * no longer has is reported and dropped; a column 2.x added keeps its default. Refuses a core that
+ * does not have is reported and dropped; a column 2.x added keeps its default. Refuses a core that
  * already holds projects.
  */
 

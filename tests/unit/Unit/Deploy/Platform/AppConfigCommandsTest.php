@@ -11,13 +11,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\AppConfigCommandsFixtures;
 use Tests\Support\TestNetwork;
 
-/**
- * An app config's staged commands, in the scripts the deploy actually runs.
- *
- * Until now they reached the two host stages and were dropped on the four
- * container ones, so a project could declare an install-stage command and
- * watch it never run. These assert the whole schedule.
- */
+/** An app config's staged commands reach every host and container stage of the scripts the deploy runs. */
 class AppConfigCommandsTest extends TestCase
 {
     use AppConfigCommandsFixtures;

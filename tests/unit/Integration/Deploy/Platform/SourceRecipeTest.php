@@ -373,12 +373,7 @@ class SourceRecipeTest extends TestCase
         $this->assertSame(AppConfigDirectory::DIRNAME, $decision['source_recipe']);
     }
 
-    /**
-     * Regression: a recipe that ships its own check must resolve it at
-     * selection time. `fromSource()` dropped the recipe's `checks/` directory,
-     * so a `check:` naming a recipe-owned check was refused as unknown here even
-     * though `SourceRecipes::at()` threads the same directory correctly.
-     */
+    /** A `check:` naming a check the recipe ships in its own `checks/` resolves at selection time. */
     public function test_a_recipe_owned_check_resolves_through_source_selection(): void
     {
         $project = $this->tmpDir . '/owns-a-check';
@@ -397,8 +392,7 @@ class SourceRecipeTest extends TestCase
             "id: deploy-232-owned\nmessage: 'x'\nexpect:\n  status: [200]\nfix: 'y'\n"
         );
 
-        // Without the fix this throws "has no check 'deploy-232-owned'" because
-        // the recipe's own checks never reach the manifest during selection.
+        // The recipe's own checks reach the manifest during selection.
         $decision = DetectProjectStrategy::detect($project, 'https://github.com/acme/fork');
 
         $this->assertSame('matomo', $decision['platform']);
@@ -455,8 +449,8 @@ class SourceRecipeTest extends TestCase
 
     /**
      * A recipe that extends `dockerfile` gets the Dockerfile probe's path and
-     * EXPOSE, as the same checkout without a recipe does. It used to keep
-     * dockerfile.yaml's port 80, and Digiboard (EXPOSE 3000) answered 502.
+     * EXPOSE, as the same checkout without a recipe does, rather than
+     * dockerfile.yaml's port 80.
      */
     public function test_a_recipe_extending_dockerfile_reads_the_dockerfile_and_its_expose(): void
     {

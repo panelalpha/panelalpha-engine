@@ -7,11 +7,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * The port scan parsed compose files with Symfony directly while every other
- * reader went through ComposeYaml, which carries the anchor rescue. On
- * Baserow that gave one `source_inspect` response nine services and no ports
- * at all -- and the parse failure was swallowed by a bare catch, so nothing
- * said why. 80 and 443 are exactly the ports the engine can proxy.
+ * The port scan reads compose files through ComposeYaml, which carries the
+ * anchor rescue, like every other reader (Baserow's file needs it). 80 and 443
+ * are exactly the ports the engine can proxy.
  */
 class ComposePortScanAnchorTest extends TestCase
 {

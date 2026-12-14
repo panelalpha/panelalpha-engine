@@ -47,7 +47,7 @@ final class PhpEnvironment
 
     /**
      * Symfony's production environment is spelled `prod`: given Laravel's `production`, symfony/runtime looks for
-     * that config and wallabag died on `config_production.yml does not exist`.
+     * a `config_production.yml` that does not exist.
      */
     private static function appEnv(bool $symfony): string
     {
@@ -104,8 +104,8 @@ final class PhpEnvironment
     }
 
     /**
-     * A bare filename where the config wraps the variable in database_path() anywhere in its `database` entry
-     * (Heimdall), which would double an absolute path; otherwise the absolute path.
+     * A bare filename where the config wraps the variable in database_path() anywhere in its `database` entry,
+     * which would double an absolute path; otherwise the absolute path.
      */
     private static function sqlitePath(?string $databaseConfig): string
     {

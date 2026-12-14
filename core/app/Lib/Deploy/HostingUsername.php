@@ -6,7 +6,7 @@ use App\Http\Requests\UserStoreRequest;
 
 /**
  * Hosting-account usernames as {@see UserStoreRequest} accepts them: 3–15 lowercase ASCII letters and
- * digits, starting with a letter; a repo name's hyphens and dots are stripped. No Laravel dependencies.
+ * digits, starting with a letter; a repo name's hyphens and dots are stripped.
  */
 class HostingUsername
 {

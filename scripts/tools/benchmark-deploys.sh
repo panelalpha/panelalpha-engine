@@ -28,9 +28,7 @@ set -uo pipefail
 HOST="${BENCH_HOST:?set BENCH_HOST to the engine host, e.g. root@engine.example.com}"
 CORE="${BENCH_CORE:-}"
 MIN_WARM_RATIO="${MIN_WARM_RATIO:-0.5}"
-# Bound every fixture. Without this one pathological repo stalls the suite
-# forever: BookStack sat in a cold deploy for 40 minutes and the run had no way
-# to give up on it. A benchmark that can hang is not a benchmark.
+# Bound every fixture so one pathological repo cannot stall the suite.
 FIXTURE_TIMEOUT="${FIXTURE_TIMEOUT:-900}"
 APPS=""; KEEP=0; JSON=0
 
@@ -48,9 +46,8 @@ done
 
 # name | repo | branch | expected strategy
 #
-# Two fixtures per platform, so a detection regression shows as a pair rather
-# than as one repo somebody can dismiss as odd. Every expectation here was
-# taken from the engine itself, not guessed — re-derive with:
+# Two fixtures per platform, so a detection fault shows as a pair. Every
+# expectation comes from the engine itself; re-derive with:
 #   php -r 'require "vendor/autoload.php";
 #           print_r(App\Lib\Deploy\Inspect\AppInspector::inspect($argv[1])["application"]);' <dir>
 FIXTURES=(
@@ -59,22 +56,14 @@ FIXTURES=(
   "bstatic2|https://github.com/mdn/beginner-html-site-styled||static"
   # compose — the repository ships its own stack
   "bcompose1|https://github.com/knadh/listmonk||compose"
-  # umami pulls two prebuilt images; example-voting-app was tried here and is
-  # unfit — it builds .NET, Python and Node from source, and one `dotnet
-  # restore` alone took 607s before failing to reach nuget. A speed fixture
-  # must not be a proxy for someone else's package registry.
+  # umami pulls prebuilt images: a speed fixture must not measure someone
+  # else's package registry.
   "bcompose2|https://github.com/umami-software/umami||compose"
   # dockerfile — a root Dockerfile outranks the framework underneath it.
-  # A fixture here has to be a repo whose own Dockerfile still builds:
-  # hagopj13/node-express-boilerplate exits 127 (its node:alpine no longer
-  # ships yarn — AGENTS.md §6 already lists it as upstream-broken) and
-  # docker/getting-started exits 1. Neither is an engine fault, and neither
-  # belongs in a suite whose job is to catch engine faults. Nor does
-  # gothinkster/node-express-realworld-example-app: its Dockerfile copies an Nx
-  # dist/ the checkout does not have, so the engine declines it, and as the
-  # Express app underneath it needs a database. It also needs layers to cache:
-  # a RUN, COPY or ADD after the FROM. The FROM, the export and the context
-  # read are not counted, so a fully cached rebuild reads 1.0.
+  # A fixture here needs a Dockerfile that builds on its own, with no
+  # database, and layers to cache: a RUN, COPY or ADD after the FROM. The FROM,
+  # the export and the context read are not counted, so a fully cached rebuild
+  # reads 1.0.
   "bdocker1|https://github.com/docker/welcome-to-docker||dockerfile"
   "bdocker2|https://github.com/fly-apps/hello-fly||dockerfile"
   # php — composer.json, no artisan
@@ -83,9 +72,8 @@ FIXTURES=(
   # laravel — composer.json plus artisan
   "blaravel1|https://github.com/BookStackApp/BookStack|release|laravel"
   "blaravel2|https://github.com/laravel/laravel||laravel"
-  # express / fastify — node frameworks with no Dockerfile. A fixture must run
-  # on its own: fastify-example-todo needs MongoDB, delvedor/fastify-example
-  # Elasticsearch and GitHub OAuth secrets, and neither ever answered.
+  # express / fastify — node frameworks with no Dockerfile; a fixture must run
+  # on its own, without a database or secrets.
   "bexpress1|https://github.com/heroku/node-js-getting-started||express"
   "bexpress2|https://github.com/Azure-Samples/nodejs-docs-hello-world||express"
   "bfastify1|https://github.com/railwayapp-templates/fastify||fastify"
@@ -95,10 +83,8 @@ FIXTURES=(
   "bvite1|https://github.com/mdn/todo-react||vite"
   "bvite2|https://github.com/mdn/todo-vue||vite"
   # node — a package.json with a start script or entry file and no framework.
-  # These two were the Railpack fixtures until the node platform claimed them.
-  # Railpack itself has none: every runtime it recognises has a platform now,
-  # and a recipe pinned to railpack holds for one deploy, so the warm rebuild
-  # would detect node again and measure that instead.
+  # Railpack has no fixture: every runtime it recognises has a platform, and a
+  # recipe pinned to railpack holds for one deploy only.
   "bnode1|https://github.com/sveltejs/template||node"
   "bnode2|https://github.com/johnpapa/node-hello||node"
 )
@@ -193,8 +179,7 @@ for cmd, secs, cached in sl(warm):
   if [ "$STATUS" = "partial" ]; then
     VERDICT="DEPLOY PARTIAL: $(echo "$APP_WARNING" | cut -c1-90)"; FAILURES=$((FAILURES+1))
   elif [ "$STATUS" != "success" ]; then
-    # Print the reason, not just the fact. A bare "DEPLOY FAILED" sends the
-    # reader back to the host to find out what every run already knew.
+    # Print the reason, not just the fact.
     VERDICT="DEPLOY FAILED: $(echo "$ERROR" | cut -c1-90)"; FAILURES=$((FAILURES+1))
   elif [ -n "$STRATEGY" ] && [ "$STRATEGY" != "$EXPECT" ]; then
     VERDICT="STRATEGY: got '$STRATEGY', want '$EXPECT'"; FAILURES=$((FAILURES+1))

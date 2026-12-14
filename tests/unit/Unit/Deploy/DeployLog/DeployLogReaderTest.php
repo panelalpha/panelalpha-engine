@@ -7,13 +7,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\DeployLogReaderFixtures;
 
 /**
- * Parsed views over one deploy's JSON-lines log.
- *
- * Three callers want three different windows: the panel pages forward from an
- * offset it remembers, telemetry wants the other end and does not know the
- * total, and the build breakdown needs the whole file - a `#N [x/y] <cmd>`
- * and its `#N DONE <s>` can be thousands of lines apart, and a window that
- * split the two would report the step as costing nothing.
+ * Parsed views over one deploy's JSON-lines log: the panel pages forward from an offset, telemetry reads the other end
+ * without the total, and the build breakdown needs the whole file, since a `#N [x/y] <cmd>` and its `#N DONE <s>` can
+ * be thousands of lines apart.
  */
 class DeployLogReaderTest extends TestCase
 {

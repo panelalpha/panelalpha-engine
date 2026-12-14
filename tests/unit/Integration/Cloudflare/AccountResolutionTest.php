@@ -26,9 +26,7 @@ use Tests\TestCase;
  *   GET /accounts/{id}                           403  9109 Unauthorized
  *   GET /accounts/{id}/cfd_tunnel                200  works
  *
- * The id in that third line came out of the zone's own `account` field. Reading
- * it from there is the difference between a token that works and a token the
- * engine refuses before it has asked it to do anything.
+ * The id in that third line comes from the zone's own `account` field.
  */
 class AccountResolutionTest extends TestCase
 {
@@ -146,10 +144,6 @@ class AccountResolutionTest extends TestCase
     /**
      * A token Cloudflare refused is a different problem from one it accepted
      * and scoped narrowly, and only the second is about Account Resources.
-     *
-     * Both routes used to swallow every CloudflareException, so an expired or
-     * mistyped token — the commoner case by far — was answered with a lecture
-     * about resource scoping on a token that was never valid.
      */
     public function test_a_rejected_token_says_so_instead_of_lecturing_about_scoping(): void
     {
@@ -170,13 +164,8 @@ class AccountResolutionTest extends TestCase
 
     /**
      * The zone route infers the account from a zone, which is sound only while
-     * one account is in view.
-     *
-     * A token that sees zones in several accounts broke it silently: the id
-     * came from whichever zone Cloudflare listed first, while
-     * findZoneForHostname() picks by longest suffix across all of them. The
-     * tunnel would be created in one account and the CNAME written into a zone
-     * in another, and the hostname would never route.
+     * one account is in view: otherwise the tunnel and the CNAME could land in
+     * different accounts and the hostname would never route.
      */
     public function test_zones_in_more_than_one_account_are_refused_rather_than_guessed(): void
     {

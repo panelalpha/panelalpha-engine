@@ -225,7 +225,7 @@ class DeliveryRunnerTest extends DeployHookTestCase
 
     /**
      * A `partial` deploy returns normally from the rebuild -- the app started
-     * but answered 500. On the live dev server that read as `deployed`.
+     * but answered 500 -- and must not read as `deployed`.
      */
     public function test_a_partial_deploy_is_recorded_as_partial_and_why(): void
     {
@@ -254,10 +254,9 @@ class DeliveryRunnerTest extends DeployHookTestCase
     }
 
     /**
-     * The worker running a delivery was killed mid-deploy (reproduced on the
-     * dev server with `supervisorctl restart queue:*`). Its job's failed()
-     * fires only after the queue's day-long retry_after, so the delivery sat
-     * `queued` with no result. The next delivery settles it.
+     * The worker running a delivery is killed mid-deploy
+     * (`supervisorctl restart queue:*`). Its job's failed() fires only after
+     * the queue's day-long retry_after, so the next delivery settles it.
      */
     public function test_a_delivery_whose_deploy_was_killed_is_failed_when_the_next_one_runs(): void
     {

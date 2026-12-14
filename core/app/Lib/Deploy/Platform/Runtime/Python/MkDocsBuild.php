@@ -9,7 +9,7 @@ use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 /**
  * An MkDocs site built in a virtualenv of its own, with what the site needs: its docs requirements, a pyproject `docs`
  * group or extra, the project itself when the site imports it (mkdocstrings) or is themed by it, else what
- * `mkdocs get-deps` reads off the config. Zensical builds a site whose docs dependencies name it instead (Starlette).
+ * `mkdocs get-deps` reads off the config. Zensical builds a site whose docs dependencies name it instead.
  */
 final class MkDocsBuild
 {

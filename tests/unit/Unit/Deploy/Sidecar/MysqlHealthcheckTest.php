@@ -7,24 +7,12 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * The database healthcheck the engine writes was dead two ways at once.
+ * The database healthcheck the engine writes:
  *
- * Kanboard is where it showed: its `db` container sat `unhealthy` with a
- * FailingStreak of 83, every probe logging
- * `exit=127 out=/bin/sh: 1: mysqladmin: not found`.
- *
- *  - `$VAR` and not `$$VAR`. Compose interpolates `$VAR` itself, at parse
- *    time, against a `.env` the engine writes empty -- so the password was
- *    substituted away before the container saw it, leaving
- *    `mysqladmin ping -p""` and a `variable is not set` warning on every
- *    compose command in the project.
- *  - `mysqladmin` is gone from MariaDB 11+ images. On mariadb:lts (12.3.3)
- *    it exits 127; `mariadb-admin` exits 0. On mysql:8 it is the other way
- *    round. Trying both covers either.
- *
- * With the emitted YAML there is no compose warning, the container reaches
- * `Healthy`, and a dependent service gated on `condition: service_healthy`
- * actually starts.
+ *  - `$$VAR`, not `$VAR`: Compose interpolates `$VAR` itself at parse time against a `.env` the engine writes empty,
+ *    leaving `mysqladmin ping -p""` and a `variable is not set` warning.
+ *  - `mysqladmin` is gone from MariaDB 11+ images (`mariadb-admin` exists), and mysql:8 is the other way round, so
+ *    both are tried.
  */
 class MysqlHealthcheckTest extends TestCase
 {

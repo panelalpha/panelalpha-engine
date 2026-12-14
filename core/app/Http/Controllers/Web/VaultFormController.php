@@ -11,17 +11,10 @@ use Illuminate\Http\Response;
 /**
  * The browser side of the vault: the form the customer pastes a secret into.
  *
- * Unauthenticated by design -- the 48-character ref in the URL *is* the
- * capability, single-entry and short-lived, the same trust model as
- * `GET /projects/{username}/app/sso-token`. The routes throttle both verbs,
- * the token alone decides which entry is addressed, and the POST never sends
- * the secret back to the page: a saved confirmation, never a rendered value.
- *
- * Lives on the engine's own host under `routes/web.php` (no /api prefix, no
- * bearer auth), so an MCP agent can hand the URL to a customer as-is.
- *
- * A type with no screen of its own falls back to the generic paste page: the
- * caller names the type, so an unplanned one must still work.
+ * Unauthenticated by design: the 48-character ref in the URL is the capability, single-entry and short-lived,
+ * as with `GET /projects/{username}/app/sso-token`. Both verbs are throttled, and the POST never sends the
+ * secret back to the page. Under `routes/web.php` (no /api prefix, no bearer auth), so an MCP agent can hand
+ * the URL to a customer as-is. A type with no screen of its own gets the generic paste page.
  */
 class VaultFormController
 {

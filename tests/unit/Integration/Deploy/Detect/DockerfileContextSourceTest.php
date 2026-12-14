@@ -288,18 +288,12 @@ final class DockerfileContextSourceTest extends TestCase
         $this->assertSame(8000, DockerfileFinder::exposedPort($this->dir . '/Containerfile'));
     }
 
-    // ---- a dotfile is a context file like any other ----------------------
+    // a dotfile is a context file like any other
 
     /**
-     * github.com/mirotalk/c2c: the repo's own Dockerfile is fine, and it was
-     * rejected for a file that was right there.
-     *
-     * `COPY .env.template ./.env` names a dotfile at the context root. The
-     * prefix trim used a character class (`ltrim($source, './')`), which eats
-     * the leading `.` as well as the `./`, so the source was read as
-     * `env.template` -- not present -- and the Dockerfile was thrown out as
-     * unbuildable. Detection then fell through to `express`, which does not
-     * build this project at all.
+     * github.com/mirotalk/c2c: `COPY .env.template ./.env` names a dotfile at
+     * the context root. Trimming `./` with a character class
+     * (`ltrim($source, './')`) would eat the dotfile's leading `.` too.
      */
     public function testMirotalkCopiesADotfileFromTheContextRoot(): void
     {
@@ -324,13 +318,7 @@ final class DockerfileContextSourceTest extends TestCase
         );
     }
 
-    /**
-     * And the fix is what lets the repo's own Dockerfile win.
-     *
-     * The same repository, before and after: with the dotfile present the root
-     * Dockerfile is a candidate; without this fix it was rejected and the
-     * caller got null.
-     */
+    /** A root Dockerfile that copies a present dotfile is a candidate, so the repo's own Dockerfile wins. */
     public function testADockerfileCopyingADotfileIsStillACandidate(): void
     {
         file_put_contents($this->dir . '/.env.template', "PORT=3010\n");
@@ -346,12 +334,8 @@ final class DockerfileContextSourceTest extends TestCase
     }
 
     /**
-     * `..` is refused as a path *segment*, not as a substring.
-     *
-     * `a..b/c` is a legitimate directory name, so it is verifiable -- and when
-     * it is absent that now gets reported. The substring test this replaced
-     * (`str_contains($source, '..')`) refused it outright, which made a
-     * Dockerfile unbuildable for a directory that merely had dots in its name.
+     * `..` is refused as a path *segment*, not as a substring: `a..b/c` is a
+     * legitimate directory name, so it is checked and reported when absent.
      */
     public function testADirectoryWhoseNameMerelyContainsDotDotIsReportedWhenMissing(): void
     {
@@ -406,7 +390,7 @@ final class DockerfileContextSourceTest extends TestCase
         ));
     }
 
-    // ---- Docker cleans the source path before it looks it up -------------
+    // Docker cleans the source path before it looks it up
 
     /**
      * github.com/se1exin/cleanarr: `COPY ./backend/requirements.txt/ /app`
@@ -472,7 +456,7 @@ final class DockerfileContextSourceTest extends TestCase
         ));
     }
 
-    // ---- only the stages a plain `docker build` runs are this build's --
+    // only the stages a plain `docker build` runs are this build's
 
     /**
      * github.com/Mag1cFall/AIStudio2API: the last stage compiles the cgo binary from `build`, and

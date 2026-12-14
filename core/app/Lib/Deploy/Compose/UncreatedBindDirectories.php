@@ -5,8 +5,6 @@ namespace App\Lib\Deploy\Compose;
 /**
  * Checkout directories a long-syntax bind asks Docker not to create (`bind: {create_host_path: false}`), so a
  * fresh checkout that lacks one fails `up`. A source that reads as a file is left out: files are the project's.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class UncreatedBindDirectories
 {

@@ -10,9 +10,9 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The phpMyAdmin SSO exchange hands back MySQL credentials
- * and used to admit any private address -- which every tenant container on
- * pash-default-network has. Only the phpMyAdmin container may redeem now.
+ * The phpMyAdmin SSO exchange hands back MySQL credentials, and every tenant
+ * container on pash-default-network has a private address, so only the
+ * phpMyAdmin container may redeem.
  */
 class PmaSsoTest extends TestCase
 {

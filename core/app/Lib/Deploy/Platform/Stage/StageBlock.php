@@ -16,8 +16,7 @@ final class StageBlock
      * @param  array<string, string>  $overrides
      * @param  array<string, string>  $prepend  id => command, run first
      * @param  array<string, string>  $extra  id => command, run last and optional
-     * @param  bool  $overridden  the deploy request spoke for this stage, so
-     *                            these commands are its commands and not the platform's
+     * @param  bool  $overridden  the deploy request spoke for this stage, so these are its commands
      */
     public function __construct(
         private readonly string $stage,

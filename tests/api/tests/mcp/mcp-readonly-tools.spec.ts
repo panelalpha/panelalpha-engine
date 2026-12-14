@@ -14,16 +14,13 @@ import {
  * Calls every read-only MCP tool the engine exposes and fails on the ones that
  * do not work.
  *
- * The REST suite already covers these endpoints, so what is under test here is
- * the MCP translation layer on top of them: argument mapping, the response
- * shaping, and the registration itself. A broken tool answers `tools/call` with
- * HTTP 200 and `result.isError: true`, which is why this has to look inside the
- * result rather than at the status.
+ * Under test is the MCP layer over the REST endpoints: argument mapping,
+ * response shaping and registration. A broken tool answers HTTP 200 with
+ * `result.isError: true`, so the result is inspected, not the status.
  *
- * Which tools to call is derived, not listed: the read-only set comes from the
- * engine's own `tool-names.php` (a GET is read-only), and the arguments come
- * from each tool's advertised `inputSchema`. A tool whose required arguments
- * this spec cannot supply is reported rather than silently dropped.
+ * The read-only set comes from the engine's `tool-names.php` (a GET is
+ * read-only) and the arguments from each tool's `inputSchema`; a tool whose
+ * required arguments cannot be supplied is reported, not dropped.
  */
 
 /** Values this spec can supply for a required argument, by argument name. */
@@ -50,11 +47,9 @@ const NOT_SMOKE_CALLABLE: Record<string, string> = {
 /**
  * Refusals that mean "not this kind of project", not "this tool is broken".
  *
- * The shared setup project is a plain WordPress install. Container, app-user,
- * deploy-log and git tools are only defined for a DinD or git-backed project,
- * and refusing there is the tool working — `tests/deploy/` is where those are
- * exercised against a project that has containers. Matching on the engine's own
- * message keeps this narrow: any other error is still a failure.
+ * The shared setup project is a plain WordPress install, so container,
+ * app-user, deploy-log and git tools refuse it (`tests/deploy/` covers them).
+ * Matched on the engine's own message, so any other error still fails.
  */
 const NOT_APPLICABLE_TO_PROJECT = [
   // 403 for a classic project; the older wording is kept for older engines.

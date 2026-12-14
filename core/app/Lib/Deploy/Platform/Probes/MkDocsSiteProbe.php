@@ -10,7 +10,7 @@ use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 /**
  * An MkDocs site with nothing else in the repository to serve: a docs-only repository, or a Python library (httpx,
  * mkdocs itself) whose mkdocs.yml is its site. A Python web app keeps its docs out of the way, a program in another
- * language (Trivy's Go) is what its docs describe, and a package.json starts nothing but `mkdocs serve` (pi-hole/docs).
+ * language is what its docs describe, and a package.json that starts nothing but `mkdocs serve` does not count.
  */
 final class MkDocsSiteProbe implements PlatformProbe
 {

@@ -56,8 +56,7 @@ final class AppConfigLocator
     }
 
     /**
-     * The first candidate that holds something, as an app config and the origin
-     * it came from.
+     * The first candidate that holds something, as an app config and the origin it came from.
      *
      * @return array{0: ?AppConfig, 1: ?string}
      */
@@ -69,8 +68,7 @@ final class AppConfigLocator
     }
 
     /**
-     * The same, with the candidate it came from — for a caller that has to
-     * say *which* file spoke.
+     * The same, with the candidate it came from, for a caller that names the file.
      *
      * @return array{config: AppConfig, path: string, kind: string, origin: string}|null
      */
@@ -90,8 +88,8 @@ final class AppConfigLocator
     }
 
     /**
-     * How to name a candidate in a log line: what it is called inside the
-     * project, or the repository slug the engine filed it under (a legacy page's directory, not its file).
+     * How to name a candidate in a log line: what it is called inside the project, or the repository slug the
+     * engine filed it under (a legacy page's directory, not its file).
      *
      * @param  array{path: string, origin: string}  $candidate
      */
@@ -117,8 +115,7 @@ final class AppConfigLocator
     }
 
     /**
-     * The engine's own recipe for a repository, without the checkout: for a
-     * caller that has no project directory to read, or may not read it.
+     * The engine's own recipe for a repository, without the checkout, for a caller that cannot read the project.
      */
     public static function findShipped(AppConfigSource $source, ?string $gitUrl): ?AppConfig
     {
@@ -136,8 +133,8 @@ final class AppConfigLocator
     }
 
     /**
-     * How an error names the app config behind a candidate: the file inside the
-     * project, or the engine's recipe for the repository it was cloned from.
+     * How an error names the app config behind a candidate: the file inside the project, or the engine's recipe
+     * for the repository it was cloned from.
      *
      * @param  array{path: string, kind: string, origin: string}  $candidate
      */
@@ -155,8 +152,7 @@ final class AppConfigLocator
     }
 
     /**
-     * How an error names the `panelalpha.yaml` a recipe directory ships, under the
-     * slug the engine filed the repository under.
+     * How an error names the `panelalpha.yaml` a recipe directory ships, under the repository's slug.
      */
     public static function recipeSubject(string $name): string
     {
@@ -164,8 +160,8 @@ final class AppConfigLocator
     }
 
     /**
-     * Where a candidate came from, in the words a deploy log uses: the repository,
-     * the engine's recipe tree, or the legacy pages an operator kept on the host.
+     * Where a candidate came from, in the words a deploy log uses: the repository, the engine's recipe tree,
+     * or the legacy pages an operator kept on the host.
      *
      * @param  array{path: string, kind: string, origin: string}  $candidate
      */
@@ -175,8 +171,7 @@ final class AppConfigLocator
     }
 
     /**
-     * A page under the engine's legacy pages directory, written before the
-     * recipe directories existed.
+     * A page under the engine's legacy pages directory.
      *
      * @param  array{path: string, origin: string}  $candidate
      */

@@ -8,13 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\JavaRuntimeFixtures;
 
 /**
- * Which Java build system a project uses, and how to start what it produced.
- *
- * Maven and Gradle put their jar in different places, and both directories
- * contain jars that are not runnable: Gradle emits a `-plain.jar` alongside
- * the boot jar, and `java -jar` on it fails with "no main manifest
- * attribute". Picking the wrong file is a container that builds and then
- * exits immediately.
+ * Which Java build system a project uses, and how to start what it produced. Maven and Gradle put their jar in different
+ * places, and Gradle's `-plain.jar` beside the boot jar fails `java -jar` with "no main manifest attribute".
  */
 class JavaRuntimeTest extends TestCase
 {

@@ -9,30 +9,15 @@ use Illuminate\Console\Command;
 /**
  * Clear the Docker Hub proxy's cache: wipe its store, then restart it.
  *
- * The proxy expires its own entries (`proxy.ttl`, with `storage.delete.enabled`
- * so expiry frees the bytes rather than only running), which covers the layer
- * blobs. It cannot cover its own residue: `OnManifestExpire` deletes the
- * manifest link and never calls the vacuum, so the manifest blob and its tag
- * links stay on disk for good. Kilobytes per digest, forever.
+ * The proxy expires layer blobs itself (`proxy.ttl` with `storage.delete.enabled`), but `OnManifestExpire`
+ * never runs the vacuum, so manifest blobs and tag links (~28KB per digest) stay on disk. The store is a named
+ * volume: the wipe removes the storage tree and scheduler-state.json, and the restart drops the scheduler's
+ * in-memory entries.
  *
- * The store is a named volume, so a restart alone keeps everything.
- * The wipe removes the storage tree and scheduler-state.json; the restart
- * then drops the scheduler's in-memory copy of the entries it just lost.
- *
- * Nothing schedules this, deliberately. A restart takes the proxy away for a
- * couple of seconds and a wipe under a pull in flight breaks that pull. The
- * residue this clears is ~28KB per manifest digest, so leaving it is cheap.
- * Run it by hand when the host is quiet, or if the store ever does grow.
- *
- * `registry garbage-collect` is the obvious alternative and is worse on both
- * counts. It does not finish -- measured, it deletes the manifest blobs but
- * leaves the tag links and scheduler-state.json, which it has no mechanism
- * for. And its mark phase reported "0 blobs marked" against a proxy store,
- * because there are no _manifests/revisions to walk, which makes every blob
- * present eligible for deletion including one being written for a pull in
- * flight. That is why upstream says to run it only with the registry
- * read-only or stopped -- and if it must be stopped, this is that, minus the
- * collector.
+ * Not scheduled: the restart takes the proxy away for a few seconds and a wipe breaks a pull in flight. Run it
+ * by hand on a quiet host. `registry garbage-collect` is no substitute: it leaves the tag links and
+ * scheduler-state.json, and on a proxy store it marks nothing, so every blob is eligible, one being written for
+ * a pull included; upstream runs it only on a read-only or stopped registry.
  */
 class TrimRegistryProxy extends Command
 {

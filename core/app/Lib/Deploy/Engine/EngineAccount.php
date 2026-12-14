@@ -6,7 +6,7 @@ use App\Lib\Deploy\SafeName;
 
 /**
  * Which hosting account a {@see ContainerEngine} call is about: only what every engine needs (who it is,
- * where its files are, what identity its builds run as). No Laravel dependencies.
+ * where its files are, what identity its builds run as).
  */
 final class EngineAccount
 {

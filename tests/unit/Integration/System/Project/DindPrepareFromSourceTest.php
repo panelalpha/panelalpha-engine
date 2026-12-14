@@ -333,7 +333,7 @@ class DindPrepareFromSourceTest extends TestCase
         file_put_contents($this->projectDir . '/index.html', '<!DOCTYPE html><title>Hi</title>');
     }
 
-    /** The engine's own old static bootstrap is passed over, and the log says so rather than leaving a silent hunt. */
+    /** The engine's own old static bootstrap is passed over, and the log says so. */
     public function test_the_deploy_log_says_when_the_engines_own_compose_file_is_passed_over(): void
     {
         file_put_contents(

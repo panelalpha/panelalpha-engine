@@ -56,18 +56,10 @@ class ImageSeeding
     }
 
     /**
-     * Get the images a Railpack build needs into the account before
-     * `docker buildx build` runs there, so the nested daemon does not pull
-     * them through the account's NAT.
-     *
-     * Told what they are rather than deciding: {@see RailpackCache::preloadImages()}
-     * reads them out of the plan railpack just wrote, which is the only thing
-     * that knows which builder and runtime tags it resolved to.
-     *
-     * Railpack's own live on ghcr.io, which registry-proxy does not mirror, so
-     * the host fetches each once and every account after that pulls it from
-     * the cache registry instead of from the internet. A base the project's
-     * railpack config names instead goes the way any public image does.
+     * Get the images a Railpack build needs into the account before `docker buildx build` runs there, so the
+     * nested daemon does not pull them through the account's NAT. The list comes from the plan railpack wrote
+     * ({@see RailpackCache::preloadImages()}). Railpack's images live on ghcr.io, which registry-proxy does not
+     * mirror, so the host fetches each once and accounts pull it from the cache registry.
      *
      * @param  list<string>  $images
      */
@@ -333,12 +325,9 @@ class ImageSeeding
     }
 
     /**
-     * Ports an image declares for itself, straight from its own metadata.
-     *
-     * This is what lets an unfamiliar vendor image be recognised for what it
-     * is: we may never have heard of myorg/our-postgres, but it still says
-     * 5432. From the host store when it holds the image, otherwise from the
-     * registries. Best-effort: nothing found means weaker evidence, not an error.
+     * Ports an image declares in its own metadata, so an unfamiliar vendor image (myorg/our-postgres still says
+     * 5432) is recognised. From the host store when it holds the image, otherwise from the registries.
+     * Best-effort: nothing found means weaker evidence, not an error.
      *
      * @return list<int>
      */
@@ -466,14 +455,9 @@ class ImageSeeding
     }
 
     /**
-     * Get one of our own images into the account: from the registry or the
-     * host if either has it, by rebuilding it if we can, otherwise not at all.
-     *
-     * A variant tag is the "not at all" case. Its `-x…` suffix hashes the set
-     * baked in on top, and a hash does not go backwards, so rebuilding from the
-     * tag alone yields the plain base wearing a name that promises imagick.
-     * {@see SharedBaseImages::ensurePhp()} still holds the set and rebuilds it
-     * properly; here it is loaded or done without.
+     * Get one of our own images into the account: from the registry or the host if either has it, by rebuilding it
+     * if we can, otherwise not at all. A variant tag's `-x…` suffix is a hash of what it bakes in, so it cannot be
+     * rebuilt from the tag; {@see SharedBaseImages::ensurePhp()} rebuilds it properly.
      */
     private function provideBuiltImage(string $image): bool
     {
@@ -581,19 +565,10 @@ class ImageSeeding
     }
 
     /**
-     * Once per deploy, on the first image question.
-     *
-     * An account created after the mount shipped reads that file directly:
-     * {@see Dind::rewriteDaemonJsonInPlace()} keeps the
-     * same inode the bind mount already serves (refusing a symlink
-     * there), so a SIGHUP to the account's dockerd through the host daemon's
-     * Engine API picks it up, no restart needed.
-     *
-     * An account that predates the mount has no mount to tell apart from one
-     * that is simply missing, so it only gets the plain, symlink-safe render
-     * {@see Dind::setupDaemonJson()} writes anyway -- its
-     * own init script still writes a correct daemon.json on its own next
-     * boot, and it gets the mount itself the next time it is recreated.
+     * Once per deploy, on the first image question. {@see Dind::rewriteDaemonJsonInPlace()} keeps the inode the
+     * account's bind mount serves, so a SIGHUP to its dockerd picks the change up without a restart. An account
+     * without that mount gets the plain render {@see Dind::setupDaemonJson()} writes, and the mount when it is
+     * next recreated.
      */
     private function ensureRegistryConfig(): void
     {

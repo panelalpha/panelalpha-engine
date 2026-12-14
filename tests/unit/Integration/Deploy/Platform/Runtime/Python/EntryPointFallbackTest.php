@@ -9,9 +9,8 @@ use PHPUnit\Framework\TestCase;
  * A Python app whose entry point is not app.py, main.py or server.py.
  *
  * SABnzbd starts from `SABnzbd.py`, Quasarr and Music Assistant from a
- * `[project.scripts]` console script. All three served the placeholder with
- * "No start command could be worked out". The fallbacks sit below every
- * existing rule, and neither guesses between several candidates.
+ * `[project.scripts]` console script. The fallbacks sit below every other
+ * rule, and neither guesses between several candidates.
  */
 class EntryPointFallbackTest extends TestCase
 {

@@ -64,7 +64,7 @@ class AppConfigBootstrap
     }
 
     /**
-     * The app config's compose file under the engine's reserved names (ADR-0001): `override` layers over the run file;
+     * The app config's compose file under the engine's reserved names: `override` layers over the run file;
      * `replace` is what detection ({@see ComposeUsableProbe}) and inspect's RecipeFileOverlay read ahead of the repository's.
      */
     private function writeCompose(AppConfig $appConfig, string $projectDir, ?string $chown): void

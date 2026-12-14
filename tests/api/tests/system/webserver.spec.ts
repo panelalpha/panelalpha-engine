@@ -137,8 +137,7 @@ test.describe('change-webserver validation', () => {
     // A 422 that does not say which field was wrong leaves the caller guessing.
     // Laravel's `errors.serial_number` is the usual shape, but any refusal that
     // names the serial is a usable answer — what must not happen is a bare 422.
-    // The body goes in the message so a mismatch says what it got, rather than
-    // "undefined" as this assertion used to.
+    // The body goes in the message so a mismatch says what it got.
     const serialised = JSON.stringify(body);
     const fieldError = (body as { errors?: { serial_number?: string[] } }).errors?.serial_number;
     expect(

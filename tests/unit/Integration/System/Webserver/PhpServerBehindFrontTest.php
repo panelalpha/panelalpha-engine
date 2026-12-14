@@ -232,7 +232,7 @@ class PhpServerBehindFrontTest extends TestCase
         $engine = sys_get_temp_dir().'/behind-front-'.bin2hex(random_bytes(4));
         $vhosts = "{$engine}/webserver-config/apache/vhosts";
         mkdir($vhosts, 0777, true);
-        // Left from a render before Docker projects were kept out: pruning reads the directory itself.
+        // Left by an older render: pruning reads the directory itself.
         file_put_contents("{$vhosts}/bob.test.conf", 'old');
         $templates = dirname(base_path()).'/templates';
         $this->host = new WebserverHostDouble($templates, $engine);

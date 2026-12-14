@@ -6,17 +6,9 @@ use App\System\Project\Dind\AccountTemplate;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The init scripts an account runs before s6 starts dockerd, and the
- * daemon.json rendered next to them.
- *
- * The scripts run from `/entrypoint.sh` as `entrypoint.d/*.sh` one-shots ahead
- * of `exec s6-svscan` — so this is the hook for anything that must be true
- * before the nested Docker daemon comes up, without rebuilding the account image.
- *
- * Since `/run` became a tmpfs it starts empty on every boot, and the
- * directories Debian's packages expect there — `/run/php` owned by www-data,
- * `/run/lock`, `/run/dbus` — are not recreated by anything else: there is no
- * systemd in the container to run tmpfiles at boot.
+ * The init scripts an account runs from `/entrypoint.sh` before s6 starts dockerd, and the daemon.json rendered next to
+ * them. `/run` is a tmpfs and there is no systemd to run tmpfiles, so nothing else recreates the directories Debian's
+ * packages expect there (`/run/php` owned by www-data, `/run/lock`, `/run/dbus`).
  */
 class DindEntrypointInitScriptsTest extends TestCase
 {
@@ -99,12 +91,7 @@ class DindEntrypointInitScriptsTest extends TestCase
         $this->assertStringContainsString('mkdir -p "/home/$(hostname)/docker"', $this->script());
     }
 
-    /**
-     * daemon.json moved to a host-rendered, bind-mounted file:
-     * nothing inside the account writes it any more, so running anything in
-     * the account to patch an old account's registry settings is no longer
-     * needed in the first place.
-     */
+    /** daemon.json is a host-rendered, bind-mounted file; nothing inside the account writes it. */
     public function test_the_init_script_no_longer_writes_daemon_json(): void
     {
         $script = $this->script();
@@ -149,7 +136,6 @@ class DindEntrypointInitScriptsTest extends TestCase
         $this->assertSame(['http://panelalpha-registry-proxy:5000'], $json['registry-mirrors'] ?? null);
     }
 
-    /** Without it, a dockerd OOM kill left every container Exited after s6 restarted it. */
     /** Docker's default json-file log has no cap and lives inside the account's quota. */
     public function test_container_logs_are_rotated_by_default(): void
     {
@@ -159,6 +145,7 @@ class DindEntrypointInitScriptsTest extends TestCase
         $this->assertSame(['max-size' => '10m', 'max-file' => '3'], $json['log-opts'] ?? null);
     }
 
+    /** Without live-restore, a dockerd that s6 restarts after an OOM kill leaves every container Exited. */
     public function test_containers_outlive_a_daemon_restart(): void
     {
         $this->assertTrue($this->daemonJson()['live-restore'] ?? null);

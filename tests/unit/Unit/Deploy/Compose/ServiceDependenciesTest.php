@@ -5,14 +5,7 @@ namespace Tests\Unit\Deploy\Compose;
 use App\Lib\Deploy\Compose\ServiceDependencies;
 use PHPUnit\Framework\TestCase;
 
-/**
- * `depends_on` after the services it names have been dropped.
- *
- * Compose refuses to start a stack that depends on a service the file does
- * not define, so dropping the workstation-only services and leaving the
- * references behind turns a reduction that was meant to help into a deploy
- * that never starts.
- */
+/** `depends_on` after the services it names have been dropped: Compose refuses a stack that depends on an undefined service. */
 class ServiceDependenciesTest extends TestCase
 {
     public function test_a_dropped_service_is_removed_from_the_list_form(): void
@@ -98,17 +91,8 @@ class ServiceDependenciesTest extends TestCase
     }
 
     /**
-     * `links` is the older spelling of the same reference, and Compose
-     * enforces it just as strictly. Shlink is where the gap cost a deploy:
-     * `shlink_php` is built from source, so the dockerfile strategy pruned
-     * it, while `shlink_nginx` is a plain image that reaches it with
-     * `links: - shlink_php`. The merged project was rejected outright --
-     *
-     *     service "shlink_nginx" depends on undefined service "shlink_php":
-     *     invalid compose project
-     *
-     * -- after 75 seconds spent seeding images for a stack that could never
-     * have started.
+     * `links` is the older spelling of the same reference and Compose enforces it as strictly: Shlink's `shlink_nginx`
+     * links to `shlink_php`, which the dockerfile strategy builds and prunes from the file.
      */
     public function test_links_to_a_dropped_service_are_removed(): void
     {

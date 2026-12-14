@@ -6,13 +6,10 @@ use App\System\Services\Webserver;
 use Illuminate\Support\Facades\Config;
 
 /**
- * The panel's own front, which names the panel project itself instead of a proxy rule: the catch-all on 80/443 sends
- * every name the host does not serve elsewhere to `APP_LITE_PROXY_CA_HOST:APP_LITE_PROXY_CA_PORT`, and the Admin Area
- * port's vhost to `APP_LITE_PROXY_AA_HOST:APP_LITE_PROXY_AA_PORT`.
- *
- * {@see RouteSwitch} moves only proxy rules, and the panel's own address (usually an IP, so this catch-all and no
- * rule) would answer 502 while its container is replaced. These two ports move to the copy with the rules, and back
- * before the copy goes.
+ * The panel's own front: the catch-all on 80/443 sends unclaimed names to
+ * `APP_LITE_PROXY_CA_HOST:APP_LITE_PROXY_CA_PORT`, and the Admin Area port to
+ * `APP_LITE_PROXY_AA_HOST:APP_LITE_PROXY_AA_PORT`. {@see RouteSwitch} moves only proxy rules, so these two ports
+ * move to the copy with them and back before the copy goes, or the panel's address would answer 502 meanwhile.
  */
 final class AppLiteUpstream
 {

@@ -5,7 +5,7 @@ namespace App\Lib\Deploy\Platform\Runtime;
 use App\Lib\Deploy\AccountHomeRead;
 
 /**
- * Whether a Java build runs a JS tool (Tolgee's Gradle runs `which npm` while configuring), and
+ * Whether a Java build runs a JS tool (a Gradle script running `which npm` while configuring), and
  * which Node it gets; every other Java build is left alone.
  */
 final class JavaNodeTooling
@@ -19,7 +19,7 @@ final class JavaNodeTooling
 
     /**
      * The node-gradle plugin declared in a version catalog, which a script then
-     * applies as `alias(libs.plugins.node)` without naming it (halo).
+     * applies as `alias(libs.plugins.node)` without naming it.
      */
     private const CATALOG_NODE = '/\bcom\.github\.node-gradle\.node\b|\bcom\.moowork\.node\b/';
 

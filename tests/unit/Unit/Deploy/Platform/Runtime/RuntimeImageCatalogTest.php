@@ -18,34 +18,18 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The catalogue reads the real shipped `config/core/images.yaml` —
- * CONFIG_PATH is a private const with no injection seam, the same arrangement
- * {@see \Tests\Integration\Deploy\CacheManager\ImageCatalogTest} works within.
- *
- * So the assertions here are about *rules that must hold whatever the config
- * says*, not about the values it currently holds. A host is expected to edit
- * this file; a test that pins its contents would fail for the operator who
- * did exactly what the file invites.
- *
- * The class has no Laravel dependencies, so this extends the plain PHPUnit
- * TestCase — no app boot required.
+ * The catalogue reads the real shipped `config/core/images.yaml` (CONFIG_PATH has no injection seam, as in
+ * {@see \Tests\Integration\Deploy\CacheManager\ImageCatalogTest}), so these assert rules that hold whatever the
+ * config says, not its current values: a host is expected to edit it.
  */
 class RuntimeImageCatalogTest extends TestCase
 {
-    // -------------------------------------------------------------------------
     // The invariant that matters most: wiring PHP to the catalogue must not
     // have moved any image anybody is already running.
-    // -------------------------------------------------------------------------
 
     /**
-     * Every minor still resolves to the tag it resolved to before the
-     * catalogue existed.
-     *
-     * This is the whole risk of the change. `PhpBaseImage::tag()` only
-     * recognises a plain official `php:<tag>`, and its fingerprint is what
-     * decides whether a host rebuilds — so a tag that shifted by one
-     * character would orphan every shared base image on every host at once
-     * and make each of them recompile ~25 extensions from source.
+     * Every PHP minor resolves to the same tag as the compiled-in variant: `PhpBaseImage::tag()` recognises only a plain
+     * official `php:<tag>`, and a shifted tag would make every host rebuild its shared base images.
      */
     public function test_php_minors_resolve_to_the_same_tags_as_the_compiled_in_variant(): void
     {
@@ -69,9 +53,7 @@ class RuntimeImageCatalogTest extends TestCase
         }
     }
 
-    // -------------------------------------------------------------------------
     // What the shipped config promises
-    // -------------------------------------------------------------------------
 
     public function test_php_is_described_and_its_default_is_one_of_its_versions(): void
     {
@@ -122,10 +104,8 @@ class RuntimeImageCatalogTest extends TestCase
         $this->assertSame($requirement->token(), $spec->token());
     }
 
-    // -------------------------------------------------------------------------
     // Degradation. A host edits this file; nothing it can write may break a
     // deploy, so every bad shape has to answer null rather than throw.
-    // -------------------------------------------------------------------------
 
     public function test_an_undescribed_runtime_answers_nothing_rather_than_guessing(): void
     {
@@ -136,13 +116,8 @@ class RuntimeImageCatalogTest extends TestCase
     }
 
     /**
-     * Every runtime the engine has is described here.
-     *
-     * This started as a list of the ones that were *not* yet wired, and failed
-     * on each migration step until the list emptied. Stated the other way
-     * round it keeps working: a runtime added to the engine and forgotten here
-     * falls back to its own constants silently, and an operator editing this
-     * file for it would see nothing happen.
+     * Every runtime the engine has is described here; one that is missing falls back to its own constants silently, and an
+     * operator editing this file for it would see nothing happen.
      */
     public function test_every_runtime_the_engine_knows_is_described(): void
     {
@@ -155,12 +130,8 @@ class RuntimeImageCatalogTest extends TestCase
     }
 
     /**
-     * The rule behind that one, stated so it maintains itself: whatever the
-     * config declares, the runtime class has to be the thing answering it.
-     *
-     * A runtime listed here but reading its own constants is the failure this
-     * whole file is designed against — an operator edits a version set, the
-     * deploy ignores it, and nothing anywhere says so.
+     * Whatever the config declares, the runtime class answers it; a runtime reading its own constants would ignore an
+     * operator's edit silently.
      *
      * @return array<string, array{0: string}>
      */
@@ -229,14 +200,9 @@ class RuntimeImageCatalogTest extends TestCase
     }
 
     /**
-     * Which runtimes the engine builds an image for, and which run what the
-     * registry publishes.
-     *
-     * The three that build all do it for the same reason — a stock image
-     * cannot compile what their ecosystem installs from source — and the ones
-     * that do not, do not need to: Go and Rust produce static binaries, Java
-     * builds in an image that already carries a JDK, and Node's native
-     * addons ship prebuilt for the platforms the engine runs.
+     * Which runtimes build an image and which run what the registry publishes. Those that build do so because a stock image
+     * cannot compile what their ecosystem installs from source; Go and Rust produce static binaries, Java builds in an
+     * image with a JDK, and Node's native addons ship prebuilt.
      */
     #[DataProvider('wiredRuntimes')]
     public function test_the_right_runtimes_declare_a_build(string $runtime): void
@@ -248,15 +214,8 @@ class RuntimeImageCatalogTest extends TestCase
     }
 
     /**
-     * Which bases a deploy waits for, and which it can start without.
-     *
-     * PHP and Python wait; Ruby does not. The dividing line is not how
-     * important the image is but whether anything else installs the same
-     * thing: Ruby's per-project Dockerfile carries its apt packages, so the
-     * stock image is a complete answer, while PHP has no per-project
-     * Dockerfile at all and Python's headers exist nowhere else. Deferring
-     * Python was measured as a first deploy that failed and a second that
-     * worked.
+     * Which bases a deploy waits for. PHP and Python wait, Ruby does not: Ruby's per-project Dockerfile carries its apt
+     * packages, while PHP has no per-project Dockerfile and Python's headers exist nowhere else.
      */
     #[DataProvider('wiredRuntimes')]
     public function test_the_right_bases_are_declared_runnable(string $runtime): void
@@ -283,13 +242,8 @@ class RuntimeImageCatalogTest extends TestCase
     }
 
     /**
-     * Java's versions do not share an image template, so each names its own.
-     *
-     * The one place the format needs a per-version `from`: maven and gradle
-     * publish under different names, and a Gradle project built in the Maven
-     * image has no gradle on PATH. Bending Java's versions into a shared
-     * template would have meant either leaving it out of the catalogue or
-     * describing it as something it is not.
+     * Java's versions each name their own builder image: maven and gradle publish under different names, and a Gradle
+     * project built in the Maven image has no gradle on PATH.
      */
     public function test_java_versions_resolve_to_their_own_builder_images(): void
     {

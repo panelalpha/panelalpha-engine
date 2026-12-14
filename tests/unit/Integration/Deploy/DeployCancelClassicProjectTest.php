@@ -11,9 +11,9 @@ use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * deploy-cancel shared deploy-log's guard, so a classic project was refused
- * with a 403 about deploy logs. It answers about cancelling, as the other
- * container-only operations do, with a 422 its OpenAPI annotation documents.
+ * deploy-cancel on a classic project answers about cancelling, not deploy
+ * logs, as the other container-only operations do, with a 422 its OpenAPI
+ * annotation documents.
  */
 class DeployCancelClassicProjectTest extends TestCase
 {

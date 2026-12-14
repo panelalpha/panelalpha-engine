@@ -13,9 +13,8 @@ use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 /**
- * A cancel stops the new container at once, after which the final health
- * check only ever reads "nothing answered" and used to wait out every attempt,
- * about a minute, before the deploy could end as cancelled.
+ * A cancel stops the new container at once, so the final health check, which
+ * then only reads "nothing answered", does not wait out every attempt.
  */
 class HealthCheckCancelTest extends TestCase
 {

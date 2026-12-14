@@ -15,8 +15,8 @@ use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
- * A classic project's crontab is written by its first deploy. Before that
- * deploy ran, the list read the missing file with `sudo cp` and answered 500.
+ * A classic project's crontab is written by its first deploy; before that
+ * there is no file to read.
  */
 class CronBeforeFirstDeployTest extends TestCase
 {

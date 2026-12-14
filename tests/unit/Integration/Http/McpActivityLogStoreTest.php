@@ -15,7 +15,7 @@ use Tests\TestCase;
 
 /**
  * POST /api/mcp-activity-logs takes a free-form `token_name` (the panel's own
- * token), so the stored row used to say nothing about who wrote it.
+ * token); the stored row records who wrote it.
  */
 class McpActivityLogStoreTest extends TestCase
 {

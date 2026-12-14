@@ -6,17 +6,12 @@ use App\Lib\Deploy\Compose\ComposePlaceholders;
 use App\Lib\Deploy\EnvFile;
 
 /**
- * The secrets an env template describes in its comments, generated in the shape the comment asks for.
- * Atlas's `TOKEN_ENCRYPTION_KEY=CHANGE_ME` under "Must be exactly 64 hex characters" got the default 48
- * and its start aborted; Proval's `ENCRYPTION_KEY="ABCD1234=" # openssl rand -base64 32` was kept as it is;
- * Chiban's `{"k1":"REPLACE_WITH_BASE64_32_BYTES"}` kept its blank inside the JSON; Pitot comments every
- * entry out, though its local sign-in "requires PITOT_AUTH_CODE_SECRET (32+ characters)".
+ * The secrets an env template describes in its comments ("Must be exactly 64 hex characters",
+ * `# openssl rand -base64 32`, "32+ characters"), generated in the shape the comment asks for.
  *
- * A published placeholder whose comment only shows a command keeps the default the engine has always
- * given it, so a redeploy does not change a key an app already encrypts with. Passwords are a person's
- * answer and are left alone, and so is a third-party credential unless the comment says how to make it.
- *
- * No Laravel dependencies — unit-testable.
+ * A published placeholder whose comment only shows a command keeps the engine's usual default, so a
+ * redeploy does not change a key an app already encrypts with. Passwords are a person's answer and are
+ * left alone, and so is a third-party credential unless the comment says how to make it.
  */
 final class TemplateSecretHints
 {

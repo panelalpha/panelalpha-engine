@@ -5,8 +5,8 @@
 # A profile such as rsyslogd (/usr/sbin/rsyslogd), transmission-daemon or
 # mosquitto attaches at exec to any binary at that path, whatever mount
 # namespace it runs in. sysbox leaves account containers unconfined, so a
-# tenant's own /usr/sbin/rsyslogd or /usr/bin/transmission-daemon ran under
-# the host's distro profile and was denied the files its image expects.
+# tenant's own /usr/sbin/rsyslogd would run under the host's distro profile and
+# be denied the files its image expects.
 #
 # Disabled rather than put in complain mode, which would log every access a
 # tenant makes. Kept: fusermount3 (install-sysbox.sh opens it for sysbox-fs),

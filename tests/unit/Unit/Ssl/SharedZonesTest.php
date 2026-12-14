@@ -7,22 +7,13 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * What the engine refuses to ask an authority for, and what it merely reports.
- *
- * The line moved deliberately. Being on a zone the fleet shares used to be a
- * refusal; it is now a cost the operator is told about and gets to decide on.
- * What is still refused is a name no authority could issue for under any
- * circumstances — ordering one spends a failed authorization (Let's Encrypt
- * counts 5 per account per hostname per hour) to learn what was knowable
- * before asking.
+ * What the engine refuses to ask an authority for, and what it only reports. A zone the fleet shares is a cost the
+ * operator is told about; a name no authority could issue for is refused, since ordering it spends a failed
+ * authorization (Let's Encrypt allows 5 per account per hostname per hour).
  */
 class SharedZonesTest extends TestCase
 {
-    /**
-     * The zones every engine issues under. Still recognised — `system_info`
-     * and `sites:base-domain` report the shared budget — but no longer a bar
-     * to issuing.
-     */
+    /** The zones every engine issues under are recognised (`system_info` and `sites:base-domain` report the shared budget) but not refused. */
     public function test_a_shared_zone_is_recognised_but_not_refused(): void
     {
         $dashed = str_replace('.', '-', TestNetwork::public(45));

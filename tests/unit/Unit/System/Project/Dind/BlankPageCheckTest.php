@@ -13,9 +13,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * PHP Server Monitor without config.php: a suppressed fatal ends every request
- * with 200 and zero bytes, and every check passed it as serving: ok. A Node app
- * answering an empty 200 was reported the same way, in every runtime but PHP.
+ * An empty 200 is not serving: PHP Server Monitor without config.php ends every
+ * request with a suppressed fatal, 200 and zero bytes, and a Node app can do
+ * the same, in every runtime.
  */
 class BlankPageCheckTest extends TestCase
 {

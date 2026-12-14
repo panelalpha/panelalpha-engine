@@ -10,11 +10,9 @@ use Tests\TestCase;
 /**
  * The two fields in this section that are worth refusing bad input for.
  *
- * `cert_domain` is quietly load-bearing — besides the certificate it names
- * every project site created from then on — so a typo does not fail loudly.
- * It sends new sites somewhere nobody expects and then fails a certificate
- * request for a name that was never real. Proved on a live engine by leaving
- * a stray "q" in it.
+ * `cert_domain` also names every project site created from then on, so a typo
+ * does not fail loudly: it sends new sites somewhere nobody expects and fails
+ * a certificate request for a name that was never real.
  */
 class EngineAddressSectionTest extends TestCase
 {

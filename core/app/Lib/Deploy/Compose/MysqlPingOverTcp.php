@@ -5,18 +5,11 @@ namespace App\Lib\Deploy\Compose;
 /**
  * A MySQL or MariaDB healthcheck that pings the server over TCP instead of its Unix socket.
  *
- * The official images initialise an empty datadir with a temporary server started with
- * `--skip-networking`: for a few seconds it answers on the socket only, then shuts down and the real
- * server starts listening on 3306. A socket ping (`mysqladmin ping`, or `-h localhost`, which the
- * client also takes as the socket) answers yes to that temporary server, so the service turns healthy
- * and a dependent gated on `condition: service_healthy` connects to `db:3306` while nothing listens
- * there, then fails (afaneca/myfin: Prisma's `P1001: Can't reach database server at db:3306`).
- *
- * Unhardened, Docker's first probe came after the 30s default interval, when the init was usually
- * over. A CPU-capped service with a healthcheck now gets a start period ({@see ServiceHardener}), and
- * during one Docker probes every 5s, so the probe regularly lands inside that window. Over 127.0.0.1
- * the temporary server is invisible. A refused login still counts as up: `mysqladmin ping` exits 0 on
- * "Access denied", so the user, password or host grant the check names does not matter.
+ * The official images initialise an empty datadir with a temporary server started with `--skip-networking`.
+ * A socket ping (`mysqladmin ping`, or `-h localhost`) answers yes to it, so a dependent gated on
+ * `service_healthy` connects to `db:3306` while nothing listens there. The start period of a CPU-capped
+ * service ({@see ServiceHardener}) probes every 5s, often inside that window. `mysqladmin ping` exits 0 on
+ * "Access denied", so the credentials the check names do not matter.
  *
  * Left alone: a ping naming another host, a `--protocol` or a `--socket`, and anything else.
  */

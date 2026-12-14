@@ -6,13 +6,8 @@ use App\Lib\Deploy\Platform\DockerfileBuilder;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A final stage on a smaller base, for platforms where building and running
- * want different images.
- *
- * .NET is why this exists. The single-stage image was the SDK plus the entire
- * cloned source tree plus the published output, and on Jellyfin that cost
- * 294s of layer export against 63s of actual compile -- the export, not the
- * build, was the dominant cost of every .NET deploy.
+ * A final stage on a smaller base, for platforms where building and running want different images; for .NET the
+ * single-stage layer export (SDK plus source plus output) costs far more than the compile.
  */
 class MultiStageCommandTest extends TestCase
 {
@@ -85,10 +80,7 @@ class MultiStageCommandTest extends TestCase
         $this->assertSame(1, substr_count($dockerfile, 'FROM '));
     }
 
-    /**
-     * Go, Rust, Java and Python declare no runtime image and must render
-     * exactly as they did before this existed.
-     */
+    /** Go, Rust, Java and Python declare no runtime image and get no extra stage. */
     public function test_a_platform_that_declares_no_runtime_image_is_unchanged(): void
     {
         $dockerfile = DockerfileBuilder::generate([

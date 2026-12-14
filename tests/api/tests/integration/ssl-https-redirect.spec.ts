@@ -75,7 +75,7 @@ test.describe('SSL end to end', () => {
  * skip everywhere else rather than asserting behaviour that was never built.
  *
  * Redirect on/off and the ACME exemption share one account and one certificate
- * install — each used to pay that cost separately (~4 minutes for two tests).
+ * install, which takes minutes.
  */
 test.describe('force HTTPS redirect', () => {
   test.beforeEach(async ({ api }) => {

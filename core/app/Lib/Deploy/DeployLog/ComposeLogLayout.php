@@ -4,7 +4,7 @@ namespace App\Lib\Deploy\DeployLog;
 
 /**
  * Containers' log tails laid out as `docker compose logs` prints them without `-t`: a name column as wide as the
- * longest name, lines in the order the daemon logged them. No Laravel dependencies.
+ * longest name, lines in the order the daemon logged them.
  */
 final class ComposeLogLayout
 {

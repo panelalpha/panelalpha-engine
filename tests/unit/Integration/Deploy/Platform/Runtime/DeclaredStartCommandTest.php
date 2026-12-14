@@ -80,9 +80,7 @@ class DeclaredStartCommandTest extends TestCase
             ."\tif curl -s http://".TestNetwork::LOOPBACK.":8091/api/health > /dev/null 2>&1; then\n\t\tbreak\n\tfi\n\tsleep 1\ndone\nnode build/index.js\n");
     }
 
-    // -------------------------------------------------------------------------
     // Where the command comes from
-    // -------------------------------------------------------------------------
 
     public function test_railway_toml_deploy_start_command_is_read(): void
     {
@@ -160,9 +158,7 @@ class DeclaredStartCommandTest extends TestCase
         $this->assertSame('node server.js', $this->declared()?->command);
     }
 
-    // -------------------------------------------------------------------------
     // The Node decision
-    // -------------------------------------------------------------------------
 
     public function test_the_declared_command_beats_the_start_script(): void
     {
@@ -207,9 +203,7 @@ class DeclaredStartCommandTest extends TestCase
         $this->assertSame('npm run start:web', $resolved['start_command']);
     }
 
-    // -------------------------------------------------------------------------
     // The image the start script needs
-    // -------------------------------------------------------------------------
 
     public function test_a_start_script_polling_with_curl_gets_the_full_image(): void
     {

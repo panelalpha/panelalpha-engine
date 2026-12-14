@@ -17,9 +17,9 @@ use Tests\Support\RecipeFixtures;
 use Tests\TestCase;
 
 /**
- * ADR-0001 #06 — an app config's compose file is written under the engine's
- * reserved names (never the client's own compose filename), and a stale one
- * from a mode the app config no longer uses is removed.
+ * An app config's compose file is written under the engine's reserved names
+ * (never the client's own compose filename), and a stale one from a mode the
+ * app config does not use is removed.
  */
 class AppConfigBootstrapTest extends TestCase
 {
@@ -154,9 +154,9 @@ class AppConfigBootstrapTest extends TestCase
     }
 
     /**
-     * Found live (ticket 08, scenario C): a `.panelalpha/` left holding only a
-     * description loads as no app config at all, and that path skipped the
-     * removal — the stale file kept outranking the client's own compose file.
+     * A `.panelalpha/` left holding only a description loads as no app config
+     * at all, and that path still removes the stale files, which would
+     * otherwise outrank the client's own compose file.
      */
     public function test_an_app_config_that_is_gone_entirely_removes_both_reserved_files(): void
     {

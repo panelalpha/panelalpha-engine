@@ -27,8 +27,8 @@ class Cloudflare
     }
 
     /**
-     * The tunnel's account and, if told, its name: `GET /accounts` first, as documented, refusing several and working
-     * with no zones; else a zone's `account.id`, as a token made per Cloudflare's tunnel guide may lack /accounts.
+     * The tunnel's account and, if told, its name: `GET /accounts` first, else a zone's `account.id`, since a token
+     * made per Cloudflare's tunnel guide may lack /accounts.
      *
      * @return array{id: string, name: string}
      *

@@ -7,8 +7,6 @@ namespace App\Lib\Deploy\Compose;
  * long way round (repman-io/repman serves nginx's `/nginx/start.sh` from `$PWD/docker/nginx/scripts`). Each service
  * naming it gets that bind instead, so the mount checks every service bind passes judge it; the volume itself would
  * otherwise lose its `driver_opts` ({@see ServiceHardener::withoutVolumeDriverOptions()}) and mount empty.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class CheckoutBindVolumes
 {

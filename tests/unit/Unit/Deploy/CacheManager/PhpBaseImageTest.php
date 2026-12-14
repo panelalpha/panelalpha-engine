@@ -50,12 +50,8 @@ class PhpBaseImageTest extends TestCase
     }
 
     /**
-     * The base image is the runtime now: nothing downstream installs what it
-     * does not carry, so an extension missing here is missing from the served
-     * site. Every one of these was measured as required by an application the
-     * engine ships a manifest for -- mysqli by all of them, because an app
-     * handed a database picks its own driver and WordPress, Matomo,
-     * phpMyAdmin and Adminer all pick mysqli.
+     * Nothing downstream installs what the base image does not carry, so each extension here is one a shipped application
+     * needs; mysqli is the driver WordPress, Matomo, phpMyAdmin and Adminer pick.
      */
     public function test_the_drivers_every_shipped_application_needs_are_baked(): void
     {
@@ -231,15 +227,8 @@ class PhpBaseImageTest extends TestCase
     }
 
     /**
-     * The extensions a project *requires* are a different question from the
-     * extensions it will get, and only the first one decides whether a variant
-     * may be deferred.
-     *
-     * `for()` merges in the suggestions and the engine's own database driver,
-     * so a project can end up on a variant for an extension it only suggests.
-     * That variant may be built behind the deploy. One it *requires* may not:
-     * the plain base cannot satisfy it and there is no per-project Dockerfile
-     * to compile it, so the deploy fails.
+     * `for()` also merges suggestions and the engine's own database driver; only a *required* extension decides whether a
+     * variant may be built behind the deploy, since the plain base cannot satisfy it.
      */
     public function test_required_for_reports_only_what_the_project_requires(): void
     {
@@ -281,17 +270,8 @@ class PhpBaseImageTest extends TestCase
     }
 
     /**
-     * A variant the catalogue names has to be one a deploy can also arrive at.
-     *
-     * The two sides compute the same tag from opposite directions: the deploy
-     * from a composer.json, through
-     * `bakeableExtras(missingExtensions(PhpExtensions::for(...)))`; the
-     * catalogue from an `extensions:` list an operator typed. If the catalogue
-     * skips that reduction, a set holding an extension the base already bakes
-     * -- `["mongodb", "gd"]` -- hashes one way there and another way here. The
-     * host then builds and keeps an image nothing asks for, while the app that
-     * needed mongodb still compiles it on its first deploy. Nothing errors, so
-     * only this test would notice.
+     * The catalogue reduces an operator's `extensions:` list the way a deploy reduces composer.json
+     * (`bakeableExtras(missingExtensions(...))`), so a set like `["mongodb", "gd"]` hashes to the same tag on both sides.
      */
     public function test_a_declared_extension_set_reduces_the_way_a_deploy_reduces_it(): void
     {

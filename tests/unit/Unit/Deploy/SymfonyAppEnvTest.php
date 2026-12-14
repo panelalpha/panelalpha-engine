@@ -10,17 +10,9 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * Symfony's production environment is spelled `prod`, and only `prod`.
- *
- * `production` is Laravel's word. Shipping it to a Symfony app is fatal
- * rather than untidy: symfony/runtime reads APP_ENV and then looks for the
- * config named after it, so wallabag died on
- *
- *     The file "/app/app/config/config_production.yml" does not exist.
- *
- * before rendering a byte. The deploy skill already tells an operator to
- * correct this by hand with env_vars -- but the engine detected
- * `symfony/framework-bundle 5.4.45` itself, so it should not need telling.
+ * Symfony's production environment is spelled `prod`, never Laravel's `production`: symfony/runtime loads the config
+ * named after APP_ENV, so wallabag fails on a missing `config_production.yml`. The engine detects
+ * `symfony/framework-bundle` itself, so it sets this without an operator's env_vars.
  */
 class SymfonyAppEnvTest extends TestCase
 {
@@ -138,14 +130,8 @@ class SymfonyAppEnvTest extends TestCase
     }
 
     /**
-     * One authority, so the preview cannot contradict the deploy.
-     *
-     * php.yaml used to carry `APP_ENV: production` as well, and a static
-     * manifest cannot ask which framework this is. The container got `prod`
-     * from PhpEnvironment while `source_inspect` and `project_inspect` both
-     * went on reporting `environment.defaults.APP_ENV: production` -- the two
-     * halves of the engine telling an operator different things about the
-     * same deploy.
+     * One authority, so the preview cannot contradict the deploy: a static manifest cannot tell which framework this is,
+     * so APP_ENV comes only from PhpEnvironment, which `source_inspect` and `project_inspect` report as well.
      */
     public function test_no_platform_manifest_declares_app_env(): void
     {

@@ -12,20 +12,11 @@ use Tests\Support\RuntimeImageCatalogFallbackFixtures;
 /**
  * What a bad config does.
  *
- * The rule the whole design rests on: a host edits this file, and nothing it
- * can write may stop a deploy. Every shape below is one an operator plausibly
- * produces — a half-finished edit, a stray tab, a default they forgot to add
- * to the version list — and every one has to end with a project still
- * resolving to a version and still running on the official image for it.
- *
- * The images the engine *builds* are a different matter: they are named from
- * this file and nowhere else, so a bad edit leaves a runtime with no shared
- * base and every account on it installing its own extensions. Slower, and
- * still a deploy.
- *
- * These are the branches the shipped config cannot reach, because the shipped
- * config is the good case. Without them the fallback path is code nothing ever
- * runs until a customer runs it.
+ * A host edits this file, and nothing it can write may stop a deploy: a
+ * half-finished edit, a stray tab or a default missing from the version list
+ * still resolves to a version running on the official image for it. The images
+ * the engine *builds* are named from this file alone, so a bad edit leaves a
+ * runtime with no shared base: slower, and still a deploy.
  *
  * @see \Tests\Unit\Deploy\Platform\Runtime\RuntimeImageCatalogTest for the
  *      rules the real shipped config has to satisfy.
@@ -140,9 +131,7 @@ class RuntimeImageCatalogFallbackTest extends TestCase
         $this->assertNull(RuntimeImageCatalog::stub('php'));
     }
 
-    // -------------------------------------------------------------------------
     // What the build block does when it *is* well formed
-    // -------------------------------------------------------------------------
 
     public function test_the_repository_moves_the_built_tag(): void
     {
@@ -182,7 +171,7 @@ class RuntimeImageCatalogFallbackTest extends TestCase
 
         $this->assertNull(PhpBaseImage::sourceImage('mysql:8.4'));
         $this->assertNull(PhpBaseImage::sourceImage('php:8.3-apache-bookworm'));
-        // The name this config no longer builds under.
+        // A name this config does not build under.
         $this->assertNull(PhpBaseImage::sourceImage('panelalpha/php:8.3-apache-bookworm-pa20260909'));
         // No -pa fingerprint: ours by prefix, but not a tag this class wrote.
         $this->assertNull(PhpBaseImage::sourceImage('panelalpha/php-edge:8.3-apache-bookworm'));
@@ -190,13 +179,9 @@ class RuntimeImageCatalogFallbackTest extends TestCase
 
     /**
      * Changing the stub alone does NOT move the tag, and that is the price of
-     * a readable one. The fingerprint is the `recipe` date beside the stub, so
-     * an operator who repoints the build and leaves the date alone has a host
-     * serving the old image under a name that now promises the new recipe.
-     *
-     * Written as a test rather than left to the config comment because it is
-     * the one way this scheme is worse than the content hash it replaced, and
-     * a future reader should meet it here rather than on a customer's host.
+     * a readable one: the fingerprint is the `recipe` date beside the stub, so
+     * repointing the build without moving the date serves the old image under
+     * a name that promises the new recipe.
      */
     public function test_the_tag_follows_the_declared_date_and_not_the_stub(): void
     {

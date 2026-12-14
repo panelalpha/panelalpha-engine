@@ -102,7 +102,7 @@ class RecipeChecksTest extends TestCase
         $this->assertContains('_baseline/no-server-error', $references);
     }
 
-    /** No directory is the same answer as before this existed. */
+    /** No checks directory leaves the shipped checks as they are. */
     public function test_a_recipe_without_checks_changes_nothing(): void
     {
         $this->assertSame(

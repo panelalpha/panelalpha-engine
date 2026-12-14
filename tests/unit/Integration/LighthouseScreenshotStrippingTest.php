@@ -41,11 +41,7 @@ class LighthouseScreenshotStrippingTest extends TestCase
         return $prefix . str_repeat('A', $bytes - strlen($prefix));
     }
 
-    /**
-     * What the tester's 117k-character MCP answer still carried: the filmstrip
-     * and the full-page screenshot, which the old audits.*.details.data rule
-     * never looked at.
-     */
+    /** The filmstrip and the full-page screenshot are stripped too, not only audits.*.details.data. */
     public function test_every_embedded_image_in_the_report_is_stripped(): void
     {
         $result = $this->strip([

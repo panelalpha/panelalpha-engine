@@ -10,18 +10,13 @@ use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 
 /**
- * An account container is isolated by sysbox in production and by privilege
- * only when the engine itself runs inside a sysbox container, where
- * sysbox-in-sysbox is unsupported.
+ * An account container is isolated by sysbox, and by privilege only when the
+ * engine itself runs inside a sysbox container (sysbox-in-sysbox is unsupported).
  *
- * The setting has to fail closed: a typo, an empty value or a missing config
- * must land on sysbox, because the privileged spelling gives a tenant root
- * inside the engine. So the fallbacks are tested as carefully as the choice.
- *
- * The template assertions render the real Blade file and parse the result as
- * YAML rather than matching strings, since the failure this guards against is
- * an isolation line that lands at the wrong indentation and silently attaches
- * to nothing.
+ * The setting fails closed: a typo, an empty value or a missing config lands on
+ * sysbox, as the privileged spelling gives a tenant root inside the engine.
+ * Templates are rendered and parsed as YAML, since an isolation line at the
+ * wrong indentation silently attaches to nothing.
  */
 class DindAccountRuntimeTest extends TestCase
 {
@@ -67,9 +62,7 @@ class DindAccountRuntimeTest extends TestCase
 
     /**
      * Sysbox virtualises cgroups for the containers it runs, so an account on
-     * sysbox must not touch the hierarchy. Emitting the nesting dance there
-     * would have production accounts rearranging a cgroup tree that is already
-     * correct — this is the assertion that keeps the fix off the default path.
+     * sysbox must not touch the hierarchy.
      */
     public function test_no_cgroup_dance_is_emitted_on_sysbox(): void
     {
@@ -168,8 +161,8 @@ class DindAccountRuntimeTest extends TestCase
     }
 
     /**
-     * The isolation choice must not be reintroduced as a literal anywhere in
-     * the template — that is the bug this seam exists to remove.
+     * The isolation choice must not appear as a literal anywhere in the
+     * template.
      */
     public function test_the_template_does_not_hardcode_a_runtime(): void
     {

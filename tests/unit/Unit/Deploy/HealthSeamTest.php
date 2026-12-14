@@ -11,27 +11,9 @@ use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The seam between the health check and the check runner.
- *
- * Every other test asks one side of this directly: CheckRunnerTest calls
- * run(ProbedResponse), and PathAndJsonChecksTest calls runByPath([...]). Both
- * passed while the call between them was wrong, because nothing drove
- * AppHealth::runChecks() at all -- it was handed the *map* responses() builds
- * to an entry point that takes a single response:
- *
- *     TypeError: CheckRunner::run(): Argument #1 ($response) must be of type
- *     ProbedResponse, array given
- *
- * and its own catch (\Throwable) turned that into
- * `serving: unknown, checks: []`. So every deploy on the engine reported that
- * no check had run, and nothing said so: a site with a dead database, a
- * missing entry point and a healthy one were indistinguishable. It was found
- * by reading GET /projects/<account>/app/health on a live engine, where 29
- * applications in a row returned an empty checks list.
- *
- * What is asserted here is only that the seam carries a verdict: the port
- * answered, so the checks must have run and reported. A regression that
- * empties checks fails this, whatever its cause.
+ * The seam between the health check and the check runner: CheckRunnerTest and PathAndJsonChecksTest each call one
+ * side directly, so this drives AppHealth::runChecks() itself. The port answered, so the checks must have run and
+ * reported; a change that empties the checks fails here, whatever its cause.
  */
 class HealthSeamTest extends TestCase
 {
@@ -42,12 +24,8 @@ class HealthSeamTest extends TestCase
         . "\n";
 
     /**
-     * The account answers on one port and the health check is asked for its
-     * verdict.
-     *
-     * ports() is answered from the compose file, and the two shell calls
-     * (check()'s probe and composePs()) are the only subprocesses on the path,
-     * so the real AppHealth runs with two stubs.
+     * The account answers on one port. ports() is read from the compose file, and check()'s probe and composePs() are the
+     * only subprocesses on the path, so the real AppHealth runs with two stubs.
      */
     private function health(): AppHealth
     {
@@ -114,11 +92,7 @@ class HealthSeamTest extends TestCase
         );
     }
 
-    /**
-     * The failure the seam produced, stated as a regression test: whatever else
-     * changes, runChecks() may not answer an empty check list for an account
-     * whose port answered.
-     */
+    /** runChecks() may not answer an empty check list for an account whose port answered. */
     public function test_a_verdict_is_not_silently_emptied_by_the_seam(): void
     {
         $verdict = $this->health()->check();

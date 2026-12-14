@@ -580,7 +580,7 @@ class ProjectCreateCommandTest extends TestCase
         $this->assertSame([], app(ProjectCreator::class)->projectsDeploying('not a repository'));
     }
 
-    /** The CLI no longer goes through the HTTP router, so no root admin row is minted either. */
+    /** The CLI does not go through the HTTP router, so no root admin row is minted either. */
     public function test_the_command_does_not_touch_the_router(): void
     {
         Event::listen(RouteMatched::class, fn () => $this->fail('project:create dispatched an API route'));

@@ -106,8 +106,8 @@ final class DeployPlan
     }
 
     /**
-     * One command, its stage taken from the key it was written under so it cannot
-     * claim another. Parsed under the id `stages.<stage>` so its errors name the stage.
+     * One command, its stage taken from the key it was written under so it cannot claim another. Parsed under
+     * the id `stages.<stage>` so its errors name the stage.
      *
      * @throws ManifestException
      */
@@ -124,8 +124,7 @@ final class DeployPlan
     }
 
     /**
-     * Two serve commands would race for one port. None is allowed: an emptied
-     * start stage means the container runs nothing.
+     * Two serve commands would race for one port. None is allowed: an emptied start stage runs nothing.
      *
      * @param  array<int, PlatformCommand>  $commands
      *
@@ -140,8 +139,7 @@ final class DeployPlan
     }
 
     /**
-     * Bounds the manifest parser does not check, because a manifest is written
-     * by us and a plan arrives over HTTP.
+     * Bounds the manifest parser does not check: a manifest is shipped, a plan arrives over HTTP.
      *
      * @param  array<string, mixed>  $command
      *
@@ -189,7 +187,7 @@ final class DeployPlan
     }
 
     /**
-     * The stages this plan speaks for, in deploy order — it is read in a log line.
+     * The stages this plan speaks for, in deploy order, for a log line.
      *
      * @return list<string>
      */

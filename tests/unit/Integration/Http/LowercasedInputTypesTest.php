@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 use ReflectionMethod;
 use Tests\TestCase;
 
-/** A non-string domain or name used to reach strtolower() and answer 500. */
+/** A non-string domain or name is refused before it reaches strtolower(). */
 class LowercasedInputTypesTest extends TestCase
 {
     /**

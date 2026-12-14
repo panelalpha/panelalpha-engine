@@ -6,12 +6,8 @@ use App\Lib\Deploy\Compose\NamedVolumes;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The `volumes:` block a reduced stack still needs.
- *
- * Two failures on either side of this: declaring a volume no kept service
- * mounts is a directory the account pays for forever, and mounting one the
- * file never declared is a compose validation error that stops the deploy
- * before anything starts.
+ * The `volumes:` block a reduced stack still needs: a volume no kept service mounts is storage the account pays for
+ * forever, and mounting an undeclared one is a compose validation error.
  */
 class NamedVolumesTest extends TestCase
 {

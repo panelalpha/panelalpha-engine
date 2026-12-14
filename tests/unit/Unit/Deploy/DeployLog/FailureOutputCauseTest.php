@@ -201,10 +201,9 @@ OUT;
     }
 
     /**
-     * github.com/codecentric/spring-boot-admin on 2.3.0: the build failed in the frontend plugin's `npm ci`, and all stderr
-     * held was the Apache client's cookie notice from java.util.logging -- two lines that say nothing about the build. They
-     * were not noise, so they led the failure and the `[ERROR]` line on stdout was never looked at: every such deploy was
-     * filed under `WARNING: Invalid cookie header`, with `explained: false`.
+     * github.com/codecentric/spring-boot-admin: the build fails in the frontend plugin's `npm ci`, and all stderr holds
+     * is the Apache client's java.util.logging cookie notice, which says nothing about the build; Maven's `[ERROR]` line
+     * on stdout is the cause.
      */
     public function test_a_java_util_logging_warning_hands_over_to_mavens_failure(): void
     {

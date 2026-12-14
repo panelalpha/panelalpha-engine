@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Post batch test results to GitLab: an evidence note plus a verdict label.
 
-Companion to scripts/tools/app-support-batch.py. That script deliberately writes
-nothing to GitLab — it only produces /tmp/app-support/<slug>/result.json — so
-this one is the only thing that closes the loop: it reads those result records
-and, for every issue not already carrying a verdict label, posts the evidence
-and adds Supported or Unsupported. An issue still labelled Awaiting Fixes is
-exactly what this is meant to act on, so it is not skipped.
+Companion to scripts/tools/app-support-batch.py, which writes nothing to GitLab
+(only /tmp/app-support/<slug>/result.json). This reads those records and, for
+every issue not already carrying a verdict label, posts the evidence and adds
+Supported or Unsupported. Issues labelled Awaiting Fixes are not skipped.
 
 Label rules:
   supported    -> Supported
@@ -16,12 +14,10 @@ Label rules:
   unclear      -> no label, evidence note only
 
 Supported and Unsupported are provisional -- a later retest replaces one with
-the other. Rejected is not: it is the triage's final answer for an app that
-cannot work here, and only --force or --relabel moves it.
+the other. Rejected is final; only --force or --relabel moves it.
 
-Runs through the supervisor MCP proxy (GitLabDeveloper-* tools) so it acts with
-the same GitLab identity/permissions the assistant already has, and keeps a
-resume file so a re-run never double-posts.
+Runs through an MCP proxy's GitLabDeveloper-* tools and keeps a resume file so
+a re-run never double-posts.
 
 The target list may be given three ways:
   positional FILE   a JSON list of {iid, category, slug, verdict}
@@ -41,9 +37,8 @@ import sys
 import time
 
 MCP_URL = os.environ.get("MCP_URL", "")
-# No default: this is a GitLab-writing credential, and one committed here would
-# be readable by anyone who clones the branch. Unset is a hard stop, not a
-# fallback -- a silent 401 halfway through a batch is worse than not starting.
+# No default: a GitLab-writing credential must not be committed, and unset is a
+# hard stop rather than a 401 halfway through a batch.
 MCP_AUTH = os.environ.get("MCP_AUTH", "")
 PROJECT = os.environ.get("GITLAB_PROJECT", "")
 
@@ -54,32 +49,18 @@ STATE = os.environ.get("APP_SUPPORT_STATE", "/tmp/app-support-post-state.json")
 
 LABEL_SUPPORTED = "Supported"
 LABEL_UNSUPPORTED = "Unsupported"
-# A third verdict, and the one the triage ends on. "Unsupported" means the app
-# did not deploy *when it was tested* -- the honest state for a run against a
-# defect that has since been fixed, so those get retested. "Rejected" is the
-# final answer for an app proven unfixable from the engine's side: it needs a
-# JDK the image does not ship, a system library the build cannot install, or it
-# is a library/workspace with no server to run. Label 46817 already exists on
-# the project; it is deliberately NOT in OPPOSITE_VERDICT, because a rejected
-# app is not relabelled by a later retest without a human saying so.
+# Final verdict for an app that cannot work on the engine (a JDK or system
+# library the build cannot have, or no server to run). Not in OPPOSITE_VERDICT:
+# a later retest never relabels it on its own.
 LABEL_REJECTED = "Rejected"
-# Workflow labels a verdict note supersedes. An issue that was labelled
-# Awaiting Fixes while a defect was open keeps that label forever unless it is
-# removed when the fix lands -- several issues ended up claiming both
-# "Awaiting Fixes" and the verdict, which reads as work that is still waiting.
+# Workflow labels a verdict note supersedes, removed when the verdict lands.
 SUPERSEDED_LABELS = {"Awaiting Fixes": 46810, "Support In Progress": 46868}
-# The two verdicts are mutually exclusive, and adding one must remove the
-# other. A relabelled issue otherwise keeps claiming both -- one came back
-# from a retest as Supported and still carried the Unsupported its first
-# (pre-fix) run posted, which reads as a contradiction to anyone filtering by
-# label. Only ever removed in favour of the opposite verdict, never on its own.
+# The two verdicts are mutually exclusive: adding one removes the other.
 OPPOSITE_VERDICT = {LABEL_SUPPORTED: LABEL_UNSUPPORTED,
                     LABEL_UNSUPPORTED: LABEL_SUPPORTED}
 LABEL_IDS = {LABEL_SUPPORTED: 46866, LABEL_UNSUPPORTED: 46867,
              LABEL_REJECTED: 46817, **SUPERSEDED_LABELS}
-# A retest settles an issue that carried either provisional verdict. A Rejected
-# one is terminal: it means somebody decided the app cannot work here, and a
-# later run must not quietly overwrite that with a verdict of its own.
+# A retest settles an issue that carried either provisional verdict; Rejected is terminal.
 PROVISIONAL_LABELS = {LABEL_SUPPORTED, LABEL_UNSUPPORTED}
 
 VERDICT_SUMMARY = {
@@ -101,7 +82,7 @@ VERDICT_SUMMARY = {
 }
 
 
-# ---------------------------------------------------------------- MCP plumbing
+# MCP plumbing
 _session = None
 
 
@@ -180,7 +161,7 @@ def mcp_call(tool, args, expect_content=True):
     raise RuntimeError("unreachable")
 
 
-# --------------------------------------------------------------- GitLab helpers
+# GitLab helpers
 def fetch_all_issue_labels():
     """iid -> list of label titles, all opened issues, via GraphQL pages."""
     labels = {}
@@ -209,29 +190,18 @@ def set_label(iid, label, remove=()):
     """Add the verdict label and drop the labels it supersedes.
 
     The caller passes the workflow labels the issue currently carries; the
-    opposite verdict is added here, so no caller can forget it. An issue can
-    only ever hold one of the two.
+    opposite verdict is added here, so an issue only ever holds one verdict.
     """
-    # What the label being added replaces. Supported and Unsupported drop each
-    # other. Rejected drops *both* -- it is a decision that the app cannot work
-    # here, so leaving the provisional verdict beside it reads as a
-    # contradiction (an issue claiming both Unsupported and Rejected), which is
-    # exactly what the first posting of this label did. Asking for a label with
-    # no opposite must not KeyError either.
-    # Rejected is narrow -- the repo is wrong, it ships no installer, or the
-    # installer cannot work -- so finding a way to support such an app later
-    # means moving it back off Rejected, and a provisional verdict is the way
-    # that happens. It supersedes both provisional labels; they supersede it.
+    # Rejected drops both provisional verdicts, and a provisional verdict drops
+    # Rejected (an app found supportable later moves back off it).
     if label == LABEL_REJECTED:
         remove = set(remove) | PROVISIONAL_LABELS
     elif label in PROVISIONAL_LABELS:
         remove = set(remove) | (PROVISIONAL_LABELS - {label}) | {LABEL_REJECTED}
     elif label in OPPOSITE_VERDICT:
         remove = set(remove) | {OPPOSITE_VERDICT[label]}
-    # Never ask to remove the label being added: GitLab applies the removal
-    # last, so an id in both lists leaves the issue with *no* verdict -- which
-    # is what a --relabel re-run did, clearing Rejected off all nine issues it
-    # had just labelled.
+    # Never remove the label being added: GitLab applies the removal last, so
+    # an id in both lists leaves the issue with no verdict.
     remove = {l for l in remove if l != label}
     add = "".join(f'"gid://gitlab/ProjectLabel/{LABEL_IDS[label]}"')
     rm = ", ".join(f'"gid://gitlab/ProjectLabel/{LABEL_IDS[l]}"' for l in remove if l in LABEL_IDS)
@@ -248,7 +218,7 @@ def post_note(iid, body):
                     {"project_id": PROJECT, "issue_iid": iid, "body": body})
 
 
-# ------------------------------------------------------------------- evidence
+# Evidence
 def result_for(slug):
     return json.load(open(os.path.join(OUT, slug, "result.json")))
 
@@ -261,10 +231,7 @@ def evidence(rec):
     hdata = ((health.get("body") or {}).get("data")
              if isinstance(health.get("body"), dict) else None) or {}
     http = rec.get("http") or {}
-    # The timings block is what the batch runner saved from the engine's
-    # deploy-log. It lives under `deploy_log`, NOT at the top level — reading
-    # `rec["timings"]` silently produced no phase line for all 807 successful
-    # deploys, so every posted note was missing the build breakdown.
+    # The batch runner saves the timings under `deploy_log`, not at the top level.
     tim = (rec.get("deploy_log") or {}).get("timings") or rec.get("timings") or {}
     lines = [f"- Detection: HTTP {ins.get('status')}, branch `{ins.get('branch')}` "
              f"@ `{str(ins.get('commit'))[:8]}`, strategy `{ins.get('strategy')}` "
@@ -308,17 +275,10 @@ def evidence(rec):
     lp = os.path.join(OUT, rec["slug"], "deploy.log")
     if os.path.exists(lp):
         txt = open(lp, errors="replace").read()
-        # Where the stored summary is a decoy -- a Maven entrypoint's
-        # `mkdir /root` or apt's permission error, both of which print to
-        # stderr ahead of the real cause and are harmless -- the deploy log
-        # already holds the truth, and the engine's explainer can name it.
-        # Prefer that over quoting the decoy a second time onto the issue.
+        # A Maven `mkdir /root` or apt permission error is harmless stderr noise
+        # ahead of the real cause; let the engine's explainer name the cause.
         if re.search(r"mkdir: cannot create directory|List directory /var/lib/apt/lists", txt):
-            # The engine's own explainer, so the issue text and the panel agree
-            # word for word rather than the poster inventing a second opinion.
-            # The autoloader is looked up next to this script first -- the
-            # poster runs from a checkout -- and falls back to the path inside
-            # the engine container.
+            # The checkout's autoloader first, then the one inside the engine container.
             root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
             for autoload in (os.path.join(root, "core", "vendor", "autoload.php"),
                              "/var/www/html/vendor/autoload.php"):
@@ -366,7 +326,7 @@ def note_body(rec, lines, fail_line, extra=None):
     return "\n".join(body)
 
 
-# ------------------------------------------------------------------------ main
+# Main
 def load_targets(args):
     if args.targets:
         targets = json.load(open(args.targets))
@@ -425,9 +385,7 @@ def main():
         iid = str(t["iid"])
         key = f"{iid}:{t['category']}"
         if state.get(key):
-            # Already posted. --relabel still tidies the labels: those runs
-            # happened before superseded workflow labels were removed, so the
-            # issue is sitting on both "Awaiting Fixes" and its verdict.
+            # Already posted; --relabel still tidies the labels.
             if not args.relabel:
                 already += 1
                 continue
@@ -436,11 +394,8 @@ def main():
             print(f"#{iid}: issue not found among opened issues — skip")
             skipped += 1
             continue
-        # Only a verdict label means the issue is settled. Any other label
-        # (Awaiting Fixes, Support In Progress, ...) is precisely the state a
-        # retest note is meant to change, so skipping on "has any label at
-        # all" would refuse to post the result to every issue still in the
-        # workflow — including all five Awaiting Fixes apps.
+        # Only a verdict label means the issue is settled; workflow labels are
+        # what a retest note changes.
         if set(cur) & {LABEL_SUPPORTED, LABEL_UNSUPPORTED, LABEL_REJECTED} and not (args.force or args.relabel):
             skipped += 1
             state[key] = "skipped-labeled"

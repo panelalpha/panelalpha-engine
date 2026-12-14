@@ -99,8 +99,8 @@ final class NewProjectDetails
     }
 
     /**
-     * Every resource limit from $values. A limit that cannot be unset takes the host default,
-     * which also gives a copy of a project made before every project had one the default.
+     * Every resource limit from $values. A limit that cannot be unset takes the host default, also for a copy of a
+     * project stored without one.
      *
      * @param  array<string, mixed>  $values
      * @param  callable(?int): int  $memoryMb  the memory limit a project with the stored one gets

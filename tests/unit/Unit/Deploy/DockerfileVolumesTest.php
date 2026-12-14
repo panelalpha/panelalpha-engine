@@ -8,25 +8,10 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * A Dockerfile's `VOLUME` became a volume nobody owned.
- *
- * With no volume named in the compose file, Docker creates an *anonymous*
- * one per declared path: not under `~/project`, not backed up, orphaned the
- * moment the container is recreated. Every Dockerfile application's data has
- * been living somewhere the engine could neither see nor keep.
- *
- * Vaultwarden is what made it visible rather than merely true. It reads
- * /proc/self/mountinfo, matches its data folder against
- * `/volumes/[a-z0-9]{64}/_data` -- the anonymous form -- and exits 1:
- *
- *     [ERROR] No persistent volume!
- *     # It looks like you did not configure a persistent volume!
- *
- * every time, forever, after a 12-minute Rust build.
- *
- * Named rather than a bind mount on purpose: a bind mount hides whatever the
- * image ships at that path, while a volume copies it out on first use, which
- * is the semantics an image declaring VOLUME was written against.
+ * A Dockerfile's `VOLUME` gets a named volume; otherwise Docker creates an anonymous one per path, outside
+ * `~/project`, not backed up and orphaned when the container is recreated (Vaultwarden refuses to start on one).
+ * Named rather than a bind mount: a volume copies out what the image ships at that path on first use, as an image
+ * declaring VOLUME expects.
  */
 class DockerfileVolumesTest extends TestCase
 {

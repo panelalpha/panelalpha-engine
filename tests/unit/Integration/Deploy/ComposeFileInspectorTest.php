@@ -10,16 +10,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Unit tests for ComposeFileInspector.
- *
- * The class has no Laravel dependencies, so this test extends the plain
- * PHPUnit TestCase — no app boot required. Each test uses an isolated temp
- * directory created in setUp() and removed in tearDown() for the methods
- * that read real files; the YAML-string variants need no filesystem at all.
- *
- * DetectProjectStrategyTest exercises most of these through detect(); this
- * file targets each classifier directly so a regression here fails close to
- * the broken method instead of only surfacing as a wrong overall strategy.
+ * Each classifier is tested directly, so a failure points at the broken method
+ * rather than only at a wrong overall strategy in DetectProjectStrategyTest.
  */
 class ComposeFileInspectorTest extends TestCase
 {
@@ -175,7 +167,7 @@ YAML
 
     public function test_a_read_only_single_file_mount_into_a_build_service_is_not_a_dev_compose(): void
     {
-        // A past regression: a recipe's build service injects one generated
+        // A recipe's build service injects one generated
         // file read-only. That is not live reload, so the compose must not be
         // demoted and skipped.
         $compose = <<<'YAML'
@@ -247,9 +239,8 @@ YAML;
     /**
      * A short-syntax volume whose source is a defaulted variable
      * (`${APP_SRC:-.}`) holds a colon inside its own braces. Splitting the
-     * entry with a plain explode() cut it into `${APP_SRC` and `-.}`, so the
-     * source never matched the project root and the bind was left over the
-     * built image. The split is brace-aware and the default is resolved.
+     * entry with a plain explode() would cut it into `${APP_SRC` and `-.}`.
+     * The split is brace-aware and the default is resolved.
      */
     public function test_a_defaulted_project_root_bind_is_split_at_the_field_colon(): void
     {
@@ -502,7 +493,7 @@ DOCKER
 
     /**
      * Koillection's production Dockerfile sets the uid with `ENV`, not `ARG`,
-     * and was taken for a workstation file, so detection fell to PHP.
+     * and is not a workstation file.
      */
     public function test_an_env_default_is_as_good_as_an_arg_default(): void
     {
@@ -528,12 +519,8 @@ DOCKER
 
     /**
      * Crater, verbatim: the var is lowercase and there is no `groupadd` line,
-     * only the `useradd` that uses it.
-     *
-     * Both details matter. `$uid` was not in the variable list at all, so the
-     * file looked deployable; and once the variable expands empty the shell
-     * eats the next flag instead, which is why the build failed with
-     * `useradd: invalid user ID '-d'` rather than anything about a uid.
+     * only the `useradd` that uses it. Expanded empty, it makes the shell take
+     * the next flag as the uid (`useradd: invalid user ID '-d'`).
      */
     public function test_a_lowercase_uid_is_recognised_as_a_host_uid_map(): void
     {
@@ -650,9 +637,8 @@ YAML
     }
 
     /**
-     * Found live (ticket 08): a client's own static site on the same image,
-     * serving a directory of its own rather than the project root, was taken
-     * for the engine's bootstrap and replaced by the placeholder page.
+     * A client's own static site on the same image, serving a directory of its
+     * own rather than the project root, is not the engine's bootstrap.
      *
      * @return array<string, array{0: string}>
      */
@@ -797,15 +783,10 @@ YAML
     }
 
     /**
-     * The writer/reader agreement, asserted on real generator output rather
-     * than on a hand-written fixture.
-     *
-     * Every generator labels what it writes and the inspector recognises a
-     * file by that label. They agreed by seven separately hand-typed copies
-     * of the same string until {@see GeneratedCompose::LABEL} gave it one
-     * name; getting this wrong does not fail loudly — the engine simply
-     * starts treating its own output as a compose file the customer wrote,
-     * and stops overwriting it.
+     * The writer/reader agreement on {@see GeneratedCompose::LABEL}, asserted
+     * on real generator output: a mismatch would not fail loudly, the engine
+     * would treat its own output as the customer's compose file and stop
+     * overwriting it.
      */
     #[DataProvider('generatedComposeFiles')]
     public function test_every_generated_compose_is_recognised_as_generated(string $contents): void

@@ -49,7 +49,7 @@ class GlobalVaultFormTest extends VaultTestCase
     {
         // Pending, because a secret that was pasted seals the entry and that
         // answer comes first. This is the other way a link dies: nobody ever
-        // used it, and an hour later it is no longer a way in.
+        // used it, and an hour later it is not a way in.
         [$entry, $ref] = $this->globalEntry(SecretVaultEntry::TYPE_GIT_TOKEN);
         $entry->forceFill(['link_expires_at' => now()->subMinute()])->save();
 

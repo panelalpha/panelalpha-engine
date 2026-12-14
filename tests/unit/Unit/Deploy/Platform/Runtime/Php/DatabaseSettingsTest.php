@@ -7,12 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * The database block a PHP application is configured with.
- *
- * Every field has a default because the settings arrive from a decision that
- * may say nothing, and a blank host or port produces a connection string that
- * fails at the first query rather than at deploy time - by which point the
- * container is up and reported healthy.
+ * The database block a PHP application is configured with. Every field has a default: a blank host or port fails at the
+ * first query, after the container is already reported healthy.
  */
 class DatabaseSettingsTest extends TestCase
 {

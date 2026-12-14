@@ -1000,8 +1000,8 @@ final class RuntimeSidecars
 
     /**
      * The `secrets:` and `configs:` the kept services and the app name, past the hardener, and the app's own
-     * secrets among them: left behind, Compose refused the file with "refers to undefined secret". A secret no
-     * service names any more is not declared.
+     * secrets among them, as Compose refuses a file that "refers to undefined secret". A secret no service names
+     * any more is not declared.
      *
      * @param  array<string, mixed>  $hardened
      * @param  array<array-key, mixed>  $services

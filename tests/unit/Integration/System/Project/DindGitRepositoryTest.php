@@ -277,7 +277,7 @@ class DindGitRepositoryTest extends TestCase
     }
 
     /**
-     * `Dind::noteAppConfigOverwritesTracked()` (ADR-0001 #06, D4) relies on
+     * `Dind::noteAppConfigOverwritesTracked()` relies on
      * this to decide which paths get the "overwrites tracked file" deploy-log
      * line — it must report exactly what git tracks, nothing else.
      */

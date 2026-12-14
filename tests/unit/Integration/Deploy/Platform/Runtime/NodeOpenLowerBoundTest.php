@@ -8,10 +8,7 @@ use App\Lib\Deploy\Platform\Runtime\RuntimeRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/**
- * `>=14` is a floor, not a pin. It used to resolve to the oldest
- * shipped major (18, EOL) instead of the default.
- */
+/** `>=14` is a floor, not a pin: it resolves to the default, not the oldest shipped major. */
 class NodeOpenLowerBoundTest extends TestCase
 {
     private string $tmpDir;

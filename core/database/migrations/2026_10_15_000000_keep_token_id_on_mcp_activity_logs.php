@@ -6,9 +6,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Deleting a token used to null `token_id` on every row it wrote, so a panel could no
- * longer list a user's calls by the ids of the tokens that user once held. The foreign
- * key goes; the index stays, and a deleted token's rows keep its id.
+ * Drops the foreign key so a deleted token's rows keep its `token_id`, and a panel can
+ * still list a user's calls by the ids of tokens they once held. The index stays.
  */
 return new class extends Migration
 {

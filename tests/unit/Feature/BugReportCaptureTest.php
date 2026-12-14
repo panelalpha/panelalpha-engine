@@ -8,15 +8,7 @@ use App\Models\User;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/**
- * What filing a bug report does, and — more to the point — what it refuses.
- *
- * Every other entry point in this subsystem swallows its own failures, because
- * it is a side effect of work somebody else asked for. This one is the work: a
- * person is standing there waiting to hear whether their report will reach
- * anyone, so each refusal has to be an answer they can act on rather than a
- * quiet local write that looks like success.
- */
+/** Filing a bug report: each refusal is an answer the person can act on, not a local write that looks like success. */
 class BugReportCaptureTest extends TestCase
 {
     private string $spoolDir;

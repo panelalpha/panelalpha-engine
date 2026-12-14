@@ -16,18 +16,9 @@ use function Laravel\Prompts\text;
 use function Laravel\Prompts\warning;
 
 /**
- * `pae connect`, inside the wizard: pick an assistant, mint it a token, and
- * print the command that connects it.
- *
- * The same three steps as the standalone command, in the place someone already
- * is when they think to do it. Minting a token and then working out what to do
- * with it are one errand, not two, and the command that carries the token is
- * the only useful form of it — a bare token still leaves an operator to
- * translate one client's setup into another's.
- *
- * What it prints goes into the receipt as well as on screen. Every screen here
- * is drawn over the last, and this is the one output in the whole wizard that
- * cannot be asked for again: the token appears once, inside the command.
+ * `pae connect` inside the wizard: pick an assistant, mint it a token, and print the command that connects it.
+ * The output also goes into the receipt, because the token appears once, inside the command, and cannot be
+ * asked for again.
  */
 class ConnectAssistant
 {
@@ -143,13 +134,8 @@ class ConnectAssistant
     }
 
     /**
-     * Whether the address this engine thinks it has is one an assistant could
-     * reach.
-     *
-     * The setup command carries `APP_URL` verbatim, so an engine that has not
-     * been told its own address hands out a command that cannot work — and it
-     * fails on the assistant's machine, minutes later, with nothing pointing
-     * back to here. Worth saying before the token is minted rather than after.
+     * Warns, before a token is minted, when the address this engine thinks it has is one an assistant could not
+     * reach: the setup command carries `APP_URL` verbatim and would fail on the assistant's machine.
      */
     private function checkAddress(): void
     {

@@ -12,12 +12,9 @@ use Tests\TestCase;
 
 /**
  * appManager() aborts with its own status/message (e.g. 403 "only available
- * on container projects") via abort(Response), which throws HttpResponseException --
- * a plain \Exception whose getMessage() is empty. Every app/* endpoint used
- * to catch that as a generic \Exception and flatten it into an empty-message
- * 422, silently discarding the real 403. This is what made app_info's error
- * body look empty on a non-dind project while the same call on a dind
- * project (whose deeper AppManager exception has a real message) read fine.
+ * on container projects") via abort(Response), which throws an
+ * HttpResponseException whose getMessage() is empty. Every app/* endpoint
+ * passes it through rather than flatten it into an empty-message 422.
  */
 class AppUserExceptionHandlingTest extends TestCase
 {

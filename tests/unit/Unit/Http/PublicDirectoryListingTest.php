@@ -7,9 +7,9 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 
 /**
- * public/test-report/.htaccess turned directory listings
- * on. Core serves public/ through nginx, which ignores .htaccess, so it was
- * inert -- until someone fronts core with Apache, or copies the file.
+ * No .htaccess under public/ turns directory listings on. Core serves public/
+ * through nginx, which ignores .htaccess, but someone may front core with
+ * Apache or copy the file.
  */
 class PublicDirectoryListingTest extends TestCase
 {

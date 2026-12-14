@@ -92,7 +92,6 @@ test.describe('ModSecurity mode', () => {
     ).toBeLessThan(500);
   });
 
-  /** Rapid switching used to leave the running config out of step with the API. */
   test('rapid successive mode changes land on the last one', async ({ api }) => {
     mutated = true;
     for (const mode of ['off', 'detection_only', 'on', 'off'] as const) {

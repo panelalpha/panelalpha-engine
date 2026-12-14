@@ -7,13 +7,9 @@ use App\System\Project\Dind\AppLauncher;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Compose refusing a `${NAME:?}` nothing sets is the one failure a deploy cannot recover from later: no image it pulls
- * changes it. `AppLauncher` therefore asks before the first pull ({@see AppLauncher}), and has to
- * tell that refusal apart from every other reason Compose may refuse the file — those must keep reaching `up`, which
- * reports them as it always has.
- *
- * qaml-ai/camelAI, 22 Nov 2026: two identity-provider values nothing could set, refused only after 450 s of base-image
- * pulls and a build-slot wait.
+ * Compose refusing a `${NAME:?}` nothing sets is a failure no image pull can change, so `AppLauncher` checks it before
+ * the first pull ({@see AppLauncher}). Every other reason Compose may refuse the file must still reach `up`, which
+ * reports it.
  */
 class ComposeRequiredVariablePreflightTest extends TestCase
 {

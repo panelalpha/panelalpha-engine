@@ -16,10 +16,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
 
 /**
- * A reclaim before a heavy build is an optimisation, not the deploy. A prune
- * that times out at its 300 s limit or meets a daemon error used to fail the
- * whole deploy, although the build itself was never tried and the next prunes
- * never ran. Each prune is best-effort: logged, and the rest still run.
+ * A reclaim before a heavy build is an optimisation, not the deploy: each prune is best-effort (a timeout at its 300 s
+ * limit or a daemon error is logged), and the rest still run.
  */
 class StorageReclaimBestEffortTest extends TestCase
 {

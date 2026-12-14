@@ -67,12 +67,9 @@ class TelemetryFieldsTest extends TestCase
     }
 
     /**
-     * The disclosure this rule exists to stop.
-     *
-     * Private used to mean "a token is stored on the account", so an `ssh://`
-     * or a `git@host:owner/repo` remote -- which nobody without a key can
-     * clone, and which no token is ever stored for -- counted as public and
-     * had its path sent in the clear.
+     * Private does not mean "a token is stored on the account": an `ssh://` or
+     * `git@host:owner/repo` remote, which nobody without a key can clone and no
+     * token is stored for, is private and its path is not sent.
      */
     public function test_a_repository_a_stranger_could_not_clone_is_private(): void
     {
@@ -144,10 +141,9 @@ class TelemetryFieldsTest extends TestCase
     }
 
     /**
-     * An account that no longer exists has no names to give, and asking must
-     * cost nothing and throw nothing — the same rule every other field here
-     * follows. This runs moments after a failed deploy, which is exactly when
-     * the account is about to be deleted.
+     * An account that does not exist has no names to give, and asking costs
+     * nothing and throws nothing: this runs moments after a failed deploy,
+     * when the account may be about to be deleted.
      */
     public function test_an_account_that_does_not_exist_names_no_domains(): void
     {

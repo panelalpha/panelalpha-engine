@@ -17,8 +17,7 @@ use Symfony\Component\Process\Process;
 use Tests\Support\TestableGitRepository;
 
 /**
- * ADR-0001, ticket 04 (W9) — migrating an account deployed by the previous
- * engine, against a real git repository so the "differs from HEAD" and
+ * Migrating an account deployed by the previous engine, against a real git repository so the "differs from HEAD" and
  * "restore from HEAD" steps are exercised for real.
  */
 class DindEngineArtifactMigrationTest extends TestCase
@@ -124,11 +123,10 @@ class DindEngineArtifactMigrationTest extends TestCase
     }
 
     /**
-     * ADR-0001 #06: an app config in `replace` mode had already overwritten
-     * the client's compose file with its own before the previous engine ran.
-     * The migration must keep that content under the app config's reserved
-     * name before git restores the client's original — otherwise the next
-     * `up` (ticket 05) would regenerate the run file from the client's
+     * An app config in `replace` mode overwrote the client's compose file
+     * under the previous engine. The migration keeps that content under the
+     * app config's reserved name before git restores the client's original,
+     * or the next `up` would regenerate the run file from the client's
      * compose instead of the app config's.
      */
     public function test_an_app_config_replace_mode_compose_is_kept_under_its_reserved_name_before_restoring_the_client(): void

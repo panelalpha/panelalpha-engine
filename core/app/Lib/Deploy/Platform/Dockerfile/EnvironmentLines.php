@@ -12,7 +12,7 @@ use InvalidArgumentException;
 final class EnvironmentLines
 {
     /**
-     * Values written bare, exactly as before, so existing layer caches hold; `$` stays because
+     * Values written bare, so existing layer caches hold; `$` stays because
      * a Dockerfile expands it inside double quotes too (`PATH=/x:$PATH`).
      */
     private const BARE = '/^[A-Za-z0-9_.,:\/@%+=~${}-]*$/';

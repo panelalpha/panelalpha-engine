@@ -7,8 +7,8 @@ use App\Lib\Deploy\Platform\ProjectContext;
 
 /**
  * A package the build enters (`cd client &&`, `--cwd client`, `--prefix client`) with dependencies of its own that
- * neither a workspace nor a root install script installs: the root install never reaches it, and its build died with
- * `tsc: command not found`.
+ * neither a workspace nor a root install script installs: the root install never reaches it, so its build would
+ * not find its tools (`tsc: command not found`).
  */
 final class SubPackageInstall
 {

@@ -6,23 +6,10 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /**
- * A 422 that a program can act on, not only display.
- *
- * Laravel's `errors` map is `field => [sentence]`, which is the right shape
- * for a form and the wrong one for a client deciding what to do next: an
- * assistant reading "This project needs PHP 8.3, but it was built with PHP
- * 8.1" has to parse English to learn it should pin an image. Worse, a deploy
- * failure had no field at all -- `withMessages([$message])` keys on 0, so the
- * response said `errors: {"0": [...]}`: no field, no code, no stage.
- *
- * This keeps `errors` exactly as it was, so the panel and every existing
- * client are untouched, and adds `problems` beside it: one entry per thing
- * that is wrong, each with the field it belongs to, a stable `code`, the same
- * sentence, and whatever else the caller needs to act -- the `stage` a deploy
- * died in, the `deploy_log_offset` to read from.
- *
- * It extends ValidationException rather than replacing it so that
- * `catch (ValidationException)` anywhere upstream still behaves.
+ * A 422 that a program can act on, not only display. Keeps Laravel's `errors` (`field => [sentence]`) as it is
+ * and adds `problems`: one entry per issue with its field, a stable `code`, the sentence, and what the caller
+ * needs to act (the deploy `stage`, the `deploy_log_offset`). Extends ValidationException so `catch
+ * (ValidationException)` upstream still applies.
  */
 class ProblemException extends ValidationException
 {

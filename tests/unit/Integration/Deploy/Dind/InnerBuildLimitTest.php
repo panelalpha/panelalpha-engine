@@ -7,9 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\InnerBuildLimitFixtures;
 
 /**
- * A build in the account's own Docker took the whole account -- 87% of a
- * 3.8 GB host -- with its RUN steps at dockerd's -500, below the app. It now
- * gets the host build ceiling, never above the project's limit, and 1000.
+ * A build in the account's own Docker gets the host build ceiling, never above
+ * the project's limit, and 1000 rather than dockerd's -500 (below the app).
  */
 class InnerBuildLimitTest extends TestCase
 {

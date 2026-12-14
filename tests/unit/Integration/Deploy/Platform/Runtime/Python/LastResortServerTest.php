@@ -6,12 +6,9 @@ use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use PHPUnit\Framework\TestCase;
 
 /**
- * What a Python repository with no entry point ends up serving.
- *
- * It used to be `python -m http.server` in the project directory, which
- * publishes every file in it with directory indexes. An InvenTree deploy
- * landed there and answered 200 on `/.git/config` over a public name with a
- * trusted certificate, while every engine signal reported success.
+ * What a Python repository with no entry point ends up serving: never
+ * `python -m http.server` in the project directory, which would publish every
+ * file in it (`/.git/config` included) with directory indexes.
  */
 class LastResortServerTest extends TestCase
 {

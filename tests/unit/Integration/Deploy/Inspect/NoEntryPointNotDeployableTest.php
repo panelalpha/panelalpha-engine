@@ -9,13 +9,10 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * StackStorm's inspect answered `deployable: true, issue: null` in the same
- * response whose start command reads "PanelAlpha found no Python entry point
- * in this repository, so nothing is running" -- two answers to one question,
- * and the field a caller branches on was the wrong one.
- *
+ * A repository with no entry point (StackStorm) is inspected as not
+ * deployable, as its start command is the "no Python entry point" placeholder.
  * The placeholder itself stays: an account that answers is easier to diagnose
- * than one that crash-loops. What changes is that inspect says so.
+ * than one that crash-loops.
  */
 class NoEntryPointNotDeployableTest extends TestCase
 {

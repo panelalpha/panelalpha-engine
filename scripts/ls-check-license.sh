@@ -31,9 +31,7 @@ Options:
 EOF
 }
 
-# ----------------------------
 # Parse args
-# ----------------------------
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --serial-no=*)
@@ -56,9 +54,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# ----------------------------
 # Resolve serial number source
-# ----------------------------
 if [[ -n "$SERIAL_NO" ]]; then
     echo "Using serial number provided via --serial-no"
     echo "$SERIAL_NO" > "$TMPDIR/serial.no"
@@ -76,9 +72,7 @@ else
     fi
 fi
 
-# ----------------------------
 # Create entrypoint script
-# ----------------------------
 cat > "$TMPDIR/entrypoint.sh" <<'EOF'
 #!/usr/bin/env bash
 set -e

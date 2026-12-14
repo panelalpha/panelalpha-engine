@@ -93,7 +93,7 @@ final class AccountMapping
     /**
      * Only a container started before sysbox last started can have been forgotten by it. One started since
      * that refuses exec for another reason, which recreating it again would not fix. Unknown times of the
-     * container or sysbox-mgr count as before.
+     * container or sysbox-mgr count as started before.
      */
     private function refusedAcrossSysboxRestart(string $error, ?string $startedAt): bool
     {

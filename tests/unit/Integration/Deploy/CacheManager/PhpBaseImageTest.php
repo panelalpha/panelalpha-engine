@@ -47,12 +47,8 @@ class PhpBaseImageTest extends TestCase
     }
 
     /**
-     * A date that is not one leaves the runtime with no tag at all, rather
-     * than a tag stamped with something that is not a date.
-     *
-     * There is nothing compiled in to land on any more: a fallback would name
-     * an image the catalogue does not describe, and the deploy would build it,
-     * fail to recognise it, and fetch it from a registry that never had it.
+     * A date that is not one leaves the runtime with no tag at all: a fallback
+     * would name an image the catalogue does not describe and no registry has.
      * No shared base is slower; a base nobody can identify is a dead deploy.
      */
     public function test_an_unparseable_date_leaves_no_tag_at_all(): void

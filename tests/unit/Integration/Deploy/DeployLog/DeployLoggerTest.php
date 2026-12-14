@@ -6,17 +6,8 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use Tests\TestCase;
 
 /**
- * Unit tests for DeployLogger's logging/streaming/read/prune surface.
- *
- * DeployLoggerSecurityTest already covers locking, credential redaction and
- * cancel/pid-reuse safety — this file covers the rest: stage transitions,
- * the log-level wrappers, subprocess buffer handling (partial lines,
- * \r-progress collapse, dedup, noise filtering), read() pagination, the
- * NDJSON stream tee, message truncation, and the list/prune housekeeping
- * methods.
- *
- * storage_path() requires a booted app, so this extends the Laravel
- * Tests\TestCase like DeployLoggerSecurityTest does.
+ * DeployLogger beyond what DeployLoggerSecurityTest covers (locking, redaction,
+ * cancel safety). storage_path() needs a booted app, hence Tests\TestCase.
  */
 class DeployLoggerTest extends TestCase
 {
@@ -94,8 +85,8 @@ class DeployLoggerTest extends TestCase
     }
 
     /**
-     * OSPOS on an engine that already had the composer-in-npm-scripts fix:
-     * "Fixed in engine 2.1.1" was printed for a failure 2.1.1 did not prevent.
+     * A failure on an engine that already has the fix (OSPOS, composer in npm
+     * scripts) does not print "Fixed in engine 2.1.1".
      */
     public function test_a_fix_this_engine_already_has_is_not_claimed(): void
     {

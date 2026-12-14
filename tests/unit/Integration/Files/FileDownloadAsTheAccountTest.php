@@ -126,13 +126,15 @@ class FileDownloadAsTheAccountTest extends TestCase
         $this->assertSame('public', $this->download('public.txt'));
     }
 
+    /** Refused as the folder's permission, not as a 404 `Invalid path`. */
     public function test_a_file_only_root_can_read_does_not(): void
     {
         $this->assertTrue(is_readable($this->tmpRoot . '/home/alice/docker/blob'), 'root can read it');
 
         $this->getJson('/api/projects/alice/files/download?path=docker/blob')
-            ->assertNotFound()
-            ->assertJson(['message' => 'Invalid path']);
+            ->assertForbidden()
+            ->assertJsonPath('problems.0.code', 'permission_denied')
+            ->assertJsonPath('problems.0.message', "/docker is a folder the project's account is not allowed to open: change its permissions to read what is in it.");
 
         // Behind the account's own test -f: the helper itself refuses it as the account.
         FileStreamWrapper::confineToAccount($this->tmpRoot . '/home/alice', self::UID, self::UID);

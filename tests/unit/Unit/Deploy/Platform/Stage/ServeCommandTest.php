@@ -9,13 +9,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * The last line of the entrypoint, where the server replaces the shell.
- *
- * Without `exec`, the shell stays PID 1 and Docker's stop signal reaches it
- * instead of the application: the server never shuts down cleanly and every
- * `docker compose down` waits out the ten-second kill timer. With it in the
- * wrong place - in front of an `if` - the entrypoint is a syntax error and
- * the container never starts at all.
+ * The last line of the entrypoint, where the server replaces the shell. Without `exec` the shell stays PID 1 and gets
+ * Docker's stop signal, so every `docker compose down` waits out the kill timer; `exec` in front of an `if` is a syntax
+ * error.
  */
 class ServeCommandTest extends TestCase
 {
@@ -158,12 +154,8 @@ class ServeCommandTest extends TestCase
     }
 
     /**
-     * `exec` binds to the first simple command, so prefixing a chain runs its
-     * first word and discards the rest. The Python last-resort server is
-     * `mkdir … && printf … > index.html && python -m http.server`: prefixed,
-     * the shell became `mkdir`, exited 0, and the account restart-looped with
-     * nothing in the log but `start: serve` -- the exact failure this class
-     * exists to prevent, arriving by a different road.
+     * `exec` binds to the first simple command, so prefixing a chain such as the Python last-resort server
+     * (`mkdir … && printf … > index.html && python -m http.server`) would run only `mkdir`.
      */
     public function test_a_chained_command_is_not_truncated_by_exec(): void
     {

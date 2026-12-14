@@ -41,6 +41,8 @@ class AccountContainerSettingsTest extends TestCase
 
     private bool $firewallFails = false;
 
+    private bool $dockerRefusesMemory = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -65,6 +67,23 @@ class AccountContainerSettingsTest extends TestCase
 
         $this->assertSame('512M', Yaml::parse($this->written['/opt/users/'.$this->username.'/docker-compose.yml'])['services']['dind']['mem_limit']);
         $this->assertSame([], $this->execs);
+    }
+
+    /** Left at the refused limit, the compose file would fail every later start of the account. */
+    public function test_a_limit_docker_refuses_leaves_the_compose_file_and_the_stored_limit_as_the_container_runs_them(): void
+    {
+        $this->dockerRefusesMemory = true;
+        $dind = $this->dind(['memory_limit' => 768], running: true);
+
+        try {
+            (new AccountMemory($dind))->apply();
+            $this->fail('a memory limit Docker refused was kept');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Minimum memory limit allowed is 6MB', $e->getMessage());
+        }
+
+        $this->assertSame(self::COMPOSE, $this->written['/opt/users/'.$this->username.'/docker-compose.yml']);
+        $this->assertSame(2048, $dind->userModel()->getMemoryLimit());
     }
 
     public function test_an_enabled_s6_service_gets_a_fresh_env_dir_and_no_down_file(): void
@@ -148,6 +167,9 @@ class AccountContainerSettingsTest extends TestCase
             $this->execs[] = $argv;
             if ($this->firewallFails && $argv === TenantNetwork::firewallArgv()) {
                 throw new \RuntimeException("iptables: No chain/target/match by that name.\n");
+            }
+            if ($this->dockerRefusesMemory && $argv === Privileged::docker()->limitMemory('shop', 768)) {
+                throw new \RuntimeException('Error response from daemon: Minimum memory limit allowed is 6MB');
             }
 
             return '';

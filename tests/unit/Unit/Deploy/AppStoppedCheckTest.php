@@ -6,8 +6,7 @@ use App\System\Project\Dind\AppHealth;
 use PHPUnit\Framework\TestCase;
 
 /**
- * `docker stop` on the app container left the sweep with no failed
- * check at all, so a site that answered nothing counted as serving. Rows are
+ * A stopped app container is a failed check, not a site that serves. Rows are
  * `docker compose ps --format json` as Docker prints them.
  */
 class AppStoppedCheckTest extends TestCase

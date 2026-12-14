@@ -5,13 +5,8 @@ namespace App\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * Which directory of a project to inspect.
- *
- * The parameter is `subdirectory`, the name POST /source/inspect already used
- * for the same thing. `path` was this endpoint's original spelling and is
- * still accepted: the two named one concept in two words, which is exactly
- * the kind of difference a caller discovers by getting a 200 with the wrong
- * directory in it.
+ * Which directory of a project to inspect: `subdirectory`, as POST /source/inspect names it. `path`, this
+ * endpoint's original spelling, is still accepted.
  */
 class ProjectSourceInspectRequest extends FormRequest
 {

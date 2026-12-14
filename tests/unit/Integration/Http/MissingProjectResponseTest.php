@@ -51,7 +51,6 @@ class MissingProjectResponseTest extends TestCase
         $response->assertExactJson(['message' => 'Project not found']);
     }
 
-    /** Endpoints that used to answer a plain "Not found" now name the project too. */
     public function test_every_project_endpoint_names_the_project(): void
     {
         foreach (['cron-jobs', 'inspect', 'mysql/users', 'deploy-log', 'git/status'] as $path) {

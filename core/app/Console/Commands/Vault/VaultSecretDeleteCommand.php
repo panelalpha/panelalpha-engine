@@ -7,14 +7,9 @@ use App\Models\SecretVaultEntry;
 use Illuminate\Console\Command;
 
 /**
- * Removes an entry and the secret in it.
- *
- * More than cleanup now: a stored secret can never be overwritten, so this
- * is the first half of *replacing* one. Delete, then
- * `vault:secret:create` a new link.
- *
- * Addressed by the `vault:<key>` `vault:secret:list` prints.
- * A project that already used it keeps the copy it stored.
+ * Removes an entry and the secret in it. A stored secret cannot be overwritten, so replacing one is this, then
+ * `vault:secret:create`. Addressed by the `vault:<key>` `vault:secret:list` prints; a project that already used
+ * it keeps the copy it stored.
  */
 class VaultSecretDeleteCommand extends Command
 {

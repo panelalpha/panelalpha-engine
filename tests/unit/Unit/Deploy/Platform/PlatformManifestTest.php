@@ -139,10 +139,8 @@ class PlatformManifestTest extends TestCase
     }
 
     /**
-     * Detection records the platform it matched as an id, because the decision
-     * is persisted and an id survives that. Both the entrypoint writer and the
-     * prepare stage need the manifest back; they used to each keep their own
-     * copy of this lookup, differing on the empty-string case.
+     * Detection records the matched platform as an id, which survives persistence; the entrypoint writer and the prepare
+     * stage share this lookup back to the manifest, including the empty-string case.
      */
     public function test_a_decision_names_the_manifest_it_came_from(): void
     {

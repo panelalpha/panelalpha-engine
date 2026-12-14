@@ -14,12 +14,8 @@ use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Contract tests over the manifests actually shipped in resources/platforms/
- * and resources/apps/.
- *
- * Adding a platform is adding a YAML file, which is the point — but it also
- * means a typo in that file is a production detection bug with no compiler
- * between it and a deploy. These are that compiler.
+ * Contract tests over the manifests shipped in resources/platforms/ and resources/apps/: a typo in a YAML file is a
+ * detection bug with no compiler between it and a deploy.
  */
 class ShippedManifestsTest extends TestCase
 {
@@ -62,13 +58,8 @@ class ShippedManifestsTest extends TestCase
     }
 
     /**
-     * A manifest's `strategy` is the contract with the Dockerfile generators
-     * and with DeployCompose::skipBuild — an id nothing downstream recognises
-     * deploys as a fallback with no error anywhere.
-     *
-     * Asserted against the hand-maintained {@see Strategies} list rather than
-     * against the manifests, which would only prove they agree with
-     * themselves.
+     * A manifest's `strategy` is the contract with the Dockerfile generators and DeployCompose::skipBuild; an unknown id
+     * deploys as a fallback with no error. Asserted against the hand-maintained {@see Strategies} list, not the manifests.
      */
     public function test_every_strategy_is_known_downstream(): void
     {
@@ -192,10 +183,6 @@ class ShippedManifestsTest extends TestCase
     }
 
     /**
-     * A manifest that names a toolchain the engine does not have is a deploy
-     * that fails at image-resolution time, long after detection said yes.
-     */
-    /**
      * Every strategy must land on a real branch of DeployStrategy::apply() —
      * either named there, or generic via isGenerated(). One that matches
      * neither falls through to the fallback compose, which looks like a
@@ -220,6 +207,7 @@ class ShippedManifestsTest extends TestCase
         }
     }
 
+    /** A toolchain the engine does not have would fail at image resolution, long after detection said yes. */
     public function test_every_required_runtime_exists(): void
     {
         foreach ($this->manifests() as $manifest) {

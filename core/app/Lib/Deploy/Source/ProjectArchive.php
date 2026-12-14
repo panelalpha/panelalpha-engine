@@ -6,7 +6,7 @@ use App\System\Privileged\AccountFiles;
 
 /**
  * Locates the project root in an extracted archive: its only subdirectory when it holds nothing else, else itself.
- * Listed as the account via {@see topLevelArgv()}, since core cannot read ~/.panelalpha. No Laravel dependencies.
+ * Listed as the account via {@see topLevelArgv()}, since core cannot read ~/.panelalpha.
  */
 class ProjectArchive
 {

@@ -8,14 +8,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Vault scopes become `project` (bound to the first project that uses it) and
- * `global` (usable by any project that names it), both referenced as
- * `vault:<id>`. A secret expires only when it was created with an expiry.
+ * Vault scopes become `project` (bound to the first project that uses it) and `global` (usable by any project
+ * that names it), both referenced as `vault:<id>`; a secret expires only when it was created with an expiry.
  *
- * Nothing reads the vault on a project's behalf any more, so a project that
- * was using a global secret -- by a stored `vault:` reference, or through the
- * old implicit fallback -- gets that secret stored on it, and an upgrade
- * changes nothing for it.
+ * A project that relied on a global secret, by a stored `vault:` reference or the implicit fallback, gets that
+ * secret stored on it, so the upgrade changes nothing for it.
  */
 return new class extends Migration
 {

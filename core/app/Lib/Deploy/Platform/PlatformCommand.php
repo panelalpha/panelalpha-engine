@@ -177,8 +177,8 @@ final class PlatformCommand
     }
 
     /**
-     * `stage` accepts a single name or a list — `["install", "upgrade"]` is
-     * how a migration says "whenever the code changed, never on a restart".
+     * `stage` accepts a single name or a list: `["install", "upgrade"]` runs a migration whenever the code
+     * changed, never on a restart.
      *
      * @param  array<string, mixed>  $raw
      * @return list<string>
@@ -208,8 +208,7 @@ final class PlatformCommand
     }
 
     /**
-     * A readable id for a command that did not declare one, so deploy logs
-     * and failure reports can name the step that broke.
+     * A readable id for a command that did not declare one, so deploy logs and failure reports can name the step.
      */
     private static function deriveId(string $run, int $index): string
     {

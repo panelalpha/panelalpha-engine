@@ -9,19 +9,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * Blank secrets in a project's `.env.example`, filled in when the engine
- * writes `.env` from it.
- *
- * The generated compose loads `.env` through `env_file:`, so Docker injects
- * every key in it as a real environment variable — and an injected blank
- * beats whatever the image holds. Laravel ships `APP_KEY=`, so the blank
- * shadowed the key `artisan key:generate` had written during the build, and
- * the app answered 500 on MissingAppKey while the container reported healthy.
- *
- * Filling the line rather than deleting it, because the blank is a
- * placeholder the framework's own tooling rewrites in place: a `.env` without
- * it is one `key:generate` silently does nothing to. That was tried first and
- * traded a shadowed key for no key at all.
+ * Blank secrets in a project's `.env.example` are filled in when the engine writes `.env` from it: compose injects every
+ * key through `env_file:`, and an injected blank `APP_KEY=` shadows the key the build generated. The line is filled
+ * rather than deleted because `key:generate` rewrites it in place and does nothing without it.
  */
 class ProjectEnvironmentSecretsTest extends TestCase
 {
@@ -79,15 +69,8 @@ class ProjectEnvironmentSecretsTest extends TestCase
     }
 
     /**
-     * This used to assert the opposite -- that a key already present was the
-     * project's and was left alone. That assumption is what let Firefly III's
-     * placeholder through: it is a well-formed 32-character key, so it looked
-     * set rather than published, and every deploy would have shared it.
-     *
-     * A key in a `.env.example` belongs to everybody who cloned the
-     * repository. A project that set its own key has a `.env`, and this
-     * function is never reached for it -- {@see ProjectEnvironment} only calls
-     * it on the example path.
+     * A key in a `.env.example` is published with the repository (Firefly III ships a well-formed one), so it is replaced.
+     * A project with its own key has a `.env`, and {@see ProjectEnvironment} calls this only on the example path.
      */
     public function test_a_key_present_in_the_template_is_not_the_projects(): void
     {
@@ -133,10 +116,8 @@ class ProjectEnvironmentSecretsTest extends TestCase
 
     /**
      * BookStack ships `APP_KEY=SomeRandomString` -- not blank, and not a key.
-     * The deploy ran key:generate successfully, this placeholder was injected
-     * into the container environment where Dotenv will not overwrite it, and
-     * every request answered 500 on "Unsupported cipher or incorrect key
-     * length" while the container reported healthy.
+     * Injected into the container environment, where Dotenv will not
+     * overwrite it, it would beat the generated key.
      */
     public function test_a_placeholder_that_is_not_a_usable_key_is_replaced(): void
     {
@@ -178,12 +159,7 @@ class ProjectEnvironmentSecretsTest extends TestCase
         $this->assertNotSame($published, $filled['APP_KEY']);
     }
 
-    /**
-     * This used to assert that every deploy got a different key. Every
-     * deploy re-clones and lands here again, so that rotated the key -- and
-     * every session and encrypted column with it -- on each redeploy. The
-     * same account now gets the same key; other accounts still do not.
-     */
+    /** Every deploy re-clones and lands here, so the key stays the same per account (sessions and encrypted columns survive). */
     public function test_the_same_account_gets_the_same_key_on_every_deploy(): void
     {
         $a = $this->vars($this->fill("APP_KEY=SomeRandomString\n"))['APP_KEY'];

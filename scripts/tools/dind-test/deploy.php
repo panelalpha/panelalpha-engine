@@ -31,7 +31,7 @@ $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 
 /**
  * --key=value and bare --flag (false) options, and the positional arguments. Not
- * getopt(): it stops at the first non-option, so flags after the path were dropped.
+ * getopt(): it stops at the first non-option, so flags after the path would be dropped.
  *
  * @param list<string> $argv
  * @return array{0: array<string, string|false>, 1: list<string>}
@@ -115,12 +115,9 @@ function err(string $m): void  { fwrite(STDERR, "  \033[0;31m✗ {$m}\033[0m\n")
  * Per-layer timings out of the BuildKit progress stream.
  *
  * BuildKit prints `#14 [7/9] RUN npm ci ...` for a step's identity and
- * `#14 DONE 12.3s` / `#14 CACHED` for its outcome, on separate lines and not
- * necessarily adjacent. Correlating them by step number is what turns the
- * single opaque "start" phase into "npm ci 12.3s, composer install 41.0s,
- * npm run build 30.1s" — the level the deploy pipeline needs in order to know
- * which stage to optimise. BuildKit's own `internal` steps are skipped, and a
- * step that reports DONE more than once keeps its largest time.
+ * `#14 DONE 12.3s` / `#14 CACHED` for its outcome on separate, not necessarily
+ * adjacent lines; they are correlated by step number. BuildKit's `internal`
+ * steps are skipped, and a step that reports DONE twice keeps its largest time.
  *
  * @return list<array{step: string, desc: string, secs: float, cached: bool}>
  */
@@ -316,11 +313,9 @@ class TestSystem extends RealSystem
     /**
      * Redirect the host build caches out of /var/cache/panelalpha/projects.
      *
-     * Production creates and owns that path as root in the host namespace
-     * (the broker's host.prepareProjectCache). The tester runs as an
-     * unprivileged user, so both the mkdir and the `-v <src>:/var/cache/pa-js`
-     * bind sources are pointed at the per-run test dir instead. The
-     * container-side path (/var/cache/pa-js) is deliberately left alone.
+     * Production owns that path as root; the tester runs unprivileged, so the
+     * mkdir and the bind sources point at the per-run test dir. The
+     * container-side path (/var/cache/pa-js) stays.
      */
     private function redirectHostCache(string $arg): string
     {
@@ -428,11 +423,8 @@ class InMemoryUser extends RealUserModel
     public function save(array $options = []): bool { return true; }
 
     /**
-     * In production the account user owns ~/project, and HostCompile runs the
-     * build container as that uid:gid so it can write dist/ and node_modules
-     * back. Here the files belong to whoever ran this script, and the harness
-     * neutralises chown, so the build must run as that same user — otherwise it
-     * falls back to 33:33 and cannot even open package.json.
+     * The files belong to whoever ran this script (chown is neutralised), so
+     * the build container runs as that user rather than 33:33.
      */
     public function getUid(): ?int { return posix_getuid(); }
 

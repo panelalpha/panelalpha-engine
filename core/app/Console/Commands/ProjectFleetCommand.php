@@ -7,15 +7,8 @@ use App\Models\User;
 use Illuminate\Console\Command;
 
 /**
- * Do one thing to one project, or to every project on the engine.
- *
- * Six commands wrote this loop out: the same selection preamble, the same
- * per-project try/catch, the same "failed on at least one" exit code. What
- * actually differed was the line printed and the call made, which is what the
- * two abstract methods are.
- *
- * A project that throws is reported and the run continues -- a fleet-wide fix
- * must not stop at the first broken account.
+ * Do one thing to one project, or to every project on the engine. A project that throws is reported and the run
+ * continues, so a fleet-wide fix does not stop at the first broken account.
  */
 abstract class ProjectFleetCommand extends Command
 {

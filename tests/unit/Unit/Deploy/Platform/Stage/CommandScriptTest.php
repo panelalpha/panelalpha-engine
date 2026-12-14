@@ -7,13 +7,8 @@ use App\Lib\Deploy\Platform\Stage\CommandScript;
 use PHPUnit\Framework\TestCase;
 
 /**
- * One manifest command rendered as the entrypoint lines that run it.
- *
- * Two of these lines exist for reasons that only show at 3am: `pa_step`,
- * because a deploy with no step markers gives a timing report with one
- * undifferentiated block; and `|| pa_skip`, because an optional step that
- * fails silently is how a half-configured container reaches production
- * looking healthy.
+ * One manifest command rendered as the entrypoint lines that run it: `pa_step` gives the timing report its step markers,
+ * and `|| pa_skip` keeps a failed optional step from passing silently.
  */
 class CommandScriptTest extends TestCase
 {

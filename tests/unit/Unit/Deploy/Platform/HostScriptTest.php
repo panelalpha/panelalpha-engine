@@ -59,9 +59,8 @@ class HostScriptTest extends TestCase
     }
 
     /**
-     * App config bodies are third-party scripts written against `set -e`. The
-     * generated commands keep the strict mode; borrowed ones keep theirs, or
-     * an unset variable starts failing a deploy that used to work.
+     * App config bodies are third-party scripts written against `set -e`: the generated commands keep the strict mode, and
+     * borrowed ones keep theirs, so an unset variable does not start failing a deploy.
      */
     public function test_app_config_bodies_run_under_the_semantics_they_were_written_for(): void
     {

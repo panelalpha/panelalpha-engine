@@ -62,7 +62,7 @@ class BindSourceOwnersTest extends TestCase
     }
 
     /**
-     * A hand-over chowns whatever the bind mount holds, and a command now ends with the timeout its caller gave
+     * A hand-over chowns whatever the bind mount holds, and a command ends with the timeout its caller gave
      * it: an inner command's budget, not a minute.
      */
     public function test_the_hand_over_gets_a_whole_command_s_budget(): void

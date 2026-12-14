@@ -6,8 +6,6 @@ namespace App\Lib\Deploy\Compose;
  * The files a compose file's top-level `secrets:` read that the repository leaves out (a gitignored
  * `config/postgres_password.txt`), and the value the engine writes in each: generated from the account's
  * seed, so the database reading it and {@see SecretFileEnvironment} agree.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class SecretSourceFiles
 {

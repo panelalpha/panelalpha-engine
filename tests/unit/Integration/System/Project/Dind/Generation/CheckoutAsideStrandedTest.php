@@ -19,7 +19,7 @@ use Tests\TestCase;
 /**
  * A crash between `mv ~/project ~/.project-prev` and recording it strands the
  * tree aside with no CHECKOUT entry ({@see CheckoutAside::moveAside()}). The
- * record is now written first, so a crash either side of the move is
+ * record is written first, so a crash either side of the move is
  * recoverable, and an aside directory an older engine left with no record is
  * put back by the sweep rather than deleted.
  */

@@ -6,12 +6,8 @@ use App\Lib\Deploy\Platform\Dockerfile\BuildRecipe;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A deploy decision read as the answers a Dockerfile generator needs.
- *
- * The decision crosses a process boundary as JSON, so nothing in it is
- * trustworthy by type, and each writer would otherwise repeat the same
- * defaulting. Every accessor here has a fallback because a missing value
- * means "the recipe did not say", not "the recipe said nothing".
+ * A deploy decision read as the answers a Dockerfile generator needs. The decision crosses a process boundary as JSON,
+ * so every accessor has a fallback: a missing value means "the recipe did not say".
  */
 class BuildRecipeTest extends TestCase
 {

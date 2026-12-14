@@ -6,13 +6,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Orphaned SFTP accounts outlived the projects they belonged to: Project::destroy()
- * never touched them and the column carried no foreign key. The rows that are
- * already orphaned go first, then the constraint that stops it happening again.
- *
- * `user_id` was declared `bigInteger` while `users.id` is an unsigned
- * `bigIncrements`, and MySQL refuses a foreign key across that mismatch, so the
- * column is widened to match before the constraint is added.
+ * Deletes SFTP accounts whose project is gone, then adds the foreign key that removes them with their project.
+ * `user_id` is widened to unsigned first, since MySQL refuses a foreign key across that mismatch with
+ * `users.id`.
  */
 return new class extends Migration
 {

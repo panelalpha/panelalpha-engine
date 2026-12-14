@@ -6,12 +6,8 @@ use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The repository is the document root for a site with no build step, so
- * everything in it is one request away. Mattermost's deploy fell through to
- * the placeholder and published `.git/config`, `.git/HEAD`, `.git/index` and
- * `packed-refs` -- and an index plus the object store is the source.
- *
- * The old rule denied two engine filenames and served the rest.
+ * The repository is the document root for a site with no build step, so dotfiles such as `.git/config`, `.git/HEAD`,
+ * `.git/index` and `packed-refs` are not served: an index plus the object store is the source.
  */
 class DotfilesNotServedTest extends TestCase
 {

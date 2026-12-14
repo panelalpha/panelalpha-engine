@@ -4,7 +4,7 @@ namespace App\Lib\Deploy\Template;
 
 /**
  * A deploy file's text with `{{ name }}`, `{{# name }}…{{/ name }}` and `{{^ name }}…{{/ name }}` parts left open.
- * A lone empty tag takes its line; an unanswered one throws, not a build hours later. No Laravel dependencies.
+ * A lone empty tag takes its line; an unanswered one throws, not a build hours later.
  */
 final class Template
 {

@@ -257,7 +257,7 @@ class DindOuterLifecycleTest extends TestCase
 
     /**
      * A host container that only shares the account's name is not the
-     * account's: delete used to `docker rm -f` it by name.
+     * account's, so delete does not `docker rm -f` it by name.
      */
     public function test_tear_down_leaves_a_foreign_container_with_the_account_name(): void
     {

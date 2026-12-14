@@ -10,9 +10,8 @@ use PHPUnit\Framework\TestCase;
  * A bun project whose install compiles a dependency gets a build image with a toolchain.
  *
  * `oven/bun:1` is Debian slim: no python3, no make, no g++, and `oven/bun` publishes no variant that carries
- * them, so the `node:…-bookworm` swap every npm project gets has nothing to land on. Monitoring grouped eleven
- * such failures in one day across the node and nextjs strategies (node-pty, better-sqlite3), each ending in
- * `gyp ERR! find Python`. The bun lockfile is what names them: it lists every resolved package as
+ * them, so the `node:…-bookworm` swap every npm project gets has nothing to land on (node-pty, better-sqlite3:
+ * `gyp ERR! find Python`). The bun lockfile is what names them: it lists every resolved package as
  * `"name@version"` and, unlike npm's, records no `hasInstallScript`.
  */
 class NodeBunToolchainTest extends TestCase

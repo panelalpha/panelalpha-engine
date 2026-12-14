@@ -11,11 +11,9 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The Apaxy follow-up. Apaxy's product is a directory listing, so
- * `_baseline/no-directory-listing` scored the working application
- * `serving: directory_listing`. The recipe now skips that check, covered by its
- * own `apaxy-theme-applied`; the skip is reported, and it lifts only while
- * the cover is asked.
+ * Apaxy's product is a directory listing, so its recipe skips
+ * `_baseline/no-directory-listing`, covered by its own `apaxy-theme-applied`;
+ * the skip is reported, and it lifts only while the cover is asked.
  *
  * The bodies are the head of real responses from upstream's own image
  * (oupala/apaxy 5b76e32, `docker build .`, port 8080): the stock themed

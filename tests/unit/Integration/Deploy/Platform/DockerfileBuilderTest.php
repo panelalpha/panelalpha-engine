@@ -81,9 +81,9 @@ class DockerfileBuilderTest extends TestCase
         $recipe = DetectProjectStrategy::detect($this->tmpDir);
         $docker = DockerfileBuilder::generate($recipe, ProjectContext::listRootFiles($this->tmpDir), $this->tmpDir);
 
-        // The recipe still reports the project's setup script; it is now run
-        // by the entrypoint's install stage rather than guarded by a marker
-        // file that every image rebuild wiped.
+        // The recipe still reports the project's setup script; the
+        // entrypoint's install stage runs it, not a marker file that every
+        // image rebuild would wipe.
         $this->assertSame('npm run setup', $recipe['setup_command']);
         // The marker file is gone: PA_DEPLOY_PHASE decides whether this boot
         // is an install, and unlike a marker inside the image it survives a
@@ -144,10 +144,8 @@ class DockerfileBuilderTest extends TestCase
     }
 
     /**
-     * One image, not four. A PHP account used to pull every php minor a
-     * project might resolve to plus composer, because its own build stage
-     * needed them; it runs the shared base image now and builds nothing, so
-     * the base tag is the whole answer.
+     * One image, not four: a PHP account runs the shared base image and builds
+     * nothing, so the base tag is the whole answer.
      */
     public function test_preload_images_for_php_and_vite(): void
     {

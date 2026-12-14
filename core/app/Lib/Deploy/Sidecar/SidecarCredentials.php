@@ -154,9 +154,7 @@ class SidecarCredentials
      * The superuser password variables the service asked the engine not to write: a repository that
      * declares `MYSQL_ALLOW_EMPTY_PASSWORD` (or a random root password) keeps its database's credential
      * to itself. The image gives root exactly that, and the scripts the repository runs inside the
-     * container authenticate with it — jpatokal/openflights seeds its schema as passwordless root — so a
-     * generated password written here strands them with `ERROR 1045`, the entrypoint aborts mid-init and
-     * the service never turns healthy.
+     * container authenticate with it, so a generated password written here strands them with `ERROR 1045`.
      *
      * A `*_FILE` waiver is not one of these: {@see SecretFileEnvironment} already turned it into the plain
      * variable, so there is nothing left to generate.

@@ -32,8 +32,8 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The new version answered as a second copy, the site moved to it, and the app's own
- * services were replaced by a version that does not answer on its port. The site never goes to it: the
+ * The new version answers as a second copy and the site moves to it, but the app's own services are then
+ * replaced by a version that does not answer on its port. The site never goes to it: the
  * previous version is started again and takes the site once it answers, and while nothing else answers
  * the copy keeps serving, through the deploy's own settle, the sweep and the next deploy.
  */
@@ -141,7 +141,7 @@ class ReplacedAppSilentTest extends TestCase
         $this->assertContains("Traffic is back on the app's own port 8080; the second copy was removed", $this->logged());
     }
 
-    /** The case of the issue: the site goes to the previous version, never to the silent app. */
+    /** The site goes to the previous version, never to the silent app. */
     public function test_a_replaced_app_that_does_not_answer_is_rolled_back_to_the_previous_version(): void
     {
         $rule = $this->switched();
@@ -330,7 +330,7 @@ class ReplacedAppSilentTest extends TestCase
         $this->assertNull(ZeroDowntimeRedeploy::keptServing(ZeroDowntimeRedeploy::withHeldCopy('nobody-' . bin2hex(random_bytes(3)), $failed)));
     }
 
-    /** The state the issue ends in once the previous version cannot serve: the copy alone holds the site. */
+    /** Once the previous version cannot serve, the copy alone holds the site. */
     private function keptCopy(): int
     {
         $rule = $this->switched();

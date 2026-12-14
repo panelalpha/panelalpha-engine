@@ -8,8 +8,6 @@ use App\Lib\Deploy\Compose\ComposePlaceholders;
  * The shape a template's comment asks a secret to have: `openssl rand -hex 32` is 64 hex characters,
  * `openssl rand -base64 32` is base64 of 32 bytes, "at least 32 characters" is a minimum. An app that
  * validates its key refuses the engine's default 48 hex characters for the first two.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class SecretFormat
 {

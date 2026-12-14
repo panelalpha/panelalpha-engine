@@ -11,8 +11,8 @@ use Tests\TestCase;
 
 /**
  * Without its files a container project pushes only the application database
- * the engine made. A source without one was accepted, carried nothing, and
- * still stopped and restarted both apps.
+ * the engine made, so a source without one is refused before either app is
+ * stopped.
  */
 class ContainerPushNothingToCarryHttpTest extends TestCase
 {

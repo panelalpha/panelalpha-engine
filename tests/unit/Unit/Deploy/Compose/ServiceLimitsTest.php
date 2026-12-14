@@ -6,13 +6,8 @@ use App\Lib\Deploy\Compose\ServiceLimits;
 use PHPUnit\Framework\TestCase;
 
 /**
- * How much memory each service gets, and how much of it Node may use.
- *
- * The heap cap is the one that bites: without it Node sizes its heap from the
- * host's total memory, so a container limited to 384m is killed by the kernel
- * before V8 ever decides a collection is due. The symptom is an exit 137 with
- * no application error anywhere, on a build that worked on the developer's
- * laptop.
+ * How much memory each service gets, and how much of it Node may use: without a heap cap Node sizes its heap from the
+ * host's memory, and a container limited to 384m is OOM-killed (exit 137) with no application error.
  */
 class ServiceLimitsTest extends TestCase
 {

@@ -32,8 +32,8 @@ final class GitRepoInput
     private const HTTPS_FORGES = ['github.com', 'gitlab.com', 'bitbucket.org', 'codeberg.org', 'gitea.com'];
 
     /**
-     * The forge a bare `owner/repo` means when nothing says otherwise. The
-     * engine's own `system:example:create` has always assumed the same one.
+     * The forge a bare `owner/repo` means when nothing says otherwise, as
+     * `system:example:create` assumes too.
      */
     public const DEFAULT_SHORTHAND_HOST = 'github.com';
 

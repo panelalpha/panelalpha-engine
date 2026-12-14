@@ -11,8 +11,8 @@ use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * A container project's account runs its own Docker daemon, which was killed
- * for memory at 112 MB: an update keeps such a project at 256 MB or more, and
+ * A container project's account runs its own Docker daemon, which 112 MB does
+ * not hold: an update keeps such a project at 256 MB or more, and
  * leaves a traditional project at Docker's own 6 MB floor.
  */
 class ContainerMemoryFloorTest extends TestCase

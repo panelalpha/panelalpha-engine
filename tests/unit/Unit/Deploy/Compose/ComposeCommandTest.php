@@ -5,14 +5,7 @@ namespace Tests\Unit\Deploy\Compose;
 use App\Lib\Deploy\Compose\ComposeCommand;
 use PHPUnit\Framework\TestCase;
 
-/**
- * A service's `command:` as one string, whichever of Compose's two forms the
- * project wrote it in.
- *
- * Both spellings are idiomatic and repos use both, so anything that wants to
- * read what a service runs - to spot a dev server, or a migration - has to
- * see the same thing either way.
- */
+/** A service's `command:` as one string, whichever of Compose's two forms the project wrote it in. */
 class ComposeCommandTest extends TestCase
 {
     public function test_the_shell_form_is_returned_as_written(): void

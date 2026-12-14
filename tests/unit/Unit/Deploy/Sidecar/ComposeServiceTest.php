@@ -7,12 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * One compose service, read the way the rest of the engine asks about it.
- *
- * Everything downstream - is this a datastore, which port is the app's, what
- * credentials does it want - starts here, and compose accepts several
- * spellings of each answer. Note that ports() reports the *container* side:
- * what the service itself listens on, regardless of what the host publishes.
+ * One compose service, read the way the rest of the engine asks about it; compose accepts several spellings of each
+ * answer. ports() reports the container side, not what the host publishes.
  */
 class ComposeServiceTest extends TestCase
 {

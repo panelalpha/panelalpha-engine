@@ -6,18 +6,11 @@ use App\Lib\Deploy\DetectProjectStrategy;
 use PHPUnit\Framework\TestCase;
 
 /**
- * GROWI (github.com/growilabs/growi):
- * a pnpm/turbo monorepo whose Next app in apps/app imports `workspace:` packages
- * (@growi/core, @growi/ui, …) that only exist as `dist/` after their own build.
- * The root package.json has no `build` script, so the recipe fell back to
- * `next build` in apps/app, Next loaded next.config.ts, that file imported
- *
- * @growi/core, and the deploy died on
- *
- *   Cannot find module '/app/apps/app/node_modules/@growi/core/dist/index.cjs'
- *
- * The repository's own turbo task graph (apps/app/turbo.json: `build` depends on
- * `^build` and on its generated styles) is what builds them.
+ * GROWI (github.com/growilabs/growi): a pnpm/turbo monorepo whose Next app in
+ * apps/app imports `workspace:` packages (`@growi/core`, `@growi/ui`, …) that
+ * only exist as `dist/` after their own build, and whose root package.json has
+ * no `build` script. The repository's own turbo task graph (apps/app/turbo.json:
+ * `build` depends on `^build` and on its generated styles) is what builds them.
  */
 class NextTurboWorkspaceBuildTest extends TestCase
 {

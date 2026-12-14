@@ -9,8 +9,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Projects with Vite that are not a static Vite site: rfd-site is a React Router framework app with a server, froide
- * a Django and portainer a Go application whose front end Vite builds. Claimed by Vite, each failed on
- * `Static build finished but dist/index.html is missing`.
+ * a Django and portainer a Go application whose front end Vite builds. None is claimed by the Vite platform.
  */
 class ViteNotTheApplicationTest extends TestCase
 {

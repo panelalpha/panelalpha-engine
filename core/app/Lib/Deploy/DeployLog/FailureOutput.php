@@ -83,9 +83,8 @@ final class FailureOutput
         '/^runc (?:create|run) failed:/',
         '/^E: (?!List directory \/var\/lib\/apt\/lists\/partial is missing)/',
         // apt's per-source network failure, which it prints below the `Err:` it explains
-        // and above the `E: Unable to locate package` it then reports (open-chat: the
-        // build could not reach archive.ubuntu.com:80). Without it the region starts at
-        // that `E:` line and the reason for it is cut off.
+        // and above the `E: Unable to locate package` it then reports; without it the
+        // region starts at that `E:` line and the reason for it is cut off.
         '/^\s*(?:Could not connect to [\w.-]+:\w+ \(|Unable to connect to [\w.-]+:\w+:)/',
         '/^npm error (?!npm error)/',
         '/^npm ERR!/',
@@ -111,7 +110,7 @@ final class FailureOutput
         '/error while loading shared libraries: [\w.+-]+\.so(?:\.\d+)*: cannot open shared object file/',
         '/^\* What went wrong:/',
         '/^failed to pull /',
-        // Compose's own line for a pull the registry refused: the daemon's error below it no longer names the image.
+        // Compose's own line for a pull the registry refused: the daemon's error below it does not name the image.
         '/^\s*Image\s+\S+\s+Error\s/',
         // The engine's sentence for a port another container holds, which names that container; the daemon's line does not.
         '/^Port \d+ is already allocated inside the account\b/',
@@ -205,8 +204,7 @@ final class FailureOutput
             .'|You can learn more, including how to opt-out)\b/',
         '/^https:\/\/turborepo\.(?:com|org)\/docs\/telemetry$/',
         // pnpm's install summary: one `+ name version` per package it added, the headers it groups them under, its progress bar
-        // and its closing line. A failed script after it then reported that list as the reason (InsightFlare: the headline was
-        // `+ maplibre-gl 6.15.0` while the build had refused to run a Cloudflare-only script).
+        // and its closing line, so a failed script after it does not report that list as the reason.
         '/^[+-] [\w@\/.~-]+ \d[\w.+-]*(?: \(\d[\w.+-]* available\))?$/',
         '/^(?:dev|optional)?[Dd]ependencies:$/',
         '/^Scope: all \d+ workspace projects$/',
@@ -216,10 +214,9 @@ final class FailureOutput
         '/^\++$/',
         '/^Done in \d+(?:\.\d+)?m?s(?: using \S+ v\S+)?\.?$/',
         // A Cargo build script's directives to Cargo, which Cargo echoes under `--- stdout` when the script fails. A `-sys`
-        // crate that probes pkg-config prints twenty and more `cargo:rerun-if-env-changed=` lines, so the region after
-        // `failed to run custom build command` held nothing else and the reason under `--- stderr` never reached the
-        // explainer (libdbus-sys, libspa-sys, raugeas_sys, gdk-sys: "its build script failed"). `cargo:warning=` and
-        // `cargo::error=` carry the script's own words and stay.
+        // crate that probes pkg-config prints twenty and more `cargo:rerun-if-env-changed=` lines, which would push the
+        // reason under `--- stderr` out of the region. `cargo:warning=` and `cargo::error=` carry the script's own words
+        // and stay.
         '/^(?:#\d+ \d+(?:\.\d+)? )?\s*cargo::?(?!warning=|error=)[a-z][\w-]*=/',
         '/^\s*$/',
     ];
@@ -271,10 +268,9 @@ final class FailureOutput
     }
 
     /**
-     * Nothing announced a cause but a task runner said the script it ran exited: the failure is what that script printed, and the lines
-     * that say so are the ones just above the runner's line (superserve's `uv: command not found` sits seven above Turborepo's). The
-     * wider region is returned only when the explainer can name the cause in it: a failure no rule knows keeps reporting the one line it
-     * always did, which is what telemetry groups on.
+     * Nothing announced a cause but a task runner said the script it ran exited: the failure is what that script printed, just above
+     * the runner's line. The wider region is returned only when the explainer can name the cause in it: a failure no rule knows reports
+     * the runner's line alone, which is what telemetry groups on.
      *
      * @param  list<string>  $window
      */
@@ -492,8 +488,8 @@ final class FailureOutput
 
     /**
      * The output the package script at $at printed, from its `> name@version script` banner through the runner's summary: pnpm's
-     * `ELIFECYCLE` says only that a script failed, and starting there left the region at the exit line with the reason above it
-     * dropped -- while the window before it was the install listing. Null when $at is no runner summary or no banner sits above it.
+     * `ELIFECYCLE` says only that a script failed, with the reason above it. Null when $at is no runner summary or no banner sits
+     * above it.
      *
      * @param  list<string>  $lines
      */
@@ -523,8 +519,7 @@ final class FailureOutput
 
     /**
      * A Rust crate that did not compile: rustc's first error for the crate, with its location and notes, then cargo's summary and
-     * what followed it without the warning blocks. Leading with the summary reported `could not compile` and the warnings cargo
-     * prints after it (chirpstack's unused `dwell_time_400ms`, omni's unused dependencies) while the error was above the region.
+     * what followed it without the warning blocks, as the summary alone is `could not compile` and the warnings cargo prints after it.
      * Null when $at is neither the summary nor a rustc error with a summary below it, or no rustc error sits above the summary.
      *
      * @param  list<string>  $lines

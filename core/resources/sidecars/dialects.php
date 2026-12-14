@@ -82,24 +82,14 @@ return [
         // The image refuses remote root connections unless told otherwise, and
         // waits to be asked whether it is ready before the app connects.
         //
-        // Two things about that healthcheck, both learned the hard way on
-        // Kanboard, whose db sat `unhealthy` with a FailingStreak of 83:
-        //
-        //  - `$$` and not `$`. Compose interpolates `$VAR` itself, at parse
-        //    time, against a `.env` the engine writes empty -- so the password
-        //    was substituted away before the container ever saw it, leaving
-        //    `mysqladmin ping -p""` and a warning on every compose command.
-        //    `$$` is compose's own escape: the container's shell gets `$` and
-        //    expands it from the container's environment, where it is set.
-        //  - `mariadb-admin` first. `mysqladmin` no longer exists in MariaDB
-        //    11+ images -- on mariadb:lts (12.3.3) it exits 127, "not found"
-        //    -- and `mariadb-admin` does not exist in mysql's. Trying both
-        //    covers every image either name appears in; it exits 0 on
-        //    mariadb:lts and on mysql:8.
-        //  - Over TCP. On first boot the entrypoint runs a temporary server
-        //    with networking off; a socket ping reports it healthy, and an app
-        //    waiting on `service_healthy` then got "Can't connect to server on
-        //    'db' (115)" on mariadb:11.
+        // The healthcheck:
+        //  - uses `$$`, compose's escape, so the container's shell expands the
+        //    password from its own environment; a bare `$` is interpolated by
+        //    compose against the empty `.env` the engine writes.
+        //  - tries `mariadb-admin` first: MariaDB 11+ images have no
+        //    `mysqladmin`, and mysql images have no `mariadb-admin`.
+        //  - pings over TCP: on first boot the entrypoint runs a temporary
+        //    server with networking off, which a socket ping reports healthy.
         'service' => [
             'environment' => ['MYSQL_ROOT_HOST' => '%'],
             'mem_limit' => '512m',
@@ -113,7 +103,7 @@ return [
                 'interval' => '2s',
                 'timeout' => '5s',
                 'retries' => 15,
-                // The app now waits for `healthy`, so a first boot
+                // The app waits for `healthy`, so a first boot
                 // that initialises the datadir must not be counted as failing.
                 'start_period' => '60s',
             ],

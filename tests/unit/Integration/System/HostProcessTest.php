@@ -22,7 +22,7 @@ use Tests\TestCase;
  */
 class HostProcessTest extends TestCase
 {
-    // --- only the gateway's commands reach the host ---
+    // only the gateway's commands reach the host
 
     public function test_a_gateway_command_is_sent_to_the_host_as_the_gateway_built_it(): void
     {
@@ -52,7 +52,7 @@ class HostProcessTest extends TestCase
         $this->assertSame([], $system->seen);
     }
 
-    // --- exec() error mapping ---
+    // exec() error mapping
 
     public function test_a_successful_command_returns_its_stdout(): void
     {
@@ -95,7 +95,7 @@ class HostProcessTest extends TestCase
         $system->exec(['something']);
     }
 
-    // --- the delegation chain ---
+    // the delegation chain
 
     public function test_overriding_run_process_alone_also_changes_exec(): void
     {
@@ -216,7 +216,7 @@ class HostProcessTest extends TestCase
         $this->assertSame(42, $system->timeout);
     }
 
-    // --- building the process ---
+    // building the process
 
     public function test_a_list_is_run_as_an_argv_and_a_string_through_a_shell(): void
     {

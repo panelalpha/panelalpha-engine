@@ -9,12 +9,8 @@ use Symfony\Component\Yaml\Yaml;
 use Tests\Support\TestNetwork;
 
 /**
- * rubyevents/rubyevents deploys as a Dockerfile app with the typesense service
- * from its docker-compose.typesense.yml kept as a sidecar. That file probes
- * `curl -f http://localhost:8108/health`, and no typesense/typesense image has
- * curl (or wget): every probe was `exec: "curl": executable file not found`,
- * the sidecar went `unhealthy`, and the app, which the engine makes wait for
- * `service_healthy`, never started.
+ * rubyevents/rubyevents keeps the typesense service from its docker-compose.typesense.yml as a sidecar; its probe uses
+ * curl, which no typesense/typesense image has, and the app waits for `service_healthy`.
  */
 class TypesenseHealthcheckTest extends TestCase
 {

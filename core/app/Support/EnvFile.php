@@ -51,15 +51,13 @@ class EnvFile
     }
 
     /**
-     * Why writing here would probably change nothing, or null when this looks
-     * like the file the engine boots from.
+     * Why writing here would probably change nothing, or null when this looks like the file the engine boots
+     * from.
      *
-     * Delete the host's `.env-core` and the single-file mount detaches: the
-     * container falls back to whatever is at that path in its other mounts and
-     * nothing breaks loudly, because compose passes the database credentials
-     * as environment variables. `APP_URL` becoming `http://localhost` is the
-     * visible symptom. A real engine environment always has `APP_KEY`, which
-     * makes its absence the cheapest sign this file is not the one being read.
+     * With the host's `.env-core` deleted the single-file mount detaches and nothing fails loudly, since
+     * compose passes the database credentials as environment variables; `APP_URL` turning into
+     * `http://localhost` is the symptom. A real engine environment always has `APP_KEY`, so its absence is the
+     * cheapest sign.
      */
     public function suspicious(): ?string
     {

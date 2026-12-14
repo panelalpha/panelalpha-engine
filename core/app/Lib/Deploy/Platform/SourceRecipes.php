@@ -24,8 +24,8 @@ final class SourceRecipes
     private static array $cache = [];
 
     /**
-     * roots => the walk's signature and what it found. The signature is checked
-     * on every call, so a recipe added to a running worker is seen.
+     * roots => the walk's signature and what it found. The signature is checked on every call, so a recipe
+     * added to a running worker is seen.
      *
      * @var array<string, array{signature: string, manifests: list<PlatformManifest>}>
      */
@@ -72,8 +72,8 @@ final class SourceRecipes
     }
 
     /**
-     * The directory for the repository this URL names, or null when there is none:
-     * the lookup {@see for()} does, for callers that need the recipe's checks beside it.
+     * The directory for the repository this URL names, or null when there is none: the lookup {@see for()} does,
+     * for callers that need the recipe's checks beside it.
      */
     public static function directoryFor(?string $gitUrl, ?string $directory = null): ?string
     {
@@ -179,8 +179,8 @@ final class SourceRecipes
     }
 
     /**
-     * The declared keys over the recipe they extend. A key with no value does not
-     * unset an inherited one, and `extends` itself is not a manifest key.
+     * The declared keys over the recipe they extend. A key with no value does not unset an inherited one,
+     * and `extends` itself is not a manifest key.
      *
      * @param  array<string, mixed>  $declared
      * @return array<string, mixed>
@@ -205,8 +205,8 @@ final class SourceRecipes
     }
 
     /**
-     * The recipe to inherit from: `extends` when it is set, else the recipe's own id,
-     * so a recipe sharing a shipped manifest's id extends it; an id {@see PlatformRegistry::canonicalId()} maps is that recipe.
+     * The recipe to inherit from: `extends` when it is set, else the recipe's own id, so a recipe sharing a shipped
+     * manifest's id extends it; an id {@see PlatformRegistry::canonicalId()} maps is that recipe.
      *
      * @param  array<string, mixed>  $declared
      */
@@ -218,8 +218,8 @@ final class SourceRecipes
     }
 
     /**
-     * A base that spells no `strategy` means its id is its strategy (`compose.yaml`
-     * produces `compose`); stated, so a recipe with its own id does not default to that.
+     * A base that spells no `strategy` means its id is its strategy (`compose.yaml` produces `compose`); stated,
+     * so a recipe with its own id does not default to that.
      *
      * @param  array<string, mixed>  $base
      * @return array<string, mixed>
@@ -234,9 +234,8 @@ final class SourceRecipes
     }
 
     /**
-     * The pipeline falls back on a strategy it does not know, so a typo would deploy
-     * green and serve the placeholder page. An unset key defaults to the id, and that
-     * default is the strategy too, so it is checked the same way.
+     * The pipeline falls back on a strategy it does not know, so a typo would deploy green and serve the
+     * placeholder page. An unset key defaults to the id, which is checked the same way.
      *
      * @param  array<string, mixed>  $raw
      *
@@ -256,8 +255,7 @@ final class SourceRecipes
     }
 
     /**
-     * The source recipe with this id, so a persisted decision resolves back to
-     * the manifest it came from.
+     * The source recipe with this id, so a persisted decision resolves back to the manifest it came from.
      *
      * @throws ManifestException
      */
@@ -307,8 +305,8 @@ final class SourceRecipes
     }
 
     /**
-     * The recipe in one directory of the walk, or null; a malformed one is logged
-     * and recorded in $skipped rather than thrown.
+     * The recipe in one directory of the walk, or null; a malformed one is logged and recorded in $skipped
+     * rather than thrown.
      *
      * @param  array<string, string>  $skipped  slug => reason, filled in place
      */
@@ -325,8 +323,7 @@ final class SourceRecipes
     }
 
     /**
-     * Which recipe files exist and when each last changed: cheap to take (one
-     * stat per recipe) and different whenever a parse would be.
+     * Which recipe files exist and when each last changed: one stat per recipe, different whenever a parse would be.
      *
      * @param  array<string, string>  $directories  slug => directory
      */
@@ -351,8 +348,8 @@ final class SourceRecipes
     }
 
     /**
-     * What the last {@see all()} over this tree could not read, slug => reason.
-     * Deploying the malformed app itself still fails, through {@see at()}.
+     * What the last {@see all()} over this tree could not read, slug => reason. Deploying the malformed app
+     * itself still fails, through {@see at()}.
      *
      * @return array<string, string>
      */
@@ -400,8 +397,6 @@ final class SourceRecipes
     }
 
     /**
-     * Record every recipe directory in one namespace subtree.
-     *
      * @param  array<string, string>  $found  slug => directory, filled in place
      */
     private static function collect(string $dir, string $slug, int $depth, array &$found): void

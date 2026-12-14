@@ -4,7 +4,7 @@ namespace App\Lib\Deploy\Platform\Runtime\Php;
 
 /**
  * The PHP document root: the manifest's, else the first directory holding an index file; a directory alone
- * is not enough (Dotclear's empty public/ served a 403).
+ * is not enough (an empty public/ would serve a 403).
  */
 final class PhpDocroot
 {
@@ -54,7 +54,7 @@ final class PhpDocroot
 
     /**
      * The first candidate with an index, then the root, then a late candidate with an `index.php`, else ''
-     * so the image keeps today's behaviour.
+     * so the image keeps its own default.
      *
      * @param  callable(string): bool  $isFile
      */

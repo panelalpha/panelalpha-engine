@@ -7,13 +7,8 @@ use App\Lib\Deploy\Port\PortMapping;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which published ports belong to a datastore rather than to the app.
- *
- * A stack that publishes both 8080 and 5432 offers the proxy two choices,
- * and pointing it at Postgres gives every visitor a connection reset. The
- * mistake in the other direction is worse, though: filtering the app's own
- * port leaves the site unreachable with nothing to point at, which is why
- * this only ever recognises, never guesses.
+ * Which published ports belong to a datastore rather than the app, so the proxy is not pointed at Postgres. Filtering
+ * the app's own port would leave nothing to point at, so this only recognises, never guesses.
  */
 class InternalPortsTest extends TestCase
 {

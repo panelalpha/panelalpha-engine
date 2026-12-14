@@ -15,45 +15,13 @@ set -euo pipefail
 
 sysctl_file="${PANELALPHA_SYSCTL_FILE:-/etc/sysctl.d/99-panelalpha.conf}"
 
-# ---------------------------------------------------------------------------
-# vm.panic_on_oom MUST be 0 on a hosting host.
+# vm.panic_on_oom must be 0 on a hosting host: with 1 (and kernel.panic = 3) an
+# out-of-memory panics and reboots the host, killing every tenant's work instead
+# of the one runaway process. kernel.panic stays so a host that really panics
+# reboots instead of hanging.
 #
-# It was 1, beside `kernel.panic = 3`, and that pair made a busy host reboot
-# itself. `panic_on_oom = 1` asks the kernel to *panic* when memory runs out
-# rather than let the OOM killer pick a process; `kernel.panic = 3` then
-# reboots three seconds later, without unmounting anything or stopping any
-# service.
-#
-# Under deploy load that reboots the host again and again, each time killing
-# every deploy in flight. The kernel log ends mid-sentence with no shutdown
-# sequence and with no panic banner, which is what an unclean panic reboot
-# leaves behind -- and `... oom-kill ...` entries in the same window show the
-# host reaching the limit, not surviving it.
-#
-# On an appliance, 1 is a defensible choice: a wedged kernel is worse than a
-# reboot. This machine runs other tenants' work. One tenant's runaway build
-# taking the host down is much worse than that one build being killed, and no
-# amount of restart policy, rollback or monitoring can paper over it.
-#
-# 0, the kernel default, lets the OOM killer pick the biggest consumer -- the
-# runaway build -- and lets everything else carry on.
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# kernel.panic is kept, and is not part of the bug.
-#
-# It only decides how long the machine waits *after* a panic before rebooting.
-# With panic_on_oom back at 0 a plain out-of-memory no longer panics, so this
-# no longer fires on the path that caused the reboots -- and leaving it at 0
-# would mean a host that genuinely panicked (bad driver, faulty memory) hung
-# unreachable instead of coming back.
-# ---------------------------------------------------------------------------
-
-# vm.panic_on_oom is written explicitly as 0, not merely omitted. `sysctl
-# --system` applies the values each file names; it does not reset anything a
-# file stopped mentioning. A host that already had 1 from a previous install
-# would keep it until its next reboot, which is exactly the reboot we are
-# trying to stop.
+# panic_on_oom is written explicitly: `sysctl --system` never resets a value a
+# file stopped naming, so a host that had 1 would keep it until its next reboot.
 cat > "$sysctl_file" <<'EOF'
 # Written by PanelAlpha (scripts/configure-sysctl.sh).
 #
@@ -76,7 +44,6 @@ EOF
 echo "sysctl config written ($sysctl_file)"
 
 if [ "${PANELALPHA_SYSCTL_NO_APPLY:-0}" != "1" ]; then
-    # Apply the new sysctl settings
     sysctl --system
     echo "sysctl settings applied"
 fi

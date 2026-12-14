@@ -9,11 +9,8 @@ use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 /**
  * Whether a Python build runs a JS tool, and which Node it gets when it does.
  *
- * A `setup.py` may build a frontend before it copies sources: omnigent's `build_py` subclass runs
- * `pnpm install` and `pnpm --filter web run build` for its web UI, so `pip install .` and
- * `uv sync` stop with `omnigent build: Node.js not found on PATH, so the web UI cannot be built`
- * while the `python:*-slim` base we build in carries no Node at all. Same shape as
- * {@see JavaNodeTooling}: only a build whose setup script names a
+ * A `setup.py` may build a frontend (`pnpm install`, `pnpm run build`) during `pip install .`, and the
+ * `python:*-slim` base carries no Node. As in {@see JavaNodeTooling}, only a build whose setup script names a
  * JS tool gets Node; every other Python build keeps the image it resolved.
  */
 final class BuildTooling

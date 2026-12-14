@@ -88,7 +88,7 @@ class ComposePortScanTest extends TestCase
         $this->assertSame([8000, 4200, 9999], ComposePortScan::of($path)['all']);
     }
 
-    /** Haraka's `EXPOSE 25` was taken for the site. */
+    /** Haraka's `EXPOSE 25` is not the site. */
     public function test_a_non_web_port_sorts_after_every_other(): void
     {
         $path = $this->compose(<<<'YAML'
@@ -208,7 +208,7 @@ class ComposePortScanTest extends TestCase
         $this->assertSame(8090, ComposePortScan::primaryOf($path));
     }
 
-    /** BorgWarehouse's own compose file, as published; it was routed to 8080 and answered 502. */
+    /** BorgWarehouse's own compose file, as published. */
     public function test_a_required_host_port_variable_is_read_as_the_container_port(): void
     {
         $path = $this->compose(<<<'YAML'
@@ -278,9 +278,8 @@ class ComposePortScanTest extends TestCase
 
     /**
      * Zabbix/zabbix-web-nginx-mysql is the frontend, not the
-     * database -- its MYSQL_* env names the one it connects to. It read as a
-     * datastore, its only port was refused, and the proxy fell back to a port
-     * nothing listens on. Filtering must never empty the set.
+     * database -- its MYSQL_* env names the one it connects to. Filtering must
+     * never empty the set.
      */
     public function test_a_web_image_named_after_its_datastore_keeps_its_port(): void
     {

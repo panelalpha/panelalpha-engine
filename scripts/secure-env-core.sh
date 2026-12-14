@@ -1,10 +1,8 @@
 #!/bin/bash
 #
 # .env-core holds APP_KEY, the core database password and whatever `pae
-# configure` stored. `cp -n` under the default umask left it 0644, readable by
-# every user on the host. Core's php-fpm, queue workers and scheduler read it
-# as www-data -- uid and gid 33 in the core image -- so the group keeps read
-# access; 0600 would take the engine down.
+# configure` stored, so it must not be world-readable. Core reads it as
+# www-data (uid and gid 33 in the core image), so the group keeps read access.
 #
 #   bash scripts/secure-env-core.sh /opt/panelalpha/shared-hosting/.env-core
 #

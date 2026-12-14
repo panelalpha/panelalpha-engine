@@ -7,13 +7,9 @@ use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Names about to become part of a filesystem path or a command's argv.
- *
- * An account username reaches the engine from the database and ends up in a
- * log directory, a cache directory, a Docker volume name and several sudo
- * commands. The rule lives in one place so the two holes the scattered copies
- * shared cannot come back: PHP's `$` matching before a trailing newline, and
- * `..` being made entirely of accepted characters.
+ * Names about to become part of a filesystem path or a command's argv (an account username reaches log and cache
+ * directories, a Docker volume name and sudo commands). The rule lives in one place and closes two holes: PHP's `$`
+ * matching before a trailing newline, and `..` made entirely of accepted characters.
  */
 class SafeNameTest extends TestCase
 {

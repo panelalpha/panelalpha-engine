@@ -5,14 +5,10 @@ namespace Tests\Integration\Deploy\Platform\Probes;
 use App\Lib\Deploy\Platform\Probes\PyprojectProbe;
 
 /**
- * A pyproject.toml is Python evidence only when it declares a project.
- *
- * The name is TOML's generic configuration filename, which every Python
- * ecosystem tool borrows for its own settings. Matching on the name alone
- * made Dolibarr -- a PHP application -- detect as Python and serve the
- * engine's placeholder, and did the same to 52 other repositories in a
- * 1187-app backlog. The predicate is `[project]` (PEP 621) or
- * `[tool.poetry]`, and nothing less.
+ * A pyproject.toml is Python evidence only when it declares a project:
+ * `[project]` (PEP 621) or `[tool.poetry]`, and nothing less. The name is
+ * TOML's generic configuration filename, which every Python ecosystem tool
+ * borrows for its own settings.
  */
 class PyprojectProbeTest extends ProbeTestCase
 {
@@ -36,14 +32,10 @@ class PyprojectProbeTest extends ProbeTestCase
     }
 
     /**
-     * Dolibarr's real pyproject.toml, fetched from
-     * `Dolibarr/dolibarr@develop`. Its application is PHP; this file exists so
-     * `codespell` can be run from the CLI with default options, and it is the
-     * whole reason this probe exists.
-     *
-     * Note the `[build-system]` with `setuptools.build_meta`: a predicate that
-     * accepted a Python build backend would still misdetect this exact
-     * repository. That is why the build system is not consulted.
+     * Dolibarr's real pyproject.toml (`Dolibarr/dolibarr@develop`), there so
+     * `codespell` runs with default options; its application is PHP. Its
+     * `[build-system]` names `setuptools.build_meta`, which is why the build
+     * system is not consulted.
      */
     public function test_dolibarrs_codespell_config_is_not_python(): void
     {

@@ -348,9 +348,8 @@ class HubConnectCommand extends Command
     }
 
     /**
-     * One connection at a time: once the new one is stored, the one it replaces and any Hub token a connection made
-     * before push left behind stop working. The first report proves the connection works; without it the Hub is told
-     * and nothing is kept.
+     * One connection at a time: once the new one is stored, the one it replaces and any older Hub token stop
+     * working. The first report proves the connection works; without it the Hub is told and nothing is kept.
      *
      * @param  array<string, mixed>  $approval
      * @param  array<int, string>  $grants

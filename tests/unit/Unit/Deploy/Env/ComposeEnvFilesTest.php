@@ -8,13 +8,9 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * Which env files a compose stack expects to find beside it.
- *
- * Compose refuses to start a service whose `env_file` is missing, and the
- * repositories that declare one almost never commit it - so the engine has to
- * know which ones to create. The paths come from a customer's own file and go
- * on to be written to, which is why anything that could point outside the
- * project is dropped rather than resolved.
+ * Which env files a compose stack expects beside it: Compose refuses a service whose `env_file` is missing, and
+ * repositories rarely commit it. The paths come from a customer's file and are written to, so anything that could
+ * point outside the project is dropped rather than resolved.
  */
 class ComposeEnvFilesTest extends TestCase
 {
@@ -130,14 +126,8 @@ class ComposeEnvFilesTest extends TestCase
     }
 
     /**
-     * `env_file` is written four ways in the wild and only some were readable:
-     * the literal `.env` (which the engine already creates), a list, a
-     * `${VAR:-default}` whose default *is* the file compose will read, and a
-     * bare `${VAR}` whose value is the caller's to choose.
-     *
-     * The third was refused along with the fourth, so ideon --
-     * `env_file: ${ENV_FILE:-.env}` -- got no `.env` and compose failed on
-     * `env file ... not found`, while the same thing spelled literally got one.
+     * `env_file` is written four ways: the literal `.env`, a list, a `${VAR:-default}` whose default is the file compose
+     * reads (ideon's `${ENV_FILE:-.env}`), and a bare `${VAR}`. The default form is created like the literal one.
      */
     public function test_an_env_file_default_is_the_file_compose_will_read(): void
     {
@@ -155,11 +145,7 @@ class ComposeEnvFilesTest extends TestCase
         YAML));
     }
 
-    /**
-     * A bare `${VAR}` has no answer of ours. Inventing one of several possible
-     * files would leave the one compose reads still missing -- the bug rather
-     * than the fix.
-     */
+    /** A bare `${VAR}` has no answer of ours; inventing one of several possible files would leave the real one missing. */
     public function test_an_env_file_without_a_default_is_still_refused(): void
     {
         $this->assertSame([], ComposeEnvFiles::declaredIn(<<<'YAML'
@@ -201,7 +187,7 @@ class ComposeEnvFilesTest extends TestCase
     }
 
     /**
-     * ADR-0001 D3: a tracked `.env` stays the client's, so account overrides
+     * A tracked `.env` stays the client's, so account overrides
      * are attached as `.env.panelalpha` -- but only to the services that
      * would actually read `.env`, not a database sidecar that never did.
      */

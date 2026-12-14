@@ -4,7 +4,7 @@ namespace App\System\Project\Deployment;
 
 use App\Models\User as ModelsUser;
 
-/** ADR-0003: a failed DinD deploy keeps the project; only explicit Delete tears it down. */
+/** A failed DinD deploy keeps the project; only explicit Delete tears it down. */
 final class RetainProject implements FailureDisposition
 {
     public function afterCancelled(ModelsUser $user, string $message): void

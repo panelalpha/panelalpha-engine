@@ -6,13 +6,8 @@ use App\Lib\Deploy\Platform\Stage\WorkingDirectory;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Running a manifest command somewhere other than the app root - a monorepo
- * workspace, mostly.
- *
- * The two wrappers differ for a reason that only shows up on `docker stop`:
- * a subshell around the serve command would sit between the init process and
- * the server, so Docker's SIGTERM would reach the shell, the server would
- * never hear it, and every deploy would wait out the ten-second kill timer.
+ * Running a manifest command outside the app root (a monorepo workspace). The serve command gets no subshell, which
+ * would sit between init and the server and swallow Docker's SIGTERM.
  */
 class WorkingDirectoryTest extends TestCase
 {

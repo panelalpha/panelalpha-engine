@@ -4,14 +4,7 @@ namespace Tests\Feature;
 
 use Tests\TestCase;
 
-/**
- * The inspection endpoint through the real stack: routing, auth, validation.
- *
- * What the report contains is pinned by the unit tests, which run the same
- * detection against fixture directories without a server. These check the two
- * things only a request can prove — that the route is mounted behind the API
- * guard, and that a source it cannot read is answered rather than thrown.
- */
+/** The inspection endpoint through the real stack: the route sits behind the API guard, and an unreadable source is answered rather than thrown. */
 class SourceInspectTest extends TestCase
 {
     private string $tmpDir = '';
@@ -34,10 +27,7 @@ class SourceInspectTest extends TestCase
         parent::tearDown();
     }
 
-    /**
-     * `type: path` mapped any directory the core PHP user can read through a
-     * tool marked read-only, so it is no longer exposed.
-     */
+    /** A `type: path` source is refused: it would let a read-only tool map any directory the core PHP user can read. */
     public function test_it_refuses_to_inspect_an_arbitrary_server_directory(): void
     {
         file_put_contents($this->tmpDir . '/index.html', '<h1>hello</h1>');

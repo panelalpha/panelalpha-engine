@@ -8,7 +8,7 @@ use App\System\Privileged;
 use Illuminate\Contracts\Cache\Repository;
 
 /**
- * /etc/passwd and /etc/group with an `app` entry for the account uid, or posix_getpwuid() fails (Passbolt dies).
+ * /etc/passwd and /etc/group with an `app` entry for the account uid, or posix_getpwuid() fails.
  * The image's own files are read on the host once per tag; an image that is not ours is left alone.
  */
 final class AccountUserFiles

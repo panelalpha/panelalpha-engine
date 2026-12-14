@@ -4,7 +4,7 @@ namespace App\Lib\Deploy\Template;
 
 /**
  * Reads the files under `resources/deploy/` once per process: stubs and verbatim assets, kept as files, not heredocs,
- * so they are highlighted and diffed as they are (nginx config, PHP router, Node server). No Laravel dependencies.
+ * so they are highlighted and diffed as they are (nginx config, PHP router, Node server).
  */
 final class TemplateLoader
 {

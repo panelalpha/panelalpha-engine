@@ -80,15 +80,8 @@ class ProjectSshTest extends TestCase
     }
 
     /**
-     * Symfony Console defines a `command` argument on every command - the
-     * command's own name - so a second one of that name makes the command
-     * unrunnable, while `--help` still renders fine. Only invoking it shows
-     * the clash, so invoke it.
-     */
-    /**
-     * Verified against a real dind container: plain `su` leaves the cwd at `/`,
-     * `su -l` lands in the account home directory, which is what an SSH session
-     * gives and what the endpoint documents as its default.
+     * Plain `su` leaves the cwd at `/`; `su -l` lands in the account home
+     * directory, as an SSH session does and as the endpoint documents.
      */
     public function test_the_command_runs_through_a_login_shell(): void
     {
@@ -105,6 +98,11 @@ class ProjectSshTest extends TestCase
         $this->assertStringContainsString("'-l'", $source, 'su must run a login shell so the command starts in the home directory');
     }
 
+    /**
+     * Symfony Console defines a `command` argument on every command, so a second
+     * one of that name makes the command unrunnable while `--help` still renders.
+     * Only invoking it shows the clash.
+     */
     public function test_the_command_binds_its_arguments_and_runs(): void
     {
         $exit = \Illuminate\Support\Facades\Artisan::call('project:ssh', [

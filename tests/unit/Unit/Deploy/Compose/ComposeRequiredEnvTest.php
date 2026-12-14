@@ -252,7 +252,7 @@ YAML;
 
     /**
      * jawanndenn: the database's user and name are required (`${JAWANNDENN_POSTGRES_USER:?}`) and nothing in
-     * the repository sets them, so compose refused to interpolate the file and the deploy failed at running.
+     * the repository sets them, so compose would refuse to interpolate the file.
      */
     public function test_a_databases_required_user_and_name_variables_get_the_engines_defaults(): void
     {

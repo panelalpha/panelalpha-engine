@@ -12,13 +12,10 @@ use Tests\TestCase;
  * A Go module graph that compiles C gets the Debian image, and the build turns cgo on.
  *
  * The Go recipe compiles on `golang:<minor>-alpine`, which carries no C compiler, so Go turns cgo off and every
- * cgo-only package a dependency holds is excluded by build constraints: `github.com/DataDog/zstd: build
- * constraints exclude all Go files in …` on estuary/flow and ongrid. Enabling cgo alone is not enough either —
- * the binary links against the libc it was built with, so the container that runs it has to move with the build
- * image, which is why the swap happens on the decision (the compose file is written before the compile).
- *
- * The other half is that this costs nothing to the projects that do not need it: the Debian image is several
- * hundred MB larger, and the majority of Go projects are pure Go and build and run on alpine exactly as before.
+ * cgo-only package a dependency holds is excluded by build constraints (`github.com/DataDog/zstd: build
+ * constraints exclude all Go files in …`). The binary links against the libc it was built with, so the container
+ * that runs it moves with the build image, which is why the swap happens on the decision (the compose file is
+ * written before the compile). Pure Go projects stay on the smaller alpine image.
  */
 class GoCgoImageTest extends TestCase
 {
@@ -68,7 +65,7 @@ class GoCgoImageTest extends TestCase
         ], 'go.yaml');
     }
 
-    // ---------------------------------------------------------------- the swap
+    // the swap
 
     public function test_a_module_graph_naming_a_cgo_only_dependency_gets_the_debian_image(): void
     {
@@ -144,7 +141,7 @@ class GoCgoImageTest extends TestCase
         $this->assertSame('golang:1.22-bookworm', GoRuntime::withCgo('golang:1.22', $this->context()));
     }
 
-    // ------------------------------------------------------------ the command
+    // the command
 
     public function test_the_build_turns_cgo_on_only_when_the_graph_needs_it(): void
     {
@@ -173,7 +170,7 @@ class GoCgoImageTest extends TestCase
         $this->assertStringNotContainsString(GoRuntime::CGO_MARKER, GoRuntime::buildCommand($this->dir));
     }
 
-    // ----------------------------------------------------------- the decision
+    // the decision
 
     public function test_the_decision_carries_the_debian_image_into_the_compose_file(): void
     {

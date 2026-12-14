@@ -189,7 +189,7 @@ class ManageDeployHookEndpointTest extends DeployHookTestCase
         $rotated = $this->postJson(self::URL . '/rotate');
         $newId = basename((string) $rotated->json('data.url'));
 
-        // The old secret no longer verifies on the new address ...
+        // The old secret does not verify on the new address ...
         $this->assertSame(401, $this->deliverTo($newId, self::SECRET));
 
         // ... and the new one does.

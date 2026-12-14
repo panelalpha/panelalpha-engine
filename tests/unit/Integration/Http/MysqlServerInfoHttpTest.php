@@ -10,9 +10,8 @@ use Tests\TestCase;
 /**
  * `mysql_server_info` reports the host the engine pins into a DinD app's
  * generated compose, so a caller who creates a database by hand and points its
- * app at the reported host is reachable from inside the account. It used to
- * report `config('env.USERS_DB_HOST')` raw, which is null when unset, while
- * the deploy still pinned the fallback name.
+ * app at the reported host is reachable from inside the account, including the
+ * fallback name when `env.USERS_DB_HOST` is unset.
  */
 class MysqlServerInfoHttpTest extends TestCase
 {

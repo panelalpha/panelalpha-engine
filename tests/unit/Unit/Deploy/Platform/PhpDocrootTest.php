@@ -11,13 +11,7 @@ use App\Lib\Deploy\Platform\Runtime\Php\PhpDocroot;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
-/**
- * A PHP manifest declares where its document root is, not how to serve it.
- *
- * Every shipped PHP manifest used to carry its own copy of
- * `{ PA_DOCROOT=/app/…; export PA_DOCROOT; exec apache2-foreground; }` --
- * fourteen statements of the same fact, differing only in the directory.
- */
+/** A PHP manifest declares where its document root is, not how to serve it. */
 class PhpDocrootTest extends TestCase
 {
     private function manifest(string $docroot): PlatformManifest
@@ -170,9 +164,8 @@ class PhpDocrootTest extends TestCase
     }
 
     /**
-     * Phorge keeps its entry point in webroot/ and WackoWiki in src/. Neither
-     * was a candidate, so the document root stayed at the project root, Apache
-     * had no index to serve, and both answered 403.
+     * Phorge keeps its entry point in webroot/ and WackoWiki in src/; without
+     * them as candidates the document root stays at the project root (403).
      */
     public function test_webroot_and_src_are_recognised_docroots(): void
     {
@@ -216,9 +209,8 @@ class PhpDocrootTest extends TestCase
     }
 
     /**
-     * Seven apps in the 2026-09 support batch answered 403 for one reason: the
-     * document root was a directory nothing probed, so Apache was handed the
-     * project root and had no index to serve.
+     * A document root in a directory nothing probes hands Apache the project
+     * root, with no index to serve (403).
      */
     public function test_the_remaining_conventional_docroot_names_are_recognised(): void
     {

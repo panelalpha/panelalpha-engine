@@ -7,12 +7,9 @@ use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Replacing the project's compose file versus layering over it.
- *
- * Compose reads `docker-compose.override.yml` on top of the base file only
- * when it is discovering files itself. Naming one with `-f` — which the
- * engine does — turns that off, so an override has to be listed explicitly or
- * it is copied into the project and silently ignored.
+ * Replacing the project's compose file versus layering over it. Compose reads `docker-compose.override.yml` only when
+ * it discovers files itself; naming one with `-f`, as the engine does, turns that off, so an override is listed
+ * explicitly.
  */
 class ComposeModeTest extends TestCase
 {
@@ -50,12 +47,8 @@ class ComposeModeTest extends TestCase
     }
 
     /**
-     * Regression guard for the shape of the compose invocation: an override,
-     * when present, must be passed as a second `-f`.
-     *
-     * Read through reflection rather than by opening a path, so moving the
-     * builder to another class breaks this on its merits — a missing method —
-     * instead of on a filename.
+     * An override, when present, is passed as a second `-f`. Read through reflection, so moving the builder fails on a
+     * missing method rather than a filename.
      */
     public function test_the_command_builder_lists_every_compose_file(): void
     {

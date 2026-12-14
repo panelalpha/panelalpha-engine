@@ -12,7 +12,7 @@ use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use App\Lib\Deploy\Platform\StageScript;
 
 /**
- * The names the engine reserves inside a checkout for its own files (ADR-0001). Files it writes only when
+ * The names the engine reserves inside a checkout for its own files. Files it writes only when
  * missing (`.env`, `.dockerignore`, a placeholder page) are not reserved: the client may own them.
  */
 final class EngineArtifacts

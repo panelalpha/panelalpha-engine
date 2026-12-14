@@ -22,17 +22,11 @@ use function Laravel\Prompts\select;
 use function Laravel\Prompts\warning;
 
 /**
- * What this engine reports about itself, and how much of it.
+ * What this engine reports about itself, and how much. These are privacy decisions: tier 2 sends a redacted
+ * tail of a failed deploy's log, and source bundles send the customer's application source.
  *
- * These are privacy decisions rather than settings, and they are currently
- * discoverable only by reading the comments in `.env-core`. Tier 2 sends a
- * redacted tail of a failed deploy's log. Source bundles send the customer's
- * application source. Somebody running this engine is entitled to be asked
- * those in words rather than to find them in a file.
- *
- * All four are saved in the engine database through {@see TelemetrySettings},
- * which the API uses too, over the `.env-core` key of each. Turning
- * **sending** off also syncs that decision to monitoring.
+ * All four are saved in the engine database through {@see TelemetrySettings}, which the API uses too, over each
+ * `.env-core` key. Turning **sending** off also syncs that to monitoring.
  */
 class TelemetrySection implements Section
 {
@@ -176,12 +170,8 @@ class TelemetrySection implements Section
     }
 
     /**
-     * On and off.
-     *
-     * Two things, not one: the local switch, and syncing this install's
-     * notification preferences to monitoring. `telemetry:enable` and
-     * `telemetry:disable` do the same pair; see setSending() for why this
-     * does not call them.
+     * On and off: the local switch plus syncing this install's notification preferences to monitoring, the same
+     * pair `telemetry:enable` and `telemetry:disable` do.
      */
     private function setSending(bool $dryRun): void
     {

@@ -407,8 +407,8 @@ class ComposePlaceholders
 
     /**
      * A signing/encryption key still set to a placeholder everyone can read; one character repeated is
-     * a fixed-length template value (Homarr's 64 zeroes), never a real secret. A fill-in blank counts too:
-     * left out, OpenAlgo's FERNET_SALT and API_KEY_PEPPER were set by no one and its start aborted.
+     * a fixed-length template value (64 zeroes), never a real secret. A fill-in blank counts too, as nothing else
+     * would set it.
      */
     public static function isPublishedSecret(string $key, string $value): bool
     {

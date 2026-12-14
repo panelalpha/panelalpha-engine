@@ -7,14 +7,9 @@ use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which interpreter an on-host JS compile runs under.
- *
- * It must be the lockfile's own. Compiling an npm project under bun means
- * rewriting its install and build lines into bun's dialect and installing a
- * tree a later Node process may not be able to import - and running the
- * git-hook strip step under `bun -e`, where it hangs and pins a core until
- * somebody notices. Laravel is an npm project, so this took out the whole
- * PHP-with-assets family too.
+ * An on-host JS compile runs under the lockfile's own interpreter. Under bun an npm project's install and build lines
+ * are rewritten into bun's dialect, the tree may not import under Node, and the git-hook strip step hangs under
+ * `bun -e`.
  */
 class HostNodeBuildImageTest extends TestCase
 {

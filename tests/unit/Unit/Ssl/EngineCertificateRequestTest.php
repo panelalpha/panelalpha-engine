@@ -7,12 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * The certificate script writes for a terminal; this output goes into JSON.
- *
- * It matters because the script's own sentence is the answer: "does not
- * resolve. Point an A record at <address> first" is what the caller needs
- * to read, and wrapping it in escape codes is how a useful message becomes
- * something a panel renders as mojibake.
+ * The certificate script writes for a terminal, and this output goes into JSON: its sentence ("does not resolve. Point
+ * an A record at <address> first") is the answer, so escape codes are stripped.
  */
 class EngineCertificateRequestTest extends TestCase
 {

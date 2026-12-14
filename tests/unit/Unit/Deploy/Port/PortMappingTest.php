@@ -7,12 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * One entry of a Compose `ports:` list, read as the host port it publishes.
- *
- * This is what the proxy gets pointed at, so every form Compose accepts has
- * to parse to the same thing, and a binding that publishes to loopback has
- * to parse to nothing at all - a service only the host can reach is not the
- * app's front door.
+ * One entry of a Compose `ports:` list, read as the host port the proxy is pointed at. Every form Compose accepts parses
+ * the same, and a loopback binding parses to nothing.
  */
 class PortMappingTest extends TestCase
 {

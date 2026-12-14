@@ -52,7 +52,7 @@ REPO_RE = re.compile(r"https?://(?:www\.)?(" + "|".join(re.escape(f) for f in FO
 NOT_OWNERS = {"sponsors", "orgs", "topics", "features", "marketplace", "about", "apps",
               "settings", "login", "collections", "trending", "explore", "users", "-"}
 
-# Out of scope as a class (owner decisions), matched on topics, name and description.
+# Out of scope as a class, matched on topics, name and description.
 REJECT_TOPICS = {
     "wordpress-plugin", "nextcloud-app", "home-assistant-integration", "hacs",
     "homeassistant-integration", "browser-extension", "chrome-extension",

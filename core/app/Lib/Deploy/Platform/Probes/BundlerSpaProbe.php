@@ -42,7 +42,7 @@ final class BundlerSpaProbe implements PlatformProbe
     }
 
     /**
-     * Without a start script, a bundler-build SPA (kiwiirc) has a front page and a compiled TypeScript CLI (bubo-rss)
+     * Without a start script, a bundler-build SPA has a front page and a compiled TypeScript CLI
      * does not; `public/index.html` needs isFile(), as hasFile() reads the root listing by basename.
      */
     public function evaluate(ProjectContext $context): bool

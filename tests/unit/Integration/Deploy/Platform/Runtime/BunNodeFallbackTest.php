@@ -8,8 +8,8 @@ use Tests\TestCase;
 
 /**
  * A bun-lockfile project's install/build are bun-flavoured. When the Bun host
- * compile fails and HostCompile retries with the Node image, replaying them
- * unchanged died with `sh: 1: bun: not found`, so the fallback never worked.
+ * compile fails and HostCompile retries with the Node image, they are
+ * translated, as the Node image has no bun.
  */
 class BunNodeFallbackTest extends TestCase
 {

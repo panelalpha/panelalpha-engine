@@ -8,8 +8,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * The directory nginx serves a static Astro build from. InBrowserApp builds its site in the apps/web workspace and
- * corosolto sets the Cloudflare adapter, which writes the pages to dist/client; both were served from an empty or
- * page-less `dist` and answered 403.
+ * corosolto sets the Cloudflare adapter, which writes the pages to dist/client.
  */
 class AstroOutputDirTest extends ProbeTestCase
 {

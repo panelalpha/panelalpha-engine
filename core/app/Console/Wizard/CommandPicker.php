@@ -73,17 +73,8 @@ class CommandPicker
     }
 
     /**
-     * Every item, one checkbox each, in one list.
-     *
-     * No "which group?" first. Someone who came here came to find one thing,
-     * and knowing which group it is filed under is a question they should not
-     * have to answer to get at it. The list is ordered by group all the same,
-     * so related items sit together while scrolling, and the names carry their
-     * own resource — `domain_create`, `GET /projects/{username}/files` — so
-     * nothing is lost by dropping the heading.
-     *
-     * The answer is the whole selection rather than one group's share of it,
-     * because everything was on screen to be ticked.
+     * Every item, one checkbox each, in one list ordered by group. The names carry their own resource, so no
+     * group heading is needed. The answer is the whole selection.
      *
      * @param  array<int, string>  $selected
      * @return array<int, string>

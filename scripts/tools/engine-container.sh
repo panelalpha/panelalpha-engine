@@ -229,24 +229,15 @@ install_engine() {
 }
 
 install_engine_with_installer() {
-    # Run the real installer.sh against the mounted tree, so CI exercises the
-    # script customers run rather than the from-source shortcut.
-    #
-    # Three of its steps have to go, and only three. license_verify wants a
-    # license server. download_panelalpha_engine and unzip_panelalpha_engine
-    # would fetch a release zip and unpack it over /opt/panelalpha/shared-hosting
-    # — which is the bind mount, i.e. the working tree on the host. That is not
-    # a slow no-op, it would overwrite the very source being tested.
-    #
-    # The patching is dev-installer.sh's trick: each of those is called on a
-    # line of its own, while its definition is followed by `()`, so replacing
-    # "<name>\n" hits the call site and leaves the function defined. Bash
-    # replaces the first match only, which is the call in every case here.
+    # Run the real installer.sh against the mounted tree, minus three steps:
+    # license_verify needs a license server, and download/unzip_panelalpha_engine
+    # would unpack a release over the bind-mounted working tree. Each is called
+    # on a line of its own, so replacing "<name>\n" (first match only) hits the
+    # call site and leaves the function defined.
     step "Installing the engine inside ${NAME} (installer.sh, mounted tree)"
     local args=(--in-container)
     docker exec "$NAME" mkdir -p /opt/panelalpha/tmp
-        # -i, or docker exec does not forward stdin and `bash -s` silently reads
-    # nothing: the installer appears to run and does absolutely nothing.
+    # -i, or docker exec does not forward stdin and `bash -s` silently reads nothing.
     docker exec -i -w "$GUEST_DIR" \
         -e INSTALLER_ARGS="${args[*]} ${BOOTSTRAP_ARGS[*]+${BOOTSTRAP_ARGS[*]}}" \
         "$NAME" bash -s <<'RUNNER'

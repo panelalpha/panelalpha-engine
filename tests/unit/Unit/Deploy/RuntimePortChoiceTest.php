@@ -6,17 +6,8 @@ use App\Lib\Deploy\Port\ListeningSockets;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The runtime probe republished a site onto SSH.
- *
- * Gitea's image runs sshd beside the app under s6. sshd binds 22 at once;
- * Gitea binds 3000 a moment later. The probe looked in that gap, saw only 22,
- * discarded the correctly detected 3000 and rewrote the mapping to `3000:22`
- * -- so `app_port`, `deploy_port`, `health_ports` and docker's own
- * `PublishedPort` all read 3000 while the traffic went to sshd. The previous
- * bug at least advertised what it was doing.
- *
- * Fixing the Dockerfile parser was not enough on its own: this is an
- * independent code path that undid it downstream.
+ * The runtime probe must not republish a site onto SSH. Gitea's image runs sshd beside the app under s6; sshd binds 22
+ * at once and Gitea binds 3000 a moment later, so a probe in that gap sees only 22 and must keep the detected 3000.
  */
 class RuntimePortChoiceTest extends TestCase
 {
@@ -33,9 +24,8 @@ class RuntimePortChoiceTest extends TestCase
     }
 
     /**
-     * The moment that produced the bug: sshd up, Gitea not yet. Answering
-     * null means "nothing worth pointing at yet", which is what lets the
-     * caller keep waiting rather than commit to SSH.
+     * sshd up, Gitea not yet: null means "nothing worth pointing at yet", so
+     * the caller keeps waiting rather than commit to SSH.
      */
     public function test_ssh_alone_is_not_an_answer(): void
     {

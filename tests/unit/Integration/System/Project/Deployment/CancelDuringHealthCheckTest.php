@@ -14,7 +14,7 @@ use Tests\TestCase;
 
 /**
  * A cancel accepted after `docker compose up` returned, while the engine waits
- * for the app's health check, used to be ignored and the deploy finished partial.
+ * for the app's health check, cancels the deploy.
  */
 class CancelDuringHealthCheckTest extends TestCase
 {

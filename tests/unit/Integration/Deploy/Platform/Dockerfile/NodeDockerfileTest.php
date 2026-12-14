@@ -215,13 +215,9 @@ class NodeDockerfileTest extends TestCase
 
     /**
      * A recipe whose project has to compile a dependency builds FROM the full
-     * variant of the image it named.
-     *
-     * The recipe's tag has no `-slim` stripped by hand here: the swap is the
-     * same {@see \App\Lib\Deploy\Platform\Runtime\Images::nodeBuildImage()}
-     * the host compile goes through, so both ends of a deploy agree. Without
-     * it the NodeDockerfile path — a repository that ships its own build in a
-     * generated image — kept building on an image with no `node-gyp`.
+     * variant of the image it named, through the same
+     * {@see \App\Lib\Deploy\Platform\Runtime\Images::nodeBuildImage()} the
+     * host compile goes through, so both ends of a deploy agree.
      */
     public function test_a_native_project_builds_from_the_full_variant(): void
     {

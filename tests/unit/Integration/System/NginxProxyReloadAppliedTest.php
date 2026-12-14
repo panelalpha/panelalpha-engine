@@ -15,8 +15,8 @@ use Tests\TestCase;
  * A fresh sites-http boots on the shipped wildcard config. Once the engine
  * renders `listen <ip>:80`, a reload cannot rebind (EADDRINUSE against its own
  * wildcard socket) and nginx keeps the old config, so no site added after it
- * is ever served. The reload has to notice and restart the container itself:
- * the restart it used to queue through `at` never ran on a host without `at`.
+ * is ever served. The reload has to notice and restart the container itself,
+ * not through `at`, which a host may not have.
  */
 class NginxProxyReloadAppliedTest extends TestCase
 {

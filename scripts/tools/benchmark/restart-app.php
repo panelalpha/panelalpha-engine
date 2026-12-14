@@ -3,8 +3,7 @@
  * Time a container boot of an already-built app: compose down, compose up,
  * then poll until the app answers on its published port.
  *
- * This is the number a restart or a host reboot costs a tenant, and it is the
- * only one of the three that involves no build at all.
+ * What a restart or a host reboot costs a tenant; no build involved.
  *
  * usage: restart-app.php <username>
  */

@@ -9,8 +9,8 @@ use Laravel\Mcp\Transport\JsonRpcRequest;
 use Laravel\Mcp\Transport\JsonRpcResponse;
 
 /**
- * The package's initialize, also answering 2024-11-05: the version the engine's first MCP server gave every
- * client, which laravel/mcp 1.x no longer negotiates.
+ * The package's initialize, also answering 2024-11-05: the version earlier engine releases gave every client, which
+ * laravel/mcp 1.x does not negotiate.
  */
 final class Initialize implements Method
 {

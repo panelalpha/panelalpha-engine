@@ -7,13 +7,8 @@ use App\Lib\Deploy\Platform\ManifestReader;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Reading a platform manifest, and refusing one that is wrong.
- *
- * Manifests are hand-written YAML that decides how every project of a given
- * shape is built, so a typo is not one broken deploy - it is every deploy of
- * that platform, and the symptom appears three stages later as a build that
- * fails on an empty command. Everything here fails loudly at load time, and
- * says which file and which key.
+ * Reading a platform manifest, and refusing one that is wrong. A typo affects every deploy of that platform and
+ * surfaces stages later, so everything here fails loudly at load time, naming the file and the key.
  */
 class ManifestReaderTest extends TestCase
 {

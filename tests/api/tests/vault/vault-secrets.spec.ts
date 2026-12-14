@@ -15,15 +15,10 @@ import {
  * referenced from API calls as `vault:<key>` so the secret never passes through
  * the caller.
  *
- * The properties under test are the ones the mechanism exists for. The paste
- * URL's token is returned exactly once, at creation; no read path hands it or
- * the secret back; and deleting an entry stops it resolving. A regression in any of
- * those turns the vault into an ordinary — and worse — way of moving a token
- * around, while every endpoint still answers 200.
+ * Under test: the paste URL's token is returned exactly once, at creation; no
+ * read path hands it or the secret back; and a deleted entry stops resolving.
  *
- * `type` is free-form snake_case by design, so these use a generated one rather
- * than a real field name: nothing here should depend on `git_token` being the
- * only type the engine knows.
+ * `type` is free-form snake_case, so these use a generated one.
  */
 function vaultType(): string {
   return uniqueId('pw_vault_')

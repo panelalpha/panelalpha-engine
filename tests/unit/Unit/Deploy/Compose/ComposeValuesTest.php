@@ -6,12 +6,8 @@ use App\Lib\Deploy\Compose\ComposeValues;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Values on their way into a generated compose file.
- *
- * A deploy decision crosses a process boundary as JSON, so a port that was an
- * int arrives as one and a missing entry arrives as null. Compose is
- * unforgiving about both, and the generator is the wrong place to find out:
- * the error surfaces as a YAML parse failure with no line anyone can act on.
+ * Values on their way into a generated compose file. A deploy decision crosses a process boundary as JSON, so a port
+ * may arrive as an int and a missing entry as null; compose would fail on either with an unhelpful YAML parse error.
  */
 class ComposeValuesTest extends TestCase
 {

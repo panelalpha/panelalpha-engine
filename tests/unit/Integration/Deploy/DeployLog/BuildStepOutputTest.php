@@ -11,10 +11,9 @@ use Tests\Support\BuildStepOutputFixtures;
 
 /**
  * `docker compose up --build` (v5.5.1, measured) writes BuildKit's progress to
- * stdout and only the `failed to solve` summary to stderr. The deploy explained
- * stderr, so a repo Dockerfile whose Rust did not compile or whose
- * go:embed file was missing was reported as "A build step failed (exit
- * code N)" -- the rules for both exist and never saw the line they match.
+ * stdout and only the `failed to solve` summary to stderr, so the explainer
+ * reads the build output too: the rules for a Rust compile error or a missing
+ * go:embed file match lines only stdout carries.
  */
 class BuildStepOutputTest extends TestCase
 {

@@ -88,8 +88,8 @@ class StepWatchdogTest extends TestCase
     }
 
     /**
-     * Warpgate: its last crate compiled silently past the limit and the
-     * build was killed a step from the end. Silent but busy is not stalled.
+     * Silent but busy is not stalled: Warpgate's last crate compiles silently
+     * past the limit.
      */
     public function test_a_silent_step_that_is_still_busy_is_not_killed(): void
     {
@@ -245,8 +245,8 @@ class StepWatchdogTest extends TestCase
     }
 
     /**
-     * a3eecf58c70efcd0: a `chown -R` over a 1736-package node_modules printed nothing for
-     * 902 s and was killed as stalled while it was still moving data on the disk.
+     * A `chown -R` over a 1736-package node_modules prints nothing for 902 s while it is still
+     * moving data on the disk.
      */
     public function test_a_silent_step_that_is_still_moving_data_is_not_killed(): void
     {

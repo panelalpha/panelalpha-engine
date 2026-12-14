@@ -16,8 +16,8 @@ use App\Lib\Deploy\Platform\Probes\ProbeRegistry;
 final class PlatformSelector
 {
     /**
-     * The platform for this project, or null when no manifest claims it —
-     * the signal for the caller to fall through to the placeholder page.
+     * The platform for this project, or null when no manifest claims it and the caller falls through to the
+     * placeholder page.
      *
      * @param  array<string, true>  $files  lowercase basename => true
      * @return array{manifest: PlatformManifest, decision: array<string, mixed>}|null

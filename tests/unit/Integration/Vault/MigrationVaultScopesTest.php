@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * The upgrade to `project`/`global` scopes: request slots go, the table loses
- * the secret's expiry is kept (optional now), it gains `project`, and every project that was using a global
+ * the secret's expiry is kept (optional), it gains `project`, and every project that was using a global
  * -- by a stored `vault:` reference or through the old implicit fallback --
- * gets that secret stored on it, since nothing reads the vault for it now.
+ * gets that secret stored on it, since nothing reads the vault for it after the upgrade.
  */
 class MigrationVaultScopesTest extends VaultTestCase
 {

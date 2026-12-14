@@ -7,25 +7,10 @@ use App\Lib\Deploy\EnvFile;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A `.env` copied over a compose project overrides the project's own choices.
- *
- * The generated compose loads `.env` through `env_file:`, so every key in it
- * becomes a real environment variable -- and a real variable beats
- * `${VAR:-default}`, because compose substitutes its default only when the
- * variable is unset **or empty**. Copying a `.env.example` therefore silently
- * overrides what the project decided for its own containers.
- *
- * Lychee is the case that showed it. Its `.env.example` is the *bare-metal*
- * example and says `DB_CONNECTION=sqlite`; its compose file says
- * `${DB_CONNECTION:-mysql}` and ships a MariaDB beside the app. The app was
- * pointed at SQLite, and `${DB_DATABASE:-lychee}` then handed SQLite the
- * literal string `lychee` as a file path:
- *
- *     Database file at path [lychee] does not exist.
- *
- * `artisan migrate` failed, the entrypoint's `set -e` killed the container,
- * and it restart-looped -- with a healthy MariaDB beside it the whole time.
- * Three deploys failed on it before the container's own output was readable.
+ * A `.env` copied over a compose project must not override the project's own choices: `env_file:` makes every key a
+ * real variable, and compose substitutes `${VAR:-default}` only when the variable is unset or empty. Lychee's
+ * bare-metal `.env.example` says `DB_CONNECTION=sqlite` while its compose file defaults to mysql with a MariaDB beside
+ * the app.
  */
 class ComposeDefaultsWinTest extends TestCase
 {

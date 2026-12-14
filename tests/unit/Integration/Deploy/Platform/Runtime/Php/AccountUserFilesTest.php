@@ -8,7 +8,7 @@ use Tests\Support\LocalRoot;
 
 /**
  * The PHP container runs as the bare account uid, which the base image does
- * not know: posix_getpwuid() returned false and Passbolt died on boot.
+ * not know, and posix_getpwuid() must still answer for it (Passbolt needs it).
  */
 class AccountUserFilesTest extends TestCase
 {

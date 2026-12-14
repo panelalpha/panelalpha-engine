@@ -5,8 +5,6 @@ namespace App\Lib\Deploy\Compose;
 /**
  * A secret only a datastore's settled `*_FILE` read ({@see SecretFileEnvironment} could not) leaves it; one Compose
  * cannot fill (an unset `environment:`, `external:`, no `file:`) leaves every service, since Compose refuses them.
- *
- * No Laravel dependencies — unit-testable.
  */
 final class SettledSecretMounts
 {

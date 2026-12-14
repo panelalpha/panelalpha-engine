@@ -33,10 +33,7 @@ class ProblemExceptionTest extends TestCase
         ], $e->errors());
     }
 
-    /**
-     * Two mistakes used to cost two round trips, because each was its own
-     * throw. Reported together, they are one.
-     */
+    /** Two mistakes reported together cost one round trip. */
     public function test_every_problem_survives_into_the_list(): void
     {
         $e = ProblemException::of([

@@ -903,7 +903,7 @@ class UfwFirewallTest extends TestCase
         $office = FirewallRule::fromArray(['action' => 'allow', 'protocol' => 'tcp', 'port' => '22', 'source' => TestNetwork::public(7), 'comment' => 'office']);
         // Only the comment changes, so the old rule goes out first and the edit
         // runs through replace(). The new write "succeeds" (written: '') but the
-        // store no longer holds the new match, so add()'s read-back is not found.
+        // store does not hold the new match, so add()'s read-back is not found.
         $host = $this->host(self::office(), written: '', deleted: '');
         $firewall = $this->firewall($host);
 
@@ -1010,7 +1010,7 @@ class UfwFirewallTest extends TestCase
     public function test_a_rule_that_would_be_listed_as_one_with_another_is_refused(): void
     {
         // ufw keeps nothing that tells these from the halves of one rule both ways or on both scopes,
-        // so the new rule read back as that rule, under neither id: the API answered 404.
+        // so the new rule must not read back as that rule, under neither id.
         $c = static fn (string $comment): string => 'comment=' . bin2hex($comment);
         $denyIn = static fn (string $port, string $comment): array => ["deny tcp {$port} " . TestNetwork::ANY_CIDR . ' any ' . TestNetwork::public3(1) . " in {$c($comment)}", "route:deny tcp {$port} " . TestNetwork::ANY_CIDR . ' any ' . TestNetwork::public3(1) . " in {$c($comment)}"];
         $parse = static fn (string $tuple): FirewallRule => UfwRules::parse("### tuple ### {$tuple}")[0];

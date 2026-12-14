@@ -4,7 +4,7 @@ namespace App\Lib\Deploy\Telemetry;
 
 /**
  * A stable grouping key for a deploy failure, so fifty installs hitting one broken recipe collapse into one group: the
- * rule, the strategy and the shape of the error text, not what differs per machine. No Laravel dependencies.
+ * rule, the strategy and the shape of the error text, not what differs per machine.
  */
 class Fingerprint
 {

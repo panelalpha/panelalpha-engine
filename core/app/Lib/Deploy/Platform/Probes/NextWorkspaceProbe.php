@@ -11,10 +11,9 @@ use App\Lib\Deploy\Platform\SampleDirectory;
  * The Next.js app in a workspace below the repository root, by the directory that actually holds `pages/` or
  * `app/` — `next build` refuses to run anywhere else ("Couldn't find any `pages` or `app` directory").
  *
- * A dependency on `next` is not that evidence. A monorepo root lists it for `eslint-config-next`, and a component
- * library under `packages/` lists it because it imports it as a peer; both deployed the root, which is not an app.
- * The workspace globs the repository declares (`package.json` `workspaces`, `pnpm-workspace.yaml`) are followed,
- * with the groups monorepos use without declaring them as a fallback. Yields `workspace_relative`.
+ * A dependency on `next` is not that evidence: a monorepo root lists it for `eslint-config-next`, and a component
+ * library lists it as a peer. The workspace globs the repository declares are followed, with the common monorepo
+ * groups as a fallback. Yields `workspace_relative`.
  */
 final class NextWorkspaceProbe implements PlatformProbe
 {
@@ -429,8 +428,8 @@ final class NextWorkspaceProbe implements PlatformProbe
     }
 
     /**
-     * A config of its own beats a bare dependency, and the name breaks the rest: Teable's nestjs-backend imports
-     * Next to serve the app in apps/nextjs-app, and the listing order alone would pick the backend.
+     * A config of its own beats a bare dependency, and the name breaks the rest: a backend package may import
+     * Next to serve the app, and the listing order alone would pick it.
      *
      * @param  array{next: bool, config: bool, routes: bool}  $shape
      */

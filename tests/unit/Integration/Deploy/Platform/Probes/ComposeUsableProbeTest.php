@@ -301,7 +301,7 @@ class ComposeUsableProbeTest extends ProbeTestCase
     }
 
     /**
-     * ADR-0001: an app config's `replace`-mode compose is written under its
+     * An app config's `replace`-mode compose is written under its
      * own reserved name, ahead of the repository's — {@see
      * \App\System\Project\Dind\Strategy\AppConfigBootstrap} writes it before
      * detection runs, expecting detection to pick it up here.

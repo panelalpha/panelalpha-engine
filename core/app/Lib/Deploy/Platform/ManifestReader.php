@@ -108,8 +108,7 @@ final class ManifestReader
     }
 
     /**
-     * The same check without a default: absent stays absent, so a manifest that says nothing
-     * about a key is distinguishable from one that picked the default.
+     * The same check without a default: absent stays absent, distinct from a manifest that picked the default.
      *
      * @param  list<string>  $allowed
      *

@@ -10,12 +10,8 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * ADR-0001, ticket 04 (W9): move an account deployed by the previous engine
- * onto the reserved run-file layout, once, without restarting anything.
- *
- * Run by the updater before `project:rebuild --all`, so the rebuild already
- * sees the new layout — see AGENTS.md and docs/internal/plans for why this
- * has to run first.
+ * Move an account deployed by the previous engine onto the reserved run-file layout, once, without restarting
+ * anything. The updater runs this before `project:rebuild --all`, so the rebuild sees the new layout.
  */
 class MigrateEngineArtifacts extends Command
 {

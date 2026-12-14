@@ -21,21 +21,16 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Give back host disk the deploy path used and nobody is using any more:
- * base images outside the prewarm catalogue that no deploy has pulled, built or
- * named inside the window, their tags in panelalpha-cache-registry, and host
- * build cache.
+ * Free host disk the deploy path used and nobody uses any more: base images outside the prewarm catalogue that
+ * no deploy pulled, built or named inside the window, their tags in panelalpha-cache-registry, and host build
+ * cache. What counts as used is {@see HostImageRetention}.
  *
- * What counts as used is {@see HostImageRetention}. No image is removed while a
- * deploy is in flight, and a deploy that starts mid-run stops the removals:
- * pulling an image out from under a deploy that is about to load it is the
- * kind of interruption this must never cause. A deferred run is retried by
- * the next hourly one (`--due-after`); once deferred for {@see MAX_DEFERRAL},
- * it runs alongside the deploys and keeps only what their logs name, as on a
- * host that always has one in flight it would otherwise never run at all.
+ * Nothing is removed while a deploy is in flight, and a deploy that starts mid-run stops the removals. A
+ * deferred run is retried by the next hourly one (`--due-after`); once deferred for {@see MAX_DEFERRAL} it runs
+ * alongside the deploys and keeps only what their logs name, so a host that is always deploying still gets
+ * pruned.
  *
- * `--until-free` is the disk guard's: a deploy in flight keeps only what its log
- * names, and the window halves until enough is free ({@see pruneUntilFree()}).
+ * `--until-free` is the disk guard's: it halves the window until enough is free ({@see pruneUntilFree()}).
  */
 class PruneHostImages extends Command
 {

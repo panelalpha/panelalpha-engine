@@ -197,14 +197,8 @@ class JsPackageManagerTest extends TestCase
     }
 
     /**
-     * Yarn 1 refuses to install when any package in the tree declares an
-     * `engines.node` the running Node does not satisfy -- including a
-     * transitive one, which the project does not control. npm ignores the
-     * field, so the same repository installs under npm and dies under Yarn 1.
-     *
-     * mybucks-online/app is the real case: no engines of its own, a
-     * `@mybucks.online/core` dependency wanting `>=24`, and Node 20 on the
-     * host -- `Found incompatible module` for an app that builds fine.
+     * Yarn 1 refuses to install when any package in the tree, transitive ones included, declares an `engines.node` the
+     * running Node does not satisfy; npm ignores the field. mybucks-online/app depends on a package wanting `>=24`.
      */
     public function test_install_command_yarn_classic_ignores_engines(): void
     {
@@ -438,12 +432,8 @@ class JsPackageManagerTest extends TestCase
     }
 
     /**
-     * A lifecycle script that runs a repository file cannot run in the
-     * dependencies layer, because only package.json and the lockfile are
-     * copied before it -- the source arrives one layer later.
-     *
-     * MyTube: `"preinstall": "node ./backend/scripts/check-supported-node.cjs"`,
-     * which failed the build with `Cannot find module` before `COPY . .`.
+     * A lifecycle script that runs a repository file cannot run in the dependencies layer, where only package.json and the
+     * lockfile are copied (MyTube's `"preinstall": "node ./backend/scripts/check-supported-node.cjs"`).
      */
     public function test_is_git_hook_installer_script_also_matches_a_local_script_reference(): void
     {
@@ -516,7 +506,7 @@ class JsPackageManagerTest extends TestCase
 
     public function test_dockerfile_strip_git_hook_scripts_command_uses_bun_or_node_runner(): void
     {
-        // The runner is still the project's own, but the step is now bounded
+        // The runner is still the project's own, but the step is bounded
         // and allowed to fail: `bun -e` hangs on this script, and an
         // unbounded RUN that spins pins a core on the host indefinitely.
         $this->assertStringContainsString(' bun -e ', JsPackageManager::dockerfileStripGitHookScriptsCommand('bun'));
@@ -698,11 +688,8 @@ class JsPackageManagerTest extends TestCase
     }
 
     /**
-     * Firefly III's shape: the root has no `build` at all, only
-     * `resources/assets/v1` and `resources/assets/v2`, and only v2 builds.
-     * Returning null there -- the old behaviour at the call site -- meant no
-     * frontend was compiled, `public/build/manifest.json` was never written,
-     * and every Blade `@vite` answered 500.
+     * Firefly III's shape: the root has no `build`, only `resources/assets/v1` and `resources/assets/v2`, and only v2 builds.
+     * Without a target no frontend is compiled and every Blade `@vite` answers 500.
      */
     public function test_build_target_finds_the_workspace_that_declares_a_build(): void
     {

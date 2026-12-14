@@ -10,26 +10,17 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\RustBuildImageFixtures;
 
 /**
- * A Rust host compile does not run in the image the app runs in.
- *
- * `rust:1-slim-bookworm` ships the toolchain and nothing a build script can
- * link against:
+ * A Rust host compile does not run in the image the app runs in. `rust:1-slim-bookworm` ships the toolchain and nothing
+ * a build script can link against:
  *
  *     rust:1-bookworm       g++ present   pkg-config present
  *                           /usr/include/openssl/ssl.h present   libssl.so present
  *     rust:1-slim-bookworm  g++ MISSING   pkg-config MISSING
  *                           no openssl headers                  no libssl.so
  *
- * A host compile runs as the account, so `RustRuntime::systemPackages()` --
- * which wants to apt-get `build-essential pkg-config libssl-dev` -- cannot
- * install any of it. Every crate with a build script that probes for a
- * compiler, a header or a library therefore fails, and says so about the
- * crate: `rust-librocksdb-sys` for want of libclang, `openssl-sys` for want of
- * the headers, `glib-sys`, `libsodium-sys`, `libduckdb-sys` the same way.
- *
- * The catalogue can point the runtime somewhere else, and when an operator has
- * done that the compile has to follow -- guessing the other way would compile
- * in an image the app does not run in, which is the bug this exists to avoid.
+ * A host compile runs as the account and cannot apt-get `RustRuntime::systemPackages()`, so crates such as
+ * `openssl-sys` and `rust-librocksdb-sys` fail. When an operator points the runtime elsewhere in the catalogue, the
+ * compile follows.
  */
 class RustBuildImageTest extends TestCase
 {
@@ -55,9 +46,8 @@ class RustBuildImageTest extends TestCase
     }
 
     /**
-     * The host compile is where the build image has to arrive. It resolved
-     * `buildImageTag()` nowhere, so cargo ran in slim and died on the first
-     * crate wanting g++, make, or pkg-config and OpenSSL.
+     * The host compile runs cargo in `buildImageTag()`, not slim, where the
+     * first crate wanting g++, make, or pkg-config and OpenSSL fails.
      */
     public function test_the_host_compile_runs_cargo_in_the_build_image(): void
     {

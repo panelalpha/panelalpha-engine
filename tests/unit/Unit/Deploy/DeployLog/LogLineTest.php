@@ -6,12 +6,8 @@ use App\Lib\Deploy\DeployLog\LogLine;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Turning subprocess output into something safe to show a customer.
- *
- * Deploy logs are read in the panel, and applications print their connection
- * strings verbatim when a connection fails - including the ones the engine
- * generated itself, with the password it just chose. Nothing downstream
- * redacts, so anything that gets past here is in the customer's browser.
+ * Turning subprocess output into something safe to show a customer: applications print their connection strings,
+ * including the password the engine generated, and nothing downstream redacts.
  */
 class LogLineTest extends TestCase
 {

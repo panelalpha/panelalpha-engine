@@ -9,19 +9,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * Inspect has to see the same tree the deploy will.
- *
- * The deploy path calls `initSubmodules()`; the inspect clone did not. For a
- * meta repository whose application lives in a submodule that is the whole
- * difference: inspect cloned empty directories, found no composer.json and no
- * .php anywhere, and answered
- *
- *   "deployable": false,
- *   "issue": "Runtime 'php' is required but could not be resolved for this project"
- *
- * while the very next deploy of the same URL with the same recipe reached
- * serving: ok (ESMira). The recipe was found either way — inspect knew which
- * recipe applied and still concluded the runtime it names could not exist.
+ * Inspect has to see the same tree the deploy will: both initialise
+ * submodules, which for a meta repository whose application lives in one
+ * (ESMira) is the whole application.
  *
  * Local-path submodules need `protocol.file.allow`, which git has refused by
  * default since 2.38 and which the production command deliberately does not
@@ -115,13 +105,9 @@ class SourceResolverSubmodulesTest extends TestCase
     }
 
     /**
-     * Straight at the step, by reflection.
-     *
-     * `fromGit()` cannot be driven end to end here: it only accepts remote
-     * URLs (a local path normalises to `https://tmp/...`), and the shallow
-     * clone it does rules out the dumb-HTTP server a test could stand up. So
-     * the fetch is exercised directly and the wiring is pinned separately,
-     * below -- the defect was the call being absent, not the step being wrong.
+     * Straight at the step, by reflection: `fromGit()` only accepts remote URLs
+     * and its shallow clone rules out a dumb-HTTP test server, so the fetch is
+     * exercised directly and the wiring is pinned separately, below.
      */
     private function initSubmodules(string $checkout, array $protocols = GitRepoInput::SCHEMES): void
     {
@@ -387,11 +373,7 @@ class SourceResolverSubmodulesTest extends TestCase
         $this->assertSame([], $updates, 'a submodule whose host rebound to loopback was fetched');
     }
 
-    /**
-     * The defect itself: the deploy path fetched submodules and the inspect
-     * path did not, so the two disagreed about the same URL. This pins the
-     * call into the clone, which is the line that was missing.
-     */
+    /** The inspect clone fetches submodules, as the deploy path does. */
     public function test_the_clone_path_runs_it(): void
     {
         $source = file_get_contents(

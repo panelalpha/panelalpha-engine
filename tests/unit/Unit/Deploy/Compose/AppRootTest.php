@@ -7,15 +7,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Where /app comes from.
- *
- * Two callers have to agree about this and the cost of disagreement is
- * silent: FrameworkService mounts the subtree, EntrypointWriter writes the
- * stage script the base image looks for at /app/panelalpha-entrypoint.sh.
- * While the mount used `src` and the writer used the checkout root, the shim
- * found no script, logged "serving directly" to container stderr, and dropped
- * every install, upgrade and start command the manifest declared -- WordPress
- * answered 500 because its wp-config step never ran.
+ * Where /app comes from. FrameworkService mounts the subtree and EntrypointWriter writes the stage script the base
+ * image looks for at /app/panelalpha-entrypoint.sh; if they disagree, the shim finds no script and silently drops
+ * every install, upgrade and start command the manifest declared.
  */
 class AppRootTest extends TestCase
 {

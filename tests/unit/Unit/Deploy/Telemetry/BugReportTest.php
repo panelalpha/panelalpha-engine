@@ -11,15 +11,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
 /**
- * A bug report is the one payload here whose body a person wrote, which makes
- * it the one place where "redact everything" and "keep what they said" pull
- * against each other. These tests pin both ends: secrets must not survive, and
- * the paragraph they typed must.
- *
- * The other half is the evidence the engine gathers around that paragraph —
- * what the application is and whether it is answering — which is what turns a
- * report into something reproducible. That must arrive, and must arrive
- * scrubbed.
+ * A bug report's body is written by a person, so "redact everything" and "keep what they said" pull against each other:
+ * secrets must not survive, the paragraph they typed must, and the evidence the engine gathers must arrive scrubbed.
  */
 class BugReportTest extends TestCase
 {

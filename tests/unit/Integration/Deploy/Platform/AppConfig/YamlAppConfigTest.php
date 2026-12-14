@@ -119,9 +119,8 @@ class YamlAppConfigTest extends TestCase
     }
 
     /**
-     * Regression: `ltrim($path, './')` strips any run of those two
-     * characters, so it turned `../../etc/cron.d/x` into `etc/cron.d/x` —
-     * normalising the traversal away instead of refusing it.
+     * A traversal is refused, not normalised away: `ltrim($path, './')` would
+     * turn `../../etc/cron.d/x` into `etc/cron.d/x`.
      *
      * @dataProvider escapingPaths
      */
@@ -252,12 +251,9 @@ class YamlAppConfigTest extends TestCase
     }
 
     /**
-     * The markdown page is the one the engine looks for first.
-     *
-     * And it takes the whole app config with it: the YAML beside it is not read,
-     * so its `image` never reaches the pipeline. That is the price of
-     * the ordering, and it is asserted here rather than left to be discovered
-     * on a deploy.
+     * The markdown page is the one the engine looks for first, and it takes the
+     * whole app config with it: the YAML beside it is not read, so its `image`
+     * never reaches the pipeline.
      */
     public function test_markdown_wins_when_both_formats_are_present(): void
     {

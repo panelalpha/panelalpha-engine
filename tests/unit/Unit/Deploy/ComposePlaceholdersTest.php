@@ -152,11 +152,9 @@ YAML);
     }
 
     /**
-     * Dropping the port allowlist took away the only thing catching a sidecar
-     * whose key the datastore pattern did not name. These are the keys that
-     * fell through: each one's localhost address is the sidecar's, and
-     * rewriting it points the app at its own website.
-     *
+     * Sidecar keys the datastore pattern alone does not name: each one's
+     * localhost address is the sidecar's, and rewriting it would point the app
+     * at its own website.
      */
     #[DataProvider('sidecarKeys')]
     public function test_a_sidecar_address_is_never_rewritten(string $key, string $value): void
@@ -206,7 +204,6 @@ YAML);
      * too greedy: an app's own address is still rewritten, whatever the port.
      * WEBMAIL_URL is the near miss -- it contains MAIL, but a webmail app's
      * own URL is the site, not a mail server.
-     *
      */
     #[DataProvider('siteKeys')]
     public function test_the_app_s_own_url_is_still_rewritten(string $key): void
@@ -332,9 +329,8 @@ YAML);
     }
 
     /**
-     * Compose's fail-closed form. RSS Monster and Etherpad both
-     * died before a container existed, because nothing supplies a value and
-     * `docker compose up` refuses to interpolate.
+     * Compose's fail-closed form (RSS Monster, Etherpad): with nothing
+     * supplying a value, `docker compose up` refuses to interpolate.
      */
     public function test_a_required_secret_variable_is_filled(): void
     {

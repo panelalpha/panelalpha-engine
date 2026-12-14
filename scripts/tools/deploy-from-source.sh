@@ -43,15 +43,10 @@ shipped_modsecurity_list() { # <list to write>
 # Host state the installer/bootstrap generates. rsync protects excluded paths
 # from --delete, so these survive every upload.
 #
-# The patterns are anchored to the transfer root, so `/`.env` protects only the
-# .env at the top and *not* the one under core/ -- which is where Docker puts
-# one. docker-compose.yml binds `./.env-core:/var/www/html/.env`, and Docker
-# materialises that file bind by creating `core/.env` on the host if it is
-# absent. It is absent from this worktree (core/.gitignore lists it), so it is a
-# delete candidate on every sync, and --delete removes it. The bind then lands
-# on nothing, the engine reads no APP_KEY, and every POST /api/projects answers
-# 500 with MissingAppKeyException while the GETs keep working. Name it here, and
-# name the backup the engine's own rotation writes beside it.
+# The patterns are anchored to the transfer root, so core/.env (which Docker
+# creates on the host for the `./.env-core` bind and git ignores) is named
+# separately, with the backup the engine's rotation writes beside it; deleting
+# it leaves the engine without APP_KEY.
 EXCLUDES=(
     .git .idea .aider-desk .aider.input.history .github .claude
     .env .env-core version crt

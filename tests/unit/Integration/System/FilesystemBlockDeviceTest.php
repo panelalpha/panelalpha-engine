@@ -9,8 +9,8 @@ use Tests\Support\HostCommand;
 
 /**
  * A /home on a whole, unpartitioned disk (for example /dev/vdb mounted
- * directly) has an empty `lsblk -no PKNAME`, so the old code prepended `/dev/`
- * to nothing and a compose file's blkio `path:` came out `/dev/`.
+ * directly) has an empty `lsblk -no PKNAME`, and its compose blkio `path:` is
+ * the disk itself, never a bare `/dev/`.
  * A filesystem that is not a block device at all must be refused, not rendered.
  */
 class FilesystemBlockDeviceTest extends TestCase

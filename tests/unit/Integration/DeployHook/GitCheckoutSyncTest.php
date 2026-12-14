@@ -157,9 +157,8 @@ class GitCheckoutSyncTest extends TestCase
     }
 
     /**
-     * A deploy killed before finish() leaves latest.json `running`. The push
-     * after it used to resume that dead deploy: its log continued the dead
-     * one's under the dead one's id, and the delivery got no deploy_id.
+     * A deploy killed before finish() leaves latest.json `running`; the next
+     * push gets its own log, id and deploy_id.
      */
     public function test_a_push_after_a_killed_deploy_starts_a_new_deploy_rather_than_resuming_the_dead_one(): void
     {

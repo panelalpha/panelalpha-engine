@@ -9,17 +9,10 @@ use Symfony\Component\Yaml\Yaml;
 use Tests\Support\TestNetwork;
 
 /**
- * What a service from someone else's compose file is allowed to ask for.
- *
- * Tenant stacks run in a Docker-in-Docker account, and the keys stripped here
- * are the ones that reach past it: a mounted Docker socket is root on the
- * account's daemon, `privileged` and `pid: host` are the standard container
- * escapes, and `network_mode: host` puts the service on the account's network
- * namespace. None of them fail loudly if they survive - the stack starts, and
- * the isolation is simply gone.
- *
- * The limits are the other half: a stack with no memory or pid cap is one
- * fork bomb away from taking the host down for every other account on it.
+ * What a service from someone else's compose file is allowed to ask for. The stripped keys reach past the
+ * Docker-in-Docker account: a mounted Docker socket is root on the account's daemon, `privileged` and `pid: host` are
+ * the standard container escapes, and `network_mode: host` joins the account's network namespace. The memory and pid
+ * limits keep a fork bomb from taking the host down.
  */
 class ServiceHardenerTest extends TestCase
 {
@@ -1280,8 +1273,8 @@ class ServiceHardenerTest extends TestCase
     }
 
     /**
-     * GeoPulse: `pg_isready` on the socket passed against the init's temporary server, which listens on no TCP
-     * port, and the backend that waited for it healthy was refused on geopulse-postgres:5432 and failed the deploy.
+     * GeoPulse: `pg_isready` on the socket passes against the init's temporary server, which listens on no TCP
+     * port, so a backend waiting for it healthy is then refused on geopulse-postgres:5432.
      */
     #[DataProvider('postgresReadinessChecks')]
     public function test_a_postgres_readiness_check_asks_over_tcp(string $image, mixed $test, mixed $expected): void

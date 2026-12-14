@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The block of Engine Artifacts the engine keeps in a checkout's local exclude
- * file (ADR-0001): replaced in place, appended when absent, and never a line
+ * file: replaced in place, appended when absent, and never a line
  * the client wrote.
  */
 class CheckoutExcludeTest extends TestCase

@@ -3,12 +3,16 @@
 namespace Tests\Integration\Http;
 
 use App\Http\Middleware\McpActivityLogMiddleware;
+use App\Mcp\ToolSearch\PagedToolSearch;
 use App\Models\McpActivityLog;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Mcp\Request as McpRequest;
+use Laravel\Mcp\Response as McpResponse;
+use Laravel\Mcp\Server\Tool;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tests\TestCase;
 
@@ -154,6 +158,56 @@ class McpActivityLogMiddlewareTest extends TestCase
         $this->assertSame(['domain_list', 'project_delete'], $rows->pluck('tool_name')->all());
         $this->assertSame(['success', 'error'], $rows->pluck('status')->all());
         $this->assertSame(['name' => 'shop'], $rows[1]->input);
+    }
+
+    /**
+     * A client that drops the stream ends the request before execute_tools answers: each call is on record as soon as
+     * it returns.
+     */
+    public function test_each_call_execute_tools_runs_is_logged_as_it_returns_so_a_dropped_stream_keeps_it(): void
+    {
+        $countsSeen = [];
+        $count = function () use (&$countsSeen): void {
+            $countsSeen[] = McpActivityLog::count();
+        };
+        $catalog = new PagedToolSearch([$this->tool('domain_list', $count), $this->tool('domain_create', $count)]);
+        $calls = [
+            ['name' => 'domain_list', 'arguments' => ['name' => 'shop']],
+            ['name' => 'domain_create', 'arguments' => ['name' => 'shop', 'domain' => 'a.example.com']],
+        ];
+        // The client is gone before the answer: nothing of the batch reaches the stream.
+        $stream = new StreamedResponse(function () use ($catalog, $calls): void {
+            $catalog->execute($calls, new McpRequest(['calls' => $calls]));
+        });
+
+        $response = (new McpActivityLogMiddleware())->handle($this->request('execute_tools', ['calls' => $calls]), fn () => $stream);
+        ob_start();
+        $response->sendContent();
+        ob_end_clean();
+
+        $this->assertSame([0, 1], $countsSeen, 'the first call was on record before the second one ran');
+        $rows = McpActivityLog::orderBy('id')->get();
+        $this->assertSame(['domain_list', 'domain_create'], $rows->pluck('tool_name')->all());
+        $this->assertSame(['success', 'success'], $rows->pluck('status')->all());
+        $this->assertSame(['name' => 'shop', 'domain' => 'a.example.com'], $rows[1]->input);
+    }
+
+    private function tool(string $name, \Closure $onRun): Tool
+    {
+        return new class ($name, $onRun) extends Tool
+        {
+            public function __construct(string $name, private readonly \Closure $onRun)
+            {
+                $this->name = $name;
+            }
+
+            public function handle(): McpResponse
+            {
+                ($this->onRun)();
+
+                return McpResponse::text('{}');
+            }
+        };
     }
 
     public function test_execute_tools_that_ran_nothing_is_logged_as_itself(): void

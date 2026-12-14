@@ -10,12 +10,10 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * A source recipe's `check:` list and `checks/` directory never ran.
- *
- * declaredChecks() walked PlatformRegistry::all(), which has no source recipes,
- * runChecks() called the two-argument CheckRunner::for(), so the persisted
- * `deploy_checks_dir` was never read, and a check naming a path other than `/`
- * was reported failed as "not fetched". Market Radar's recipe is the case, found in the fixtures as an operator's own recipe would be.
+ * A source recipe's `check:` list and `checks/` directory run: the persisted
+ * `deploy_checks_dir` is read, and a check naming a path other than `/` is
+ * fetched. Market Radar's recipe is the case, found in the fixtures as an
+ * operator's own recipe would be.
  */
 class AppHealthRecipeChecksTest extends TestCase
 {

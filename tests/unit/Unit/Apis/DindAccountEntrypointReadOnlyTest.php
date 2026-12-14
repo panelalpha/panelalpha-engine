@@ -49,7 +49,7 @@ class DindAccountEntrypointReadOnlyTest extends TestCase
         $this->assertContains('./entrypoint.d/:/entrypoint.d/:ro', $this->volumes());
     }
 
-    /** services/ was already :ro; the point is every account-template mount now is. */
+    /** Every account-template mount is :ro, not only services/. */
     public function test_every_account_template_mount_is_read_only(): void
     {
         foreach ($this->volumes() as $volume) {

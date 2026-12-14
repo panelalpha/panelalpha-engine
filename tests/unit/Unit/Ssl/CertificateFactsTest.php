@@ -7,14 +7,8 @@ use App\Lib\Ssl\CertificateStatus;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Reading a real certificate, against two real certificates.
- *
- * Both are generated, self-signed and valid until 2036, and they differ in
- * exactly the thing that matters here: one carries a wildcard in its
- * subjectAltName and one does not. That difference is what decides whether
- * every project on a host can serve the engine's certificate or has to have
- * one of its own, so it is worth testing against openssl's actual output
- * rather than a hand-written array.
+ * Reading real certificates: two generated, self-signed ones valid until 2036, one with a wildcard subjectAltName and
+ * one without, which decides whether every project on a host can serve the engine's certificate.
  */
 class CertificateFactsTest extends TestCase
 {

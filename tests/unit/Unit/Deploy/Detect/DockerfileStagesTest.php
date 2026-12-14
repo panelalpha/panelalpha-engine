@@ -9,8 +9,8 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * Docker builds a Dockerfile's last stage. karlomikus/vue-salt-rim ends in its `dev` stage, so the deploy ran
- * `bun run dev` on 5173 and the site answered 403; its `prod` nginx stage on 8080 was never built.
+ * Docker builds a Dockerfile's last stage. karlomikus/vue-salt-rim ends in its `dev` stage (`bun run dev` on 5173),
+ * while its `prod` nginx stage on 8080 is the one to serve.
  */
 class DockerfileStagesTest extends TestCase
 {

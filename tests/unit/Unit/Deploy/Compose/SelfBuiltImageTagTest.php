@@ -10,25 +10,10 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * The tag a repository gives the image its own compose builds.
- *
- * dpaste ships a compose file whose `migration` service declares `image: app`
- * and no build — a reference to the image the app service builds. The engine's
- * generated file omitted `image:` on the app service, so `docker compose up`
- * read `app` as a registry reference, tried to pull it, and died with
- *
- *     pull access denied for app, repository does not exist or may require
- *     'docker login'
- *
- * twice: once for the service and once for the pre-pull, which read the same
- * invented tag back out of the compose file.
- *
- * The fix is to build *under the repo's own name*, so the reference resolves to
- * the image the build is about to produce. Only ever a bare, local name: a
- * build tagged `ghcr.io/owner/app` is naming a registry, and pinning that would
- * make the build produce something it was told to fetch. Nothing at that name
- * exists on any registry, so reading it back would have provisioning seed a tag
- * only this deploy can create.
+ * The tag a repository gives the image its own compose builds. dpaste's `migration` service declares `image: app` and
+ * no build, referring to the image the app service builds, so the app is built under that name; otherwise
+ * `docker compose up` tries to pull `app`. Only ever a bare, local name: a build tagged `ghcr.io/owner/app` names a
+ * registry, and nothing at that name exists there.
  */
 class SelfBuiltImageTagTest extends TestCase
 {
@@ -136,13 +121,8 @@ class SelfBuiltImageTagTest extends TestCase
     }
 
     /**
-     * A tag on a local name is kept, tag and all.
-     *
-     * `image: myapp:latest` beside a `build:` is the commoner spelling of
-     * `image: myapp`, and it names no registry — a registry reference needs a
-     * path, so without a `/` what follows the last colon can only be a tag.
-     * Refusing it left the sibling that says `image: myapp:latest` pointing at
-     * something nothing builds, and the deploy died on `pull access denied`.
+     * `image: myapp:latest` beside a `build:` names no registry (a registry reference needs a path), so it is kept, tag
+     * and all, and the sibling that says the same resolves to the built image.
      */
     #[DataProvider('localBuildTags')]
     public function test_a_local_build_tag_is_kept_with_its_tag(string $declared): void

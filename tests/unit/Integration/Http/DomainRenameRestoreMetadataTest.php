@@ -17,7 +17,7 @@ class DomainRenameRestoreMetadataTest extends TestCase
         $this->bootInMemoryDatabase();
     }
 
-    /** #764: the rule put back after a failed rename keeps its metadata and id. */
+    /** The rule put back after a failed rename keeps its metadata and id. */
     public function test_restored_rule_keeps_metadata(): void
     {
         $alice = $this->makeUser('alice', ['template' => 'dind'], 'old.test');

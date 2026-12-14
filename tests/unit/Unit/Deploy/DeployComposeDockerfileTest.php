@@ -75,14 +75,9 @@ class DeployComposeDockerfileTest extends TestCase
     }
 
     /**
-     * A Dockerfile whose variant is picked by an ARG cannot be built without
-     * one. Kimai's file selects between an FPM base and an Apache one with
-     * `ARG BASE`, which the later `FROM ${BASE}-base` stages read — so the
-     * default target is the FPM variant, on port 9000, speaking FastCGI.
-     *
-     * `--target` is not the fix and is not what is emitted: it stops the build
-     * *at* the named stage, and Kimai's `apache` stage is a base image with no
-     * application in it.
+     * A Dockerfile whose variant is picked by an ARG cannot be built without one: Kimai selects between an FPM base and an
+     * Apache one with `ARG BASE`. `--target` is not emitted: it stops the build at the named stage, and Kimai's `apache`
+     * stage is a base image with no application in it.
      */
     public function test_build_args_reach_the_build_and_force_the_map_form(): void
     {

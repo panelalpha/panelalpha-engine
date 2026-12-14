@@ -14,7 +14,6 @@ use App\System;
 use App\System\Project;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -29,22 +28,19 @@ class CreateExampleDomain extends Command
 
     private function normalizeGitRepo(string $repo): string
     {
-        // If it's already a full URL, return as-is
         if (filter_var($repo, FILTER_VALIDATE_URL)) {
             return $repo;
         }
 
-        // If it starts with github.com/, add https://
         if (str_starts_with($repo, 'github.com/')) {
             return 'https://'.$repo;
         }
 
-        // If it's in owner/repo format, assume GitHub
         if (preg_match('/^[^\/]+\/[^\/]+$/', $repo)) {
             return 'https://github.com/'.$repo;
         }
 
-        // Otherwise return as-is (will fail validation)
+        // Anything else is left for validation to refuse.
         return $repo;
     }
 
@@ -57,47 +53,7 @@ class CreateExampleDomain extends Command
             return 0;
         }
 
-        // $username = $this->getUsername();
-        // $domainName = $this->getDomainName();
-
-        // $domainRedirectUrl = null;
-
-        // /** @var mixed */
-        // $aaPort = config('env.APP_LITE_AA_PORT');
-        // if (!is_numeric($aaPort)) {
-        //     $aaPort = "8443";
-        // }
-        // $adminUrl = 'https://' . (string)Setting::get('default_ipv4') . ':' . $aaPort;
-
-        // /** @var mixed */
-        // $aaHostLocal = config('env.APP_LITE_PROXY_AA_HOST');
-        // if (!is_string($aaHostLocal)) {
-        //     $aaHostLocal = 'panel.app-lite.palocal';
-        // }
-        // /** @var mixed */
-        // $aaPortLocal = config('env.APP_LITE_PROXY_AA_PORT');
-        // if (!is_numeric($aaPortLocal)) {
-        //     $aaPortLocal = '81';
-        // }
-        // $adminHomeUrl = 'http://' . $aaHostLocal . ':' . $aaPortLocal . '/api/admin/home';
-
-        // try {
-        //     $response = Http::timeout(3)->get($adminHomeUrl);
-        //     if (!empty($response->json('app.configuration_required'))) {
-        //         $domainRedirectUrl = $adminUrl;
-        //     }
-        // } catch (\Exception $e) {
-        //     Log::debug("create-example-domain: exception occured during app configuration check", [
-        //         'check_url' => $adminHomeUrl,
-        //         'exception_message' => $e->getMessage(),
-        //     ]);
-        // }
-
-        $params = [
-            // 'username' => $username,
-            // 'domain' => $domainName,
-            // 'domain_redirect_url' => $domainRedirectUrl,
-        ];
+        $params = [];
 
         $gitRepo = $this->option('git-repo');
         if (is_string($gitRepo)) {
@@ -222,19 +178,6 @@ class CreateExampleDomain extends Command
 
         return 0;
     }
-
-    // private function getDomainName(): string
-    // {
-    //     $domainName = "example.local";
-    //     $limit = 10;
-    //     do {
-    //         if (!Domain::domainOrAliasExists($domainName)) {
-    //             return $domainName;
-    //         }
-    //         $domainName = "example" . rand(1000, 9999) . ".local";
-    //     } while ($limit--);
-    //     throw new \Exception('Cannot get available domain name');
-    // }
 
     private function getEmail(): string
     {

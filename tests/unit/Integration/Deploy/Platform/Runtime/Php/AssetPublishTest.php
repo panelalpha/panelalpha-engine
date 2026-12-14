@@ -9,8 +9,8 @@ use App\Lib\Deploy\Platform\Runtime\Php\AssetPublish;
 use Tests\TestCase;
 
 /**
- * Cachet 500'd on every page: its Vite build ships under vendor/ and only
- * reaches public/ through post-update-cmd, which composer install never runs.
+ * Cachet's Vite build ships under vendor/ and only reaches public/ through
+ * post-update-cmd, which composer install never runs.
  */
 class AssetPublishTest extends TestCase
 {

@@ -11,9 +11,8 @@ use Laravel\Mcp\Response;
 use Tests\TestCase;
 
 /**
- * A tool's JSON body has to read the same as one sent over HTTP. It used to
- * reach only the json bag, so `$request->get()` saw null and ftp_account_update
- * stored quota 0 for any quota it was given.
+ * A tool's JSON body has to read the same as one sent over HTTP, so
+ * `$request->get()` sees it and not only the json bag does.
  */
 class ApiToolJsonBodyTest extends TestCase
 {

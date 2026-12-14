@@ -22,13 +22,9 @@ class ProjectSshCommand extends Command
     protected $description = "Run a shell command inside a project's container, as the project user";
 
     /**
-     * Keep the two streams apart, so `project:ssh … 2>/dev/null` behaves the way
-     * it would for the command being run.
-     *
-     * OutputStyle's own getErrorOutput() is protected — calling it from here is
-     * a fatal Error, and one that only shows when a command actually writes to
-     * stderr. The underlying output is public, and falls back to stdout when
-     * there is no separate error stream.
+     * Keep the two streams apart, so `project:ssh … 2>/dev/null` behaves as it would for the command being run.
+     * OutputStyle's getErrorOutput() is protected; the underlying output is public and falls back to stdout
+     * when there is no separate error stream.
      */
     public function writeStreams(string $stdout, string $stderr): void
     {

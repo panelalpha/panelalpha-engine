@@ -14,9 +14,7 @@ final class ComposeExtends
 
     /**
      * The keys Compose overrides rather than merges in an `extends`: "command, entrypoint and healthcheck.test
-     * are replaced". Appending them handed a service the extended one's command with its own command as trailing
-     * arguments: `migrate` ran the production `migrate.js` the image does not carry instead of the override's
-     * `bun run migrate`.
+     * are replaced". Appended, the override's command would become trailing arguments to the base's.
      */
     private const REPLACED = ['command', 'entrypoint', 'healthcheck.test'];
 
@@ -182,9 +180,7 @@ final class ComposeExtends
 
     /**
      * Compose's list merge: the base's entries first, then the extending service's ones it does not carry yet.
-     * An entry listed by both means no more than one of it, and Compose refuses a sequence holding two identical
-     * items: a service extending one that lists `networks: [studio-network]` and adding `[studio-network, app]`
-     * failed the whole deploy with `services.api.networks items at 0 and 1 are equal`.
+     * An entry listed by both is kept once, as Compose refuses a sequence holding two identical items.
      *
      * @param  list<mixed>  $base
      * @param  list<mixed>  $over

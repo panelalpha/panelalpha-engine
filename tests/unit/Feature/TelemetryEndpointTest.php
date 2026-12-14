@@ -6,23 +6,10 @@ use App\Integrations\Monitoring\PanelAlphaMonitoring;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use Tests\TestCase;
 
-/**
- * Where a batch of reports is POSTed, and who owns that answer.
- *
- * The route lives on {@see Telemetry} and the config file carries the
- * constant, rather than the literal being written out in both places. That
- * arrangement is the point of these tests: two copies of a default read as
- * belt and braces and are not, because a fallback only applies when the
- * config key is missing — which is exactly the moment nobody is watching for
- * the two to disagree.
- */
+/** The ingest URL is defined once, on {@see Telemetry}; the config file uses that constant rather than a second literal. */
 class TelemetryEndpointTest extends TestCase
 {
-    /**
-     * The one that would have caught the bug that shipped: the engine posted
-     * at `/v1/reports` for as long as that default existed, and nothing has
-     * ever served it. The ingest is the shared event route.
-     */
+    /** The ingest is the shared event route; nothing serves `/v1/reports`. */
     public function test_the_class_names_the_route_the_ingest_serves(): void
     {
         $this->assertSame('/api/v1/events', Telemetry::EVENTS_PATH);
@@ -47,15 +34,7 @@ class TelemetryEndpointTest extends TestCase
         $this->assertSame('https://monitoring.panelalpha.com/api/v1/events', Telemetry::endpoint());
     }
 
-    /**
-     * Telemetry hangs off monitoring, never off Connect.
-     *
-     * These are two services deployed apart: Connect is an integration the
-     * engine calls (WithoutDNS, licensing), monitoring is where it reports.
-     * They were one variable for a release, and every report went to Connect,
-     * which does not serve the ingest and answers 405 — so the thing worth
-     * asserting is that moving Connect moves nothing here.
-     */
+    /** Telemetry hangs off monitoring, never off Connect, which does not serve the ingest. */
     public function test_the_route_follows_monitoring_and_not_connect(): void
     {
         config([

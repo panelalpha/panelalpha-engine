@@ -6,12 +6,8 @@ use App\Lib\Deploy\Platform\Stage\ShellQuote;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Single-quoting for the entrypoint.
- *
- * Everything the engine interpolates into that script came from a manifest
- * or from a project's own package.json, and it is written into a file that
- * runs as the container's PID 1. A value that closes its own quote does not
- * produce a syntax error; it produces a command.
+ * Single-quoting for the entrypoint. Interpolated values come from a manifest or a project's package.json and run as
+ * the container's PID 1; a value that closes its own quote becomes a command.
  */
 class ShellQuoteTest extends TestCase
 {

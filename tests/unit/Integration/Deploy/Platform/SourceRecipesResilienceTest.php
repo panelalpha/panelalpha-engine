@@ -11,13 +11,8 @@ use PHPUnit\Framework\TestCase;
  *
  * `all()` stands behind `findById()`, which stands behind `PlatformRegistry`,
  * which every deploy and every health report goes through. A directory with
- * no `panelalpha.yaml` made `at()` throw, and `all()` propagated it — so the
- * whole host failed, naming an application nobody had asked about.
- *
- * Twice in one day, both by accident: a rejection write-up committed as a
- * README with no manifest, and the window between `mkdir` and writing the
- * manifest while a recipe was being written. The second is the one that
- * matters — editing a recipe on a live host should not be an outage.
+ * no `panelalpha.yaml` (a README alone, or a recipe being written on a live
+ * host) makes `at()` throw, and `all()` must not fail the whole host over it.
  */
 class SourceRecipesResilienceTest extends TestCase
 {
@@ -102,8 +97,8 @@ class SourceRecipesResilienceTest extends TestCase
     }
 
     /**
-     * The half of the old behaviour worth keeping: asking about *that*
-     * repository still fails loudly, so a typo is not hidden.
+     * Asking about *that* repository still fails loudly, so a typo is not
+     * hidden.
      */
     public function test_deploying_the_malformed_app_itself_still_fails(): void
     {

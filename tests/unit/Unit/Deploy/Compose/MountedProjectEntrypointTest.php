@@ -9,17 +9,8 @@ use Symfony\Component\Yaml\Yaml;
 use Tests\Support\TestNetwork;
 
 /**
- * What a host-compiled project's container is told to run.
- *
- * The case this exists for: a Django project deployed green, its health probe
- * followed the redirect off the homepage, and its first real page was a 500 on
- * `no such table: catalog_book`. The recipe declares `migrate` and
- * `collectstatic` in its install and upgrade stages; the generated compose
- * command was `exec .venv/bin/python manage.py runserver` on port 8000 and
- * nothing else, because this path never wrote the staged entrypoint that runs
- * a platform's non-start commands. A generated build bakes that script into
- * the image and PHP's shared base carries a shim for it; only the mounted
- * path had no way to reach it.
+ * What a host-compiled project's container is told to run: the staged entrypoint, so the recipe's install and upgrade
+ * commands (a Django `migrate` and `collectstatic`) run before the serve command.
  */
 class MountedProjectEntrypointTest extends TestCase
 {
@@ -48,11 +39,7 @@ class MountedProjectEntrypointTest extends TestCase
         );
     }
 
-    /**
-     * The regression itself: without the entrypoint the container is handed
-     * the serve command alone, and every other stage the recipe declared is
-     * silently dropped.
-     */
+    /** Without the entrypoint the container gets the serve command alone and every other declared stage is dropped. */
     public function test_without_one_the_serve_command_runs_alone(): void
     {
         $service = $this->service();
@@ -80,7 +67,7 @@ class MountedProjectEntrypointTest extends TestCase
      * The host build mounts the whole checkout at /app and works in the
      * app_root, so a virtualenv built for `backend/` names
      * `/app/backend/.venv/bin/python` in every script's shebang. Mounted as
-     * /app, `.venv/bin/gunicorn` was "not found"; mounted as it was built, it runs.
+     * /app, `.venv/bin/gunicorn` is "not found"; mounted as it was built, it runs.
      */
     public function test_a_django_app_root_runs_where_its_virtualenv_was_built(): void
     {

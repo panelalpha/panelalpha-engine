@@ -236,18 +236,11 @@ fetch_json_or_null() {
 }
 
 # Bundles everything an automated fix/retry pipeline needs into one JSON file:
-# - deploy_log_stream: the live deploy log `project:create` wrote to stderr
-#   (tee'd to DEPLOY_STREAM_LOG below). This is the ONLY reliable source for a
-#   hard failure: on a hard failure the engine deletes the account (including
-#   its DB row) as part of rollback (UserController::runDeployPipeline), so by
-#   the time cleanup() runs, GET /projects/{username}/deploy-log 404s — the
-#   account it belongs to is already gone. The stream was captured live,
-#   before that deletion happened, so it still has the real error.
-# - deploy_log_api / app: the structured deploy-log, and the account details
-#   `project:create --json` printed on its own stdout when it succeeded (see
-#   APP_JSON below). These are complete for partial/fallback outcomes, where
-#   the account is deliberately kept — app is null on hard failures, because
-#   there was never a successful create to capture it from.
+# - deploy_log_stream: the live deploy log `project:create` wrote to stderr, the
+#   only source for a hard failure (the rollback deletes the account first).
+# - deploy_log_api / app: the structured deploy-log and the created account's
+#   JSON, for partial/fallback outcomes where the account is kept; app is null
+#   on hard failures.
 dump_diagnostics() {
     local out="$1"
     log_info "Writing failure diagnostics to $out"
@@ -333,18 +326,9 @@ for kv in "${ENV_VARS[@]:-}"; do
 done
 
 # `project:create` runs the deploy synchronously and exits non-zero on a hard
-# failure. NOTE: a "partial" deploy (container started but exited non-zero) and
-# an "unrecognized project" deploy (engine falls back to a placeholder page, see
-# UserController::runDeployPipeline / DeployStrategy::applyFallbackCompose) both
-# still exit 0 — they are caught explicitly below.
-#
-# `--json` sends the created project's JSON to stdout and the live deploy log
-# to stderr instead, so the two can be told apart: the log is tee'd to
-# DEPLOY_STREAM_LOG for the diagnostics bundle (and still shown on this
-# terminal), the JSON is captured in APP_JSON for the outcome check below. On a
-# hard failure the engine deletes the account as part of its rollback, so the
-# account row is gone by the time cleanup() runs; the deploy log survives it,
-# because DeployLogger writes files (read back with project:deploy:log).
+# failure; a "partial" deploy and an "unrecognized project" placeholder still
+# exit 0 and are caught below. `--json` puts the project's JSON on stdout
+# (APP_JSON) and the live deploy log on stderr (tee'd to DEPLOY_STREAM_LOG).
 DEPLOY_STREAM_LOG="$(mktemp)"
 CREATE_JSON_FILE="$(mktemp)"
 APP_JSON=""

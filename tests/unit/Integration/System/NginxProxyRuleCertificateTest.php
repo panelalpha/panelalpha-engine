@@ -15,10 +15,9 @@ use Tests\TestCase;
 use Tests\Integration\Ssl\TestCertificates;
 
 /**
- * A proxy rule on 443 that no domain or alias is named after got the host's default certificate
- * even when the server held a trusted one for its name, `*.shop.test` say. It is served with the
- * engine's own certificate or a Let's Encrypt lineage now, when that is publicly trusted and covers
- * the name; never with a certificate a project installed on its domain, which names what it likes.
+ * A proxy rule on 443 that no domain or alias is named after is served with the engine's own certificate or a
+ * Let's Encrypt lineage (`*.shop.test` say) when that is publicly trusted and covers the name; never with a
+ * certificate a project installed on its domain, which names what it likes.
  */
 class NginxProxyRuleCertificateTest extends TestCase
 {

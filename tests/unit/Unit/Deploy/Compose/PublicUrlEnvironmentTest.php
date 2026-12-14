@@ -6,13 +6,8 @@ use App\Lib\Deploy\Compose\PublicUrlEnvironment;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Telling an application what its external address is.
- *
- * Behind the hosting reverse-proxy an app sees plain HTTP on an internal
- * hostname, so unless told otherwise it writes http:// links and its own
- * container name into password-reset emails. Every framework spells the
- * variable differently, so the engine sets all the usual names rather than
- * guessing which one this application reads.
+ * Telling an application its external address. Behind the reverse proxy an app sees plain HTTP on an internal hostname,
+ * and every framework names the variable differently, so the engine sets all the usual names.
  */
 class PublicUrlEnvironmentTest extends TestCase
 {

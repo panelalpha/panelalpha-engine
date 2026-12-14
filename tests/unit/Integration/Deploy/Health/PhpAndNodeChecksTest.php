@@ -74,7 +74,7 @@ class PhpAndNodeChecksTest extends TestCase
         return null;
     }
 
-    // ---- php ---------------------------------------------------------
+    // php
 
     public function test_a_php_app_that_works_passes_its_group(): void
     {
@@ -249,7 +249,7 @@ class PhpAndNodeChecksTest extends TestCase
         $this->assertStringContainsString('cannot be read', (string) $check['detail']);
     }
 
-    /** Dotclear: an empty public/ was served, and the root index is fine. */
+    /** Dotclear: an empty public/ beside a root index is not a permissions problem. */
     public function test_an_empty_public_beside_a_root_index_is_not_a_permissions_problem(): void
     {
         file_put_contents($this->dir . '/index.php', '<?php echo 1;');
@@ -299,7 +299,7 @@ class PhpAndNodeChecksTest extends TestCase
         $this->assertNotContains('not-a-framework-default-page', $ids);
     }
 
-    // ---- node --------------------------------------------------------
+    // node
 
     public function test_a_node_app_that_works_passes_its_group(): void
     {

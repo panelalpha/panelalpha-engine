@@ -6,13 +6,8 @@ use App\Lib\Deploy\Detect\DetectionResult;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The shape every detection answer has.
- *
- * The result crosses a process boundary as JSON and is read by key on the
- * other side, so a platform that says nothing about `output_directory` still
- * has to produce the key: `array_key_exists` and `?? null` are the same
- * question here, but only one of them survives a round trip through a reader
- * that expects the field to be there.
+ * The shape every detection answer has. The result crosses a process boundary as JSON and is read by key, so a
+ * platform that says nothing about `output_directory` still produces the key.
  */
 class DetectionResultTest extends TestCase
 {

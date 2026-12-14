@@ -15,8 +15,7 @@ use Tests\TestCase;
  * A rename that fails after the project's proxy rules were moved to the new
  * name must put them back. The new domain's create(), on failing, runs
  * its own cleanup, which deletes the project's rules under the new name -- so a
- * retarget back would find nothing, and the DinD project was left unrouted
- * until its next deploy.
+ * retarget back would find nothing and leave the DinD project unrouted.
  *
  * The failure is real here: create() reaches the certificate step, where the
  * test container's `sudo` has no terminal. The SQL/database state is what is

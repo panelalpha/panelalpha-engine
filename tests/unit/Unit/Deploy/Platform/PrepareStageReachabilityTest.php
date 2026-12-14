@@ -6,19 +6,9 @@ use App\System\Project\Dind\DeployStrategy;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The prepare stage has to be reachable from every strategy.
- *
- * It was not. When project app configs gained staged commands, the prepare stage
- * was only ever run from the compose branch, so a `panelalpha.yaml` declaring
- * `stage: prepare` on a Laravel, Ruby, Go or Next project parsed fine,
- * validated fine, and silently never ran. Nothing failed; the commands simply
- * did not happen.
- *
- * A source-level check because the alternative is standing up a full DinD
- * account. What it guards is cheap to state and easy to break again: the
- * dispatcher itself must run the stage, not only one of the branches it
- * dispatches to. The body is located by reflection, so moving the dispatcher
- * breaks this on a missing method rather than on a filename.
+ * The prepare stage is reachable from every strategy: the dispatcher itself runs it, not one of its branches, so
+ * `stage: prepare` runs on Laravel, Ruby, Go and Next projects too. A source-level check, since the alternative is a
+ * full DinD account; the body is found by reflection, so moving the dispatcher fails on a missing method.
  */
 class PrepareStageReachabilityTest extends TestCase
 {

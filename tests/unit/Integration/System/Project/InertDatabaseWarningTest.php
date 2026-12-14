@@ -10,14 +10,14 @@ use Tests\TestCase;
 
 /**
  * A `database:` no writer provisions must say so in the deploy
- * log. The dockerfile and generated strategies honour it now, so the warning
- * is left only where the key is still inert.
+ * log. The dockerfile and generated strategies honour it, so the warning
+ * is left only where the key is inert.
  */
 class InertDatabaseWarningTest extends TestCase
 {
     use RecipeFixtures;
 
-    /** Kimai's recipe is dockerfile + `database: mysql`, now provisioned, so no warning. */
+    /** Kimai's recipe is dockerfile + `database: mysql`, which is provisioned, so no warning. */
     public function test_the_kimai_recipe_is_no_longer_warned_about(): void
     {
         $dir = sys_get_temp_dir() . '/pa-kimai-' . bin2hex(random_bytes(6));

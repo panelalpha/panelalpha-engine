@@ -44,8 +44,7 @@ final class AppConfig
     public const GIT_HISTORY_SHALLOW = 'shallow';
 
     /**
-     * Keys this class reads itself; everything else it may hold is a manifest key,
-     * spelled as in `resources/apps/<id>/panelalpha.yaml`.
+     * Keys this class reads itself; everything else is a manifest key, as in `resources/apps/<id>/panelalpha.yaml`.
      *
      * @var list<string>
      */
@@ -96,8 +95,7 @@ final class AppConfig
     ) {}
 
     /**
-     * The app config for a project, or null when neither the repository nor the
-     * engine has anything to say about it.
+     * The app config for a project, or null when neither the repository nor the engine has one.
      */
     public static function load(
         AppConfigSource $source,
@@ -280,8 +278,7 @@ final class AppConfig
     }
 
     /**
-     * Files from the directory, then any the config declares that it did not already
-     * provide — same rule as the scripts: the file wins.
+     * Files from the directory, then any the config declares that it did not already provide: the file wins.
      *
      * @param  list<array{path: string, contents: string}>  $files
      * @param  list<array{path: string, contents: string}>  $inline
@@ -323,8 +320,7 @@ final class AppConfig
     }
 
     /**
-     * Validation to run before the clone — a disk-space check, a licence probe.
-     * Runs on the account: at this point there is no application container.
+     * Validation run on the account before the clone, when there is no application container yet.
      */
     public function preCheckCommands(): ?string
     {
@@ -387,8 +383,7 @@ final class AppConfig
     }
 
     /**
-     * The project's own entrypoint, replacing the generated one outright.
-     * Written into the checkout as `.panelalpha/entrypoint.sh`.
+     * The project's own entrypoint, replacing the generated one; written as `.panelalpha/entrypoint.sh`.
      */
     public function entrypoint(): ?string
     {
@@ -435,8 +430,8 @@ final class AppConfig
     }
 
     /**
-     * The app config's own entrypoint, a `serve: true` command in the start stage. It replaces the platform's, as two processes
-     * fighting for one port is not a thing anyone asked for.
+     * The app config's own entrypoint, a `serve: true` command in the start stage. It replaces the platform's, as two
+     * processes cannot share one port.
      */
     public function serveCommand(): ?PlatformCommand
     {
@@ -462,8 +457,8 @@ final class AppConfig
     }
 
     /**
-     * The login this application is seeded with. Read here as well as in the
-     * manifest: it is delivered before the prepare hook, ahead of detection.
+     * The login this application is seeded with. Read here as well as in the manifest: it is delivered before the
+     * prepare hook, ahead of detection.
      */
     public function credentials(): ?CredentialSpec
     {
@@ -480,8 +475,8 @@ final class AppConfig
     }
 
     /**
-     * `port_scheme`: what the app's port speaks. Read here as well as in the
-     * manifest, since a compose recipe declares it without being a manifest.
+     * `port_scheme`: what the app's port speaks. Read here as well as in the manifest, since a compose recipe
+     * declares it without being a manifest.
      */
     public function portScheme(): ?string
     {
@@ -489,8 +484,8 @@ final class AppConfig
     }
 
     /**
-     * `health: {start_period}`: how long the app may take to bind its port
-     * after the deploy's own probe gave up. Null means the engine's default.
+     * `health: {start_period}`: how long the app may take to bind its port after the deploy's own probe gave up.
+     * Null means the engine's default.
      */
     public function startPeriod(): ?int
     {
@@ -508,7 +503,6 @@ final class AppConfig
         return $this->gitSubmodules;
     }
 
-    /** `domain:` and `public_ports:`: what the application asks to be reached on besides its domain's :80/:443. */
     /** What the file says the project, or single compose services of it, run as; null when it says nothing. */
     public function workload(): ?AppWorkload
     {
@@ -553,8 +547,7 @@ final class AppConfig
     }
 
     /**
-     * `precheck:` / `prepare:` as a bare script, for an app config that has one thing
-     * to say and no reason to name it.
+     * `precheck:` / `prepare:` as a bare script.
      *
      * @param  array<string, mixed>  $raw
      */
@@ -936,8 +929,8 @@ final class AppConfig
     }
 
     /**
-     * A markdown page leads with prose, a heading, or a backticked block name — none
-     * of those parse as a YAML mapping with a key we know.
+     * A markdown page leads with prose, a heading, or a backticked block name, none of which parse as a YAML mapping
+     * with a known key.
      */
     private static function looksLikeYaml(string $content): bool
     {

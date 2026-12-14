@@ -66,7 +66,7 @@ class EdgeProxyServerTest extends TestCase
         parent::tearDown();
     }
 
-    // ---------------------------------------------------------------- edge vhosts per server
+    // edge vhosts per server
 
     public function test_an_nginx_edge_vhost_forwards_any_path_to_the_internal_proxy_with_tls_and_the_visitor(): void
     {
@@ -433,7 +433,7 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringNotContainsString(TestNetwork::LOOPBACK.'T', $main);
     }
 
-    // ---------------------------------------------------------------- the internal nginx-proxy
+    // the internal nginx-proxy
 
     public function test_the_internal_nginx_proxy_listens_on_loopback_only_and_keeps_every_other_port(): void
     {
@@ -625,7 +625,7 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringNotContainsString(':8099', $main);
     }
 
-    // ---------------------------------------------------------------- helpers
+    // helpers
 
     private function projectDir(string $username): string
     {

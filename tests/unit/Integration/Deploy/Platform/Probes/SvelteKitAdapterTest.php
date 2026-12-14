@@ -10,10 +10,8 @@ use InvalidArgumentException;
 /**
  * The adapter svelte.config imports decides what a SvelteKit build writes.
  *
- * golty lists adapter-static in devDependencies but configures adapter-auto:
- * it was served by nginx from an empty build/ (403). cogsend configures
- * adapter-cloudflare: it was started as `node build/index.js`, which that
- * adapter never writes, and restart-looped.
+ * golty lists adapter-static in devDependencies but configures adapter-auto,
+ * and cogsend's adapter-cloudflare never writes `build/index.js`.
  */
 class SvelteKitAdapterTest extends ProbeTestCase
 {

@@ -140,13 +140,10 @@ class EnvironmentLinesTest extends TestCase
     }
 
     /**
-     * The deploy phase never reaches the image.
-     *
-     * It flips from `install` to `upgrade` on the second deploy of every
-     * project, and as an `ENV` above the dependency install it invalidated
-     * that layer and everything below it — a Django rebuild of an unchanged
-     * commit re-ran `pip install` and cached 1 layer of 10. Compose passes it
-     * at runtime, which is where a runtime value belongs.
+     * The deploy phase never reaches the image: it flips from `install` to
+     * `upgrade` on the second deploy, and as an `ENV` above the dependency
+     * install it would invalidate that layer and everything below it. Compose
+     * passes it at runtime.
      */
     public function test_the_deploy_phase_is_not_baked_into_the_image(): void
     {

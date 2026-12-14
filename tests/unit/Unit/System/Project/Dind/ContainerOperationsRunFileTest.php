@@ -8,7 +8,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Ticket 05 (ADR-0001 D7): `up` and `pull` regenerate the run file from the
+ * `up` and `pull` regenerate the run file from the
  * client's compose file first, but only where the run file is derived from it.
  */
 class ContainerOperationsRunFileTest extends TestCase

@@ -19,8 +19,8 @@ use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
- * A cancelled redeploy of a stopped app left the containers it had started running: only a first deploy
- * was taken down. What the redeploy created goes; what was there before, and a version still serving, stay.
+ * A cancelled redeploy of a stopped app takes down the containers it started, as a first deploy does. What the
+ * redeploy created goes; what was there before, and a version still serving, stay.
  */
 class CancelledGenerationTest extends TestCase
 {

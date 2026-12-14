@@ -8,9 +8,8 @@ use App\Lib\Deploy\Platform\ManifestException;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The lifecycle of an application's generated login across deploys: generated
- * once, kept, adopted from the file a recipe used to keep it in, overridden by
- * the project's own env_vars, dropped when no longer declared.
+ * The lifecycle of an application's generated login across deploys: generated once, kept, adopted from the file a
+ * recipe kept it in, overridden by the project's own env_vars, dropped when it is not declared any more.
  */
 class AppCredentialsTest extends TestCase
 {

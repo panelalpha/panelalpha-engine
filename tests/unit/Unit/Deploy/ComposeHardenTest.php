@@ -38,8 +38,7 @@ class ComposeHardenTest extends TestCase
 
     /**
      * Every source the hardener drops is reported, so the deploy log can name
-     * it: Snagtime lost all 20 secrets with no line, then failed on
-     * "undefined secret app_database_url".
+     * it before a later "undefined secret app_database_url" (Snagtime).
      */
     public function test_apply_reporting_names_every_source_it_removes(): void
     {
@@ -764,14 +763,8 @@ class ComposeHardenTest extends TestCase
     }
 
     /**
-     * The one-shot rules read the file the repository wrote, not a prepared
-     * copy of it.
-     *
-     * `RuntimeSidecars::keep()` strips `ports` from every service it keeps, and
-     * a published port is what vetoes those rules. Classified after the strip,
-     * a long-running server with a sibling on the same image looks exactly like
-     * an anchor the sibling inherits from, and was given `restart: "no"` — so
-     * it never came back after an exit or a host reboot.
+     * The one-shot rules read the file the repository wrote: `RuntimeSidecars::keep()` strips `ports`, and a published
+     * port is what keeps a long-running server from being classified as a one-shot and given `restart: "no"`.
      */
     public function test_a_published_port_vetoes_the_one_shot_rules_after_a_caller_stripped_it(): void
     {
@@ -834,8 +827,8 @@ class ComposeHardenTest extends TestCase
 
     /**
      * Traefik's routed port survives as `expose:` after HostIngress strips the
-     * proxy, then gets published — the recipes' explicit `<primary>:<primary>`
-     * is what this now makes unnecessary.
+     * proxy, then gets published, so recipes need no explicit
+     * `<primary>:<primary>`.
      */
     public function test_publishes_a_routed_port_left_as_expose_by_ingress_stripping(): void
     {

@@ -109,7 +109,7 @@ class ComposeOverrideTest extends TestCase
         $this->assertNull(ComposeOverride::harden("services:\n  app: [unclosed\n")['yaml']);
     }
 
-    /** An override that pulls services in with include: used to be layered as written. */
+    /** Services an override pulls in with include: are merged and hardened, not layered as written. */
     public function test_services_an_override_includes_are_merged_in_and_hardened(): void
     {
         $files = [
@@ -185,7 +185,7 @@ class ComposeOverrideTest extends TestCase
 
     public function test_a_service_only_the_override_names_and_cannot_run_is_dropped(): void
     {
-        // BookStack's recipe silences a `node` service the run file no longer has.
+        // BookStack's recipe silences a `node` service the run file does not have.
         $raw = "services:\n  node:\n    entrypoint: [\"/bin/sh\", \"-c\", \"exit 0\"]\n    restart: \"no\"\n"
             . "  app:\n    environment: { A: b }\n  cache:\n    image: redis:7\n";
 

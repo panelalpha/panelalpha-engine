@@ -6,12 +6,8 @@ use App\Lib\Deploy\EnvVarOverrides;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The overrides survive a deploy that did not mention them.
- *
- * The case this exists for: a Symfony project was given an APP_SECRET on one
- * deploy, and a later rebuild sending only `{"APP_ENV":"prod"}` replaced the
- * stored map outright — the application came back up on an empty secret and
- * answered 500 on "A non-empty secret is required".
+ * Stored env var overrides survive a deploy that does not mention them: a rebuild sending only `{"APP_ENV":"prod"}`
+ * keeps a Symfony project's APP_SECRET.
  */
 class EnvVarOverridesTest extends TestCase
 {

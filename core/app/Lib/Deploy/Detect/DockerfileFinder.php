@@ -99,8 +99,7 @@ final class DockerfileFinder
     /**
      * The first `EXPOSE`d port, in written order, that could be a web front door (a `/udp` one cannot serve HTTP), unless
      * it is no conventional web port and the image's own `HEALTHCHECK` probes another exposed one over HTTP; else the
-     * first port found, so a Dockerfile exposing only 22 still reports something. evcc exposes EEBus on 4712 before its
-     * UI on 7070, which its health check fetches; Keycloak exposes its UI on 8080 and is health-checked on 9000.
+     * first port found, so a Dockerfile exposing only 22 still reports something.
      */
     public static function exposedPortIn(string $contents): ?int
     {

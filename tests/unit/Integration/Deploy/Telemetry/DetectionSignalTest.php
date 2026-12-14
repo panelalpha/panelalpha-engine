@@ -10,14 +10,8 @@ use App\Lib\Deploy\Telemetry\DetectionSignal;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Unit tests for the "no recipe claimed this project" signal.
- *
- * Detection and the signal are exercised together wherever it is cheap to do
- * so: what matters is that a project the manifests do not claim raises the
- * event, and asserting that against a hand-written decision array would prove
- * only that the constant is spelled the same in two files.
- *
- * No Laravel dependencies — plain PHPUnit and a temp directory.
+ * The "no recipe claimed this project" signal, exercised through detection
+ * itself: a project the manifests do not claim raises the event.
  */
 class DetectionSignalTest extends TestCase
 {

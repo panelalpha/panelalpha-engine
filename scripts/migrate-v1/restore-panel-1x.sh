@@ -4,10 +4,9 @@
 #   bash restore-panel-1x.sh [<export dir>]      default /opt/panelalpha/panel-export
 #
 # The multi-server panel (/opt/panelalpha/app): an Engine installed on this host since is stopped first, because
-# both need ports 80 and 443: its
-# containers and its accounts' containers go, its tree, data and images stay, and
-# `cd /opt/panelalpha/shared-hosting && docker compose up -d` starts it again. The firewall goes back to
-# what it was (the old panel ran without ufw), and the old panel starts on its own volumes.
+# both need ports 80 and 443: its containers and its accounts' containers go, its tree, data and images stay, and
+# `cd /opt/panelalpha/shared-hosting && docker compose up -d` starts it again. The firewall goes back to what it was
+# (the old panel ran without ufw), and the old panel starts on its own volumes.
 #
 # The single-server panel (/opt/panelalpha/app-lite) keeps its database in Engine 1.0's database-core: when the Engine
 # on this host is 2.x and Engine 1.0 was moved aside by --migrate-v1, rollback-v1.sh puts Engine 1.0 back first, and

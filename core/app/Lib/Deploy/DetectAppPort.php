@@ -7,7 +7,7 @@ use App\Lib\Deploy\Port\ListeningSockets;
 
 /**
  * Which port the engine publishes: {@see ComposePortScan} reads what compose offers before the container exists,
- * {@see ListeningSockets} what it bound, catching an app ignoring $PORT behind a 502. No Laravel dependencies.
+ * {@see ListeningSockets} what it bound, catching an app ignoring $PORT behind a 502.
  */
 class DetectAppPort
 {

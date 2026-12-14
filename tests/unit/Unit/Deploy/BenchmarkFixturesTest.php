@@ -7,12 +7,8 @@ use App\Lib\Deploy\Platform\Strategies;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The fixture table in `scripts/tools/benchmark-deploys.sh`.
- *
- * Its expectations are strategy names, and a typo in one is a benchmark that
- * fails against a live host after twenty minutes of deploying. Checking them
- * against the strategies the engine actually ships costs nothing and moves
- * that failure to CI.
+ * The strategy names in the fixture table of `scripts/tools/benchmark-deploys.sh` exist, so a typo fails in CI rather
+ * than after a long benchmark run against a live host.
  *
  * See AGENTS.md §9.
  */
@@ -91,7 +87,7 @@ class BenchmarkFixturesTest extends TestCase
         // Each of these takes a different path through the build and the
         // caches: no build at all, the repo's own definition, a generated
         // Dockerfile. Railpack is not among them: every runtime it recognises
-        // has a platform now, and a recipe pinned to it holds for one deploy,
+        // has a platform, and a recipe pinned to it holds for one deploy,
         // so a warm rebuild would detect again and measure another strategy.
         foreach ([Strategies::STATIC, Strategies::COMPOSE, Strategies::DOCKERFILE,
                   Strategies::PHP, Strategies::LARAVEL, Strategies::NODE] as $strategy) {

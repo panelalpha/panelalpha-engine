@@ -12,20 +12,15 @@ use PHPUnit\Framework\TestCase;
  * rather than the slim one.
  *
  * The slim images carry no Python, no make and no C++ compiler, so a
- * dependency that runs `node-gyp rebuild` fails outright — the failure the
- * engine's own explainer names as `native-build-toolchain-missing`, seen on
- * code-server, cytube, habitica, kresus, lowdefy and termix. Fixing it by
- * installing the toolchain inside every build is not available: the host
- * build runs as the account's unprivileged uid, and `apt-get install` as a
- * non-root user stops on the dpkg lock. The image is the only place the
- * toolchain can come from.
+ * dependency that runs `node-gyp rebuild` fails outright
+ * (`native-build-toolchain-missing`). The host build runs as the account's
+ * unprivileged uid and cannot `apt-get install`, so the image is the only
+ * place the toolchain can come from.
  *
- * The other half of the test is that this does not cost the projects that do
- * not need it. `node-gyp-build`, `node-pre-gyp` and `node-addon-api` appear in
- * almost every mainstream Node application (n8n, directus, nocodb, outline,
- * budibase, medusa all carry several) and all of those ship prebuilt binaries
- * for linux-x64, so reading them would move a ~1.2GB image load onto projects
- * that install on the slim image exactly as before.
+ * `node-gyp-build`, `node-pre-gyp` and `node-addon-api` appear in almost every
+ * mainstream Node application and ship prebuilt binaries for linux-x64, so
+ * they alone do not move a ~1.2GB image load onto projects that install fine
+ * on the slim image.
  */
 class NodeNativeBuildImageTest extends TestCase
 {
@@ -44,9 +39,7 @@ class NodeNativeBuildImageTest extends TestCase
         parent::tearDown();
     }
 
-    // -------------------------------------------------------------------------
     // The swap itself
-    // -------------------------------------------------------------------------
 
     public function test_a_native_project_keeps_its_major_and_drops_slim(): void
     {
@@ -80,13 +73,11 @@ class NodeNativeBuildImageTest extends TestCase
         $this->assertSame(Images::NODE_IMAGE, Images::nodeImage($this->tmpDir));
     }
 
-    // -------------------------------------------------------------------------
     // git at build time
     //
     // The same swap, for a different missing binary. The generated Dockerfile
     // path runs `RUN {{ build_prerequisites }}` for every project; the host compile
     // path has no such line, and runs the slim image with no way to add one.
-    // -------------------------------------------------------------------------
 
     /**
      * github.com/jeremyckahn/chitchatter: `build` is
@@ -94,7 +85,7 @@ class NodeNativeBuildImageTest extends TestCase
      * and `vite-plugin-pwa` stamps a revision into the service worker with
      * `git rev-parse`.
      *
-     * The install and the transform both succeeded, and then:
+     * Without git, after a complete install and transform:
      *
      *     vite v6.4.2 building for production...
      *     ✓ 1120 modules transformed.
@@ -339,9 +330,8 @@ TS);
     }
 
     /**
-     * The generated Dockerfile and a host compile must name the same variant.
-     * This is the property that made the gate a shared method rather than a
-     * second copy of the rule.
+     * The generated Dockerfile and a host compile must name the same variant,
+     * so both use the one shared method.
      */
     public function test_the_dockerfile_and_the_host_path_agree(): void
     {
@@ -357,9 +347,7 @@ TS);
         );
     }
 
-    // -------------------------------------------------------------------------
     // Detection: what fires
-    // -------------------------------------------------------------------------
 
     public function test_binding_gyp_is_a_native_project(): void
     {
@@ -529,9 +517,7 @@ TS);
         $this->assertFalse(NodeRuntime::hasNativeDependency(ProjectContext::at($this->tmpDir)));
     }
 
-    // -------------------------------------------------------------------------
     // Detection: what must not fire
-    // -------------------------------------------------------------------------
 
     /**
      * The signal that is deliberately absent. Every one of these was present
@@ -553,14 +539,9 @@ TS);
     }
 
     /**
-     * A project that merely *resolves* the names gets nothing.
-     *
-     * This is the test that keeps the mainstream applications on the slim
-     * image: n8n, directus, medusa, nocodb, budibase and outline all carry
-     * several of these names and an install script for none of them, because
-     * a transitive dependency is enough to put the name in the lockfile.
-     * Reading that as "this compiles" would move a ~1.2GB image load onto
-     * every one of them.
+     * A project that merely *resolves* the names gets nothing: n8n, directus,
+     * medusa and the like carry several of them through transitive
+     * dependencies, with no install script, and stay on the slim image.
      */
     public function test_names_resolved_into_the_lock_without_an_install_script_do_not_fire(): void
     {
@@ -603,18 +584,16 @@ TS);
         $this->assertFalse(NodeRuntime::hasNativeDependency(ProjectContext::at($this->tmpDir)));
     }
 
-    // -------------------------------------------------------------------------
     // unzip at build time
     //
     // The third missing program, and the only one whose failure names no
     // program: `@puppeteer/browsers` extracts a downloaded Chrome with
     // `unzip`, falls back to the optional `yauzl`, and when that did not
     // install it says "Extraction failed: no zip archiver is available".
-    // -------------------------------------------------------------------------
 
     /**
      * github.com/Kevin-Liu-01/Claude-of-Tanks, a Vite frontend with puppeteer
-     * as a test-only devDependency, three failed deploys at `running`:
+     * as a test-only devDependency, on the slim image:
      *
      *     npm error path /app/node_modules/puppeteer
      *     npm error command sh -c node install.mjs
@@ -671,7 +650,6 @@ TS);
         $this->assertSame(Images::NODE_IMAGE, Images::nodeImage($this->tmpDir));
     }
 
-    // -------------------------------------------------------------------------
     // bzip2 at build time
     //
     // The same swap, for a third missing program. phantomjs-prebuilt's
@@ -685,7 +663,6 @@ TS);
     // The line naming bzip2 is the fourteenth of npm's block, past the twelve
     // lines a deploy reports, so no rule and no retry can see it; the image is
     // the only place the program can come from.
-    // -------------------------------------------------------------------------
 
     /**
      * github.com/mrwill84/DOClever declares `html-pdf`, which depends on
@@ -726,9 +703,7 @@ TS);
         $this->assertSame(Images::NODE_IMAGE, Images::nodeImage($this->tmpDir));
     }
 
-    // -------------------------------------------------------------------------
     // Fixtures
-    // -------------------------------------------------------------------------
 
     /**
      * A lockfile that lists $names in the tree, and records an install script

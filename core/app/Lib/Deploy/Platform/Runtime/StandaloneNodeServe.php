@@ -14,8 +14,7 @@ class StandaloneNodeServe
     public const FILENAME = 'panelalpha.serve.mjs';
 
     /**
-     * Server files a host compile might produce, first match wins; the serve
-     * script is rendered with the same list.
+     * Server files a host compile might produce, first match wins; the serve script is rendered with the same list.
      *
      * @var list<string>
      */
@@ -35,8 +34,8 @@ class StandaloneNodeServe
     public const STRATEGIES = ['nuxt', 'tanstack-start'];
 
     /**
-     * Output directories the serve script may read; all are bind-mounted so
-     * the runtime probe works whichever the build emitted.
+     * Output directories the serve script may read; all are bind-mounted so the runtime probe works whichever
+     * the build emitted.
      *
      * @var list<string>
      */
@@ -65,8 +64,8 @@ class StandaloneNodeServe
     }
 
     /**
-     * Lists Nitro server entries below the project. Nitro writes `.output`
-     * beside the Vite root, which a workspace (wemux) keeps in apps/web.
+     * Lists Nitro server entries below the project: Nitro writes `.output` beside the Vite root, which a
+     * workspace may keep in apps/web.
      *
      * @return list<string>
      */
@@ -131,8 +130,8 @@ class StandaloneNodeServe
     }
 
     /**
-     * bun.lock projects compile and run under bun, everything else on node:
-     * mixing the two leaves bun-only packages unresolved at request time.
+     * bun.lock projects compile and run under bun, everything else on node: mixing the two leaves bun-only
+     * packages unresolved at request time.
      */
     public static function startCommand(string $image): string
     {

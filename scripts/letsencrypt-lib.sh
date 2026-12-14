@@ -13,14 +13,10 @@
 #                              What a fresh install serves, having been given
 #                              no name to ask for.
 #
-# Either can be the served one -- whichever was installed last wins, and
-# le_served_lineage reads crt/server.cert to say which it is. Whatever is
-# served lives in crt/server.cert + crt/server.key, which is what core's
-# nginx loads on :2011. Renewal never edits that pair by itself:
-# `certbot renew` runs inside the certbot container, where neither this tree
-# nor docker exist, so a certbot deploy hook cannot copy anything. Instead
-# letsencrypt-renew.sh calls install_lineage after renewing, and that copies
-# only when the file changed.
+# Whichever was installed last is served from crt/server.cert + crt/server.key,
+# which core's nginx loads on :2011. `certbot renew` runs in the certbot
+# container, which cannot reach this tree, so letsencrypt-renew.sh calls
+# install_lineage after renewing; it copies only when the file changed.
 
 LE_ENGINE_DIR="${LE_ENGINE_DIR:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)}"
 LE_COMPOSE_FILE="${LE_ENGINE_DIR}/docker-compose.yml"
@@ -231,8 +227,8 @@ le_cert_names() {
 }
 
 # Which lineage crt/server.cert currently holds, by the names on it rather
-# than its bytes: a lineage renewed a moment ago no longer matches byte for
-# byte, but it is still the one being served. Prints nothing when the served
+# than its bytes: a freshly renewed lineage differs byte for byte but is
+# still the one being served. Prints nothing when the served
 # certificate is neither of ours -- the installer's self-signed pair, or an
 # operator's own.
 le_served_lineage() {
@@ -247,11 +243,9 @@ le_served_lineage() {
     done
 }
 
-# Copy a lineage over the served pair. Nothing happens when the served files
-# already hold that certificate, so cron can call this every run; when they
-# do change, core's nginx is reloaded -- it reads the files only at start
-# or reload, and the old request script did neither, which left the fresh
-# certificate on disk and the self-signed one on :2011 until the next reboot.
+# Copy a lineage over the served pair and reload core's nginx, which reads the
+# files only at start or reload. Nothing happens when the served files already
+# hold that certificate, so cron can call this every run.
 #
 #   install_lineage NAME [TARGET_BASENAME]
 #
@@ -283,21 +277,9 @@ le_install_lineage() {
     chmod 644 "$cert"
     chmod 600 "$key"
 
-    # The pair has to go together, and nginx will not say so if it does not.
-    # Given a certificate and a key that do not match, `nginx -t` passes, nginx
-    # starts, nothing is logged -- and then *every* TLS handshake is refused
-    # with `SSL alert number 40`. On crt/server.cert that takes the whole
-    # control plane down: no GET /system/info, no MCP, no deploys, and it reads
-    # as a network fault.
-    #
-    # A rotation can leave crt/server.cert holding one certificate and
-    # crt/server.key holding another's key; the API then answers nothing on
-    # :2011 until the .bak pair is put back.
-    #
-    # Checked *before* the reload, so a bad lineage leaves the previous pair
-    # in place and the engine still serving, rather than replacing it with one
-    # that cannot complete a handshake. Putting the backup back is what the
-    # .bak files are for; this is the case that needs them.
+    # With a certificate and key that do not match, `nginx -t` passes and then
+    # every TLS handshake fails, taking the API on :2011 down. Checked before
+    # the reload, so a bad lineage leaves the previous (.bak) pair serving.
     if ! le_cert_key_match "$cert" "$key"; then
         le_warn "Refusing ${name}: crt/${target}.cert and crt/${target}.key are not a pair"
         [ -f "${cert}.bak" ] && cp -f "${cert}.bak" "$cert"
@@ -309,7 +291,7 @@ le_install_lineage() {
     le_info "Installed ${name} as crt/${target}.cert"
 
     # Reload nginx inside core, not the container: core also runs the queue
-    # workers now, and restarting it would kill every deploy in flight.
+    # workers, and restarting it would kill every deploy in flight.
     # Restart nginx through s6 only when the process itself is down.
     if [ "$target" = "server" ]; then
         # PanelAlpha Connect pins this key. Tell it before nginx serves the new
@@ -329,17 +311,10 @@ le_install_lineage() {
 }
 
 # Whether a certificate file and a private key file are a pair, compared by
-# their public halves. The certificate carries the public half; the key file
-# carries it too, inside the private half; the pair matches exactly when those
-# are equal.
+# their public halves (the shell side of App\Lib\Ssl\KeyPair; openssl because
+# renewal runs from host cron, when the engine container may be down).
 #
 #   le_cert_key_match CERT KEY
-#
-# Same reasoning as {@see \App\Lib\Ssl\KeyPair}, which is the PHP side of this
-# and explains it in full. Kept here as openssl rather than shelling into
-# artisan because renewal runs from cron on the host, with no guarantee the
-# engine container is up -- and it is called at exactly the moment it may not
-# be.
 le_cert_key_match() {
     local cert="$1" key="$2" cert_pub key_pub
     [ -f "$cert" ] && [ -f "$key" ] || return 1

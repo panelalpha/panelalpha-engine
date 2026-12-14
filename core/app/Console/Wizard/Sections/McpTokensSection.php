@@ -18,15 +18,9 @@ use Throwable;
 use function Laravel\Prompts\select;
 
 /**
- * Tokens for AI assistants, and which commands each may call.
- *
- * Two scopes, and the difference between them is the thing an operator most
- * often has backwards. **Global scope** is what this engine offers at all, in
- * `.env`; widening it is the only way to make a command reachable by anybody.
- * **Per-token scope** is one assistant's share of that; narrowing it is the
- * only way to keep a command from one assistant without keeping it from
- * everyone. Side by side, with both stated in the header, is what makes that
- * legible.
+ * Tokens for AI assistants, and which commands each may call. **Global scope** (`.env`) is what this engine
+ * offers at all; widening it is the only way to make a command reachable. **Per-token scope** is one
+ * assistant's share of that; narrowing it keeps a command from that assistant only.
  */
 class McpTokensSection implements Section
 {

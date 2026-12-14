@@ -2,10 +2,9 @@
 #
 # An engine image built here counts only when it was built from the engine tree's sources: its
 # panelalpha.sources.sha256 label holds the hash of its Dockerfile and the context files that Dockerfile copies. The
-# webserver images keep one tag per release (v2.5.0), and `pull_policy: missing` starts whatever copy the host has,
-# so without this a fix inside an image (OpenLiteSpeed's lswsctrl wrapper) never reached a host that had built the
-# image before. Sourced by webserver.sh, which defines compose(); installer.sh carries the same functions, as it runs
-# before the tree is on the host.
+# webserver images keep one tag per release and `pull_policy: missing` starts whatever copy the host has, so a changed
+# image would otherwise never replace one built before. Sourced by webserver.sh, which defines compose(); installer.sh
+# carries the same functions, as it runs before the tree is on the host.
 
 # The build context paths a Dockerfile's COPY and ADD read, skipping COPY --from and here-documents, which are text in
 # the Dockerfile itself.

@@ -6,12 +6,8 @@ use App\Lib\Deploy\Inspect\DeploymentSnapshot;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The deployed snapshot next to the current files.
- *
- * `drift` is the field an operator reads first, so what does and does not
- * count as drift is worth pinning down: a project that has never deployed has
- * none, a port frozen as a string is not drift against the same port as an
- * integer, and a strategy that changed is.
+ * The deployed snapshot next to the current files. What counts as `drift`: none for a project that never deployed, none
+ * for a port frozen as a string against the same integer, but a changed strategy is.
  */
 class DeploymentSnapshotTest extends TestCase
 {

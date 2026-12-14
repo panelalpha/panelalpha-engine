@@ -41,14 +41,10 @@ class JavaRuntimeTest extends TestCase
     }
 
     /**
-     * The build tools' own jars are not the application.
-     *
-     * Every Gradle project ships `gradle/wrapper/gradle-wrapper.jar` and every
-     * Maven-wrapper project `.mvn/wrapper/maven-wrapper.jar`, both inside the
-     * depth window the reactor fallback searches. With the build having
-     * produced nothing, the wrapper was the only jar found, so the container
-     * ran `java -jar gradle/wrapper/gradle-wrapper.jar` and restart-looped —
-     * where the honest one-line message had said what was wrong.
+     * The build tools' own jars are not the application: every Gradle project
+     * ships `gradle/wrapper/gradle-wrapper.jar` and every Maven-wrapper project
+     * `.mvn/wrapper/maven-wrapper.jar`, both inside the depth window the reactor
+     * fallback searches.
      */
     public function test_a_build_tool_wrapper_is_never_started_as_the_application(): void
     {
@@ -59,12 +55,9 @@ class JavaRuntimeTest extends TestCase
     }
 
     /**
-     * Depth first, size second — which is what the fallback always claimed.
-     *
-     * `maven-dependency-plugin:copy-dependencies` fills `target/dependency/`
-     * with the whole classpath, and sorting the whole result set by size makes
-     * a 900 KB `spring-core.jar` beat the 40 KB application jar beside it. The
-     * container then dies on `no main manifest attribute`.
+     * Depth first, size second: `maven-dependency-plugin:copy-dependencies`
+     * fills `target/dependency/` with the whole classpath, where size alone
+     * would make a 900 KB `spring-core.jar` beat the 40 KB application jar.
      */
     public function test_a_copied_dependency_never_outranks_the_application_jar(): void
     {
@@ -74,7 +67,7 @@ class JavaRuntimeTest extends TestCase
         ]));
     }
 
-    /** `xargs` split on whitespace; the path is read back whole now. */
+    /** `xargs` splits on whitespace, so the path is read back whole. */
     public function test_a_jar_whose_path_contains_a_space_is_still_found(): void
     {
         $this->assertSame('./my app/target/app.jar', $this->jarChosenIn([
@@ -98,8 +91,8 @@ class JavaRuntimeTest extends TestCase
      * Runs the real generated command against a real directory tree and
      * reports which jar it picked, or '' when it refused to start one.
      *
-     * Executed rather than pattern-matched: every defect above was in what the
-     * pipeline *does*, and a test that only greps the string cannot see it.
+     * Executed rather than pattern-matched: what matters is what the pipeline
+     * *does*.
      *
      * @param array<string, int> $files relative path => size in bytes
      * @param list<string> $withoutMain jars written with no Main-Class

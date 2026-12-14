@@ -95,13 +95,8 @@ class ServiceEnvironmentTest extends TestCase
     }
 
     /**
-     * GoatCounter's, verbatim. A map with one entry whose *value* contains an
-     * `=` was read as a list, so the caller appended with `$environment[] =`
-     * onto an associative array, Yaml::dump emitted an integer key, and
-     * compose refused the file the engine had just written over the
-     * customer's own:
-     *
-     *     non-string key in services.goatcounter-postgres.environment: 0
+     * GoatCounter's, verbatim: a map with one entry whose value contains `=` is still a map, so the dump keeps string keys
+     * (compose refuses `non-string key in services.goatcounter-postgres.environment: 0`).
      */
     public function test_a_map_whose_value_contains_an_equals_is_not_a_list(): void
     {

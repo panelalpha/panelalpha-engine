@@ -10,8 +10,8 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * Older panels stored a project's rule without its username, and such a rule is
- * no longer served. The upgrade gives it the project its upstream names.
+ * A rule stored by older panels without its username is not served, so the
+ * upgrade gives it the project its upstream names.
  */
 class ProxyRuleOrphanAdoptionTest extends TestCase
 {

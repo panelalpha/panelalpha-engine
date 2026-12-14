@@ -53,7 +53,7 @@ class PhpIniDefaultsTest extends TestCase
      * php.ini-production spells this "GPCS", dropping the `E` that merges the
      * container environment into $_SERVER and $_ENV -- which is how the engine
      * hands a project most of what it knows. Leaving it unset keeps the
-     * compiled-in EGPCS, so this change is the disclosure and nothing else.
+     * compiled-in EGPCS.
      */
     public function test_the_container_environment_still_reaches_superglobals(): void
     {

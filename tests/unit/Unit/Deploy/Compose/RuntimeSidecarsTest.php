@@ -16,13 +16,8 @@ use Tests\Support\RuntimeSidecarsFixtures;
 use Tests\Support\TestNetwork;
 
 /**
- * What a project's own compose file contributes to a deploy.
- *
- * What is dropped matters as much as what is kept: the workstation
- * application service, the mail catcher, the published host ports, the
- * networks that do not exist inside an account. And what survives has its
- * credentials pinned, because a datastore that regenerates its password on
- * every deploy locks the application out of data it wrote yesterday.
+ * What a project's own compose file contributes to a deploy: the workstation app service, mail catchers, published host
+ * ports and foreign networks are dropped, and kept datastores get pinned credentials so their data stays readable.
  */
 class RuntimeSidecarsTest extends TestCase
 {
@@ -48,15 +43,8 @@ class RuntimeSidecarsTest extends TestCase
     }
 
     /**
-     * dpaste's shape: the application keeps its sqlite database on a named
-     * volume its file declares, and says so in its own environment.
-     *
-     * The deploy replaces that app service with a build of the same
-     * repository, so everything the service said about where the application
-     * keeps its state — and what environment it runs with — has to survive
-     * being dropped. Otherwise the replacement starts with no database at all
-     * (`sqlite3.OperationalError: unable to open database file`) and
-     * restart-loops.
+     * dpaste's shape: the application keeps its sqlite database on a named volume its file declares, and says so in its own
+     * environment. The deploy replaces that service with a build, so its volumes and environment must carry over.
      */
     private const APP_STATE = <<<'YAML'
     services:
@@ -233,8 +221,7 @@ class RuntimeSidecarsTest extends TestCase
 
     public function test_a_reference_to_a_dropped_service_is_removed(): void
     {
-        // Compose refuses to start a stack that depends on a service the file
-        // no longer defines.
+        // Compose refuses to start a stack that depends on a service the file does not define.
         $result = $this->extract(<<<'YAML'
         services:
           db:
@@ -335,9 +322,7 @@ class RuntimeSidecarsTest extends TestCase
 
     public function test_a_harvested_database_with_no_credentials_gets_the_accounts_own(): void
     {
-        // Phorge's recipe ships exactly this: a mysql service with no
-        // environment at all. It used to come up as app/app with root@'%'
-        // on `app` too.
+        // Phorge's recipe ships exactly this: a mysql service with no environment at all.
         $passwords = SidecarPasswords::derived('account-seed');
         $result = RuntimeSidecars::fromYaml(
             "services:\n  db:\n    image: mysql:8.0\n    volumes:\n      - db:/var/lib/mysql\nvolumes:\n  db: {}\n",
@@ -496,8 +481,8 @@ class RuntimeSidecarsTest extends TestCase
     }
 
     /**
-     * Shlink's dev compose: its databases run as the laptop's uid with their
-     * data directory in the checkout, and MySQL refused to initialise there.
+     * Shlink's dev compose runs its databases as the laptop's uid with their
+     * data directory in the checkout, where MySQL cannot initialise.
      */
     public function test_a_kept_datastore_runs_as_its_own_user_on_a_volume(): void
     {
@@ -788,8 +773,7 @@ class RuntimeSidecarsTest extends TestCase
 
     public function test_a_required_secret_reference_is_not_flagged_as_published(): void
     {
-        // Nothing in UTASK's harvested env is a secret-like key with a literal
-        // value — the regression this must not fire on.
+        // Nothing in UTASK's harvested env is a secret-like key with a literal value, so this must not fire.
         $result = RuntimeSidecars::fromYaml(self::UTASK, false, null, 'github.com/ovh/utask');
 
         $this->assertSame([], $result['published_secrets']);
@@ -985,8 +969,8 @@ class RuntimeSidecarsTest extends TestCase
     #[DataProvider('ourShoppingListImages')]
     public function test_a_service_built_from_the_repo_is_the_app_not_a_sidecar(string $image): void
     {
-        // our-shopping-list: its `app` was kept beside the generated one and
-        // the deploy died on `dependency cycle detected: app -> app`.
+        // our-shopping-list: keeping its `app` beside the generated one would be
+        // `dependency cycle detected: app -> app`.
         $yaml = <<<YAML
         services:
           app:
@@ -1084,19 +1068,9 @@ class RuntimeSidecarsTest extends TestCase
     }
 
     /**
-     * Bolt's shape: a kept nginx in front reaches the application by the
-     * service name inside its own config — `fastcgi_pass php:9000` — so the
-     * generated `app` has to answer to `php` as well.
-     *
-     * The stack restart-looped with
-     *
-     *     nginx: [emerg] host not found in upstream "php" in
-     *     /etc/nginx/conf.d/default.conf:22
-     *
-     * because the engine dropped the file's `php` service and built its own
-     * under `app`, and nothing rewrote the reference: it is in a config file
-     * the engine does not generate. The same line appeared for Bitpoll, CTFd
-     * and Offen, which is a general fault rather than a bad repository.
+     * Bolt's shape: a kept nginx reaches the application by its service name inside its own config
+     * (`fastcgi_pass php:9000`), a file the engine does not generate, so the generated `app` also answers to `php`.
+     * Bitpoll, CTFd and Offen have the same shape.
      */
     public function test_a_kept_proxy_names_the_app_it_fronted(): void
     {
@@ -1122,8 +1096,7 @@ class RuntimeSidecarsTest extends TestCase
 
     public function test_a_files_app_is_named_by_a_kept_sibling_even_when_it_comes_first(): void
     {
-        // Compose files are often written app-first, which used to decide
-        // whether the alias was collected at all.
+        // Compose files are often written app-first; the alias is collected either way.
         $result = $this->extract(<<<'YAML'
         services:
           ctfd:

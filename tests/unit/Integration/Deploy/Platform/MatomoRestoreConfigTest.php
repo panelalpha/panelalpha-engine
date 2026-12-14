@@ -12,8 +12,8 @@ use Tests\Support\TestNetwork;
  * Matomo's restore-config, run as a rebuild's entrypoint runs it.
  *
  * Writing the database section over a database the installer never finished
- * made Matomo call itself installed over empty tables and refuse to run its
- * installer at all. The check is a `php -r` against the account's database,
+ * would make Matomo call itself installed over empty tables and refuse to run
+ * its installer. The check is a `php -r` against the account's database,
  * faked here by a `php` that exits with a scripted code per call: 0 a
  * superuser exists, 1 no finished install, 2 the database is unreachable.
  */
