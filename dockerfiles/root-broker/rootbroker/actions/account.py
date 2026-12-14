@@ -142,10 +142,10 @@ ACCOUNT_COMMANDS = {
     ),
     'selfSignedCertificate': Action(
         (path(CREATE_PRIVATE, ENGINE, writes=True), path(CREATE, ENGINE, writes=True), plain(values.certificate_subject),
-         plain(values.hostname)),
-        lambda key, cert, subject, domain: [
+         plain(values.hostname), every(values.hostname)),
+        lambda key, cert, subject, domain, aliases: [
             'openssl', 'req', '-x509', '-newkey', 'rsa:4096', '-keyout', key, '-out', cert, '-sha256', '-days', '365',
-            '-nodes', '-subj', subject, '-addext', 'subjectAltName=DNS:' + domain,
+            '-nodes', '-subj', subject, '-addext', 'subjectAltName=' + ','.join('DNS:' + n for n in [domain, *aliases]),
         ],
     ),
 }

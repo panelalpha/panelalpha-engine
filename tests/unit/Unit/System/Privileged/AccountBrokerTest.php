@@ -182,6 +182,10 @@ final class AccountBrokerTest extends TestCase
             fn () => Privileged::account()->selfSignedCertificate('/opt/panelalpha/shared-hosting/users/u/ssl-certs/my site.key', '/opt/panelalpha/shared-hosting/users/u/ssl-certs/my site.crt', '/C=US/O=PanelAlpha/CN=a.com', '*.a.com'),
             self::asked('selfSignedCertificate', '/opt/panelalpha/shared-hosting/users/u/ssl-certs/my site.key', '/opt/panelalpha/shared-hosting/users/u/ssl-certs/my site.crt', '/C=US/O=PanelAlpha/CN=a.com', '*.a.com'),
         ];
+        yield 'selfSignedCertificate, with aliases' => [
+            fn () => Privileged::account()->selfSignedCertificate('/opt/panelalpha/shared-hosting/users/u/ssl-certs/a.com.key', '/opt/panelalpha/shared-hosting/users/u/ssl-certs/a.com.crt', '/C=US/O=PanelAlpha/CN=a.com', 'a.com', 'www.a.com', '*.b.a.com'),
+            self::asked('selfSignedCertificate', '/opt/panelalpha/shared-hosting/users/u/ssl-certs/a.com.key', '/opt/panelalpha/shared-hosting/users/u/ssl-certs/a.com.crt', '/C=US/O=PanelAlpha/CN=a.com', 'a.com', 'www.a.com', '*.b.a.com'),
+        ];
         yield 'makeFolder' => [
             fn () => Privileged::accountFileManager(1004, 1005)->makeFolder('/home/u/my dir/new', true),
             self::asked('makeFolder', '1004', '1005', '/home/u/my dir/new', '1'),
@@ -378,6 +382,7 @@ final class AccountBrokerTest extends TestCase
         yield 'subject that is an option' => [fn (AccountCommands $commands) => $commands->selfSignedCertificate('/c/a.key', '/c/a.crt', '-config', 'a.com')];
         yield 'domain adding a SAN entry' => [fn (AccountCommands $commands) => $commands->selfSignedCertificate('/c/a.key', '/c/a.crt', '/CN=a.com', 'a.com,IP:'.TestNetwork::public(4))];
         yield 'domain with a space' => [fn (AccountCommands $commands) => $commands->selfSignedCertificate('/c/a.key', '/c/a.crt', '/CN=a.com', 'a.com b')];
+        yield 'alias adding a SAN entry' => [fn (AccountCommands $commands) => $commands->selfSignedCertificate('/c/a.key', '/c/a.crt', '/CN=a.com', 'a.com', 'www.a.com,IP:'.TestNetwork::public(4))];
         yield 'negative log line count' => [fn (AccountCommands $commands) => $commands->lastLinesOfLog(1004, 1005, '/opt/x/users/u/log/php/error.log', -5)];
     }
 

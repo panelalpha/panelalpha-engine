@@ -272,9 +272,35 @@ class DomainAddressChangeTest extends TestCase
         $this->assertSame([], $this->portChanges);
     }
 
-    private function change(): DomainAddressChange
+    public function test_the_ports_a_domain_already_has_sent_back_change_nothing_on_any_project(): void
     {
-        $ports = new class (Mockery::mock(System::class), new PublicRoutingGrants, $this) extends HttpsPortsChange {
+        $user = $this->project('blog', deployed: true, template: 'wordpress');
+        $main = $user->getMainDomain();
+        $change = $this->change(new HttpsPortsChange(Mockery::mock(System::class), new PublicRoutingGrants));
+
+        foreach ([['https_ports' => [443]], ['https_port' => 443], ['https_ports' => [443], 'https_port' => 443]] as $params) {
+            $this->assertNull($change->apply($user, $main, $params), json_encode($params));
+        }
+        $this->assertSame(0, $this->redeploys);
+        $this->assertRefused(HttpsPorts::PORTS_KEY, 'https_ports_container_only', fn () => $change->apply($user, $main, ['https_ports' => [443, 8443]]));
+    }
+
+    public function test_main_false_changes_nothing_on_an_addon_and_never_unsets_the_main_domain(): void
+    {
+        $user = $this->project('shop', deployed: true);
+        $addon = $this->addon($user, 'shop.example.com');
+
+        $this->assertNull($this->change()->apply($user, $addon, ['main' => false]));
+        $this->assertSame(['shop.example.com' => 'addon', 'shop.example.test' => 'main'], Domain::query()->orderBy('domain')->pluck('type', 'domain')->all());
+
+        $this->assertRefused('main', DomainAddressChange::MAIN_REQUIRED, fn () => $this->change()->apply($user, $user->getMainDomain(), ['main' => false]));
+        $this->assertSame('shop.example.test', User::findByUsernameOrFail('shop')->domain);
+        $this->assertSame(0, $this->redeploys);
+    }
+
+    private function change(?HttpsPortsChange $ports = null): DomainAddressChange
+    {
+        $ports ??= new class (Mockery::mock(System::class), new PublicRoutingGrants, $this) extends HttpsPortsChange {
             public function __construct(System $system, PublicRoutingGrants $grants, private DomainAddressChangeTest $test)
             {
                 parent::__construct($system, $grants);

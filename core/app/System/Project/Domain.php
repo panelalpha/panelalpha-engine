@@ -119,9 +119,12 @@ class Domain implements IssuableDomain
         }
     }
 
+    /** A name added back without SSL takes nothing over: the edge webservers render a TLS block for any certificate on disk. */
     private function carriesKeptCertificate(): bool
     {
-        return KeptCertificate::isKeptFor($this->userModel(), $this->model->domain) && $this->hasSslCertificate();
+        return $this->model->sslEnabled()
+            && KeptCertificate::isKeptFor($this->userModel(), $this->model->domain)
+            && $this->hasSslCertificate();
     }
 
     private function replaceLeftoverCertificate(): void
@@ -167,6 +170,8 @@ class Domain implements IssuableDomain
         VhostLock::run(function (): void {
             if ($this->model->sslEnabled() && ! $this->hasSslCertificate()) {
                 $this->generateCertificate();
+            } elseif ($this->model->sslEnabled()) {
+                $this->refreshSelfSignedNames();
             }
             $this->project->rebuildDomain($this->model);
             $this->hostWebserver()->rebuildDomainConfig($this->model);
@@ -435,14 +440,57 @@ class Domain implements IssuableDomain
     }
 
     /**
-     * The name is in subjectAltName, which clients match and which has no length
-     * limit; it is the CN too only when it fits there.
+     * The name and its aliases are in subjectAltName, which clients match and which has no length limit; the name is
+     * the CN too only when it fits there.
      *
      * @return list<string>
      */
     private function selfSignCommand(string $keyFile, string $certFile): array
     {
-        return Privileged::account()->selfSignedCertificate($keyFile, $certFile, $this->selfSignSubject(), $this->model->domain);
+        return Privileged::account()->selfSignedCertificate($keyFile, $certFile, $this->selfSignSubject(), ...$this->selfSignedNames());
+    }
+
+    /**
+     * The domain first, then its aliases, as the vhost answers to them.
+     *
+     * @return list<string>
+     */
+    private function selfSignedNames(): array
+    {
+        $names = [$this->model->domain];
+        foreach ($this->model->getAliases() as $alias) {
+            $alias = strtolower(rtrim(trim((string) $alias), '.'));
+            if ($alias !== '' && ! in_array($alias, $names, true)) {
+                $names[] = $alias;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * The engine's own self-signed certificate follows the aliases, which are added after it was made; a certificate
+     * an authority issued or somebody installed is never replaced here.
+     */
+    private function refreshSelfSignedNames(): void
+    {
+        if ($this->model->domain == Setting::get('vhost-default-ip-domain')
+            || $this->fileExists($this->certFile(self::ISSUED_MARK))) {
+            return;
+        }
+        $info = $this->getSslCertificateInfo();
+        if (! $this->isSelfSignedByTheEngine($info) || $this->isTheServersCertificate((string) $info['certificate'])) {
+            return;
+        }
+        $held = array_map(static fn (mixed $name): string => strtolower(rtrim((string) $name, '.')), (array) ($info['domains'] ?? []));
+        $wanted = $this->selfSignedNames();
+        sort($held);
+        sort($wanted);
+        if (array_values(array_unique($held)) === $wanted) {
+            return;
+        }
+
+        $this->generateSelfSignedCertificate();
     }
 
     private function selfSignSubject(): string

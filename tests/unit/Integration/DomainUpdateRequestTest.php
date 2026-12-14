@@ -43,6 +43,13 @@ class DomainUpdateRequestTest extends TestCase
         ], $this->rules())->fails());
     }
 
+    public function test_main_false_passes_and_main_takes_only_a_boolean(): void
+    {
+        $this->assertFalse(Validator::make(['main' => false], $this->rules())->fails());
+        $this->assertFalse(Validator::make(['main' => true], $this->rules())->fails());
+        $this->assertTrue(Validator::make(['main' => 'yes-please'], $this->rules())->fails());
+    }
+
     public function test_a_non_boolean_redirect_enabled_still_fails(): void
     {
         $this->assertTrue(Validator::make(['redirect_enabled' => 'yes-please'], $this->rules())->fails());

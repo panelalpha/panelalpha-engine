@@ -38,7 +38,7 @@ If you create a project without naming a domain, the engine picks the best publi
 
 **A `.local` name is not a public website.** The application built and started correctly; it has no address the world can reach. This is why such deploys are marked `partial`. Attach a domain you control before putting more work into the site.
 
-A `panelalpha.online` name is yours for as long as the project exists, and is released again when you remove it. The same goes for a staging copy or clone that got a name of its own there, and for a create or copy that fails: the name it was given is released with it.
+A `panelalpha.online` name is yours for as long as the project exists, and is released again when you remove it. A domain that is itself such a name answers only through it: removing that tunnel takes the site off the internet, so the engine asks for `confirm` first and refuses the removal without it (`confirm_required`). The same goes for a staging copy or clone that got a name of its own there, and for a create or copy that fails: the name it was given is released with it.
 
 PanelAlpha Online serves those names through its own proxy, which passes a request on without a `multipart/form-data` body; pages, downloads and a form that posts only plain fields are unaffected, while **every upload sent through such a name fails**: a file in phpMyAdmin, a media file in WordPress ([phpMyAdmin](../05-capabilities/databases.md#troubleshooting)). A name that points straight at the server takes the same upload at once.
 

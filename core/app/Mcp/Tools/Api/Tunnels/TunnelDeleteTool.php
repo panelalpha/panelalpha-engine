@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Remove a public tunnel hostname
 
-    Cloudflare tunnels lose their DNS record and ingress rule. A PanelAlpha Online hostname is released here and at the proxy, so the label can be taken again. A remote delete that fails is logged rather than raised: the local row goes either way, and the registration then expires on its own. The hostname's registration is gone for good; this cannot be undone. Ask the operator to confirm first.
+    Cloudflare tunnels lose their DNS record and ingress rule. A PanelAlpha Online hostname is released here and at the proxy, so the label can be taken again. A remote delete that fails is logged rather than raised: the local row goes either way, and the registration then expires on its own. The hostname's registration is gone for good; this cannot be undone. Ask the operator to confirm first. The PanelAlpha Online name a domain is itself called by is the address its site answers on: it is removed only with `confirm` true, else the call is refused with 422 `confirm_required`.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -46,6 +46,16 @@ class TunnelDeleteTool extends ApiTool
     }
 
     /**
+     * @return array<int, string>
+     */
+    protected function queryParams(): array
+    {
+        return [
+            'confirm',
+        ];
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function argumentNames(): array
@@ -64,7 +74,7 @@ class TunnelDeleteTool extends ApiTool
             'name' => $schema->string()->required(),
             'domain' => $schema->string()->required(),
             'hostname' => $schema->string()->required(),
-            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
+            'confirm' => $schema->boolean()->description('True once the operator agreed. Needed to remove the PanelAlpha Online name the domain itself is called by, which takes its site off the internet.')->required(),
         ];
     }
 }

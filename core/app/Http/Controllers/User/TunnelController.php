@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers\User;
 
+use App\Exceptions\ProblemException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\TunnelStoreRequest;
 use App\Http\Resources\TunnelCollection;
 use App\Http\Resources\TunnelResource;
+use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Integrations\Tunnels\TunnelManager;
 use App\Lib\Apis\Cloudflare\CloudflareException;
 use App\Lib\Apis\Cloudflare\CloudflareFailure;
@@ -15,6 +17,7 @@ use App\Models\Domain;
 use App\Models\Tunnel;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
@@ -223,26 +226,34 @@ class TunnelController extends Controller
             .'is logged rather than raised: the local row goes either way, and the registration then expires '
             .'on its own. '
             .'The hostname\'s registration is gone for good; this cannot be undone. Ask the operator to confirm '
-            .'first.',
+            .'first. The PanelAlpha Online name a domain is itself called by is the address its site answers on: '
+            .'it is removed only with `confirm` true, else the call is refused with 422 `confirm_required`.',
         security: [['bearerAuth' => []]],
         tags: ['Tunnels'],
         parameters: [
             new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'domain', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'hostname', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(
+                name: 'confirm',
+                description: 'True once the operator agreed. Needed to remove the PanelAlpha Online name the domain itself is called by, which takes its site off the internet.',
+                in: 'query',
+                required: false,
+                schema: new OA\Schema(type: 'boolean'),
+            ),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Tunnel removed', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'success', type: 'boolean', example: true)],
             )),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Removal failed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Removal failed, or `confirm_required` for the name the domain itself is called by', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
      * Remove a public tunnel hostname.
      */
-    public function destroy(string $username, string $domain, string $hostname): JsonResponse
+    public function destroy(Request $request, string $username, string $domain, string $hostname): JsonResponse
     {
         [$user, $domainModel] = $this->resolve($username, $domain);
 
@@ -253,6 +264,7 @@ class TunnelController extends Controller
         ) {
             abort(new JsonResponse(['message' => 'Tunnel not found'], 404));
         }
+        self::refuseUnconfirmedSiteAddress($request, $domainModel, $tunnel);
 
         try {
             TunnelManager::removeTunnel($user, $tunnel);
@@ -261,6 +273,29 @@ class TunnelController extends Controller
         }
 
         return new JsonResponse(['success' => true]);
+    }
+
+    /**
+     * The name the domain is itself called by carries its site: without it the edge stops forwarding there, and
+     * nothing on the engine brings it back.
+     *
+     * @throws ProblemException 422 confirm_required
+     */
+    private static function refuseUnconfirmedSiteAddress(Request $request, Domain $domain, Tunnel $tunnel): void
+    {
+        if ($request->boolean('confirm')
+            || $tunnel->purpose() !== Tunnel::PURPOSE_DEFAULT
+            || ! PanelAlphaConnect::servesItsOwnPublicName((string) $domain->domain, (string) $tunnel->hostname, (string) $tunnel->provider)
+        ) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'confirm',
+            'confirm_required',
+            "'{$tunnel->hostname}' is the address '{$domain->domain}' answers on: removing it takes the site off the "
+            .'internet. Send confirm: true once the operator agreed.',
+        );
     }
 
     /**

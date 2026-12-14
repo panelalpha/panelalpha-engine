@@ -24,6 +24,8 @@ class DomainAddressChange
 {
     public const MAIN_PORT_REMOVED = 'https_port_main_removed';
 
+    public const MAIN_REQUIRED = 'main_domain_required';
+
     public function __construct(
         private readonly HttpsPortsChange $ports,
         private readonly ProjectRebuild $rebuild,
@@ -40,15 +42,21 @@ class DomainAddressChange
      */
     public function apply(User $user, Domain $domain, array $params): ?Task
     {
+        if (($params['main'] ?? null) === false && $domain->type === 'main') {
+            throw ProblemException::one('main', self::MAIN_REQUIRED, "{$domain->domain} is the project's main domain: "
+                .'make another domain the main one instead.');
+        }
         $makeMain = ($params['main'] ?? false) === true && $domain->type !== 'main';
-        $portsAsked = array_key_exists(HttpsPorts::PORTS_KEY, $params) || array_key_exists(HttpsPorts::MAIN_KEY, $params);
+        $mainBefore = HttpsPorts::main($domain);
+        $ports = array_values(array_unique($params[HttpsPorts::PORTS_KEY] ?? HttpsPorts::of($domain)));
+        $main = $params[HttpsPorts::MAIN_KEY] ?? $mainBefore;
+        // A client that sends back the ports the domain has asks for nothing, on any project.
+        $portsAsked = (array_key_exists(HttpsPorts::PORTS_KEY, $params) || array_key_exists(HttpsPorts::MAIN_KEY, $params))
+            && ! self::portsUnchanged($domain, $ports, (int) $main);
         if (! $makeMain && ! $portsAsked) {
             return null;
         }
 
-        $mainBefore = HttpsPorts::main($domain);
-        $ports = array_values(array_unique($params[HttpsPorts::PORTS_KEY] ?? HttpsPorts::of($domain)));
-        $main = $params[HttpsPorts::MAIN_KEY] ?? $mainBefore;
         if ($portsAsked) {
             $this->assertPorts($domain, $ports, $main, array_key_exists(HttpsPorts::MAIN_KEY, $params));
         }
@@ -90,6 +98,17 @@ class DomainAddressChange
             );
         }
         $this->ports->assertAllowed($domain, $ports, $main);
+    }
+
+    /** @param  list<int>  $ports */
+    private static function portsUnchanged(Domain $domain, array $ports, int $main): bool
+    {
+        $held = HttpsPorts::of($domain);
+        $asked = array_map('intval', $ports);
+        sort($held);
+        sort($asked);
+
+        return $domain->sslEnabled() && $main === HttpsPorts::main($domain) && $asked === $held;
     }
 
     /** @param list<int> $ports */

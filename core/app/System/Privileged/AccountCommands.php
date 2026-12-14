@@ -198,14 +198,18 @@ final class AccountCommands
         return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($path), Arguments::owner($owner)]);
     }
 
-    /** @return list<string> */
-    public function selfSignedCertificate(string $keyFile, string $certFile, string $subject, string $domain): array
+    /**
+     * @param  string  ...$aliases  further names in subjectAltName after $domain
+     * @return list<string>
+     */
+    public function selfSignedCertificate(string $keyFile, string $certFile, string $subject, string $domain, string ...$aliases): array
     {
         return $this->asRoot(__FUNCTION__, [
             Arguments::path($keyFile),
             Arguments::path($certFile),
             $this->certificateSubject($subject),
             Arguments::hostname($domain, wildcard: true),
+            ...array_map(static fn (string $alias): string => Arguments::hostname($alias, wildcard: true), array_values($aliases)),
         ]);
     }
 

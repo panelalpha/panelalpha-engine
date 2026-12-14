@@ -29,6 +29,14 @@ class PanelAlphaConnectTest extends TestCase
         $this->assertNull(PanelAlphaConnect::pathFromHostname('panelalpha.online'));
     }
 
+    /** A DNS label is at most 63 octets: a longer one could be registered but never looked up. */
+    public function test_a_label_longer_than_63_characters_is_no_panelalpha_online_name(): void
+    {
+        $this->assertSame(str_repeat('a', 63), PanelAlphaConnect::pathFromHostname(str_repeat('a', 63) . '.panelalpha.online'));
+        $this->assertNull(PanelAlphaConnect::pathFromHostname(str_repeat('a', 64) . '.panelalpha.online'));
+        $this->assertNull(PanelAlphaConnect::pathFromHostname(str_repeat('a', 64)));
+    }
+
     public function test_create_site_posts_expected_payload_with_bearer(): void
     {
         Setting::setRuntimeSettings(['license_key' => 'TEST-KEY-123']);

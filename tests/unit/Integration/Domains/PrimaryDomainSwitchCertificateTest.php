@@ -229,6 +229,74 @@ class PrimaryDomainSwitchCertificateTest extends TestCase
         );
     }
 
+    public function test_a_new_domain_gets_a_self_signed_certificate_naming_its_aliases(): void
+    {
+        $user = $this->project();
+        $model = $this->domainModel($user, 'new.example.test', 'addon');
+        $model->setDetails(['aliases' => ['www.new.example.test', 'shop.example.test']]);
+        $model->save();
+
+        app(System::class)->project($user)->domain($model)->create();
+
+        $this->assertSame('PanelAlpha', $this->issuerOf('new.example.test'));
+        $this->assertSame(['new.example.test', 'www.new.example.test', 'shop.example.test'], $this->namesOf('new.example.test'));
+    }
+
+    public function test_the_engines_own_certificate_follows_the_aliases_a_domain_is_given_later(): void
+    {
+        $user = $this->project();
+        $model = $user->getMainDomain();
+        $domain = app(System::class)->project($user)->domain($model);
+        $domain->rebuild();
+        $this->assertSame([self::ROOT], $this->namesOf(self::ROOT));
+
+        $model->addAlias('shop.example.test');
+        $model->save();
+        $domain->rebuild();
+        $this->assertSame([self::ROOT, 'shop.example.test'], $this->namesOf(self::ROOT), 'an alias added later is signed in');
+
+        $signed = (string) file_get_contents($this->certFile(self::ROOT, 'crt'));
+        $domain->rebuild();
+        $this->assertSame($signed, (string) file_get_contents($this->certFile(self::ROOT, 'crt')), 'unchanged names sign nothing again');
+
+        $model->removeAliases();
+        $model->save();
+        $domain->rebuild();
+        $this->assertSame([self::ROOT], $this->namesOf(self::ROOT), 'a removed alias leaves the certificate');
+    }
+
+    public function test_a_rebuild_for_a_new_alias_keeps_a_certificate_an_authority_issued(): void
+    {
+        $user = $this->project();
+        $issued = $this->installCustomCertificate();
+        file_put_contents($this->certFile(self::ROOT, 'issued'), 'issued'.PHP_EOL);
+        $model = $user->getMainDomain();
+        $model->addAlias('shop.example.test');
+        $model->save();
+
+        app(System::class)->project($user)->domain($model)->rebuild();
+
+        $this->assertSame(trim($issued['cert']), trim((string) file_get_contents($this->certFile(self::ROOT, 'crt'))));
+        $this->assertSame([], $this->opensslCommands());
+    }
+
+    public function test_a_name_a_rename_kept_a_certificate_for_takes_none_over_when_added_back_without_ssl(): void
+    {
+        $user = $this->project();
+        $this->installCustomCertificate();
+        MainDomainRename::apply($user, 'new.example.test');
+        $user->save();
+
+        $model = $this->domainModel($user, self::ROOT, 'addon');
+        $model->setDetails(['ssl_disabled' => true]);
+        $model->save();
+        app(System::class)->project($user)->domain($model)->create();
+
+        foreach (['crt', 'key', 'ca', 'pem'] as $extension) {
+            $this->assertFileDoesNotExist($this->certFile(self::ROOT, $extension), "a domain without SSL keeps no {$extension}");
+        }
+    }
+
     public function test_a_failed_re_add_during_a_switch_keeps_the_installed_certificate(): void
     {
         $user = $this->project();
@@ -340,6 +408,17 @@ class PrimaryDomainSwitchCertificateTest extends TestCase
         $facts = CertificateFacts::fromPem((string) file_get_contents($this->certFile($domain, 'crt')));
 
         return $facts['issuer_name'] ?? null;
+    }
+
+    /** @return list<string> the certificate's subjectAltName entries, in order */
+    private function namesOf(string $domain): array
+    {
+        $parsed = openssl_x509_parse((string) file_get_contents($this->certFile($domain, 'crt'))) ?: [];
+
+        return array_map(
+            static fn (string $entry): string => substr(trim($entry), strlen('DNS:')),
+            explode(',', (string) ($parsed['extensions']['subjectAltName'] ?? ''))
+        );
     }
 
     /** @return list<list<string>> */

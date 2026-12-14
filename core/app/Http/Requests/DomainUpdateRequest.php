@@ -37,7 +37,7 @@ class DomainUpdateRequest extends FormRequest
             // `list`: a JSON object's values were taken as the new alias list and dropped `www.`.
             'aliases' => 'array|list|nullable|max:'.NewDomain::MAX_ALIASES,
             'aliases.*' => 'string|nullable',
-            'main' => 'sometimes|accepted',
+            'main' => 'sometimes|boolean',
             'https_ports' => 'sometimes|array|list|min:1|max:'.HttpsPortsChange::MAX_PORTS,
             'https_ports.*' => 'integer|between:1,65535|distinct',
             'https_port' => 'sometimes|integer|between:1,65535',

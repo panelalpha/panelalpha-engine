@@ -86,7 +86,7 @@ class PanelAlphaConnect
         if ($candidate === '' || Str::contains($candidate, '.')) {
             return null;
         }
-        if (! preg_match('/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/', $candidate)) {
+        if (! preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/', $candidate)) {
             return null;
         }
 
