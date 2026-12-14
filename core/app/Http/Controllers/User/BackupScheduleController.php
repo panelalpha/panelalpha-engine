@@ -8,6 +8,8 @@ use App\Http\Requests\BackupScheduleUpdateRequest;
 use App\Http\Resources\BackupScheduleResource;
 use App\Models\BackupContainer;
 use App\Models\BackupSchedule;
+use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 use OpenApi\Attributes as OA;
@@ -67,6 +69,18 @@ class BackupScheduleController extends Controller
     public function update(string $username, BackupScheduleUpdateRequest $request): JsonResponse
     {
         $user = $this->projectOr404($username);
+        try {
+            $schedule = $this->store($user, $request);
+        } catch (UniqueConstraintViolationException) {
+            // A parallel PUT inserted the project's row first; this one replaces it, as it would a second later.
+            $schedule = $this->store($user, $request);
+        }
+
+        return new JsonResponse(['data' => (new BackupScheduleResource($schedule))->toArray(request())]);
+    }
+
+    private function store(User $user, BackupScheduleUpdateRequest $request): BackupSchedule
+    {
         /** @var BackupSchedule $schedule */
         $schedule = BackupSchedule::query()->firstOrNew(['user_id' => $user->id]);
         $container = $this->existingContainer($request->backupContainer($schedule->container));
@@ -87,7 +101,7 @@ class BackupScheduleController extends Controller
         $schedule->advanceNextRun();
         $schedule->save();
 
-        return new JsonResponse(['data' => (new BackupScheduleResource($schedule))->toArray(request())]);
+        return $schedule;
     }
 
     #[OA\Delete(

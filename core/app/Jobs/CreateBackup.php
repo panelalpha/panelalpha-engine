@@ -80,7 +80,11 @@ class CreateBackup implements ShouldQueue
     {
         try {
             $this->logTaskStep("Backup {$record->id} of '{$user->username}' started");
-            $user->project()->backup($record)->reportingSteps(fn (string $line) => $this->logTaskStep($line))->run();
+            $backup = $user->project()->backup($record)->reportingSteps(fn (string $line) => $this->logTaskStep($line));
+            $backup->run();
+            if ($backup->warnings() !== []) {
+                $this->task()?->mergeDetails(['warnings' => $backup->warnings()]);
+            }
         } catch (DeployAlreadyRunningException|BackupContainerReadOnlyException $e) {
             $this->recordFailure($record, $e->getMessage());
 

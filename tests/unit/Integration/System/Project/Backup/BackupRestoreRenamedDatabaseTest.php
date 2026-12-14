@@ -4,6 +4,7 @@ namespace Tests\Integration\System\Project\Backup;
 
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
+use App\Models\MysqlDatabase;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem;
@@ -118,13 +119,99 @@ class BackupRestoreRenamedDatabaseTest extends TestCase
     }
 
     /**
+     * Any project's database renamed through the engine, not only a WordPress site's: the old name was made again beside
+     * it, took the dump, and the project kept its data as it was while the restore answered success.
+     */
+    public function test_a_database_the_engine_renamed_is_restored_into_its_new_name(): void
+    {
+        $restore = $this->restore(
+            ['files' => false, 'volumes' => [], 'databases' => ['alice_db1']],
+            ['alice_db2'],
+            ['alice_db1'],
+            "CREATE TABLE `invoices` (\n",
+            renamedFrom: ['alice_db2' => ['alice_db1']],
+        );
+
+        $this->assertSame('completed', $restore->model()->fresh()->restoreStatus());
+        $this->assertContains('restoreDatabase:alice_db2', $restore->calls);
+        $this->assertNotContains('restoreDatabase:alice_db1', $restore->calls);
+        $this->assertSame(['alice_db2'], MysqlDatabase::query()->pluck('database')->all(), 'the old name came back beside the renamed one');
+    }
+
+    public function test_a_name_the_project_uses_again_keeps_its_own_dump(): void
+    {
+        $restore = $this->restore(
+            ['files' => false, 'volumes' => [], 'databases' => ['alice_db1']],
+            ['alice_db1', 'alice_db2'],
+            ['alice_db1'],
+            "CREATE TABLE `invoices` (\n",
+            renamedFrom: ['alice_db2' => ['alice_db1'], 'alice_db1' => []],
+        );
+
+        $this->assertContains('restoreDatabase:alice_db1', $restore->calls);
+        $this->assertNotContains('restoreDatabase:alice_db2', $restore->calls);
+    }
+
+    /** It was made past the project's MySQL database limit, which a create of the same database is refused for. */
+    public function test_a_database_that_would_go_past_the_limit_is_not_made_again(): void
+    {
+        $restore = $this->restore(
+            ['files' => false, 'volumes' => [], 'databases' => ['alice_app']],
+            ['alice_other'],
+            ['alice_app'],
+            "CREATE TABLE `invoices` (\n",
+            renamedFrom: ['alice_other' => []],
+            databaseLimit: 1,
+        );
+
+        $record = $restore->model()->fresh();
+        $this->assertSame('failed', $record->restoreStatus());
+        $this->assertStringContainsString('MySQL databases limit of 1', (string) $record->error);
+        $this->assertNotContains('restoreDatabase:alice_app', $restore->calls);
+        $this->assertSame(['alice_other'], MysqlDatabase::query()->pluck('database')->all());
+    }
+
+    public function test_a_database_made_again_within_the_limit_is_restored_as_before(): void
+    {
+        $restore = $this->restore(
+            ['files' => false, 'volumes' => [], 'databases' => ['alice_app']],
+            ['alice_other'],
+            ['alice_app'],
+            "CREATE TABLE `invoices` (\n",
+            renamedFrom: ['alice_other' => []],
+            databaseLimit: 2,
+        );
+
+        $this->assertSame('completed', $restore->model()->fresh()->restoreStatus());
+        $this->assertContains('restoreDatabase:alice_app', $restore->calls);
+    }
+
+    /**
      * @param  array<string, mixed>  $only
      * @param  list<string>  $rows  the MySQL databases the project has when it is restored
      * @param  list<string>  $backedUp  the MySQL databases in the backup
+     * @param  array<string, list<string>>  $renamedFrom  database rows made for the project, each with the names it had
      */
-    private function restore(array $only, array $rows, array $backedUp = ['alice_app'], string $dump = "-- dump\nCREATE TABLE `wp_options` (\n"): BackupDouble
-    {
+    private function restore(
+        array $only,
+        array $rows,
+        array $backedUp = ['alice_app'],
+        string $dump = "-- dump\nCREATE TABLE `wp_options` (\n",
+        array $renamedFrom = [],
+        ?int $databaseLimit = null,
+    ): BackupDouble {
         $user = $this->makeUser('alice', ['template' => 'default', 'UID' => 1001, 'GID' => 1002], 'alice.test');
+        if ($databaseLimit !== null) {
+            $user->setMysqlDatabasesLimit($databaseLimit);
+            $user->save();
+        }
+        foreach ($renamedFrom as $database => $names) {
+            MysqlDatabase::query()->create([
+                'user_id' => $user->id,
+                'database' => $database,
+                'details' => $names === [] ? null : ['renamed_from' => $names],
+            ]);
+        }
         $container = BackupContainer::query()->create(['name' => 'local', 'driver' => 'local', 'location' => '/tmp/backups']);
         $storage = new FakeStorage;
         $project = new Project($this->system(), $user);

@@ -42,6 +42,9 @@ class Backup
     /** @var (\Closure(string): void)|null told each step, for the task's log */
     private ?\Closure $step = null;
 
+    /** @var list<string> what the backup left out that the project holds */
+    private array $warnings = [];
+
     public function __construct(
         private UserProject $project,
         private BackupRecord $record,
@@ -104,6 +107,12 @@ class Backup
         return $this->record;
     }
 
+    /** @return list<string> */
+    public function warnings(): array
+    {
+        return $this->warnings;
+    }
+
     /**
      * Capture ~/project, the named volumes and the databases with the stack stopped, then upload them.
      * The deploy lock keeps a rebuild, a push or a git action off the stopped stack; a running deploy refuses the backup,
@@ -127,6 +136,7 @@ class Backup
             $this->step("Backing up '{$record->username}' to the backup container '{$container->name}' ({$container->driver})");
 
             if ($this->project->runsInDind()) {
+                $this->warnAboutAnonymousVolumes();
                 $this->step('Stopping the app, so its files, volumes and databases are captured as one');
                 $this->stoppedStack()->run(
                     $record->id,
@@ -238,7 +248,7 @@ class Backup
 
             $restorer = $this->restorer();
             if ($this->project->runsInDind()) {
-                $restorer->restoreDind($only, $exclude);
+                $restorer->restoreDind($only, $exclude, $deleteExistingFiles);
             } else {
                 $restorer->restoreClassic($only, $exclude, $deleteExistingFiles);
             }
@@ -320,6 +330,27 @@ class Backup
         $this->project->system()->filesystem()->assertFreeSpace(
             $this->capture()->requiredBytes(),
         );
+    }
+
+    /** Read while the containers still run, so each warning names where the volume is mounted. */
+    private function warnAboutAnonymousVolumes(): void
+    {
+        if (! $this->record->includeDatabases()) {
+            return;
+        }
+        try {
+            $this->warnings = $this->project->anonymousVolumeWarnings('backed up');
+        } catch (Throwable $e) {
+            Log::warning('Could not look for anonymous volumes before a backup', [
+                'backup_id' => $this->record->id,
+                'exception' => $e->getMessage(),
+            ]);
+
+            return;
+        }
+        foreach ($this->warnings as $warning) {
+            $this->step('Warning: '.$warning);
+        }
     }
 
     /** Called with the stack stopped; the upload runs once it is started again. */

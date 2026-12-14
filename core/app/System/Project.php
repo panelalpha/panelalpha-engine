@@ -47,10 +47,12 @@ use App\System\Project\Git as ProjectGit;
 use App\System\Project\MaintenanceMode;
 use App\System\Project\Php;
 use App\System\Project\PhpHosting;
+use App\System\Project\PhpHosting\FpmRebuild;
 use App\System\Project\Runtime;
 use App\System\Project\Settings;
 use App\System\Project\Sftp;
 use App\System\Project\Snapshots;
+use App\System\Project\StoredLimits;
 use App\System\Services\Webserver\VhostLock;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
@@ -266,6 +268,22 @@ class Project
         }
     }
 
+    /** @see PhpHosting::startPhpHandler() */
+    public function startPhpHandler(string $phpVersion): void
+    {
+        if ($this->runtime instanceof PhpHosting) {
+            $this->runtime->startPhpHandler($phpVersion);
+        }
+    }
+
+    /** @see PhpHosting::retireServices() */
+    public function retireServices(): void
+    {
+        if ($this->runtime instanceof PhpHosting) {
+            $this->runtime->retireServices();
+        }
+    }
+
     public function reloadApache(): void
     {
         if ($this->runtime instanceof PhpHosting) {
@@ -387,7 +405,10 @@ class Project
         $this->deletePgsqlDatabasesAndUsers($user);
         $this->deleteOwnedRows($user);
         DeployLogger::deleteUserLogs($user->username);
-        $this->deleteAccountRow($user, $kept);
+        $vhostsUnloaded = $this->deleteAccountRow($user, $kept);
+        if ($tearDownHosting && $vhostsUnloaded) {
+            $this->removeHomeLeftByWebserver();
+        }
 
         return $kept?->ids() ?? [];
     }
@@ -401,10 +422,29 @@ class Project
             }
             $this->backup($record)->delete();
 
-            if (BackupRecord::query()->find($backupId) !== null) {
-                throw new \RuntimeException("Backup {$backupId} storage delete failed");
+            $left = BackupRecord::query()->find($backupId);
+            if ($left !== null) {
+                throw self::backupNotDeleted($user, $left);
             }
         }
+    }
+
+    /**
+     * A store that cannot be reached keeps the backup's objects, so the project stays rather than leave them there with
+     * no row that names them; the caller is told which store, and why, instead of a bare 500.
+     */
+    private static function backupNotDeleted(ModelsUser $user, BackupRecord $left): ProblemException
+    {
+        $store = $left->container->name ?? (string) $left->container_id;
+        $error = rtrim(trim((string) $left->error), '.');
+        $reason = $error !== '' ? ": {$error}." : '.';
+
+        return ProblemException::conflict(
+            'project',
+            'backup_delete_failed',
+            "Project '{$user->username}' was not deleted: its backup {$left->id} in backup container '{$store}' could "
+            ."not be deleted{$reason} Make the container reachable and delete the project again.",
+        );
     }
 
     /** The client's page HTML is client data, kept on the host past the delete otherwise; a failure is only logged. */
@@ -642,8 +682,10 @@ class Project
      * The proxy keeps routing the removed vhosts until it reloads, so a rebuild that fails here is queued again.
      * The project's own vhosts went with its domains ({@see deleteDomains()}), so the
      * other projects' are not written again.
+     *
+     * @return bool whether the webserver has reloaded without the project's vhosts
      */
-    public function deleteAccountRow(ModelsUser $user, ?KeptBackups $kept = null): void
+    public function deleteAccountRow(ModelsUser $user, ?KeptBackups $kept = null): bool
     {
         if ($kept === null) {
             $user->delete();
@@ -652,10 +694,25 @@ class Project
         }
         $this->deleteLeftoverDomains();
         try {
-            $this->system->rebuildAfterDomainsRemoved();
+            return $this->system->rebuildAfterDomainsRemoved();
         } catch (\Throwable $e) {
             Log::warning("Webserver rebuild after deleting '{$user->username}' failed, queued again: ".$e->getMessage());
             $this->queueRebuildAfterDelete($user->username);
+
+            return false;
+        }
+    }
+
+    /** {@see Projects::removeHomeHoldingOnlyWebserverCache()}; a failure is only logged, the project is gone either way. */
+    private function removeHomeLeftByWebserver(): void
+    {
+        if (! $this->homeDirectoryExists()) {
+            return;
+        }
+        try {
+            $this->system->projects()->removeHomeHoldingOnlyWebserverCache($this->homeDirPath());
+        } catch (\Throwable $e) {
+            Log::warning("Could not remove the webserver cache left in the home of deleted '{$this->username()}': ".$e->getMessage());
         }
     }
 
@@ -776,8 +833,36 @@ class Project
             } else {
                 $this->recreateOuterCompose();
             }
+            $this->applyLimitsSavedDuringRebuild();
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * The rebuild set the quota and rendered the container from the limits it started with: a limit saved meanwhile
+     * was put on the container the rebuild then replaced, or set before the rebuild's own quota.
+     */
+    private function applyLimitsSavedDuringRebuild(): void
+    {
+        $runtime = $this->runtime();
+        if (! $runtime instanceof PhpHosting) {
+            return;
+        }
+        try {
+            StoredLimits::apply($this->model, function (array $changed) use ($runtime): void {
+                if (array_intersect($changed, StoredLimits::QUOTA_KEYS) !== []) {
+                    $this->configureQuota();
+                }
+                if (in_array('memory_limit', $changed, true)) {
+                    $runtime->applyMemoryLimit();
+                }
+                if (in_array('cpu_limit', $changed, true)) {
+                    $runtime->applyCpuLimit();
+                }
+            });
+        } catch (\Throwable $e) {
+            Log::warning("Limits saved while project {$this->username()} was rebuilt are not applied yet: {$e->getMessage()}");
         }
     }
 
@@ -790,8 +875,16 @@ class Project
      */
     private function refreshRunningHostSide(): void
     {
+        $fpm = $this->fpmRebuild();
         $this->createFromTemplate();
         $this->up();
+        $fpm?->apply();
+    }
+
+    /** What the rebuild writes reaches the running php-fpm, which reads it only when it starts or reloads. */
+    private function fpmRebuild(): ?FpmRebuild
+    {
+        return $this->runtime instanceof PhpHosting ? FpmRebuild::before($this->runtime) : null;
     }
 
     /**
@@ -819,10 +912,12 @@ class Project
             return;
         }
 
+        $fpm = $this->fpmRebuild();
         $this->createFromTemplate();
         $this->buildIfMissing();
         $this->down();
         $this->up();
+        $fpm?->apply();
     }
 
     public function importProjectArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
@@ -1017,14 +1112,14 @@ class Project
     }
 
     /**
-     * A warning for each anonymous volume with data this project's copy
-     * leaves out ({@see CopyVolumes::anonymousVolumeWarnings()}).
+     * A warning for each anonymous volume with data this project's copy or
+     * backup leaves out ({@see CopyVolumes::anonymousVolumeWarnings()}).
      *
      * @return list<string>
      */
-    public function anonymousVolumeWarnings(): array
+    public function anonymousVolumeWarnings(string $missedBy = 'copied'): array
     {
-        return $this->copyVolumesForClone()?->anonymousVolumeWarnings() ?? [];
+        return $this->copyVolumesForClone()?->anonymousVolumeWarnings($missedBy) ?? [];
     }
 
     public function copyVolumesForClone(): ?CopyVolumes

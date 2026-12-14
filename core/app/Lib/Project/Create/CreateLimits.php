@@ -77,6 +77,16 @@ final class CreateLimits
         return self::typedFields()[$field] ?? $field;
     }
 
+    /**
+     * The body keys that carry them: the two groups and each flat field.
+     *
+     * @return list<string>
+     */
+    public static function bodyFields(): array
+    {
+        return [...self::GROUPS, ...self::fields()];
+    }
+
     /** @return list<string> */
     private static function fields(): array
     {

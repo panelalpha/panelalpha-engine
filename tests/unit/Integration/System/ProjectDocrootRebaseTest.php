@@ -106,6 +106,47 @@ class ProjectDocrootRebaseTest extends TestCase
         $this->assertDirectoryDoesNotExist($root . '/alice');
     }
 
+    /** A vhost render of any domain write fills the new domain's folder with its placeholder page whenever it runs. */
+    public function test_a_move_the_placeholder_page_lands_in_front_of_is_completed(): void
+    {
+        $root = $this->tempRoot();
+        mkdir($root . '/alice/public_html', 0777, true);
+        file_put_contents($root . '/alice/public_html/index.php', 'site');
+        $rendered = false;
+        $system = $this->localSystem(function (string $to) use (&$rendered): void {
+            if (! $rendered) {
+                $rendered = true;
+                mkdir($to . '/public_html', 0777, true);
+                file_put_contents($to . '/public_html/index.html', 'Welcome');
+            }
+        });
+
+        (new Projects($system))->moveAccountDirectoryOverWebserverCache($root . '/alice', $root . '/bob');
+
+        $this->assertTrue($rendered, 'the placeholder was written in front of the first move');
+        $this->assertSame('site', file_get_contents($root . '/bob/public_html/index.php'));
+        $this->assertFileDoesNotExist($root . '/bob/public_html/index.html');
+        $this->assertDirectoryDoesNotExist($root . '/alice');
+    }
+
+    public function test_a_move_over_a_destination_whose_document_root_holds_a_site_is_refused(): void
+    {
+        $root = $this->tempRoot();
+        mkdir($root . '/alice', 0777, true);
+        mkdir($root . '/bob/public_html', 0777, true);
+        file_put_contents($root . '/bob/public_html/index.html', 'Welcome');
+        file_put_contents($root . '/bob/public_html/index.php', 'someone else\'s');
+
+        try {
+            (new Projects($this->localSystem()))->moveAccountDirectoryOverWebserverCache($root . '/alice', $root . '/bob');
+            $this->fail('the move went over a destination holding a site');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Refusing to move over existing', $e->getMessage());
+        }
+
+        $this->assertFileExists($root . '/bob/public_html/index.php');
+    }
+
     public function test_a_move_over_a_destination_with_more_than_the_webserver_cache_is_refused(): void
     {
         $root = $this->tempRoot();
@@ -157,6 +198,17 @@ class ProjectDocrootRebaseTest extends TestCase
                         ($this->beforeMove)($to);
                     }
                     $exit = @rename($from, $to) ? 0 : 1;
+                } elseif (($argv[0] ?? '') === 'find' && in_array('-printf', $argv, true)) {
+                    $dir = (string) ($argv[1] ?? '');
+                    $files = [];
+                    if (is_dir($dir)) {
+                        $walk = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS));
+                        foreach ($walk as $file) {
+                            $files[] = substr($file->getPathname(), strlen($dir) + 1);
+                        }
+                    }
+                    $exit = is_dir($dir) ? 0 : 1;
+                    $output = implode("\n", $files);
                 } elseif (($argv[0] ?? '') === 'ls') {
                     $dir = (string) end($argv);
                     $names = is_dir($dir) ? array_values(array_diff(scandir($dir) ?: [], ['.', '..'])) : null;

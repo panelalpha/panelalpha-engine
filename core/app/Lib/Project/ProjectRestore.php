@@ -85,6 +85,32 @@ class ProjectRestore
         );
     }
 
+    /**
+     * The new project's MySQL databases limit holds for the databases the restore makes, counted as a database create
+     * counts them, and is checked before the project is made.
+     *
+     * @throws ProblemException
+     */
+    private function assertFitsDatabaseLimit(RestoreSource $source, BackupRecord $record, NewProjectInput $input): void
+    {
+        $limit = $input->params['mysql_databases_limit'] ?? null;
+        if (! is_numeric($limit)) {
+            return;
+        }
+        $count = $this->restoredDatabases()->countedAgainstLimit($source, $record);
+        if ($count === 0 || ResourceLimit::reached((int) $limit, $count - 1) === null) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'mysql_databases_limit',
+            'backup_exceeds_mysql_databases_limit',
+            "This backup holds {$count} MySQL ".($count === 1 ? 'database' : 'databases').', more than the new project\'s '
+                .'MySQL databases limit of '.(int) $limit.'. Give the new project a higher limit, or -1 for none.',
+            ['databases' => $count, 'limit' => (int) $limit],
+        );
+    }
+
     /** The backup restore records its own failure on the new project rather than throwing it. */
     public static function assertRestored(User $target): void
     {
@@ -227,6 +253,7 @@ class ProjectRestore
     {
         self::assertRestorable($record);
         self::assertFitsDiskLimit($record, $input);
+        $this->assertFitsDatabaseLimit($source, $record, $input);
         $input = ProjectCreator::named($input);
         self::assertNameFree($input);
         $prefix = $input->params['username'].'_';

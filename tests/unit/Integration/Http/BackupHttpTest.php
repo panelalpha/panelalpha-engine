@@ -18,8 +18,10 @@ use App\Models\BackupSchedule;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 class BackupHttpTest extends TestCase
@@ -493,6 +495,38 @@ class BackupHttpTest extends TestCase
         $this->assertNull($backup->fresh()?->restore_details);
     }
 
+    /** A container project's files come back only by a swap, so keeping them is refused. */
+    public function test_keeping_the_files_of_a_container_project_is_refused_not_ignored(): void
+    {
+        $user = $this->makeUser('dk' . bin2hex(random_bytes(4)), ['template' => 'dind']);
+        $backup = $this->completedBackup($user, $this->localContainer());
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", [
+            'confirm' => true,
+            'delete_existing_files' => false,
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'delete_existing_files');
+        $response->assertJsonPath('problems.0.code', 'delete_existing_files_not_applicable');
+        Queue::assertNothingPushed();
+        $this->assertNull($backup->refresh()->restoreStatus());
+    }
+
+    public function test_a_php_hosting_project_keeps_its_files_when_asked(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", [
+            'confirm' => true,
+            'delete_existing_files' => false,
+        ]);
+
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        Queue::assertPushed(RestoreBackup::class, static fn (RestoreBackup $job): bool => $job->deleteExistingFiles === false);
+    }
+
     public function test_an_only_filter_key_that_names_no_part_of_a_backup_is_refused(): void
     {
         $user = $this->classicUser();
@@ -694,6 +728,20 @@ class BackupHttpTest extends TestCase
         $response->assertJsonPath('message', "Backup object not found: {$item->remote_path}");
     }
 
+    /** A store that does not answer says nothing about the object: the caller is told why, not that it is gone. */
+    public function test_downloading_an_item_from_a_store_that_does_not_answer_names_the_store(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->unreachableContainer());
+        $item = $backup->items->first();
+
+        $response = $this->getJson("/api/projects/{$user->username}/backups/{$backup->id}/items/{$item->id}/download");
+
+        $this->assertSame(503, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('code', 'backup_storage_unavailable');
+        $this->assertStringContainsString("could not be read for {$item->remote_path}", (string) $response->json('message'));
+    }
+
     /** The delete answers 202 and queues its job; the archive must not stay downloadable until the job ran. */
     public function test_an_item_of_a_backup_being_deleted_is_not_downloaded(): void
     {
@@ -739,6 +787,36 @@ class BackupHttpTest extends TestCase
         $response->assertJsonPath('data.cron', '0 3 * * *');
         $response->assertJsonPath('data.keep_last', 3);
         $this->assertSame('03:00', \Illuminate\Support\Carbon::parse($response->json('data.next_run_at'))->setTimezone('UTC')->format('H:i'));
+    }
+
+    /** A double submit: the PUT that lost the insert to the other answered 500 on the unique user_id. */
+    public function test_a_schedule_put_that_loses_the_insert_to_a_parallel_one_replaces_its_row(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        BackupSchedule::creating(static function (BackupSchedule $schedule) use ($container): void {
+            if (DB::table('backup_schedules')->where('user_id', $schedule->user_id)->doesntExist()) {
+                DB::table('backup_schedules')->insert([
+                    'user_id' => $schedule->user_id,
+                    'container_id' => $container->id,
+                    'cron' => '0 1 * * *',
+                    'keep_last' => 7,
+                ]);
+            }
+        });
+
+        $response = $this->putJson("/api/projects/{$user->username}/backup-schedule", [
+            'container' => (string) $container->id,
+            'cron' => '0 3 * * *',
+            'keep_last' => 2,
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('data.cron', '0 3 * * *');
+        $this->assertSame(1, BackupSchedule::query()->where('user_id', $user->id)->count());
+        $stored = BackupSchedule::query()->where('user_id', $user->id)->firstOrFail();
+        $this->assertSame('0 3 * * *', $stored->cron);
+        $this->assertSame(2, (int) $stored->keep_last);
     }
 
     public function test_a_disabled_schedule_reports_no_next_run(): void
@@ -1007,6 +1085,19 @@ class BackupHttpTest extends TestCase
         $container->driver = 'local';
         $container->location = $this->storageRoot;
         $container->credentials = null;
+        $container->save();
+
+        return $container;
+    }
+
+    /** An SFTP store on a port nothing listens on: every connection is refused at once. */
+    private function unreachableContainer(): BackupContainer
+    {
+        $container = new BackupContainer();
+        $container->name = 'remote-' . bin2hex(random_bytes(4));
+        $container->driver = 'sftp';
+        $container->location = '/backups';
+        $container->credentials = ['host' => TestNetwork::LOOPBACK, 'port' => 1, 'username' => 'backup'];
         $container->save();
 
         return $container;

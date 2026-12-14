@@ -211,12 +211,13 @@ final class CopyVolumes
     }
 
     /**
-     * A warning per anonymous volume holding data that a container mounts, which a copy leaves out, named by
-     * where it is mounted; every one holding data when the containers cannot be read.
+     * A warning per anonymous volume holding data that a container mounts, which a copy or a backup leaves out, named
+     * by where it is mounted; every one holding data when the containers cannot be read.
      *
+     * @param  string  $missedBy  what left it out, as the warning words it: `copied`, `backed up`
      * @return list<string>
      */
-    public function anonymousVolumeWarnings(): array
+    public function anonymousVolumeWarnings(string $missedBy = 'copied'): array
     {
         $volumes = rtrim($this->project->homeDirPath(), '/').'/docker/volumes';
         if (! $this->pathIsDirectoryAsRoot($volumes)) {
@@ -230,7 +231,7 @@ final class CopyVolumes
         $leftOut = $mounts === null ? $withData : array_values(array_intersect($withData, array_keys($mounts)));
 
         return array_map(
-            static fn (string $volume): string => self::anonymousVolumeWarning($volume, $mounts[$volume] ?? []),
+            static fn (string $volume): string => self::anonymousVolumeWarning($volume, $mounts[$volume] ?? [], $missedBy),
             $leftOut,
         );
     }
@@ -238,12 +239,12 @@ final class CopyVolumes
     /**
      * @param  list<string>  $mounts  `<service>:<mount point>` each
      */
-    private static function anonymousVolumeWarning(string $volume, array $mounts): string
+    private static function anonymousVolumeWarning(string $volume, array $mounts, string $missedBy): string
     {
         $where = $mounts === [] ? '' : ' ('.implode(', ', $mounts).')';
 
-        return 'Anonymous volume '.substr($volume, 0, 12).$where.' holds data that was not copied. '
-            .'Name it under the service\'s volumes: in the compose file to have it copied.';
+        return 'Anonymous volume '.substr($volume, 0, 12).$where." holds data that was not {$missedBy}. "
+            ."Name it under the service's volumes: in the compose file to have it {$missedBy}.";
     }
 
     /**

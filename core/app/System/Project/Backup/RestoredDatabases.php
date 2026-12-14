@@ -79,6 +79,15 @@ final class RestoredDatabases
     }
 
     /**
+     * The databases the restore makes that count against the new project's MySQL databases limit: a container project's
+     * application database is provisioned whatever the limit, as its deploy provisions it.
+     */
+    public function countedAgainstLimit(RestoreSource $source, BackupRecord $record): int
+    {
+        return count($source->runsInContainers() ? $this->otherDatabases($source, $record) : self::backedUp($record));
+    }
+
+    /**
      * @return list<string> the databases the backup holds
      */
     public static function backedUp(BackupRecord $record): array

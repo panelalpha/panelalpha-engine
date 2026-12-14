@@ -68,7 +68,7 @@ final class BackupRestore
         $this->transfer = new BackupTransfer($record, $deadline);
     }
 
-    public function restoreDind(array $only, array $exclude): void
+    public function restoreDind(array $only, array $exclude, bool $deleteExistingFiles = true): void
     {
         $record = $this->record;
         $this->rollbackStepFailed = false;
@@ -77,6 +77,10 @@ final class BackupRestore
         try {
             $storage = ($this->storage)();
             $selectedItems = $this->restorableItems($only, $exclude);
+            if (! $deleteExistingFiles && $this->findItemByType($selectedItems, 'files') !== null) {
+                // ~/project only comes back by a swap; nothing may be stopped or replaced for a restore that cannot keep them.
+                throw new \RuntimeException('A container project\'s files are restored by swapping ~/project for the backup\'s copy, so the files there now cannot be kept; nothing was restored.');
+            }
 
             $this->project->system()->filesystem()->assertFreeSpace(
                 $this->sumSelectedBytes($selectedItems->concat($this->accountStateItems($selectedItems))),
@@ -265,12 +269,37 @@ final class BackupRestore
             $type = $item->details['type'] ?? null;
             $name = (string) ($item->details['name'] ?? '');
             if ($type === self::MYSQL) {
-                $name = $this->renamedSiteDatabase($name, $stagedPaths[$item->id]);
+                $name = $this->renamedDatabase($name) ?? $this->renamedSiteDatabase($name, $stagedPaths[$item->id]);
                 $this->restoreClassicDatabaseItem($databases, $name, $stagedPaths[$item->id]);
             } elseif ($type === self::PGSQL) {
                 $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
             }
         }
+    }
+
+    /**
+     * The database of the project a backup's database is restored into in place once the engine renamed it, or null.
+     * A name the project uses again, or one the backup holds a dump of too, keeps its own.
+     */
+    private function renamedDatabase(string $name): ?string
+    {
+        if ($this->copy !== null || $this->content->databases->hasRow($name)) {
+            return null;
+        }
+        $current = $this->content->databases->renamedTo($name);
+        if ($current === null || $this->backupHoldsDatabase($current)) {
+            return null;
+        }
+        $this->step("The database {$name} in the backup has been renamed {$current}; restoring it into {$current}");
+
+        return $current;
+    }
+
+    private function backupHoldsDatabase(string $name): bool
+    {
+        return $this->record->items->contains(
+            static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === self::MYSQL && ($item->details['name'] ?? null) === $name,
+        );
     }
 
     /**
@@ -328,6 +357,9 @@ final class BackupRestore
     private function restoreClassicDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
     {
         if ($this->copy === null) {
+            if (! $this->content->databases->hasRow($name)) {
+                $this->content->databases->assertRoomFor($name);
+            }
             $this->content->databases->ensureRow($name);
         }
         $this->restoreDatabaseItem($databases, $name, $sqlGzPath);
@@ -471,7 +503,7 @@ final class BackupRestore
                 if ($type === 'volume') {
                     $restoredVolumes[] = $this->restoreVolumeItem($item, $stagedPaths[$item->id]);
                 } elseif ($type === self::MYSQL) {
-                    $this->restoreDatabaseItem($databases, $name, $stagedPaths[$item->id]);
+                    $this->restoreDatabaseItem($databases, $this->renamedDatabase($name) ?? $name, $stagedPaths[$item->id]);
                 } elseif ($type === self::PGSQL) {
                     $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
                 }

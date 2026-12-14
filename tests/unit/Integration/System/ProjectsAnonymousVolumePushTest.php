@@ -83,7 +83,7 @@ class ProjectsAnonymousVolumePushTest extends TestCase
                         return null;
                     }
 
-                    public function anonymousVolumeWarnings(): array
+                    public function anonymousVolumeWarnings(string $missedBy = 'copied'): array
                     {
                         return str_ends_with($this->home, '/stg')
                             ? [ProjectsAnonymousVolumePushTest::WARNING]

@@ -12,7 +12,7 @@ trait RefusesUnknownFields
 {
     protected function refuseUnknownFields(): void
     {
-        $unknown = array_values(array_diff(array_keys($this->all()), array_keys($this->rules())));
+        $unknown = array_values(array_diff(array_keys($this->all()), $this->bodyFields()));
         if ($unknown === []) {
             return;
         }
@@ -25,5 +25,11 @@ trait RefusesUnknownFields
             ],
             $unknown
         ));
+    }
+
+    /** @return list<string> the top-level keys the body takes */
+    protected function bodyFields(): array
+    {
+        return array_keys($this->rules());
     }
 }

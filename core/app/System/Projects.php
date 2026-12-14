@@ -65,6 +65,9 @@ class Projects
     /** What the webserver writes into a domain's directory by itself once the domain's vhost is live. */
     private const array WEBSERVER_CACHE_ENTRIES = ['.lscache'];
 
+    /** What a domain's directory is filled with from the templates while nothing is deployed or restored into it yet. */
+    private const array PLACEHOLDER_PAGES = ['public_html/index.html', 'public_html/.gitkeep'];
+
     /** A cache the webserver writes again right after it was removed is unlikely twice, let alone five times. */
     private const int CACHE_MOVE_ATTEMPTS = 5;
 
@@ -1274,26 +1277,53 @@ class Projects
 
     /**
      * {@see moveAccountDirectory()} to the directory of a domain whose vhost is already live. The webserver creates
-     * that directory's cache (LiteSpeed's .lscache, owned by nobody) whenever it likes, so it could appear between
-     * the check and the move, which then failed with "Directory not empty" and left a restore half done. A destination
-     * that holds nothing but that cache is removed and the move tried again; one with anything else is still refused.
+     * that directory's cache (LiteSpeed's .lscache, owned by nobody) whenever it likes, and a vhost render of any
+     * domain write fills the directory with its placeholder page, so either could appear between the check and the
+     * move, which then refused or failed and left a restore half done. A destination that holds nothing but those is
+     * removed and the move tried again; one with anything else is still refused.
      */
     public function moveAccountDirectoryOverWebserverCache(string $from, string $to): void
     {
         for ($attempt = 1; ; $attempt++) {
-            if ($this->holdsOnlyWebserverCache($to)) {
-                $this->runPushProcess(Privileged::files()->removeTree($to), "Failed to remove the webserver cache at '{$to}'");
+            if ($this->holdsNothingOfASite($to)) {
+                $this->runPushProcess(Privileged::files()->removeTree($to), "Failed to remove the placeholder at '{$to}'");
             }
             try {
                 $this->moveAccountDirectory($from, $to);
 
                 return;
             } catch (\RuntimeException $e) {
-                if ($attempt >= self::CACHE_MOVE_ATTEMPTS || ! $this->holdsOnlyWebserverCache($to)) {
+                if ($attempt >= self::CACHE_MOVE_ATTEMPTS || ! $this->holdsNothingOfASite($to)) {
                     throw $e;
                 }
             }
         }
+    }
+
+    /**
+     * A real directory, not a link, whose files are all the webserver's own cache or the placeholder page; one with
+     * only folders, or nothing, counts too.
+     */
+    private function holdsNothingOfASite(string $path): bool
+    {
+        if ($this->pathIsSymlinkAsRoot($path) || ! $this->pathIsDirectoryAsRoot($path)) {
+            return false;
+        }
+        $list = $this->system->runProcess(Privileged::files()->relativeFilePaths($path));
+        if (! $list->isSuccessful()) {
+            return false;
+        }
+        foreach (preg_split('/\R/', $list->getOutput()) ?: [] as $file) {
+            $file = trim($file);
+            if ($file !== ''
+                && array_intersect(explode('/', $file), self::WEBSERVER_CACHE_ENTRIES) === []
+                && ! in_array($file, self::PLACEHOLDER_PAGES, true)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** A real directory, not a link, whose entries are all the webserver's own cache; an empty one counts too. */
@@ -1302,13 +1332,46 @@ class Projects
         if ($this->pathIsSymlinkAsRoot($path) || ! $this->pathIsDirectoryAsRoot($path)) {
             return false;
         }
-        $list = $this->system->runProcess(Privileged::files()->listAllNames($path));
-        if (! $list->isSuccessful()) {
+        $names = $this->allNamesAsRoot($path);
+
+        return $names !== null && array_diff($names, self::WEBSERVER_CACHE_ENTRIES) === [];
+    }
+
+    /**
+     * A deleted project's home that holds nothing but its domains' webserver caches goes: the webserver writes a cache
+     * into a domain's directory while the vhost is still loaded, so one written after the home was removed made the
+     * home again, and the name stayed refused for good. Anything else in it, or a link, keeps it.
+     *
+     * @return bool whether the home was removed
+     */
+    public function removeHomeHoldingOnlyWebserverCache(string $home): bool
+    {
+        if ($this->pathIsSymlinkAsRoot($home) || ! $this->pathIsDirectoryAsRoot($home)) {
             return false;
         }
-        $names = array_filter(array_map('trim', preg_split('/\R/', $list->getOutput()) ?: []), static fn (string $name): bool => $name !== '');
+        $names = $this->allNamesAsRoot($home);
+        if ($names === null) {
+            return false;
+        }
+        foreach ($names as $name) {
+            if (! $this->holdsOnlyWebserverCache($home.'/'.$name)) {
+                return false;
+            }
+        }
+        $this->runPushProcess(Privileged::files()->removeTree($home), "Failed to remove '{$home}'");
 
-        return array_diff($names, self::WEBSERVER_CACHE_ENTRIES) === [];
+        return true;
+    }
+
+    /** @return list<string>|null every entry of $dir, hidden ones too; null when it cannot be listed */
+    private function allNamesAsRoot(string $dir): ?array
+    {
+        $list = $this->system->runProcess(Privileged::files()->listAllNames($dir));
+        if (! $list->isSuccessful()) {
+            return null;
+        }
+
+        return array_values(array_filter(array_map('trim', preg_split('/\R/', $list->getOutput()) ?: []), static fn (string $name): bool => $name !== ''));
     }
 
     public static function isDind(ModelsUser $user): bool
@@ -1612,7 +1675,7 @@ class Projects
             $step("Creating {$dest->username}");
             $this->createCopyDestination($copy);
             $this->prepareCopyWhileRunning($copy);
-            $step("Pausing {$source->username} and copying its files".($copyDatabases ? ', app data and volumes' : ''));
+            $step("Pausing {$source->username} and copying its files".($copy->isDindDest ? ' and volumes' : ''));
             $this->copyWhileSourcePaused($copy);
             $this->adoptAppPort($copy);
             $domainModel = $this->copyDomain($copy);
@@ -1679,7 +1742,7 @@ class Projects
     /** What is read or copied before the source is paused. */
     private function prepareCopyWhileRunning(CopyAttempt $copy): void
     {
-        $copy->containerHosts = $copy->copyDatabases && self::isDind($copy->dest)
+        $copy->containerHosts = self::isDind($copy->dest) && self::copiesContainerSiteData($copy)
             ? $this->containerSiteCopy()->sourceHosts($copy->source)
             : [];
         if ($copy->isDindDest) {
@@ -1694,9 +1757,7 @@ class Projects
 
         try {
             $this->copyHomeAndApp($copy);
-            if ($copy->copyDatabases) {
-                $this->copyVolumeData($copy);
-            }
+            $this->copyVolumeData($copy);
         } finally {
             if ($copy->sourcePaused) {
                 $this->resumeSourceAfterCopy($copy->sourceProject);
@@ -1711,10 +1772,22 @@ class Projects
         $copy->destProject->copyProjectConfigFrom($copy->sourceProject);
         if ($copy->isDindDest) {
             $copy->databaseResult = $this->appDatabaseCopy()->intoCopy($copy->source, $copy->dest, $copy->copyDatabases);
+            if ($copy->copyDatabases) {
+                $copy->databaseResult = $this->appDatabaseCopy()->otherDatabasesIntoCopy($copy->source, $copy->dest, $copy->databaseResult);
+            }
             $copy->destProject->repointCopiedRunFile($copy->source);
             $copy->destProject->adoptCopiedEnvVars($copy->source);
             $copy->destProject->repointCopiedAppFiles($copy->source);
         }
+    }
+
+    /**
+     * A container WordPress keeps its database in the volumes, which always go, or in the application database, which
+     * goes only with the databases: one left empty has no addresses to rewrite.
+     */
+    private static function copiesContainerSiteData(CopyAttempt $copy): bool
+    {
+        return $copy->copyDatabases || ! AppDatabase::isOwnedBy($copy->source);
     }
 
     private function copyVolumeData(CopyAttempt $copy): void
@@ -1842,12 +1915,43 @@ class Projects
         ), $copy, $databases);
     }
 
+    /**
+     * The site restored under the source's domain name, left behind when it could not take the copy's: nothing serves it,
+     * and it would count against the copy's disk as content of its own. Best effort: the move's error is the one reported.
+     */
+    private function removeUnservedSiteCopy(Project $copyProject, string $sourceDomain, ModelsUser $copy): void
+    {
+        if ($sourceDomain === ''
+            || strtolower($sourceDomain) === strtolower((string) $copy->domain)
+            || $copy->domains()->where('domain', strtolower($sourceDomain))->exists()
+        ) {
+            return;
+        }
+        $stray = rtrim($copyProject->homeDirPath(), '/').'/'.$sourceDomain;
+        try {
+            if (! $this->pathIsSymlinkAsRoot($stray) && $this->pathIsDirectoryAsRoot($stray)) {
+                $this->runPushProcess(Privileged::files()->removeTree($stray), "Failed to remove '{$stray}'");
+            }
+        } catch (\Throwable $cleanup) {
+            Log::warning('A restored site that could not be served was not removed', [
+                'project' => $copy->username,
+                'path' => $stray,
+                'exception' => $cleanup->getMessage(),
+            ]);
+        }
+    }
+
     /** {@see serveRestoredSite()} for a source known by where it served its site. */
     public function serveSiteCopiedFrom(CopiedSite $source, ModelsUser $copy, DatabaseCopyResult $databases): void
     {
         $domain = $copy->getMainDomain() ?? throw new \RuntimeException("Project '{$copy->username}' has no main domain.");
         $copyProject = $this->system->project($copy);
-        $this->rebaseDocumentRootFrom($copyProject, $source->documentRoot, $source->domain, $copy, $domain);
+        try {
+            $this->rebaseDocumentRootFrom($copyProject, $source->documentRoot, $source->domain, $copy, $domain);
+        } catch (\Throwable $e) {
+            $this->removeUnservedSiteCopy($copyProject, $source->domain, $copy);
+            throw $e;
+        }
 
         $home = rtrim($copyProject->homeDirPath(), '/');
         $install = $this->wordPressInstalls()->find(

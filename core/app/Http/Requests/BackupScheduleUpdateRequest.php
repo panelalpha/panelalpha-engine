@@ -3,12 +3,20 @@
 namespace App\Http\Requests;
 
 use App\Exceptions\ProblemException;
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ResolvesBackupContainer;
 use Illuminate\Foundation\Http\FormRequest;
 
+/** A field the schedule does not have is refused rather than dropped: a misspelt `keep_last` would keep the old retention. */
 class BackupScheduleUpdateRequest extends FormRequest
 {
+    use RefusesUnknownFields;
     use ResolvesBackupContainer;
+
+    protected function prepareForValidation(): void
+    {
+        $this->refuseUnknownFields();
+    }
 
     public function authorize(): bool
     {

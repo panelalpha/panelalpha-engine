@@ -149,7 +149,9 @@ class Filesystem
             throw $this->renameRefused($path);
         }
         if ($renamed->getExitCode() !== 0) {
-            throw new \RuntimeException("Cannot move '{$staged}' to '{$path}': ".trim($renamed->getErrorOutput()));
+            // The write stage is the engine's, outside every home: a tenant reads this in its task and is shown its own path only.
+            $reason = trim(str_replace([$staged, basename($staged)], [$path, basename($path)], $renamed->getErrorOutput()));
+            throw new \RuntimeException("Cannot write '{$path}': ".$reason);
         }
     }
 

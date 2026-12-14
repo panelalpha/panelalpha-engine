@@ -42,6 +42,19 @@ class DatabaseRenamerTest extends TestCase
         $this->assertSame('shop_new', $row->fresh()->database);
     }
 
+    /** A restore of a backup taken before the rename finds the database under its new name by the old one. */
+    public function test_the_row_remembers_every_name_the_database_had(): void
+    {
+        $record = $this->recorder(tables: ['posts'], privileges: ['shop_old' => 'ALL PRIVILEGES']);
+        [$user, $row] = $this->projectWithDatabase('shop', 'shop_old', 'shop_user');
+
+        $this->renamer($record)->rename($user, $row, 'shop_mid');
+        $this->renamer($this->recorder(tables: ['posts'], privileges: ['shop_mid' => 'ALL PRIVILEGES']))->rename($user, $row->fresh(), 'shop_new');
+
+        $this->assertSame('shop_new', $row->fresh()->database);
+        $this->assertSame(['shop_old', 'shop_mid'], $row->fresh()->getDetails()['renamed_from'] ?? null);
+    }
+
     public function test_a_database_with_objects_beyond_tables_is_copied(): void
     {
         $record = $this->recorder(

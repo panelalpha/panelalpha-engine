@@ -220,6 +220,37 @@ class BackupCreateTest extends TestCase
         $this->assertCount(6, $steps);
     }
 
+    /** A restore of it would come up without that data, and nothing would have said so. */
+    public function test_a_container_backup_names_each_anonymous_volume_it_leaves_out(): void
+    {
+        $user = $this->makeUser('alice');
+        $container = $this->makeContainer();
+        $record = BackupRecord::prepare($user, $container, 'artisan');
+        $steps = [];
+        $backup = (new BackupDouble(new AnonymousVolumeProject($this->systemWithFreeSpace(), $user), $record, new FakeStorage()))
+            ->reportingSteps(static function (string $line) use (&$steps): void {
+                $steps[] = $line;
+            });
+
+        $backup->run();
+
+        $warning = 'Anonymous volume f00bece10d30 (cache:/data) holds data that was not backed up.';
+        $this->assertSame([$warning], $backup->warnings());
+        $this->assertContains('Warning: ' . $warning, $steps);
+        $this->assertSame('completed', $record->fresh()->backupStatus());
+    }
+
+    public function test_a_backup_without_the_volumes_warns_about_none(): void
+    {
+        $user = $this->makeUser('alice');
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan', contents: ['files' => true, 'databases' => false]);
+        $backup = new BackupDouble(new AnonymousVolumeProject($this->systemWithFreeSpace(), $user), $record, new FakeStorage());
+
+        $backup->run();
+
+        $this->assertSame([], $backup->warnings());
+    }
+
     public function test_files_a_live_site_changed_during_the_backup_are_named_in_the_task_log_and_the_backup_completes(): void
     {
         $user = $this->makeUser('alice', template: 'default');
@@ -781,5 +812,14 @@ class BackupCreateTest extends TestCase
             $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
         }
         rmdir($path);
+    }
+}
+
+/** @internal A container project with one anonymous volume holding data. */
+final class AnonymousVolumeProject extends Project
+{
+    public function anonymousVolumeWarnings(string $missedBy = 'copied'): array
+    {
+        return ["Anonymous volume f00bece10d30 (cache:/data) holds data that was not {$missedBy}."];
     }
 }

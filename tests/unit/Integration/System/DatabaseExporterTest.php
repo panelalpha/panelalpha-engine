@@ -177,6 +177,22 @@ class DatabaseExporterTest extends TestCase
         $this->assertSame([], glob($host->exchange.'/*'));
     }
 
+    /** A file where ~/exports goes, which the account can make over SFTP: the task named the engine's write stage. */
+    public function test_an_exports_directory_that_cannot_be_put_in_place_names_only_the_tenants_path(): void
+    {
+        $host = $this->host();
+        $host->answers['account.renameInHome'] = FakeProcess::failed('Not a directory');
+
+        try {
+            $this->exporter($host)->export($this->database());
+            $this->fail('the export should have failed');
+        } catch (\Exception $e) {
+            $this->assertStringContainsString("'/home/alice/exports'", $e->getMessage());
+            $this->assertStringContainsString('Not a directory', $e->getMessage());
+            $this->assertStringNotContainsString('.panelalpha-write-stage', $e->getMessage());
+        }
+    }
+
     public function test_a_full_disk_is_refused_before_the_dump_runs(): void
     {
         $host = $this->host(freeBytes: 512 * 1024, databaseBytes: 4096 * 1024);

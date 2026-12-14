@@ -29,6 +29,16 @@ final class DatabaseCopyResult
         return new self($this->databases, $this->users, $this->passwords, [...$this->warnings, ...$warnings]);
     }
 
+    public function merge(self $other): self
+    {
+        return new self(
+            [...$this->databases, ...$other->databases],
+            [...$this->users, ...$other->users],
+            [...$this->passwords, ...$other->passwords],
+            [...$this->warnings, ...$other->warnings],
+        );
+    }
+
     /**
      * The copied databases as the `[{source, dest}]` a task details block carries.
      *

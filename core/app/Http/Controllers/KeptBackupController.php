@@ -198,7 +198,7 @@ class KeptBackupController extends Controller
             new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Not a kept backup', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'The backup\'s record of the project cannot be read, a container backup holds no ~/.panelalpha because it was taken before backups held it, a database or database user the new project would get already exists, or a delete of the backup is queued or running (`backup_deleting`)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `restore_into_database_unsupported` or `restore_into_pgsql_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `backup_exceeds_mysql_databases_limit`, `restore_into_database_unsupported` or `restore_into_pgsql_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function restoreInto(string $id, KeptBackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse

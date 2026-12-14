@@ -2,13 +2,25 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
+/**
+ * A field the restore does not have is refused rather than dropped: a `files: false` or a misspelt
+ * `delete_existing_files` would restore the whole backup over the files added since.
+ */
 class BackupRestoreRequest extends FormRequest
 {
+    use RefusesUnknownFields;
+
     /** The parts of a backup an `only` or `exclude` filter names. */
     private const FILTER_KEYS = ['files', 'volumes', 'databases', 'pgsql_databases'];
+
+    protected function prepareForValidation(): void
+    {
+        $this->refuseUnknownFields();
+    }
 
     public function authorize(): bool
     {

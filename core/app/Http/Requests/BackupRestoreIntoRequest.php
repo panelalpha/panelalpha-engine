@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Http\Requests\Concerns\LowercasesInput;
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ReportsProblems;
 use App\Lib\Host\HostMemory;
 use App\Lib\Host\HostMemoryProbe;
@@ -19,11 +20,13 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * A backup restored into a project that does not exist yet: the new project's name, and optionally its main domain,
- * its email, and its `limits` and `settings` as POST /projects takes them, typed or flat.
+ * its email, and its `limits` and `settings` as POST /projects takes them, typed or flat. Any other field is refused
+ * rather than dropped: a misspelt limit would make the new project without it.
  */
 class BackupRestoreIntoRequest extends FormRequest
 {
     use LowercasesInput;
+    use RefusesUnknownFields;
     use ReportsProblems {
         failedValidation as reportProblems;
     }
@@ -40,6 +43,7 @@ class BackupRestoreIntoRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $this->refuseUnknownFields();
         $this->lowercaseInput('new_username', 'domain');
 
         $this->typedLimits = CreateLimits::isTyped($this->all());
@@ -56,6 +60,11 @@ class BackupRestoreIntoRequest extends FormRequest
             'email' => ['sometimes', 'nullable', 'email'],
             ...CreateLimits::rules($this->hostMemory(), $this->restoresContainer()),
         ];
+    }
+
+    protected function bodyFields(): array
+    {
+        return ['new_username', 'domain', 'email', ...CreateLimits::bodyFields()];
     }
 
     /**

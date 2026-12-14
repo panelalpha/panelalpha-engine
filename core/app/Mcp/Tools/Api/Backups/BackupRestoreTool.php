@@ -86,7 +86,7 @@ class BackupRestoreTool extends ApiTool
                 'pgsql_databases' => $schema->array()->description('PostgreSQL database names, each the `details.name` of a pgsql_database item. Example: ["shop"].'),
                 'volumes' => $schema->array()->description('Volume names, each the `details.name` of a volume item. A container project only; on PHP hosting 422 `volumes_not_applicable`. Example: ["app_data"].'),
             ])->description('Restore all but these parts. Not with `only`.'),
-            'delete_existing_files' => $schema->boolean()->description('Default true: swap the home for the restored copy. False extracts over the existing tree.'),
+            'delete_existing_files' => $schema->boolean()->description('Default true: swap the home for the restored copy. False extracts over the existing tree, on a PHP hosting project only: a container project whose files the restore puts back answers 422 `delete_existing_files_not_applicable`.'),
         ];
     }
 }

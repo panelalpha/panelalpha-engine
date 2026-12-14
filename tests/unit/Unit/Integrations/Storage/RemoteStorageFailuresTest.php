@@ -5,11 +5,17 @@ namespace Tests\Unit\Integrations\Storage;
 use App\Integrations\Storage\AbstractStorage;
 use App\Integrations\Storage\Ftp;
 use App\Integrations\Storage\S3;
+use App\Integrations\Storage\StorageUnavailableException;
+use Aws\Command;
+use Aws\S3\Exception\S3Exception;
+use GuzzleHttp\Psr7\Response;
 use InvalidArgumentException;
 use League\Flysystem\DirectoryAttributes;
 use League\Flysystem\DirectoryListing;
 use League\Flysystem\FileAttributes;
 use League\Flysystem\FilesystemOperator;
+use League\Flysystem\Ftp\UnableToConnectToFtpHost;
+use League\Flysystem\UnableToCheckFileExistence;
 use League\Flysystem\UnableToDeleteDirectory;
 use League\Flysystem\UnableToDeleteFile;
 use League\Flysystem\UnableToListContents;
@@ -74,6 +80,66 @@ class RemoteStorageFailuresTest extends TestCase
         $this->expectExceptionMessage('Backup object not found: alice/1/a.bin');
 
         (new $store($filesystem))->size('alice/1/a.bin');
+    }
+
+    /** @param class-string<Ftp|S3> $store */
+    #[DataProvider('stores')]
+    public function test_a_store_that_cannot_say_whether_an_object_is_there_is_unavailable(string $store): void
+    {
+        $filesystem = $this->filesystem();
+        $filesystem->method('fileExists')->willThrowException(UnableToCheckFileExistence::forLocation('alice/1/a.bin', $this->unanswered()));
+
+        try {
+            (new $store($filesystem))->exists('alice/1/a.bin');
+            $this->fail('a store that did not answer must raise');
+        } catch (StorageUnavailableException $e) {
+            $this->assertSame('The backup storage could not be read for alice/1/a.bin: cURL error 7: Failed to connect to s3.example.test port 9000 after 0 ms: Connection refused.', $e->getMessage());
+        }
+    }
+
+    public function test_an_s3_head_the_store_failed_is_unavailable_not_missing(): void
+    {
+        $filesystem = $this->filesystem();
+        $filesystem->method('fileSize')->willThrowException(UnableToRetrieveMetadata::fileSize('alice/1/a.bin', 'head failed', $this->s3Answer(503)));
+
+        $this->expectException(StorageUnavailableException::class);
+
+        (new S3($filesystem))->size('alice/1/a.bin');
+    }
+
+    public function test_an_s3_read_that_could_not_connect_is_unavailable_not_missing(): void
+    {
+        $filesystem = $this->filesystem();
+        $filesystem->method('readStream')->willThrowException(UnableToReadFile::fromLocation('alice/1/a.bin', 'get failed', $this->unanswered()));
+
+        $this->expectException(StorageUnavailableException::class);
+
+        (new S3($filesystem))->readStream('alice/1/a.bin');
+    }
+
+    public function test_an_s3_head_answered_404_is_still_not_found(): void
+    {
+        $filesystem = $this->filesystem();
+        $filesystem->method('fileSize')->willThrowException(UnableToRetrieveMetadata::fileSize('alice/1/a.bin', 'head failed', $this->s3Answer(404)));
+
+        try {
+            (new S3($filesystem))->size('alice/1/a.bin');
+            $this->fail('a missing object must raise');
+        } catch (RuntimeException $e) {
+            $this->assertSame(RuntimeException::class, $e::class);
+            $this->assertSame('Backup object not found: alice/1/a.bin', $e->getMessage());
+        }
+    }
+
+    public function test_an_ftp_server_that_refuses_the_connection_is_unavailable_not_missing(): void
+    {
+        $filesystem = $this->filesystem();
+        $filesystem->method('fileSize')->willThrowException(UnableToConnectToFtpHost::forHost('ftp.example.test', 21, false, 'Connection refused'));
+
+        $this->expectException(StorageUnavailableException::class);
+        $this->expectExceptionMessage('Unable to connect to host ftp.example.test at port 21. Connection refused.');
+
+        (new Ftp($filesystem))->size('alice/1/a.bin');
     }
 
     /** @param class-string<Ftp|S3> $store */
@@ -158,6 +224,20 @@ class RemoteStorageFailuresTest extends TestCase
         (new Ftp($filesystem))->deletePrefix('alice/1');
 
         $this->assertSame(['file alice/1/logs/b.log', 'dir alice/1'], $removed);
+    }
+
+    /** What the SDK raises when the endpoint could not be reached: no response, so no status. */
+    private function unanswered(): S3Exception
+    {
+        return new S3Exception(
+            'Error executing "HeadObject" on "https://s3.example.test:9000/bucket/alice/1/a.bin"; AWS HTTP error: cURL error 7: Failed to connect to s3.example.test port 9000 after 0 ms: Connection refused (see https://curl.haxx.se/libcurl/c/libcurl-errors.html)',
+            new Command('HeadObject'),
+        );
+    }
+
+    private function s3Answer(int $status): S3Exception
+    {
+        return new S3Exception("Error executing \"HeadObject\"; AWS HTTP error: {$status}", new Command('HeadObject'), ['response' => new Response($status)]);
     }
 
     private function filesystem(): FilesystemOperator&Stub

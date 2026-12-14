@@ -44,6 +44,7 @@ class ProjectsContainerCopyTest extends TestCase
         mkdir($this->root . '/stg/project', 0777, true);
         ContainerCopyProject::$hasApp = true;
         ContainerCopyProject::$proxyRuleSyncs = 0;
+        ContainerCopyProject::$volumeCopies = [];
     }
 
     protected function tearDown(): void
@@ -89,6 +90,26 @@ class ProjectsContainerCopyTest extends TestCase
         $this->assertSame(0, ContainerCopyProject::$proxyRuleSyncs);
         $this->assertNotContains('stg startUserApp', $this->steps);
         $this->assertSame('/staging.shop.test/public_html', User::findByUsernameOrFail('stg')->getMainDomain()?->getDocumentRoot());
+    }
+
+    /** `copy_databases` is about the databases: the volumes are the app's files and go either way. */
+    public function test_a_copy_without_its_databases_still_copies_the_volumes(): void
+    {
+        $this->stagingPair();
+
+        $this->projects()->copy('live', 'stg', false);
+
+        $this->assertSame(['stg from live'], ContainerCopyProject::$volumeCopies);
+        $this->assertSame('active', User::findByUsernameOrFail('stg')->status);
+    }
+
+    public function test_a_copy_with_its_databases_copies_the_volumes_once(): void
+    {
+        $this->stagingPair();
+
+        $this->projects()->copy('live', 'stg');
+
+        $this->assertSame(['stg from live'], ContainerCopyProject::$volumeCopies);
     }
 
     public function test_a_copy_whose_run_file_publishes_no_port_keeps_the_sources(): void
@@ -321,12 +342,17 @@ final class ContainerCopyProject extends Project
         return null;
     }
 
+    /** @var list<string> */
+    public static array $volumeCopies = [];
+
     public function copyVolumeDataFrom(Project $source): int
     {
+        self::$volumeCopies[] = "{$this->name} from " . basename($source->homeDirPath());
+
         return 0;
     }
 
-    public function anonymousVolumeWarnings(): array
+    public function anonymousVolumeWarnings(string $missedBy = 'copied'): array
     {
         return [];
     }

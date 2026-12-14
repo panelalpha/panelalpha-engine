@@ -3,6 +3,7 @@
 namespace Tests\Integration\Backup;
 
 use App\Exceptions\MysqlUserRefusedException;
+use App\Exceptions\ProblemException;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupItem;
@@ -106,8 +107,12 @@ class ProjectDeleteKeepBackupsTest extends TestCase
         try {
             $this->project($user)->destroy(true);
             $this->fail('The delete went ahead.');
-        } catch (\RuntimeException $e) {
-            $this->assertSame("Backup {$failed->id} storage delete failed", $e->getMessage());
+        } catch (ProblemException $e) {
+            // It was a RuntimeException the API answered as a bare 500.
+            $this->assertSame(409, $e->status);
+            $this->assertSame('backup_delete_failed', $e->problems[0]['code'] ?? null);
+            $this->assertStringContainsString("its backup {$failed->id} in backup container 'disk' could not be deleted: ", $e->problems[0]['message'] ?? '');
+            $this->assertStringContainsString('Could not remove backup objects under', $e->problems[0]['message'] ?? '');
         }
 
         $this->assertNotContains('tearDownHosting', $this->calls->getArrayCopy());

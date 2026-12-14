@@ -108,6 +108,8 @@ A backup or restore stops the app while it works and always starts it again, als
 
 You can back up only the files, or only the databases, and add a note to find the backup again later. On a container project, "databases" also covers the stored data volumes.
 
+Only the volumes your compose file names are backed up. An anonymous volume, such as the data directory a database image declares for itself when the compose file gives that service no volume, is left out, and the backup task's warnings name each one that held data. Name the volume in your compose file to have it backed up.
+
 ```text
 Back up this project, databases only, with the note "before the plugin update".
 ```

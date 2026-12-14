@@ -11,6 +11,7 @@ use App\Http\Resources\BackupCollection;
 use App\Http\Resources\BackupResource;
 use App\Http\Resources\UserResource;
 use App\Integrations\Storage\BackupStorage;
+use App\Integrations\Storage\StorageUnavailableException;
 use App\Jobs\CreateBackup;
 use App\Jobs\DeleteBackup;
 use App\Jobs\RestoreBackup;
@@ -176,7 +177,7 @@ class BackupController extends Controller
                     description: 'Restore all but these parts. Not with `only`.',
                     allOf: [new OA\Schema(ref: '#/components/schemas/BackupRestoreFilter')],
                 ),
-                new OA\Property(property: 'delete_existing_files', description: 'Default true: swap the home for the restored copy. False extracts over the existing tree.', type: 'boolean'),
+                new OA\Property(property: 'delete_existing_files', description: 'Default true: swap the home for the restored copy. False extracts over the existing tree, on a PHP hosting project only: a container project whose files the restore puts back answers 422 `delete_existing_files_not_applicable`.', type: 'boolean'),
             ],
         )),
         tags: ['Backups'],
@@ -210,6 +211,7 @@ class BackupController extends Controller
         $this->assertVolumesApplicable($user, $only, $exclude);
         $this->assertFilterSelectsItems($backup, $only, $exclude);
         $deleteExistingFiles = $request->deleteExistingFiles();
+        $this->assertFilesCanBeKept($user, $backup, $only, $exclude, $deleteExistingFiles);
 
         $this->assertIdle($user);
         // Checked and recorded under the lock the delete takes: a delete sent half a second after the restore passed its
@@ -309,7 +311,7 @@ class BackupController extends Controller
             new OA\Response(response: 202, description: 'Restore accepted; the new project is in the body', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'Backup is not completed, its manifest is sealed with a backup key this engine does not hold (`backup_key_mismatch`), a database or database user the new project would get already exists, or a delete of the backup is queued or running (`backup_deleting`)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `restore_into_database_unsupported`, `restore_into_pgsql_unsupported`, `backup_has_no_files` (the backup holds no files) or `backup_has_no_database` (a WordPress backup without its database)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `backup_exceeds_mysql_databases_limit`, `restore_into_database_unsupported`, `restore_into_pgsql_unsupported`, `backup_has_no_files` (the backup holds no files) or `backup_has_no_database` (a WordPress backup without its database)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function restoreInto(string $username, string $id, BackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse
@@ -390,7 +392,7 @@ class BackupController extends Controller
     #[OA\Get(
         path: '/projects/{username}/backups/{id}/items/{item}/download',
         summary: 'Download a backup item',
-        description: 'Streams the stored object. Local containers serve the file directly (Range supported); S3 and FTP stream through the Engine. Available for PHP hosting and DinD projects. Answers 409 `backup_not_completed` while the backup is not completed, 404 when the backup or item is not this project\'s.',
+        description: 'Streams the stored object. Local containers serve the file directly (Range supported); S3 and FTP stream through the Engine. Available for PHP hosting and DinD projects. Answers 409 `backup_not_completed` while the backup is not completed, 404 when the backup or item is not this project\'s, 503 `backup_storage_unavailable` when the store does not answer.',
         security: [['bearerAuth' => []]],
         tags: ['Backups'],
         parameters: [
@@ -403,6 +405,7 @@ class BackupController extends Controller
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'Backup is not completed, or `backup_deleting`: a delete of this backup is queued or running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 416, description: 'A `Range` none of whose parts starts inside the item (local containers); `Content-Range` names its size', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: '`backup_storage_unavailable`: the S3 or FTP store did not answer, so whether the object is there is not known; the message names the cause', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function download(string $username, string $id, string $item, Request $request): BinaryFileResponse|StreamedResponse|JsonResponse
@@ -423,8 +426,12 @@ class BackupController extends Controller
 
         $storage = $backup->container->storage();
         $remotePath = (string) $backupItem->remote_path;
-        if (! $storage->exists($remotePath)) {
-            return new JsonResponse(['message' => "Backup object not found: {$remotePath}"], 404);
+        try {
+            if (! $storage->exists($remotePath)) {
+                return new JsonResponse(['message' => "Backup object not found: {$remotePath}"], 404);
+            }
+        } catch (StorageUnavailableException $e) {
+            return self::storageUnavailable($e);
         }
         $filename = $username.'-backup-'.$backup->id.'-'.basename($remotePath);
         $localPath = $backup->container->localPath($remotePath);
@@ -443,15 +450,26 @@ class BackupController extends Controller
             return $response;
         }
 
+        try {
+            $size = $storage->size($remotePath);
+        } catch (StorageUnavailableException $e) {
+            return self::storageUnavailable($e);
+        }
+
         return response()->streamDownload(
             $this->streamBody($storage, $remotePath),
             $filename,
             [
                 'Content-Type' => $backupItem->contentType(),
-                'Content-Length' => (string) $storage->size($remotePath),
+                'Content-Length' => (string) $size,
                 'Accept-Ranges' => 'none',
             ],
         );
+    }
+
+    private static function storageUnavailable(StorageUnavailableException $e): JsonResponse
+    {
+        return new JsonResponse(['message' => $e->getMessage(), 'code' => StorageUnavailableException::CODE], 503);
     }
 
     /** The item's size as its storage reads it, or null when it cannot. */
@@ -585,6 +603,27 @@ class BackupController extends Controller
                 ItemFilter::isNonEmpty($only) ? 'only' : 'exclude',
                 'no_matching_items',
                 'No backup items match the restore filter.',
+            );
+        }
+    }
+
+    /**
+     * A container project's files come back only by swapping ~/project for the backup's copy: a restore asked to keep
+     * the files there was accepted, logged as keeping them, and swapped them anyway.
+     */
+    private function assertFilesCanBeKept(User $user, BackupRecord $backup, array $only, array $exclude, bool $deleteExistingFiles): void
+    {
+        if ($deleteExistingFiles || ! $user->project()->runsInDind()) {
+            return;
+        }
+        $restored = $backup->items->filter(static fn (BackupItem $item): bool => $item->isRestored())->values();
+        if (ItemFilter::select($restored, $only, $exclude)->contains(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === 'files')) {
+            throw ProblemException::one(
+                'delete_existing_files',
+                'delete_existing_files_not_applicable',
+                'A container project\'s files are restored by swapping ~/project for the backup\'s copy, so they cannot be '
+                .'extracted over the files there now. Restore with delete_existing_files true, or leave the files out '
+                .'with only or exclude.',
             );
         }
     }

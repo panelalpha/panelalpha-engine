@@ -39,6 +39,36 @@ final class AppDatabaseCopy
     }
 
     /**
+     * Every other MySQL database of the source, under $dest's prefix with the users that reach them, as a PHP hosting
+     * copy carries them: a container project can own databases besides its application database. $app is what
+     * {@see intoCopy()} copied.
+     */
+    public function otherDatabasesIntoCopy(User $source, User $dest, ?DatabaseCopyResult $app): ?DatabaseCopyResult
+    {
+        $appName = AppDatabase::nameFor($source);
+        $databases = array_values(array_diff($source->mysqlDatabases()->pluck('database')->all(), [$appName]));
+        if ($databases === []) {
+            return $app;
+        }
+        $users = array_values(array_diff($source->mysqlUsers()->pluck('user')->map(strval(...))->all(), [$appName]));
+
+        $copier = $this->copier();
+        $copied = $copier->createCopiedDatabases(
+            $source->getMysqlPrefix(),
+            $users,
+            fn (string $user): array => $this->mysql->privileges()->showPrivileges($user),
+            $dest,
+            $databases,
+            static function (string $line): void {},
+        );
+        foreach ($copied->databases as $from => $to) {
+            $copier->copyInto($from, $to, $this->mysql->importAccount($dest, $to));
+        }
+
+        return ($app ?? new DatabaseCopyResult)->merge($copied);
+    }
+
+    /**
      * The target's application database replaced with the source's: an existing one is dumped into $rollbackDir
      * and recorded in $rollbacks first; a missing one is provisioned and recorded in $provisioned for a failed push.
      *

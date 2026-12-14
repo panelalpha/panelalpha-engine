@@ -33,7 +33,10 @@ class DatabaseRenamer
             throw $this->undo($grants, $oldName, $newName, $moved, $e);
         }
 
-        $row->update(['database' => $newName]);
+        $from = $row->getDetails()[MysqlDatabase::RENAMED_FROM] ?? [];
+        $row->setDetails([MysqlDatabase::RENAMED_FROM => array_values(array_unique([...(is_array($from) ? $from : []), $oldName]))]);
+        $row->database = $newName;
+        $row->save();
         $this->mysql->databases()->deleteDatabase($oldName);
     }
 

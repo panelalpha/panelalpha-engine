@@ -55,10 +55,8 @@ class FilesystemHostAnswersTest extends TestCase
             $this->filesystem()->writeFileReplacingPath(self::HOMES . '/alice/project/.env', "A=1\n", '1000:1000', '600');
             $this->fail('the write was reported as done');
         } catch (\RuntimeException $e) {
-            $this->assertMatchesRegularExpression(
-                "~^Cannot move '/home/\\.panelalpha-write-stage/[0-9a-f]{16}' to '/home/alice/project/\\.env': mv: cannot move: Read-only file system$~",
-                $e->getMessage()
-            );
+            // The write stage is the engine's own directory, outside every home; the tenant reads this in its task.
+            $this->assertSame("Cannot write '/home/alice/project/.env': mv: cannot move: Read-only file system", $e->getMessage());
         }
         $this->assertSame('files.removeIfExists', LocalRoot::action(end($this->commands)));
     }

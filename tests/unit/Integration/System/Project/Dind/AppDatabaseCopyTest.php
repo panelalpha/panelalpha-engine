@@ -79,6 +79,41 @@ class AppDatabaseCopyTest extends TestCase
         $this->assertSame([], $this->mysql->log);
     }
 
+    public function test_a_copy_also_gets_every_other_database_of_the_source_under_its_own_prefix(): void
+    {
+        $live = $this->withAppDatabase($this->user('live'));
+        $live->mysqlDatabases()->create(['database' => 'live_shop']);
+        $live->mysqlUsers()->create(['user' => 'live_shopuser']);
+        $this->mysql->databases[] = 'live_shop';
+        $this->mysql->users['live_shopuser'] = 'shop-secret';
+        $this->mysql->grants[] = ['live_shopuser', 'live_shop', 'ALL PRIVILEGES'];
+        $stg = $this->user('stg');
+
+        $app = $this->copy()->intoCopy($live, $stg, true);
+        $result = $this->copy()->otherDatabasesIntoCopy($live, $stg, $app);
+
+        $this->assertSame(['live_app' => 'stg_app', 'live_shop' => 'stg_shop'], $result?->databases);
+        $this->assertSame(['live_shopuser' => 'stg_shopuser'], $result?->users);
+        $this->assertContains('copy live_shop to stg_shop as stg_shopuser', $this->mysql->log);
+        $this->assertEqualsCanonicalizing(['stg_app', 'stg_shop'], $stg->mysqlDatabases()->pluck('database')->all());
+        $this->assertContains(['stg_shopuser', 'stg_shop', 'ALL PRIVILEGES'], $this->mysql->grants);
+        $this->assertNotSame('shop-secret', $this->mysql->users['stg_shopuser'] ?? null);
+    }
+
+    public function test_a_source_without_an_app_database_still_has_its_other_databases_copied(): void
+    {
+        $live = $this->user('live');
+        $live->mysqlDatabases()->create(['database' => 'live_db']);
+        $this->mysql->databases[] = 'live_db';
+        $stg = $this->user('stg');
+
+        $result = $this->copy()->otherDatabasesIntoCopy($live, $stg, $this->copy()->intoCopy($live, $stg, true));
+
+        $this->assertSame(['live_db' => 'stg_db'], $result?->databases);
+        $this->assertSame(['create stg_db'], array_values(array_filter($this->mysql->log, static fn (string $line): bool => str_starts_with($line, 'create '))));
+        $this->assertCount(1, array_filter($this->mysql->log, static fn (string $line): bool => str_starts_with($line, 'copy live_db to stg_db as ')));
+    }
+
     public function test_a_push_replaces_the_targets_database_under_a_rollback_dump(): void
     {
         $stg = $this->withAppDatabase($this->user('stg'));

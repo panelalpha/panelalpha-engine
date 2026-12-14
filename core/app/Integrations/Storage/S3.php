@@ -3,6 +3,7 @@
 namespace App\Integrations\Storage;
 
 use App\Models\BackupContainer;
+use Aws\Exception\AwsException;
 use Aws\S3\S3Client;
 use InvalidArgumentException;
 use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
@@ -10,6 +11,7 @@ use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
 use League\Flysystem\FilesystemException;
 use League\Flysystem\FilesystemOperator;
+use League\Flysystem\UnableToCheckFileExistence;
 use League\Flysystem\UnableToDeleteFile;
 use League\Flysystem\UnableToListContents;
 use League\Flysystem\UnableToReadFile;
@@ -58,7 +60,9 @@ final class S3 extends AbstractStorage
         try {
             return $this->filesystem->readStream($this->normalizeKey($key));
         } catch (UnableToReadFile $exception) {
-            throw new RuntimeException("Backup object not found: {$key}", 0, $exception);
+            throw self::isMissing($exception)
+                ? new RuntimeException("Backup object not found: {$key}", 0, $exception)
+                : StorageUnavailableException::reading($key, $exception);
         }
     }
 
@@ -105,7 +109,11 @@ final class S3 extends AbstractStorage
 
     public function exists(string $key): bool
     {
-        return $this->filesystem->fileExists($this->normalizeKey($key));
+        try {
+            return $this->filesystem->fileExists($this->normalizeKey($key));
+        } catch (UnableToCheckFileExistence $exception) {
+            throw StorageUnavailableException::reading($key, $exception);
+        }
     }
 
     public function size(string $key): int
@@ -113,7 +121,9 @@ final class S3 extends AbstractStorage
         try {
             return $this->filesystem->fileSize($this->normalizeKey($key));
         } catch (UnableToRetrieveMetadata $exception) {
-            throw new RuntimeException("Backup object not found: {$key}", 0, $exception);
+            throw self::isMissing($exception)
+                ? new RuntimeException("Backup object not found: {$key}", 0, $exception)
+                : StorageUnavailableException::reading($key, $exception);
         }
     }
 
@@ -134,6 +144,18 @@ final class S3 extends AbstractStorage
         } catch (FilesystemException $exception) {
             throw new RuntimeException('Backup storage is not readable: '.$exception->getMessage(), 0, $exception);
         }
+    }
+
+    /** A failed connection or an error of the store itself, with no 404, says nothing about whether the object is there. */
+    private static function isMissing(\Throwable $exception): bool
+    {
+        for ($e = $exception->getPrevious(); $e !== null; $e = $e->getPrevious()) {
+            if ($e instanceof AwsException) {
+                return $e->getStatusCode() === 404;
+            }
+        }
+
+        return true;
     }
 
     private function normalizeKey(string $key): string

@@ -99,6 +99,22 @@ class DindCopyVolumesTest extends TestCase
         );
     }
 
+    public function test_a_backup_names_an_anonymous_volume_as_not_backed_up(): void
+    {
+        $this->mkdirVolumeData('alice', str_repeat('ab', 32), 'redis data');
+        $this->innerInspect = [self::container('c1', 'cache', [str_repeat('ab', 32) => '/data'])];
+
+        $warnings = $this->dindProject('alice')->app()->copyVolumes()->anonymousVolumeWarnings('backed up');
+
+        $this->assertSame(
+            [
+                'Anonymous volume abababababab (cache:/data) holds data that was not backed up. '
+                . "Name it under the service's volumes: in the compose file to have it backed up.",
+            ],
+            $warnings
+        );
+    }
+
     public function test_an_anonymous_volume_no_container_mounts_is_not_named(): void
     {
         $this->mkdirVolumeData('alice', str_repeat('ab', 32), 'left behind by a removed container');

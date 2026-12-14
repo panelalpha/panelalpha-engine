@@ -71,6 +71,8 @@ final class Ftp extends AbstractStorage
             return $this->filesystem->readStream($this->normalizeKey($key));
         } catch (UnableToReadFile $exception) {
             throw new RuntimeException("Backup object not found: {$key}", 0, $exception);
+        } catch (FilesystemException $exception) {
+            throw StorageUnavailableException::reading($key, $exception);
         }
     }
 
@@ -156,9 +158,14 @@ final class Ftp extends AbstractStorage
         return $files;
     }
 
+    /** A missing file is false; a server that refuses the connection or the login is no answer about it. */
     public function exists(string $key): bool
     {
-        return $this->filesystem->fileExists($this->normalizeKey($key));
+        try {
+            return $this->filesystem->fileExists($this->normalizeKey($key));
+        } catch (FilesystemException $exception) {
+            throw StorageUnavailableException::reading($key, $exception);
+        }
     }
 
     public function size(string $key): int
@@ -167,6 +174,8 @@ final class Ftp extends AbstractStorage
             return $this->filesystem->fileSize($this->normalizeKey($key));
         } catch (UnableToRetrieveMetadata $exception) {
             throw new RuntimeException("Backup object not found: {$key}", 0, $exception);
+        } catch (FilesystemException $exception) {
+            throw StorageUnavailableException::reading($key, $exception);
         }
     }
 

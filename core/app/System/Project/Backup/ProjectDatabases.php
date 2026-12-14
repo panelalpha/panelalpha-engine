@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Backup;
 
+use App\Lib\Limits\ResourceLimit;
 use App\Models\MysqlDatabase;
 use App\Support\JobDeadline;
 use App\System\Project as UserProject;
@@ -93,5 +94,38 @@ class ProjectDatabases implements DumpedDatabases
             $this->create($name);
         }
         MysqlDatabase::create(['user_id' => $model->id, 'database' => $name]);
+    }
+
+    /**
+     * The name a database of the project has now that the engine renamed it from $name, or null. A restore in place writes
+     * into it: the old name made again beside it took the data, and the project kept running on the renamed one.
+     */
+    public function renamedTo(string $name): ?string
+    {
+        /** @var MysqlDatabase $row */
+        foreach ($this->project->model()->mysqlDatabases()->get() as $row) {
+            $from = $row->getDetails()[MysqlDatabase::RENAMED_FROM] ?? [];
+            if (is_array($from) && in_array($name, $from, true)) {
+                return $row->database;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Making a database the project no longer has counts against its MySQL database limit, as a create does.
+     *
+     * @throws \RuntimeException when the project is at its limit
+     */
+    public function assertRoomFor(string $name): void
+    {
+        $model = $this->project->model();
+        $limit = ResourceLimit::reached($model->getMysqlDatabasesLimit(), $model->mysqlDatabases()->count());
+        if ($limit !== null) {
+            throw new \RuntimeException("The database {$name} in the backup is no longer the project's, and making it again "
+                ."would take the project past its MySQL databases limit of {$limit}. Delete a database or raise the limit, "
+                .'then restore again.');
+        }
     }
 }
