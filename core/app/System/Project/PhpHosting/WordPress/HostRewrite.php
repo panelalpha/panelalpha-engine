@@ -41,10 +41,17 @@ final class HostRewrite
     /** @param list<string> $hosts */
     public function run(array $hosts, string $newHost): void
     {
+        $this->move(array_fill_keys($hosts, $newHost));
+    }
+
+    /** @param array<string, string> $moves host => new host */
+    public function move(array $moves): void
+    {
         if ($this->tables === []) {
             return;
         }
-        foreach ($hosts as $host) {
+        foreach ($moves as $host => $newHost) {
+            $host = (string) $host;
             if ($host !== $newHost) {
                 $this->wordPress->searchReplace()->run(
                     self::pattern($host),

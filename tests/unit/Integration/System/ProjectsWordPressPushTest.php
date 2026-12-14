@@ -115,6 +115,27 @@ class ProjectsWordPressPushTest extends TestCase
         $this->assertSame('shop.example', $live->constants['DOMAIN_CURRENT_SITE']);
     }
 
+    public function test_a_database_push_into_a_wordpress_with_another_table_prefix_is_refused_before_anything_is_copied(): void
+    {
+        $this->stagingPair(withWordPress: true);
+        User::findByUsernameOrFail('stg')->mysqlDatabases()->create(['database' => 'stg_wp']);
+        User::findByUsernameOrFail('live')->mysqlDatabases()->create(['database' => 'live_wp']);
+        $live = new FakeWordPressSite([], ['home' => 'https://shop.example', 'siteurl' => 'https://shop.example', 'blog_public' => '1'], ['table_prefix' => 'wp2_']);
+        $staging = new FakeWordPressSite([], ['home' => 'https://staging.shop.test', 'siteurl' => 'https://staging.shop.test', 'blog_public' => '0'], ['table_prefix' => 'wp_']);
+
+        try {
+            $this->projects(['live' => $live, 'stg' => $staging])->pushToApp('stg', 'live', files: false);
+            $this->fail('the push should have been refused');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(422, $e->getCode());
+            $this->assertStringContainsString("table prefix 'wp_'", $e->getMessage());
+            $this->assertStringContainsString("'wp2_'", $e->getMessage());
+        }
+
+        $this->assertSame([], $live->searchReplaces());
+        $this->assertSame('https://shop.example', $live->options['home']);
+    }
+
     public function test_a_container_wordpress_push_answers_on_the_targets_domain(): void
     {
         $this->stagingPair(withWordPress: false, template: 'dind');

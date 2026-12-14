@@ -3,6 +3,7 @@
 namespace App\System\Project\PhpHosting\WordPress\Migration;
 
 use App\Models\WordpressMigration;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
@@ -46,6 +47,15 @@ final class MigrationTransfer
     private const UNFINISHED_STATUSES = ['pending', 'in_progress', 'interrupted', 'idle'];
 
     private const WAIT_POLL_SECONDS = 5;
+
+    /**
+     * How many times, a second apart, the destination is asked while it answers 5xx or not at all: the plugin's
+     * finalize swaps the site's files, and a request served meanwhile can run a mix of old and new core and die.
+     */
+    private const SETTLE_ATTEMPTS = 10;
+
+    /** How many times .htaccess is sent while the destination answers the plugin with a 5xx. */
+    private const HTACCESS_ATTEMPTS = 3;
 
     /**
      * Engine's own "run is dead" window; a source backup idle longer than this is not waited for.
@@ -341,14 +351,14 @@ final class MigrationTransfer
         string $destinationSiteUrl,
     ): void {
         $probe = $this->httpStatusProbe ?? (new DestinationProbe)->status(...);
-        $statusBefore = $probe($destinationSiteUrl);
+        $statusBefore = self::settledStatus($probe, $destinationSiteUrl);
 
-        $transferred = $this->client->transferHtaccess($migrationId);
+        $transferred = $this->transferHtaccess($migrationId, $probe, $destinationSiteUrl);
         if ($transferred === false) {
             return;
         }
 
-        $statusAfter = $probe($destinationSiteUrl);
+        $statusAfter = $statusBefore >= 500 ? $probe($destinationSiteUrl) : self::settledStatus($probe, $destinationSiteUrl);
         if ($statusBefore === $statusAfter) {
             return;
         }
@@ -359,6 +369,54 @@ final class MigrationTransfer
         }
 
         $this->logHtaccessSkipped($migration, $statusBefore, $statusAfter);
+    }
+
+    /**
+     * The destination's status once it stops answering 5xx, or the last one when it keeps doing so.
+     *
+     * @param  callable(string): int  $probe
+     *
+     * @throws ConnectionException when the destination does not answer at all after every attempt
+     */
+    private static function settledStatus(callable $probe, string $url): int
+    {
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                $status = $probe($url);
+            } catch (ConnectionException $e) {
+                if ($attempt >= self::SETTLE_ATTEMPTS) {
+                    throw $e;
+                }
+                Sleep::sleep(1);
+
+                continue;
+            }
+            if ($status < 500 || $attempt >= self::SETTLE_ATTEMPTS) {
+                return $status;
+            }
+            Sleep::sleep(1);
+        }
+    }
+
+    /**
+     * The source plugin sends .htaccess to the destination, which can answer it with a 5xx while its files are being
+     * swapped; sent again once the destination answers.
+     *
+     * @param  callable(string): int  $probe
+     */
+    private function transferHtaccess(string $migrationId, callable $probe, string $url): bool
+    {
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $this->client->transferHtaccess($migrationId);
+            } catch (SourcePluginRefused $e) {
+                if ($attempt >= self::HTACCESS_ATTEMPTS || preg_match('/\bDestination returned error 5\d\d\b/i', $e->getMessage()) !== 1) {
+                    throw $e;
+                }
+                Sleep::sleep(1);
+                self::settledStatus($probe, $url);
+            }
+        }
     }
 
     private function logHtaccessSkipped(WordpressMigration $migration, ?int $statusBefore, ?int $statusAfter): void

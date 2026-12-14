@@ -16,6 +16,7 @@ use App\System\Project\PhpHosting\WordPress\Migration\Steps\FinalizeStep;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\RemovePluginsStep;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Mockery;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -250,7 +251,8 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
 
     private function atFinalize(): WordpressMigration
     {
-        Http::fake(['*' => Http::sequence()->push('', 200)->push('', 500)]);
+        Sleep::fake();
+        Http::fake(['*' => Http::sequence()->push('', 200)->whenEmpty(Http::response('', 500))]);
         $migration = WordpressMigration::start(
             sourceUrl: 'https://wp.com/blog',
             username: 'admin',

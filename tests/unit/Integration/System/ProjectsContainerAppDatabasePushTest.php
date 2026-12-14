@@ -85,7 +85,7 @@ class ProjectsContainerAppDatabasePushTest extends TestCase
         }
 
         $this->assertSame(
-            ['dump live_app', 'drop live_app', 'create live_app', 'copy stg_app to live_app as live_app', 'restore live_app from live_app.sql.gz'],
+            ['dump live_app', 'drop live_app', 'create live_app', 'copy stg_app to live_app as live_app', 'drop live_app', 'create live_app', 'restore live_app from live_app.sql.gz'],
             $this->mysql->log
         );
         $this->assertDirectoryDoesNotExist($this->root.'/rollbacks/live');

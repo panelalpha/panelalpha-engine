@@ -103,6 +103,22 @@ class ProjectsPushRollbackTest extends TestCase
         $this->assertSame('start exploded', User::findByUsernameOrFail('live')->getDetails()['error'] ?? null);
     }
 
+    public function test_a_rollback_empties_each_replaced_database_before_it_loads_the_dump(): void
+    {
+        $record = $this->recorder(failStart: true);
+        $this->stagingPair();
+
+        $this->pushFails($record, 'start exploded');
+
+        $this->assertSame([
+            'drop live_wp',
+            'create live_wp',
+            'drop live_wp',
+            'create live_wp',
+            'restore live_wp',
+        ], $record->events);
+    }
+
     public function test_a_rollback_drops_a_created_database_and_revokes_the_grants_the_push_gave_on_it(): void
     {
         $record = $this->recorder(failStart: true);
@@ -113,7 +129,7 @@ class ProjectsPushRollbackTest extends TestCase
         $this->pushFails($record, 'start exploded');
 
         $this->assertContains(['live_wp', 'live_extra', 'SELECT, INSERT'], $record->grants);
-        $this->assertSame(['live_wp', 'live_extra'], $record->deleted);
+        $this->assertSame(['live_wp', 'live_wp', 'live_extra'], $record->deleted);
         $this->assertSame([['live_wp', 'live_extra']], $record->revoked);
         $this->assertFalse(User::findByUsernameOrFail('live')->mysqlDatabases()->where('database', 'live_extra')->exists());
     }
@@ -230,6 +246,7 @@ class ProjectsPushRollbackTest extends TestCase
             'failCopyOf' => $failCopyOf,
             'restores' => [],
             'deleted' => [],
+            'events' => [],
             'scripts' => [],
             'privileges' => [],
             'grants' => [],
@@ -374,6 +391,7 @@ class PushRollbackMysql extends Mysql
         }
 
         $this->record->restores[] = [$name, $sqlGzPath];
+        $this->record->events[] = "restore {$name}";
     }
 
     public function copyInSitesDb(string $from, string $to, ?string $table, ImportAccount $account, string $failurePrefix): void
@@ -411,11 +429,13 @@ class PushRollbackMysql extends Mysql
                 if ($name === $this->record->taken) {
                     throw new \PDOException("SQLSTATE[HY000]: General error: 1007 Can't create database '{$name}'; database exists");
                 }
+                $this->record->events[] = "create {$name}";
             }
 
             public function deleteDatabase(string $name): void
             {
                 $this->record->deleted[] = $name;
+                $this->record->events[] = "drop {$name}";
             }
 
             public function databaseExists(string $name): bool

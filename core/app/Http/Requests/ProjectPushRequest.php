@@ -65,6 +65,7 @@ class ProjectPushRequest extends FormRequest
 
             $this->assertTablesApplicable($from);
             $this->assertImportAccounts($from, $to);
+            $this->assertSameTablePrefix($from, $to);
         });
     }
 
@@ -107,6 +108,25 @@ class ProjectPushRequest extends FormRequest
             is_array($tables) ? array_values($tables) : null,
             app(System::class)->mysql(),
         );
+        if ($problems !== []) {
+            throw ProblemException::of($problems);
+        }
+    }
+
+    private function assertSameTablePrefix(User $from, User $to): void
+    {
+        $tables = $this->input('tables');
+        try {
+            $problems = app(System::class)->projects()->tablePrefixProblems(
+                $from,
+                $to,
+                $this->boolean('databases', true),
+                is_array($tables) ? array_values($tables) : null,
+            );
+        } catch (\Throwable) {
+            // The push checks again before it copies anything.
+            return;
+        }
         if ($problems !== []) {
             throw ProblemException::of($problems);
         }

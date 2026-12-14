@@ -18,6 +18,8 @@ class SiteCopyMultisiteTest extends TestCase
 
     private const SELECT_MAIN_SITE_HOST = 'SELECT domain FROM `wp_blogs` WHERE blog_id = 1';
 
+    private const SELECT_SUBSITES = "SELECT DISTINCT domain FROM `wp_blogs` WHERE domain LIKE '%.shop.example' ESCAPE '!'";
+
     protected function tearDown(): void
     {
         Mockery::close();
@@ -34,6 +36,7 @@ class SiteCopyMultisiteTest extends TestCase
 
         $this->assertSame([
             self::SELECT_MAIN_SITE_HOST,
+            self::SELECT_SUBSITES,
             self::SELECT_SITE_URL,
             "UPDATE `wp_site` SET domain = 'staging.shop.test' WHERE id = 1 OR domain = 'www.shop.example'; "
             . "UPDATE `wp_blogs` SET domain = 'staging.shop.test' WHERE blog_id = 1 OR domain = 'www.shop.example'; "
@@ -58,6 +61,7 @@ class SiteCopyMultisiteTest extends TestCase
 
         $this->assertSame([
             'SELECT domain FROM `net_blogs` WHERE blog_id = 1',
+            "SELECT DISTINCT domain FROM `net_blogs` WHERE domain LIKE '%.shop.example' ESCAPE '!'",
             "SELECT meta_value FROM `net_sitemeta` WHERE site_id = 1 AND meta_key = 'siteurl'",
             "UPDATE `net_site` SET domain = 'staging.shop.test' WHERE id = 1 OR domain = 'www.shop.example'; "
             . "UPDATE `net_blogs` SET domain = 'staging.shop.test' WHERE blog_id = 1 OR domain = 'www.shop.example'; "
@@ -141,13 +145,14 @@ class SiteCopyMultisiteTest extends TestCase
         $this->assertSame(['db', 'query'], array_slice($live->calls[1], 0, 2));
         $this->assertSame(['db', 'query'], array_slice($live->calls[2], 0, 2));
         $this->assertSame(['db', 'query'], array_slice($live->calls[3], 0, 2));
+        $this->assertSame(['db', 'query'], array_slice($live->calls[4], 0, 2));
         $this->assertSame(
             "UPDATE `wp_site` SET domain = 'shop.example' WHERE id = 1 OR domain = 'staging.shop.test'; "
             . "UPDATE `wp_blogs` SET domain = 'shop.example' WHERE blog_id = 1 OR domain = 'staging.shop.test'; "
             . "UPDATE `wp_sitemeta` SET meta_value = 'https://shop.example/' WHERE site_id = 1 AND meta_key = 'siteurl';",
-            $live->queries[2],
+            $live->queries[3],
         );
-        $this->assertSame('search-replace', $live->calls[4][0]);
+        $this->assertSame('search-replace', $live->calls[5][0]);
         $this->assertSame('shop.example', $live->constants['DOMAIN_CURRENT_SITE']);
         $this->assertSame([], array_filter($live->calls, static fn (array $args): bool => $args[0] === 'config' && $args[1] === 'set'));
         $this->assertSame('https://shop.example', $live->options['home']);

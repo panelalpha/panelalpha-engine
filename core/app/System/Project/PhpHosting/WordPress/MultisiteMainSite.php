@@ -3,8 +3,8 @@
 namespace App\System\Project\PhpHosting\WordPress;
 
 /**
- * Moves a classic multisite's main site and every network and site on its host in the tables WordPress finds them by, or
- * a copy redirects to the source or answers "site not found". `wp db query` edits them without booting WordPress on any host.
+ * Moves a classic multisite's main site, every network and site on its host and every subdomain site under it in the
+ * tables WordPress finds them by, or a copy redirects to the source or answers "site not found". `wp db query` edits them without booting WordPress on any host.
  */
 final class MultisiteMainSite
 {
@@ -46,40 +46,101 @@ final class MultisiteMainSite
     /**
      * The network tables first, then DOMAIN_CURRENT_SITE (a bare host, no scheme),
      * so the next WP-CLI run boots on the new host with tables that agree with it.
+     *
+     * @return array<string, string> {@see pointTablesAt()}
      */
-    public function pointAt(WordPress $wordPress, string $host): void
+    public function pointAt(WordPress $wordPress, string $host): array
     {
-        $this->pointTablesAt($wordPress->cli(), $host);
+        $subsites = $this->pointTablesAt($wordPress->cli(), $host);
         if ($this->domain !== null) {
             $wordPress->config()->set(self::DOMAIN_CONSTANT, $host);
         }
-    }
 
-    /** The main site's host, and every row on it, in the network tables; the siteurl row keeps its scheme and path. */
-    public function pointTablesAt(WpCli $cli, string $host): void
-    {
-        $onMainSiteHost = $this->onMainSiteHost($cli);
-        $statements = [
-            sprintf('UPDATE `%s` SET domain = %s WHERE id = %d%s', $this->table('site'), self::quoted($host), $this->networkId, $onMainSiteHost),
-            sprintf('UPDATE `%s` SET domain = %s WHERE blog_id = %d%s', $this->table('blogs'), self::quoted($host), $this->mainSiteId, $onMainSiteHost),
-            ...$this->siteUrlUpdate($cli, $host),
-        ];
-        $cli->runOrFail(['db', 'query', implode('; ', $statements).';']);
+        return $subsites;
     }
 
     /**
-     * The rows still on the main site's host move with it, as the host
-     * rewrite moves every address on that host.
+     * The main site's host, every row on it and every subdomain site under it, in the network tables; the siteurl row
+     * keeps its scheme and path.
+     *
+     * @return array<string, string> subdomain site host before => after, for the addresses in the sites' own tables
      */
-    private function onMainSiteHost(WpCli $cli): string
+    public function pointTablesAt(WpCli $cli, string $host): array
     {
-        $host = $this->firstValue($cli, sprintf(
+        $mainSiteHost = $this->mainSiteHost($cli);
+        $subsites = $this->subsiteMoves($cli, $mainSiteHost, $host);
+        $onMainSiteHost = $mainSiteHost === '' ? '' : ' OR domain = '.self::quoted($mainSiteHost);
+        $statements = [
+            sprintf('UPDATE `%s` SET domain = %s WHERE id = %d%s', $this->table('site'), self::quoted($host), $this->networkId, $onMainSiteHost),
+            sprintf('UPDATE `%s` SET domain = %s WHERE blog_id = %d%s', $this->table('blogs'), self::quoted($host), $this->mainSiteId, $onMainSiteHost),
+            ...$this->subsiteUpdates($subsites),
+            ...$this->siteUrlUpdate($cli, $host),
+        ];
+        $cli->runOrFail(['db', 'query', implode('; ', $statements).';']);
+
+        return $subsites;
+    }
+
+    private function mainSiteHost(WpCli $cli): string
+    {
+        return $this->firstValue($cli, sprintf(
             'SELECT domain FROM `%s` WHERE blog_id = %d',
             $this->table('blogs'),
             $this->mainSiteId,
         ));
+    }
 
-        return $host === '' ? '' : ' OR domain = '.self::quoted($host);
+    /**
+     * WordPress names a subdomain site `<slug>.<network host without www.>`, so each such site gets the same name
+     * under the new host. A site on another host (a mapped domain) is its own.
+     *
+     * @return array<string, string> host before => after
+     */
+    private function subsiteMoves(WpCli $cli, string $mainSiteHost, string $host): array
+    {
+        $oldBase = self::withoutWww($mainSiteHost);
+        $newBase = self::withoutWww($host);
+        if ($oldBase === '' || $newBase === '' || strcasecmp($oldBase, $newBase) === 0) {
+            return [];
+        }
+
+        $suffix = '.'.strtolower($oldBase);
+        $result = $cli->runOrFail(['db', 'query', sprintf(
+            "SELECT DISTINCT domain FROM `%s` WHERE domain LIKE %s ESCAPE '!'",
+            $this->table('blogs'),
+            self::quoted('%'.strtr($suffix, ['!' => '!!', '%' => '!%', '_' => '!_'])),
+        ), '--skip-column-names']);
+
+        $moves = [];
+        foreach (explode("\n", trim($result['stdout'])) as $line) {
+            $domain = trim($line);
+            $lower = strtolower($domain);
+            if ($lower === strtolower($mainSiteHost) || ! str_ends_with($lower, $suffix) || strlen($lower) === strlen($suffix)) {
+                continue;
+            }
+            $moves[$domain] = substr($domain, 0, -strlen($suffix)).'.'.$newBase;
+        }
+
+        return $moves;
+    }
+
+    /**
+     * @param  array<string, string>  $subsites
+     * @return list<string>
+     */
+    private function subsiteUpdates(array $subsites): array
+    {
+        $statements = [];
+        foreach ($subsites as $from => $to) {
+            $statements[] = sprintf('UPDATE `%s` SET domain = %s WHERE domain = %s', $this->table('blogs'), self::quoted($to), self::quoted($from));
+        }
+
+        return $statements;
+    }
+
+    private static function withoutWww(string $host): string
+    {
+        return (string) preg_replace('/^www\./i', '', $host);
     }
 
     /** @return list<string> */

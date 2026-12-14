@@ -163,11 +163,25 @@ class DatabaseCopier
             $this->mysql->databases()->deleteDatabase($to);
             $this->copyDatabase($from, $to, $account);
         } catch (\Throwable $e) {
-            $this->mysql->restoreFromGzip($to, $rollback);
+            $this->restoreRollback($target, $to, $rollback);
             throw $e;
         }
 
         $this->reapplyGrants($grants, $to);
+    }
+
+    /**
+     * $database as dumpRollback() dumped it: emptied first, as a dump only recreates its own tables and a table the
+     * push brought would stay beside them.
+     */
+    public function restoreRollback(User $target, string $database, string $rollback): void
+    {
+        Mysql::assertDatabaseName($database);
+        $grants = $this->targetGrants($target, $database);
+        $this->mysql->databases()->deleteDatabase($database);
+        $this->mysql->databases()->createDatabase($database);
+        $this->mysql->restoreFromGzip($database, $rollback);
+        $this->reapplyGrants($grants, $database);
     }
 
     /**

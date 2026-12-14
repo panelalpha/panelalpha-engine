@@ -67,6 +67,36 @@ final class SiteCopy
     }
 
     /**
+     * A whole-database push replaces the target's tables with the source's, under the source's table prefix, while the
+     * target keeps its own wp-config.php: with another $table_prefix its WordPress would not find the pushed tables.
+     *
+     * @return string|null why the push is refused, or null when both use the same prefix
+     */
+    public function tablePrefixMismatch(User $source, User $target, Install $sourceInstall, Install $targetInstall): ?string
+    {
+        $from = self::tablePrefix(($this->wordPress)($source, $sourceInstall->dir));
+        $to = self::tablePrefix(($this->wordPress)($target, $targetInstall->dir));
+        if ($from === $to) {
+            return null;
+        }
+
+        return "WordPress in '{$source->username}' uses the table prefix '{$from}' and WordPress in '{$target->username}' "
+            ."uses '{$to}', so '{$target->username}' would not use the pushed tables. Give both the same \$table_prefix, "
+            .'or push selected tables.';
+    }
+
+    private static function tablePrefix(WordPress $wordPress): string
+    {
+        foreach ($wordPress->config()->list('variable') as $row) {
+            if (($row['name'] ?? $row['key'] ?? null) === 'table_prefix' && is_string($row['value'] ?? null)) {
+                return $row['value'];
+            }
+        }
+
+        return 'wp_';
+    }
+
+    /**
      * After a pushed database the target answers on its own addresses again, on the domain it has now (the target as
      * read after the copy). A multisite cannot boot until its own host and the pushed network tables agree, so those
      * are rewritten first; a push of some tables rewrites only those.
@@ -77,8 +107,10 @@ final class SiteCopy
     {
         $kept = $kept->onDomain((string) $target->domain);
         $wordPress = ($this->wordPress)($target, $kept->install->dir);
-        $this->pointMultisiteTablesAtTarget($wordPress, $kept);
-        HostRewrite::ofPushedTables($wordPress, $tables)->run($kept->sourceHosts, $kept->host());
+        $subsites = $this->pointMultisiteTablesAtTarget($wordPress, $kept);
+        $rewrite = HostRewrite::ofPushedTables($wordPress, $tables);
+        $rewrite->run($kept->sourceHosts, $kept->host());
+        $rewrite->move($subsites);
         $options = $wordPress->options();
         $options->set('home', $kept->home);
         $options->set('siteurl', $kept->siteUrl);
@@ -105,23 +137,27 @@ final class SiteCopy
         $config->set('DB_PASSWORD', $password);
     }
 
-    private function pointMultisiteTablesAtTarget(WordPress $wordPress, KeptSite $kept): void
+    /** @return array<string, string> the subdomain sites moved, host before => after */
+    private function pointMultisiteTablesAtTarget(WordPress $wordPress, KeptSite $kept): array
     {
         $multisite = MultisiteMainSite::fromConfig($wordPress->config()->list('all'));
-        $multisite?->pointTablesAt($wordPress->cli(), $multisite->domain() ?? $kept->host());
+
+        return $multisite?->pointTablesAt($wordPress->cli(), $multisite->domain() ?? $kept->host()) ?? [];
     }
 
     /**
      * The search-replace boots WordPress, which on a multisite finds its main site by DOMAIN_CURRENT_SITE in the network
-     * tables, so it runs while both still name the source's host; they follow, then the URL constants.
+     * tables, so it runs while both still name the source's host; they follow, then the subdomain sites' own addresses
+     * (WordPress now boots on the new host), then the URL constants.
      *
      * @param  list<string>  $hosts
      */
     private function answerAs(WordPress $wordPress, array $hosts, string $domain): void
     {
-        (new HostRewrite($wordPress))->run($hosts, $domain);
+        $rewrite = new HostRewrite($wordPress);
+        $rewrite->run($hosts, $domain);
         $config = $wordPress->config()->list('all');
-        MultisiteMainSite::fromConfig($config)?->pointAt($wordPress, $domain);
+        $rewrite->move(MultisiteMainSite::fromConfig($config)?->pointAt($wordPress, $domain) ?? []);
         foreach ($this->urlConstants($config) as $name => $url) {
             $wordPress->config()->set($name, self::withHost($url, $domain));
         }
