@@ -345,6 +345,32 @@ PEM;
         $this->assertSame('https://engine.example.test:2011/api', $env[ApiAccess::ENV_URL]);
     }
 
+    /** A name recorded with --domain whose certificate was never issued: the engine's own address still answers TLS. */
+    public function test_a_certificate_domain_the_served_certificate_lacks_gives_way_to_the_address_it_names(): void
+    {
+        config(['app.url' => 'https://203-0-113-45.panelalpha.direct:2011']);
+        \App\Models\Setting::set('cert_domain', '203-0-113-45.nip.io');
+        $access = $this->access(self::SELF_SIGNED_CERT);
+        $access->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+
+        $env = $access->envFor($this->user('alice'));
+
+        $this->assertSame('https://203-0-113-45.panelalpha.direct:2011/api', $env[ApiAccess::ENV_URL]);
+        $this->assertSame(self::SELF_SIGNED_CERT, $env[ApiAccess::ENV_CA]);
+    }
+
+    public function test_a_certificate_domain_the_served_certificate_names_stays_the_engines_address(): void
+    {
+        config(['app.url' => 'https://203-0-113-45.panelalpha.direct:2011']);
+        \App\Models\Setting::set('cert_domain', '203-0-113-7.panelalpha.direct');
+        $access = $this->access(self::CA_SIGNED_CERT);
+        $access->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+
+        $env = $access->envFor($this->user('alice'));
+
+        $this->assertSame('https://203-0-113-7.panelalpha.direct:2011/api', $env[ApiAccess::ENV_URL]);
+    }
+
     public function test_a_trusted_certificate_for_the_name_is_not_handed_over(): void
     {
         $access = $this->access(self::CA_SIGNED_CERT);

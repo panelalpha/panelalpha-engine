@@ -14,11 +14,12 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in panel_running_image_id short_image_id refresh_panel_image panel_update_summary panel_container_state panel_health_problem panel_pulled_image_id panel_deploy_unchanged prune_replaced_panel_image; do
+for fn in panel_running_image_id short_image_id refresh_panel_image panel_update_summary panel_container_state panel_health_problem panel_pulled_image_id panel_deploy_unchanged panel_running_env panel_env_args_applied prune_replaced_panel_image; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
 source "$W/funcs.sh"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/test-network.sh"
 
 PASS=0
 FAIL=0
@@ -40,6 +41,8 @@ echo_warning() { printf '%s\n' "$*" >>"$WARNINGS"; }
 # here a shell that answers `docker ps`, `docker inspect` and `docker pull`.
 DOCKER_LOG="$W/docker.log"
 INNER_IMAGE='sha256:1111111111111111aaaa'
+INNER_ENV="APP_URL=https://panel.example.test
+PANELALPHA_SELF_PROJECT=true"
 PULL_FAILS=0
 docker() {
     printf '%s\n' "$*" >>"$DOCKER_LOG"
@@ -59,7 +62,7 @@ docker() {
 #!/bin/sh
 case "\$1" in
     ps) [ -n "$INNER_IMAGE" ] && echo c0ffee ;;
-    inspect) echo "$INNER_IMAGE" ;;
+    inspect) case "\$*" in *Config.Env*) printf '%s\n' "$INNER_ENV" ;; *) echo "$INNER_IMAGE" ;; esac ;;
 esac
 INNER
         chmod +x "$inner/docker"
@@ -82,6 +85,10 @@ check "reads the image ID of the panel's container in its project" 'sha256:11111
 INNER_IMAGE=''
 check "nothing when no panel container runs" '' "$(panel_running_image_id)"
 INNER_IMAGE='sha256:1111111111111111aaaa'
+
+echo "panel_running_env:"
+check "reads the env of the panel's container in its project, one per line" \
+    "APP_URL=https://panel.example.test|PANELALPHA_SELF_PROJECT=true" "$(panel_running_env | paste -sd'|')"
 
 echo "refresh_panel_image:"
 : >"$DOCKER_LOG"
@@ -141,9 +148,11 @@ echo "panel_deploy_unchanged:"
 panel_pulled_image_id() { printf '%s' "$PULLED"; }
 panel_running_image_ref() { printf '%s' "$REF"; }
 panel_container_state() { printf '%s' "$STATE"; }
+panel_running_env() { printf '%s' "$RUNNING_ENV"; }
 unchanged() { panel_deploy_unchanged && echo yes || echo no; }
 PANEL_IMAGE_BEFORE='sha256:1111111111111111aaaa' PULLED='sha256:1111111111111111aaaa'
 REF="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" STATE='project-panel-1 running 0 healthy'
+RUNNING_ENV='' REINSTALL=0
 PANEL_ENV_ARGS=()
 check "the image it runs, from the same reference, up, and no env: nothing to deploy" yes "$(unchanged)"
 PULLED='sha256:2222222222222222bbbb'
@@ -158,6 +167,30 @@ REF="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" STATE='project-panel-1 restarting 3 '
 check "a panel that is not up deploys" no "$(unchanged)"
 STATE='project-panel-1 running 0 ' PANEL_IMAGE_BEFORE=''
 check "nothing running before deploys" no "$(unchanged)"
+PANEL_IMAGE_BEFORE="$PULLED" STATE='project-panel-1 running 0 healthy'
+# What build_panel_env_args passes on every update of an existing panel.
+PANEL_ENV_ARGS=('--env-var=APP_URL=https://panel.example.test' '--env-var=PANELALPHA_SELF_PROJECT=true'
+    "--env-var=TRUSTED_FRONT_PROXIES=${TN_LOOPBACK}/32,${TN_PRIVATE_10_CIDR}")
+RUNNING_ENV="PATH=/usr/bin
+APP_URL=https://panel.example.test
+PANELALPHA_SELF_PROJECT=true
+TRUSTED_FRONT_PROXIES=${TN_LOOPBACK}/32,${TN_PRIVATE_10_CIDR}"
+check "the env the run passes is all in the panel already: nothing to deploy" yes "$(unchanged)"
+REINSTALL=1
+check "  --reinstall deploys it anyway" no "$(unchanged)"
+REINSTALL=0 PANEL_ENV_ARGS=()
+REINSTALL=1
+check "  --reinstall deploys a panel the run passes no env to" no "$(unchanged)"
+REINSTALL=0
+PANEL_ENV_ARGS=('--env-var=APP_URL=https://other.example.test' '--env-var=PANELALPHA_SELF_PROJECT=true')
+check "a key the panel runs with another value deploys" no "$(unchanged)"
+PANEL_ENV_ARGS=('--env-var=PANELALPHA_SELF_PROJECT=true' '--env-var=PANELALPHA_LICENSE_KEY=k')
+check "a key the panel does not have deploys" no "$(unchanged)"
+PANEL_ENV_ARGS=('--env-var=APP_URL=https://panel.example' '--env-var=PANELALPHA_SELF_PROJECT=true')
+check "a value that only starts the panel's value deploys" no "$(unchanged)"
+PANEL_ENV_ARGS=('--env-var=PANELALPHA_SELF_PROJECT=true') RUNNING_ENV=''
+check "env that cannot be read deploys" no "$(unchanged)"
+PANEL_ENV_ARGS=()
 
 echo "prune_replaced_panel_image:"
 # Every update left the image it replaced in the panel's Docker, about 643 MB each time.

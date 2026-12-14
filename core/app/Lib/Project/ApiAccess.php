@@ -449,13 +449,27 @@ class ApiAccess
     private function apiUrl(): ?string
     {
         $domain = trim((string) Setting::get('cert_domain'));
-        if ($domain !== '') {
+        $base = self::hostOnly(rtrim((string) config('app.url'), '/'));
+        if ($domain !== '' && ($base === null || ! $this->servedCertificateNamesOnly((string) parse_url($base, PHP_URL_HOST), $domain))) {
             return 'https://'.$domain.':2011/api';
         }
 
-        $base = self::hostOnly(rtrim((string) config('app.url'), '/'));
-
         return $base === null ? null : $base.':2011/api';
+    }
+
+    /**
+     * Whether :2011 serves a certificate for $host but not for $name. The name is recorded before its certificate is
+     * issued, and an issue that failed left a self-signed certificate without it: every call over it failed TLS.
+     */
+    private function servedCertificateNamesOnly(string $host, string $name): bool
+    {
+        $pem = $this->servedCertificate();
+        $facts = $pem === null || $pem === '' ? null : CertificateFacts::fromPem($pem);
+        if ($facts === null || $host === '') {
+            return false;
+        }
+
+        return CertificateStatus::covers($facts['domains'], trim($host, '[]')) && ! CertificateStatus::covers($facts['domains'], $name);
     }
 
     /**

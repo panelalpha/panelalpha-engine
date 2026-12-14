@@ -109,12 +109,20 @@ class Create extends Command
             $params['env_vars'] = $envVars;
         }
 
+        // The provision checks the domain against the server's own name, so the grant comes first.
+        $heldName = $fullPrivileges ? $this->allowServerNameAhead($params['username'] ?? null) : null;
+
         // Validated and provisioned first, as POST /users does: a refused
         // create prints only its reason, not a progress line and a log hint.
         try {
             $user = $creator->provisionForDeploy(NewProjectInput::fromArray($params));
-        } catch (ProblemException $refusal) {
-            $this->pointAtAHeldName($refusal);
+        } catch (\Throwable $refusal) {
+            if ($heldName !== null) {
+                app(PublicRoutingGrants::class)->deny($heldName, [PublicRoutingGrants::HOST_DOMAIN]);
+            }
+            if ($refusal instanceof ProblemException) {
+                $this->pointAtAHeldName($refusal);
+            }
 
             throw $refusal;
         }
@@ -221,6 +229,24 @@ class Create extends Command
         $this->deployOutput()->writeln(
             "Allowed {$user->username} to use the Engine API and MCP for every project, and to take the server's own name and public ports."
         );
+    }
+
+    /**
+     * The server's own name for the project about to be created, which the installer gives the panel with --domain; the
+     * username it was granted to when the grant is new, so a refused create takes it back.
+     */
+    private function allowServerNameAhead(mixed $username): ?string
+    {
+        if (! is_string($username) || $username === '') {
+            return null;
+        }
+        $grants = app(PublicRoutingGrants::class);
+        if ($grants->allows($username, PublicRoutingGrants::HOST_DOMAIN)) {
+            return null;
+        }
+        $grants->allow($username, [PublicRoutingGrants::HOST_DOMAIN]);
+
+        return $username;
     }
 
     /** `project:settings:set system on`, once the application is live: no token but its own may then see it, and it is protected. */

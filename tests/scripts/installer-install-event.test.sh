@@ -55,7 +55,7 @@ sent() {
 }
 
 reset() {
-    DEPLOY_REPO='' DEPLOY_FULL_PRIVILEGES=0 DEPLOY_FAILED=0 DEPLOY_UPDATED=0 DEPLOY_PROJECT_NAME='' ENGINE_OP=install
+    DEPLOY_REPO='' DEPLOY_EDITION='' DEPLOY_IMAGE='' DEPLOY_FULL_PRIVILEGES=0 DEPLOY_FAILED=0 DEPLOY_UPDATED=0 DEPLOY_PROJECT_NAME='' ENGINE_OP=install
 }
 
 reset
@@ -82,6 +82,18 @@ check "a panel that failed to deploy, on an engine that installed" "single-serve
 reset
 DEPLOY_REPO='https://github.com/panelalpha/panelalpha-single-server' DEPLOY_FULL_PRIVILEGES=1
 check "an engine install that stopped before the panel" "single-server not_run engine.install" "$(sent 101)"
+
+reset
+DEPLOY_EDITION='single-server-pro' DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-pro' DEPLOY_FULL_PRIVILEGES=1
+check "a panel edition image" "single-server - engine.install" "$(sent)"
+
+reset
+DEPLOY_EDITION='multi-server-business'
+check "an edition install that stopped before the image was resolved" "single-server - engine.install" "$(sent 1)"
+
+reset
+DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-community' DEPLOY_FULL_PRIVILEGES=1
+check "a panel --image" "single-server - engine.install" "$(sent)"
 
 reset
 DEPLOY_FULL_PRIVILEGES=1

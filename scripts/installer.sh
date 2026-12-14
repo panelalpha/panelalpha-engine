@@ -277,7 +277,8 @@ Usage: bash installer.sh [options]
 
   -v, --version REF        git ref (default: main)
       --reinstall          on an update, install the target even when it is
-                           the running release (or PANELALPHA_REINSTALL=1)
+                           the running release, and redeploy a panel already
+                           at its image (or PANELALPHA_REINSTALL=1)
       --allow-downgrade    on an update, install the target even when it is
                            older than the running release (or
                            PANELALPHA_ALLOW_DOWNGRADE=1). Without either an
@@ -1090,9 +1091,10 @@ send_update_status() {
     if [ -n "${DEPLOY_REPO:-}" ]; then
         repo=$(redact_repo_url "$DEPLOY_REPO")
     fi
-    # The engine with the panel as its trusted project.
+    # The engine with the panel as its trusted project (--repo or an --edition image). Monitoring sends the engine
+    # installation email only for software=engine; a panel install gets the server probe without it.
     software="engine"
-    if [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ -n "${DEPLOY_REPO:-}" ]; then
+    if [ -n "${DEPLOY_EDITION:-}" ] || { [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ -n "${DEPLOY_REPO:-}${DEPLOY_IMAGE:-}" ]; }; then
         software="single-server"
     fi
     # What became of --repo: the engine's own exit code stays 0 when only the project failed.
@@ -2273,6 +2275,11 @@ generate_ssl_cert() {
     CERT_SAN="IP:${CERT_IP},IP:127.0.0.1,DNS:localhost"
     if [ ! -z "${PANELALPHA_HOST}" ] && ! echo "${PANELALPHA_HOST}" | grep -qE '^[0-9a-fA-F:.]+$'; then
         CERT_SAN="${CERT_SAN},DNS:${PANELALPHA_HOST}"
+    fi
+    # --domain is the name the engine's API is handed out under, and it stays on this
+    # certificate until Let's Encrypt issues one for it, which a private address never gets.
+    if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != "${PANELALPHA_HOST}" ] && ! is_ip_address "${DOMAIN}"; then
+        CERT_SAN="${CERT_SAN},DNS:${DOMAIN}"
     fi
     openssl req -new -x509 -days 365 -nodes -out /opt/panelalpha/shared-hosting/crt/server.cert -keyout /opt/panelalpha/shared-hosting/crt/server.key -subj "/C=US/ST=ST/L=L/O=O/OU=Org/CN=${CERT_IP}" -addext "subjectAltName=${CERT_SAN}"
 }
@@ -4271,17 +4278,38 @@ panel_pulled_image_id() {
         2>/dev/null | tr -d '\r' | tail -n 1 || true
 }
 
+# The environment the panel's container runs with, one KEY=value per line; empty when it cannot be read.
+panel_running_env() {
+    docker exec "$PANEL_PROJECT" sh -c \
+        'id=$(docker ps -q --filter label=com.docker.compose.service=panel | head -n 1); [ -n "$id" ] && docker inspect --format "{{range .Config.Env}}{{println .}}{{end}}" "$id"' \
+        2>/dev/null | tr -d '\r' || true
+}
+
+# Every --env-var this run passes already has that value in the running panel, so the deploy would set nothing new.
+# Most runs pass some: build_panel_env_args adds PANELALPHA_SELF_PROJECT, TRUSTED_FRONT_PROXIES and APP_URL.
+panel_env_args_applied() {
+    [ "${#PANEL_ENV_ARGS[@]}" -eq 0 ] && return 0
+    local running pair
+    running=$(panel_running_env)
+    [ -n "$running" ] || return 1
+    for pair in "${PANEL_ENV_ARGS[@]}"; do
+        grep -qxF -- "${pair#--env-var=}" <<<"$running" || return 1
+    done
+}
+
 # An update with nothing to deploy: the pull brought the image the panel already runs, created from this same
-# reference, it runs and is healthy, and the run sets no env. The deploy started a second panel beside the first
-# and moved traffic to it, only to report "already up to date" a minute and a half later.
+# reference, it runs and is healthy, and every env the run sets is already in it. The deploy started a second panel
+# beside the first and moved traffic to it, only to report "already up to date" a minute and a half later.
+# --reinstall deploys anyway.
 panel_deploy_unchanged() {
+    [ "${REINSTALL:-0}" != 1 ] || return 1
     [ -n "${PANEL_IMAGE_BEFORE:-}" ] || return 1
-    [ "${#PANEL_ENV_ARGS[@]}" -eq 0 ] || return 1
     [ "$(panel_pulled_image_id)" = "$PANEL_IMAGE_BEFORE" ] || return 1
     [ "$(panel_running_image_ref)" = "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" ] || return 1
     local name status restarts health
     read -r name status restarts health <<<"$(panel_container_state)"
-    [ "$status" = running ] && { [ -z "$health" ] || [ "$health" = healthy ]; }
+    [ "$status" = running ] && { [ -z "$health" ] || [ "$health" = healthy ]; } || return 1
+    panel_env_args_applied
 }
 
 # Best-effort, once the new panel serves: every update left the image it replaced in the panel's Docker, about
@@ -4574,6 +4602,8 @@ deploy_retry_command() {
         [ -n "$DEPLOY_EDITION" ] && cmd="${cmd} --edition ${DEPLOY_EDITION}"
         cmd="${cmd} --image ${DEPLOY_IMAGE} --image-tag ${DEPLOY_IMAGE_TAG}"
         [ -n "$PANEL_URL" ] && cmd="${cmd} --panel-url ${PANEL_URL}"
+        # The key is not printed; without it the panel starts unlicensed.
+        [ -n "${PANEL_LICENSE_KEY:-}" ] && cmd="${cmd} --key <your licence key>"
         printf '%s' "$cmd"
         return 0
     fi

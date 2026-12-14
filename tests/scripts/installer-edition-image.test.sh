@@ -228,6 +228,15 @@ out=$(
 check "retry omits --panel-url when none was given" \
     "installer.sh --edition single-server-pro --image ghcr.io/panelalpha/single-server-pro --image-tag develop" \
     "$out"
+out=$(
+    DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-pro' DEPLOY_IMAGE_TAG='develop' \
+        DEPLOY_EDITION='single-server-pro' PANEL_URL='https://panel.example' \
+        PANEL_LICENSE_KEY='7035796c-8895-45c0-bd4b-86edeef7ba7f' \
+        DEPLOY_REPO='' DEPLOY_FULL_PRIVILEGES=1 deploy_retry_command
+)
+check "a retry of an install given --key asks for the key again, without printing it" \
+    "installer.sh --edition single-server-pro --image ghcr.io/panelalpha/single-server-pro --image-tag develop --panel-url https://panel.example --key <your licence key>" \
+    "$out"
 
 echo
 echo "panel_awaits_setup:"
