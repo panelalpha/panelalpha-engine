@@ -9,6 +9,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\System\Privileged;
 use App\System\Services\Mysql;
+use RuntimeException;
 
 /**
  * Loads a plain SQL dump from the project home into one of the project's databases. The file is read as the project's
@@ -84,11 +85,45 @@ class DatabaseImporter
             implode(' ', array_map('escapeshellarg', $read)),
             $account,
         );
+        $this->makeDroppedAgain($user, $database->database);
 
         if ($log !== null) {
             $this->logRows($database->database, $log);
             $this->logWarnings($output, $log);
         }
+    }
+
+    /**
+     * The import account holds every privilege on the project's databases, DROP included, so a dump's DROP DATABASE can
+     * remove one. Each is made again, empty, so the engine lists no database that is gone, and the import fails.
+     *
+     * @throws RuntimeException naming the databases the dump dropped
+     */
+    private function makeDroppedAgain(User $user, string $target): void
+    {
+        $databases = $this->mysql->databases();
+        $names = array_unique([$target, ...$user->mysqlDatabases->map(static fn (MysqlDatabase $row): string => (string) $row->database)->all()]);
+        $dropped = array_values(array_filter($names, static fn (string $name): bool => ! $databases->databaseExists($name)));
+        if ($dropped === []) {
+            return;
+        }
+
+        $notMade = [];
+        foreach ($dropped as $name) {
+            try {
+                $databases->createDatabase($name);
+            } catch (\Throwable) {
+                $notMade[] = $name;
+            }
+        }
+
+        throw new RuntimeException(sprintf(
+            'database import failed: the dump dropped %s (DROP DATABASE). %s Import a dump that does not drop its database.',
+            implode(', ', $dropped),
+            $notMade === []
+                ? (count($dropped) === 1 ? 'It was created again, empty.' : 'They were created again, empty.')
+                : 'Could not create again: '.implode(', ', $notMade).'.',
+        ));
     }
 
     /** @param callable(string, string): void $log */

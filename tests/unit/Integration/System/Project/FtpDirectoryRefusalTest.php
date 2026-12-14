@@ -18,12 +18,17 @@ class FtpDirectoryRefusalTest extends TestCase
         parent::setUp();
         $this->home = sys_get_temp_dir() . '/pa-ftp-' . bin2hex(random_bytes(4));
         mkdir($this->home . '/site', 0777, true);
+        mkdir($this->home . '/.panelalpha/state', 0777, true);
         symlink('/etc', $this->home . '/escape');
+        symlink('.panelalpha', $this->home . '/engine-state');
     }
 
     protected function tearDown(): void
     {
         unlink($this->home . '/escape');
+        unlink($this->home . '/engine-state');
+        rmdir($this->home . '/.panelalpha/state');
+        rmdir($this->home . '/.panelalpha');
         rmdir($this->home . '/site');
         rmdir($this->home);
         parent::tearDown();
@@ -48,6 +53,19 @@ class FtpDirectoryRefusalTest extends TestCase
         $this->postJson('/api/test-ftp-directory')
             ->assertStatus(422)
             ->assertJsonPath('problems.0.field', 'directory');
+    }
+
+    /** The engine's own folder holds the project's secrets; a document root and a git checkout refuse it too. */
+    public function test_the_engines_own_folder_is_refused_under_directory(): void
+    {
+        foreach (['.panelalpha', '.panelalpha/state', 'engine-state'] as $directory) {
+            $this->routeCreatingInto($directory);
+
+            $this->postJson('/api/test-ftp-directory')
+                ->assertStatus(422)
+                ->assertJsonPath('errors.directory.0', "The .panelalpha folder is the engine's own and cannot be an FTP account's directory.")
+                ->assertJsonPath('problems.0.field', 'directory');
+        }
     }
 
     private function routeCreatingInto(string $directory): void

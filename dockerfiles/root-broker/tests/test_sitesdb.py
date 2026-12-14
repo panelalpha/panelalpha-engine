@@ -125,11 +125,20 @@ class RefusalTest(unittest.TestCase):
         copy = engineservices.sites_db_copy('alice_wp', 'bob_wp', '', 'bob_app')
         restore_copy = engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app')
         for script in (copy, restore_copy):
-            self.assertTrue(script.endswith(' | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --sandbox --show-warnings --user="$A" -- "$D" | warnings'))
+            self.assertTrue(script.endswith(' | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user="$A" -- "$D" | warnings'))
             self.assertIn("A='bob_app'\nD='bob_wp'\n", script)
             self.assertNotIn('export', script)
         self.assertIn('MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb-dump ', copy)
         self.assertNotIn('mariadb-dump', restore_copy)
+
+    def test_a_dump_that_names_no_character_set_is_read_as_utf8mb4(self):
+        """Under `env -i` the client's default is latin1, which would store every non-ASCII character of a dump without
+        SET NAMES double-encoded."""
+        for script in (engineservices.sites_db_copy('alice_wp', 'bob_wp', '', 'bob_app'),
+                       engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app'),
+                       engineservices.sites_db_restore('bob_wp')):
+            with self.subTest(script=script[-60:]):
+                self.assertRegex(script, r'(?m)\bmariadb [^|\n]*--local-infile=0 [^|\n]*--default-character-set=utf8mb4 ')
 
     def test_only_the_engines_project_directory_is_accepted(self):
         found = registry()['compose.sitesDbRestore']
@@ -319,7 +328,7 @@ class ImportScriptTest(unittest.TestCase):
                 temporary = added.rsplit("PASSWORD('", 1)[1].rstrip("')")
                 self.assertRegex(temporary, r'\A[A-Za-z0-9]{32}\Z')
                 self.assertIn(f"IDENTIFIED VIA mysql_native_password USING '{HASH}' OR mysql_native_password USING", added)
-                imported = f'import pwd={temporary} --local-infile=0 --sandbox --show-warnings --user=bob_app -- bob_wp'
+                imported = f'import pwd={temporary} --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user=bob_app -- bob_wp'
                 self.assertLess(lines.index(added), lines.index(imported))
                 self.assertIn('lock held during import', lines)
                 self.assertEqual(lines[-1], f"query pwd=r00t ALTER USER 'bob_app'@'%' IDENTIFIED VIA mysql_native_password USING '{HASH}'")
@@ -430,7 +439,7 @@ class ImportScriptTest(unittest.TestCase):
                 self.assertRegex(name, r'\Apa\.import\.[0-9a-f]{16}\Z')
                 self.assertRegex(password, r'\A[A-Za-z0-9]{32}\Z')
                 self.assertIn(f"query pwd=r00t GRANT ALL PRIVILEGES ON `bob_wp`.* TO '{name}'@'%'", lines)
-                self.assertIn(f'import pwd={password} --local-infile=0 --sandbox --show-warnings --user={name} -- bob_wp', lines)
+                self.assertIn(f'import pwd={password} --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user={name} -- bob_wp', lines)
                 self.assertIn('lock held during import', lines)
                 self.assertIn(f'DEFINER=`{name}`@`%`', self.read('imported'))
                 self.assertNotIn('`root`', self.read('imported'))

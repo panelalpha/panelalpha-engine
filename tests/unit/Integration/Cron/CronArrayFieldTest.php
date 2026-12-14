@@ -70,4 +70,20 @@ class CronArrayFieldTest extends TestCase
             $this->assertSame([$field], array_keys((array) $response->json('errors')), $call);
         }
     }
+
+    /** `prohibited` counts an empty list or object as absent; it must not reach the crontab writer as a service. */
+    public function test_an_empty_list_or_object_as_the_service_of_a_php_hosting_job_is_a_422(): void
+    {
+        foreach (['list' => [], 'object' => new \stdClass] as $shape => $service) {
+            foreach ([
+                'create' => fn (array $job) => $this->postJson('/api/projects/alice/cron-jobs', $job),
+                'update' => fn (array $job) => $this->putJson('/api/projects/alice/cron-jobs/abc', $job),
+            ] as $call => $send) {
+                $response = $send(['service' => $service] + self::JOB);
+
+                $this->assertSame(422, $response->getStatusCode(), "{$shape} {$call}: ".$response->getContent());
+                $this->assertSame(['service'], array_keys((array) $response->json('errors')), "{$shape} {$call}");
+            }
+        }
+    }
 }

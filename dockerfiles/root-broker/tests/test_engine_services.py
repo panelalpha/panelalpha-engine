@@ -212,7 +212,7 @@ EXECS = [
                  '@@key_buffer_size, @@aria_pagecache_buffer_size"'], [], ()),
     ('sitesDbDump', 'dir', ['alice_wp', ''], False, 'sites-db', SITES_DB_DUMP, [], ()),
     ('sitesDbRestore', 'dir', ['bob_wp'], False, 'sites-db',
-     ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb --local-infile=0 -uroot -- \'bob_wp\''], [], ()),
+     ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb --local-infile=0 --default-character-set=utf8mb4 -uroot -- \'bob_wp\''], [], ()),
     ('sitesDbCopy', 'dir', ['alice_wp', 'bob_wp', '', 'bob_app'], False, 'sites-db', SITES_DB_COPY, [], ()),
     ('sitesDbRestoreCopy', 'dir', ['alice_wp', 'bob_wp', 'bob_app'], False, 'sites-db', SITES_DB_RESTORE_COPY, [], ()),
     ('sitesDbDropTable', 'dir', ['bob_wp', 'wp_posts'], False, 'sites-db',
@@ -348,7 +348,7 @@ class ExecTest(EngineTest):
         self.assertEqual(next(body for kind, _, body, _ in self.sent if kind == 'STDIN'), dump)
         self.assertEqual(self.bodies(f'/containers/{CONTAINERS["sites-db"]}/exec')[-1], {
             'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': True, 'Tty': False,
-            'Cmd': ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb --local-infile=0 -uroot -- \'bob_wp\''], 'Env': [],
+            'Cmd': ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb --local-infile=0 --default-character-set=utf8mb4 -uroot -- \'bob_wp\''], 'Env': [],
         })
 
     def test_a_copy_takes_no_password_from_the_caller(self):

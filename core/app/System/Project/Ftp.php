@@ -35,6 +35,11 @@ class Ftp
                 'directory' => 'The directory must be an existing directory inside the project home.',
             ]);
         }
+        if (self::isEngineOwned($home, $hostPath)) {
+            throw ValidationException::withMessages([
+                'directory' => "The .panelalpha folder is the engine's own and cannot be an FTP account's directory.",
+            ]);
+        }
 
         $containerPath = self::containerHome($this->project->username(), $directory);
 
@@ -145,6 +150,15 @@ class Ftp
         }
 
         return $real === $realHome || str_starts_with($real, rtrim($realHome, '/').'/');
+    }
+
+    /** ~/.panelalpha holds the project's generated secrets; a document root and a git checkout refuse it too. */
+    private static function isEngineOwned(string $home, string $hostPath): bool
+    {
+        $engine = realpath(rtrim($home, '/').'/'.UserProject::ENGINE_TRACE);
+        $real = realpath($hostPath);
+
+        return $engine !== false && $real !== false && ($real === $engine || str_starts_with($real, $engine.'/'));
     }
 
     /**

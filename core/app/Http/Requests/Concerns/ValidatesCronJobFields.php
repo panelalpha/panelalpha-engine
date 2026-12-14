@@ -59,9 +59,10 @@ trait ValidatesCronJobFields
                     ? [$this->fitsTheRunner(...)]
                     : [$this->hasNoEscapedPercent(...), $this->fitsTheAccountRunner(...)]),
             ],
+            // `prohibited` counts an empty list as absent, so `string` refuses what it lets through.
             'service' => $inService
                 ? ['bail', 'required', 'string', 'max:63', 'regex:'.ContainerOperations::SERVICE_NAME]
-                : ['prohibited'],
+                : ['bail', 'prohibited', 'nullable', 'string'],
         ];
         foreach (CronSchedule::fieldNames() as $field) {
             $rules[$field] = ['bail', 'string', 'required', $oneLine, $this->cronField(...)];

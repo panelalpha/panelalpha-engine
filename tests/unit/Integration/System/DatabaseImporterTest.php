@@ -9,6 +9,7 @@ use App\System;
 use App\System\Privileged;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\DatabaseImporter;
+use App\System\Services\Mysql\Databases;
 use App\System\Services\Mysql\SsoAccount;
 use App\System\Services\Mysql\Tables;
 use Mockery;
@@ -35,6 +36,12 @@ class DatabaseImporterTest extends TestCase
 
     /** What a failed import prints on its error output. */
     private string $stderr = 'boom';
+
+    /** @var list<string> databases gone after the import */
+    private array $gone = [];
+
+    /** @var list<string> databases the importer created */
+    private array $created = [];
 
     protected function tearDown(): void
     {
@@ -96,6 +103,43 @@ class DatabaseImporterTest extends TestCase
         }
     }
 
+    /** The import account may drop a database it holds: the import fails, and the engine lists no database that is gone. */
+    public function test_a_dump_that_drops_the_database_it_was_imported_into_fails_and_the_database_is_made_again(): void
+    {
+        $this->gone = ['shop_db'];
+        $logged = [];
+
+        try {
+            $this->importer(successful: true)->import($this->project(), new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql', function (string $line, string $level) use (&$logged): void {
+                $logged[] = [$level, $line];
+            });
+            $this->fail('an import that dropped its database should fail');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('the dump dropped shop_db', $e->getMessage());
+        }
+
+        $this->assertSame(['shop_db'], $this->created);
+        $this->assertNotContains(['info', 'No warnings'], $logged);
+    }
+
+    public function test_a_dump_that_drops_another_database_of_the_project_fails_naming_it(): void
+    {
+        $this->bootInMemoryDatabase();
+        $user = $this->makeUser('shop', ['UID' => 1001, 'GID' => 1002]);
+        MysqlDatabase::query()->create(['user_id' => $user->id, 'database' => 'shop_db']);
+        MysqlDatabase::query()->create(['user_id' => $user->id, 'database' => 'shop_logs']);
+        $this->gone = ['shop_logs'];
+
+        try {
+            $this->importer(successful: true)->import($user, new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql');
+            $this->fail('an import that dropped a database of the project should fail');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('the dump dropped shop_logs', $e->getMessage());
+        }
+
+        $this->assertSame(['shop_logs'], $this->created);
+    }
+
     public function test_an_invalid_database_name_never_reaches_a_shell(): void
     {
         try {
@@ -150,12 +194,38 @@ class DatabaseImporterTest extends TestCase
     /** @param array<string, array{rows: int, exact: bool}> $tables what counting the database's rows answers */
     private function importer(bool $successful, bool $provisions = true, array $tables = []): DatabaseImporter
     {
-        $mysql = new class($this->recordingSystem($successful), $tables) extends Mysql
+        $mysql = new class($this->recordingSystem($successful), $tables, $this->gone, $this->created) extends Mysql
         {
-            /** @param array<string, array{rows: int, exact: bool}> $counts */
-            public function __construct(System $system, private readonly array $counts)
+            /**
+             * @param  array<string, array{rows: int, exact: bool}>  $counts
+             * @param  list<string>  $gone
+             * @param  list<string>  $created
+             */
+            public function __construct(System $system, private readonly array $counts, private readonly array $gone, private array &$created)
             {
                 parent::__construct($system);
+            }
+
+            public function databases(): Databases
+            {
+                return new class($this->gone, $this->created) extends Databases
+                {
+                    /**
+                     * @param  list<string>  $gone
+                     * @param  list<string>  $created
+                     */
+                    public function __construct(private readonly array $gone, private array &$created) {}
+
+                    public function databaseExists(string $name): bool
+                    {
+                        return ! in_array($name, $this->gone, true);
+                    }
+
+                    public function createDatabase(string $name): void
+                    {
+                        $this->created[] = $name;
+                    }
+                };
             }
 
             public function tables(): Tables
