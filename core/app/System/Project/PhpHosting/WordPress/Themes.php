@@ -93,7 +93,7 @@ final class Themes
             $args[] = '--force';
         }
 
-        return $this->mutation($slug, $args);
+        return $this->downloadingMutation($slug, $args);
     }
 
     /**
@@ -124,7 +124,7 @@ final class Themes
     {
         $args = ['theme', 'update', WpCli::positional($slug)];
 
-        return (new Maintenance($this->cli))->keptAcross(fn (array $keep): array => $this->mutation($slug, [...$args, ...$keep]));
+        return (new Maintenance($this->cli))->keptAcross(fn (array $keep): array => $this->downloadingMutation($slug, [...$args, ...$keep]));
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Wp;
 
 use App\Rules\WpCliArgument;
+use Closure;
 
 /**
  * The {user} path parameter is a WP-CLI positional argument, so it gets the
@@ -22,6 +23,16 @@ trait ChecksWpUserParameter
     /** @return array<string, array<int, mixed>> */
     protected function userParameterRules(): array
     {
-        return ['user' => ['required', 'string', new WpCliArgument(WpCliArgument::LOGIN)]];
+        return ['user' => ['required', 'string', new WpCliArgument(WpCliArgument::LOGIN), self::wholeUserId()]];
+    }
+
+    /** WP-CLI reads any numeric value as a user ID cast to a whole number, so `1.5` or `1e0` would be user 1. */
+    protected static function wholeUserId(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            if (is_string($value) && is_numeric($value) && ! ctype_digit($value)) {
+                $fail('The :attribute must be a whole-number user ID or a login.');
+            }
+        };
     }
 }

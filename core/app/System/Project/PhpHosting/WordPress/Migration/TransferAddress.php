@@ -46,7 +46,7 @@ final class TransferAddress
             .'in the IPv4 NAT map, before importing. When the source site is on the same private network, allow '
             ."private addresses with EGRESS_ALLOW_PRIVATE and also list {$ipv4} in allowed_destinations in "
             .'wp-content/'.MigratorDestinationConfig::SETUP_FILE.' on the source, as its PanelAlpha Migrator sends to '
-            .'no private address otherwise.';
+            .'no private address otherwise. '.self::setupFileNote($ipv4);
     }
 
     /**
@@ -63,7 +63,21 @@ final class TransferAddress
             .'loopback or private address that its own allowed_destinations does not list, and EGRESS_ALLOW_PRIVATE '
             ."lifts only this engine's checks. Add {$listed} to allowed_destinations in wp-content/"
             .MigratorDestinationConfig::SETUP_FILE.' on the source site, or set this engine\'s public IPv4 address as '
-            .'its default IPv4 (or map the default IPv4 to it in the IPv4 NAT map), then resume the import.';
+            .'its default IPv4 (or map the default IPv4 to it in the IPv4 NAT map), then resume the import. '
+            .self::setupFileNote($ipv4);
+    }
+
+    /**
+     * The plugin reads the setup file once and deletes it, and the import removes the plugin together with the list
+     * it kept, so a list written for one import is gone by the next.
+     */
+    private static function setupFileNote(?string $ipv4): string
+    {
+        $example = var_export($ipv4 ?? '203.0.113.10', true);
+
+        return 'The plugin reads that file once and deletes it, and forgets the list when the import removes the '
+            .'plugin, so write the file again before every import or resume from that source, for example: '
+            ."<?php return ['allowed_destinations' => [{$example}]];";
     }
 
     /**

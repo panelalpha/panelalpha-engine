@@ -91,7 +91,7 @@ final class WordPress
 
     public function maintenance(): Maintenance
     {
-        return new Maintenance($this->cli);
+        return new Maintenance($this->cli, new MaintenanceLock($this->cli->installKey()));
     }
 
     public function config(): Config

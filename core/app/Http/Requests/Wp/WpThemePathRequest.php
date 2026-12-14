@@ -2,13 +2,27 @@
 
 namespace App\Http\Requests\Wp;
 
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use Illuminate\Foundation\Http\FormRequest;
 
+/**
+ * A change refuses a field it does not take rather than dropping it: a misspelt `path` would activate, update or
+ * delete the theme of the project's main WordPress instead. A read takes what it knows.
+ */
 class WpThemePathRequest extends FormRequest
 {
+    use RefusesUnknownFields;
+
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if (! $this->isMethodSafe()) {
+            $this->refuseUnknownFields();
+        }
     }
 
     public function rules(): array

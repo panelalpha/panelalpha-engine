@@ -92,7 +92,8 @@ final class Plugins
             $args[] = '--activate';
         }
 
-        return $this->mutation($slug, $args);
+        // A staged ZIP is installed from the disk, past the cache.
+        return str_contains($slug, '/') ? $this->mutation($slug, $args) : $this->downloadingMutation($slug, $args);
     }
 
     /**
@@ -144,7 +145,7 @@ final class Plugins
 
         return $this->unlessMustUse(
             $slug,
-            fn (): array => (new Maintenance($this->cli))->keptAcross(fn (array $keep): array => $this->mutation($slug, [...$args, ...$keep])),
+            fn (): array => (new Maintenance($this->cli))->keptAcross(fn (array $keep): array => $this->downloadingMutation($slug, [...$args, ...$keep])),
         );
     }
 

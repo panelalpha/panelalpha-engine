@@ -22,6 +22,7 @@ use App\System\Project\PhpHosting\WordPress\Migration\Steps\MigrateFilesStep;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\RemoteSyncStep;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\RemovePluginsStep;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\ResolveSourceStep;
+use App\System\Project\PhpHosting\WordPress\Migration\TargetProjectGone;
 use App\System\Project\PhpHosting\WordPress\Migration\WordpressMigratorZip;
 use InvalidArgumentException;
 use RuntimeException;
@@ -200,6 +201,7 @@ final class Migration
     {
         self::rethrowWithoutClaim($migration, $runId, $e);
         $migration->refresh();
+        $e = self::explained($migration, $e);
         $migration->markStepFailed($name);
         $migration->appendStepLog($name, WordpressMigration::STEP_STATUS_FAILED, $e->getMessage());
         if ($migration->cancelRequested()) {
@@ -210,6 +212,16 @@ final class Migration
         $this->failureCleanup->afterFailure($migration, $name);
 
         throw $e;
+    }
+
+    /** A step that failed because the import's project was deleted says so, not what the missing site answered. */
+    private static function explained(WordpressMigration $migration, Throwable $e): Throwable
+    {
+        try {
+            return TargetProjectGone::of($migration, $e) ?? $e;
+        } catch (Throwable) {
+            return $e;
+        }
     }
 
     private function cancel(WordpressMigration $migration, string $runId): void

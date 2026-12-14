@@ -7,6 +7,7 @@ use App\System\Project\PhpHosting\WordPress\Migration;
 use App\System\Project\PhpHosting\WordPress\Migration\MigrationProgress;
 use App\System\Project\PhpHosting\WordPress\Migration\MigrationTarget;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceUrl;
+use App\System\Project\PhpHosting\WordPress\Migration\TargetProjectGone;
 use App\System\Project\PhpHosting\WordPress\Migration\TransferProgress;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -248,7 +249,8 @@ class WordpressMigration extends Model
      * a stale heartbeat), so a caller can queue another run. Skips steps
      * already `completed`. Does not queue the job. $password replaces the
      * wp-admin password, and is required once {@see expireIdleSecrets} has
-     * cleared it. A record of a method this engine no longer runs is refused.
+     * cleared it. A record of a method this engine no longer runs is refused,
+     * and so is one whose project was deleted.
      */
     public function resume(?string $password = null): self
     {
@@ -257,6 +259,11 @@ class WordpressMigration extends Model
                 'This import was started with method '.$this->importMethod().', which this engine no longer runs: '
                     .'cancel it and start a new import',
             );
+        }
+
+        $gone = TargetProjectGone::of($this);
+        if ($gone !== null) {
+            throw new InvalidArgumentException($gone->getMessage());
         }
 
         $missing = $this->missingSourceSecret();

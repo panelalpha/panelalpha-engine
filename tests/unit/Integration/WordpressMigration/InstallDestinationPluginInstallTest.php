@@ -111,7 +111,7 @@ class InstallDestinationPluginInstallTest extends WordpressMigrationTestCase
 
         $this->assertSame(
             ['plugin', 'install', '/home/alice/.panelalpha/panelalpha-migrator/'.$migration->id.'.zip', '--force', '--activate', '--path='.self::SITE],
-            $this->wpCli[2],
+            $this->wpCli[3],
         );
         $this->assertStringContainsString('.panelalpha/panelalpha-migrator '.$migration->id.'.zip', $this->journal(), 'the staged zip is removed');
         $this->assertSame(WordpressMigration::STEP_STATUS_COMPLETED, $migration->fresh()?->stepStatus(WordpressMigration::STEP_INSTALL_DESTINATION_PLUGIN));

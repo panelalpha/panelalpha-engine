@@ -19,6 +19,7 @@ final class Maintenance
 
     public function __construct(
         private WpCli $cli,
+        private ?MaintenanceLock $lock = null,
     ) {}
 
     /**
@@ -35,9 +36,20 @@ final class Maintenance
     }
 
     /**
+     * Under the install's lock: a change that read the mode back while another change of it ran answered with that
+     * one's state, as a 422 that named the opposite of what was asked.
+     *
      * @return array{enabled: bool, message: string}
      */
     public function set(bool $enabled): array
+    {
+        return $this->lock === null ? $this->setNow($enabled) : $this->lock->run(fn (): array => $this->setNow($enabled));
+    }
+
+    /**
+     * @return array{enabled: bool, message: string}
+     */
+    private function setNow(bool $enabled): array
     {
         $action = $enabled ? 'activate' : 'deactivate';
         $result = $this->cli->run(['maintenance-mode', $action]);

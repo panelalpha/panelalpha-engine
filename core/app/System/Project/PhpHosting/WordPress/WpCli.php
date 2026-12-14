@@ -434,6 +434,12 @@ final class WpCli
     }
 
     /** WordPress in the project's own containers rather than on PHP hosting. */
+    /** Names the install this runner works on, as asked for, for a lock held across several of its commands. */
+    public function installKey(): string
+    {
+        return implode(':', [strtolower((string) $this->user->username), $this->path ?? '', $this->service ?? '']);
+    }
+
     public function runsInContainer(): bool
     {
         return Projects::isDind($this->user);
