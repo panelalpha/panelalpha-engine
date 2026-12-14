@@ -162,10 +162,10 @@ class Kernel extends ConsoleKernel
 
     /**
      * The sender domains each project may use follow its domains, where their DNS points and the address its account
-     * container starts with, and all three change outside any deploy. A minute of staleness costs a project its own
-     * sender domain, never the rewrite itself, and Exim reads the map per message; it is restarted only when a system
-     * project's address moved, which its reserved connections name. Each domain's DNS answer is reused
-     * for {@see Exim::SENDER_DNS_TTL_SECONDS}, so a run asks DNS about few names.
+     * container starts with. A project's own changes refresh the map at once ({@see Exim::refreshSendersAfterChangeOf()});
+     * this run reads every account's address again and catches what changes outside them, DNS among it. Exim reads
+     * the map per message; it is restarted only when a system project's address moved, which its reserved connections
+     * name. Each domain's DNS answer is reused for {@see Exim::SENDER_DNS_TTL_SECONDS}, so a run asks DNS about few names.
      */
     private function scheduleMailSenders(Schedule $schedule): void
     {

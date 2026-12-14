@@ -21,6 +21,7 @@ use App\System;
 use App\System\Project as AppSystemProject;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\SiteProtectionCopy;
+use App\System\Services\Exim;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -176,6 +177,12 @@ class User extends Authenticatable
     {
         static::created(static function (self $user): void {
             Task::detachFromEarlierProject((string) $user->username);
+        });
+        // A suspended project sends from none of its domains.
+        static::updated(static function (self $user): void {
+            if ($user->wasChanged('status')) {
+                Exim::refreshSendersAfterChangeOf((string) $user->username);
+            }
         });
     }
 

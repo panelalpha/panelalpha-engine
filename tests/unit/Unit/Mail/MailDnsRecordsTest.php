@@ -172,6 +172,44 @@ class MailDnsRecordsTest extends TestCase
         $this->assertSame(['0 .'], $records['mx']['found'], 'A null MX was shown as "0 "');
     }
 
+    /** The engine's default names answer MX at this host, which takes no mail: the check called that ok. */
+    public function test_an_mx_that_points_at_this_host_is_wrong(): void
+    {
+        $dns = $this->dns(
+            mx: ['shop.example' => [[0, 'shop.example.']]],
+            a: ['shop.example' => [TestNetwork::public(10)]],
+        );
+        $records = $this->byType((new MailDnsRecords($dns))->check('shop.example', '', [TestNetwork::public(10)], null, [TestNetwork::public(10)]));
+
+        $this->assertSame('wrong', $records['mx']['status']);
+        $this->assertSame(['0 shop.example'], $records['mx']['found']);
+        $this->assertStringContainsString('shop.example, which is this host', (string) $records['mx']['problem']);
+        $this->assertStringStartsWith('This host receives no mail.', $records['mx']['note']);
+    }
+
+    /** Guard: an MX at a mailbox provider, and a null MX, keep the verdicts they had. */
+    public function test_an_mx_at_a_mailbox_provider_is_ok_and_a_null_mx_stays_wrong(): void
+    {
+        $dns = $this->dns(
+            mx: ['shop.example' => [[10, 'mx.provider.example']], 'null.example' => [[0, '.']]],
+            a: ['mx.provider.example' => [TestNetwork::public2(80)]],
+        );
+        $records = new MailDnsRecords($dns);
+
+        $this->assertSame('ok', $this->byType($records->check('shop.example', '', [], null, [TestNetwork::public(10)]))['mx']['status']);
+        $this->assertSame('wrong', $this->byType($records->check('null.example', '', [], null, [TestNetwork::public(10)]))['mx']['status']);
+    }
+
+    public function test_this_hosts_addresses_include_its_private_and_public_ipv4_and_its_ipv6(): void
+    {
+        $private = TestNetwork::private(5);
+        $this->assertSame(
+            [$private, TestNetwork::public(10), '2001:db8::1'],
+            MailDnsRecords::ownAddresses(' '.$private.' ', '2001:DB8:0::1', [$private => TestNetwork::public(10)])
+        );
+        $this->assertSame([], MailDnsRecords::ownAddresses(null, '', []));
+    }
+
     /** Direct mode named `<selector>._domainkey.<domain>` and answered missing without looking it up. */
     public function test_direct_sending_names_no_dkim_host_even_with_a_selector(): void
     {

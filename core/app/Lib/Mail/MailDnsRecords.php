@@ -74,6 +74,25 @@ final class MailDnsRecords
         return $ips;
     }
 
+    /**
+     * Every address this host is known by, private ones included: an MX naming any of them points at this host.
+     *
+     * @param  array<string, string>  $localToPublic
+     * @return list<string>
+     */
+    public static function ownAddresses(?string $ipv4, ?string $ipv6, array $localToPublic): array
+    {
+        $ips = [];
+        $ipv4 = trim((string) $ipv4);
+        foreach ([$ipv4, $localToPublic[$ipv4] ?? '', trim((string) $ipv6)] as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+                $ips[] = self::canonicalIp($ip);
+            }
+        }
+
+        return array_values(array_unique($ips));
+    }
+
     /** The domain mail from $domain is sent as, which is the domain itself: the relay keeps a project's own domain. */
     public static function sendingDomain(string $domain): string
     {
@@ -112,9 +131,10 @@ final class MailDnsRecords
      * {@see expected()} with each record looked up: status (ok, missing, wrong, unknown), what was found, what is wrong.
      *
      * @param  list<string>  $hostIps
+     * @param  list<string>  $ownAddresses  every address of this host ({@see ownAddresses()}), whatever the relay
      * @return list<MailDnsRecord>
      */
-    public function check(string $sendingDomain, string $relay, array $hostIps, ?string $dkimSelector = null): array
+    public function check(string $sendingDomain, string $relay, array $hostIps, ?string $dkimSelector = null, array $ownAddresses = []): array
     {
         $records = $this->expected($sendingDomain, $relay, $hostIps, $dkimSelector);
         foreach ($records as $i => $record) {
@@ -122,7 +142,7 @@ final class MailDnsRecords
                 'spf' => $this->checkSpf($sendingDomain, $relay, $hostIps),
                 'dkim' => $this->checkDkim($record['host'], $relay),
                 'dmarc' => $this->checkDmarc($sendingDomain),
-                default => $this->checkMx($sendingDomain),
+                default => $this->checkMx($sendingDomain, $ownAddresses),
             };
         }
 
@@ -308,8 +328,14 @@ final class MailDnsRecords
         return self::outcome('missing', [], "Neither {$domain} nor a parent domain publishes a DMARC record.");
     }
 
-    /** @return array{status: string, found: list<string>, problem: ?string} */
-    private function checkMx(string $domain): array
+    /**
+     * A null MX stays wrong: RFC 7505 asks that a domain which accepts no mail not be used as a sender, and lets
+     * receivers refuse mail from one.
+     *
+     * @param  list<string>  $ownAddresses
+     * @return array{status: string, found: list<string>, problem: ?string}
+     */
+    private function checkMx(string $domain, array $ownAddresses): array
     {
         $mx = ($this->resolve)($domain, DNS_MX);
         if ($mx === false) {
@@ -327,8 +353,53 @@ final class MailDnsRecords
         if (count($mx) === 1 && rtrim((string) ($mx[0]['target'] ?? ''), '.') === '') {
             return self::outcome('wrong', $found, "{$domain} publishes a null MX: it says it accepts no mail, and receivers may refuse mail from it.");
         }
+        $here = $this->targetsAt($mx, $ownAddresses);
+        if ($here !== []) {
+            return self::outcome('wrong', $found, "The MX of {$domain} names ".implode(', ', $here)
+                .', which is this host. This host receives no mail, so replies and bounces to it are lost.');
+        }
 
         return self::outcome('ok', $found, null);
+    }
+
+    /**
+     * The MX targets whose A or AAAA record names one of $ownAddresses.
+     *
+     * @param  array<int, array<string, mixed>>  $mx
+     * @param  list<string>  $ownAddresses
+     * @return list<string>
+     */
+    private function targetsAt(array $mx, array $ownAddresses): array
+    {
+        if ($ownAddresses === []) {
+            return [];
+        }
+        $here = [];
+        foreach ($mx as $rr) {
+            $target = rtrim((string) ($rr['target'] ?? ''), '.');
+            if ($target === '' || isset($here[$target])) {
+                continue;
+            }
+            $addresses = [];
+            foreach ([[DNS_A, 'ip'], [DNS_AAAA, 'ipv6']] as [$type, $field]) {
+                foreach (($this->resolve)($target, $type) ?: [] as $record) {
+                    $addresses[] = self::canonicalIp((string) ($record[$field] ?? ''));
+                }
+            }
+            if (array_intersect($addresses, $ownAddresses) !== []) {
+                $here[$target] = $target;
+            }
+        }
+
+        return array_values($here);
+    }
+
+    /** One spelling per address, so `2001:DB8:0::1` and `2001:db8::1` compare equal. */
+    private static function canonicalIp(string $ip): string
+    {
+        $packed = @inet_pton($ip);
+
+        return $packed === false ? strtolower($ip) : (string) inet_ntop($packed);
     }
 
     /**

@@ -102,6 +102,27 @@ class Exim
     private const SENDER_DNS_CACHE_PREFIX = 'exim-sender-dns:';
 
     /**
+     * How long the address each account container sends from is reused by a refresh after one project's change. The
+     * every-minute rebuild asks Docker about every account again, so a refresh for one project asks only about that one.
+     */
+    public const SENDER_ADDRESS_TTL_SECONDS = 180;
+
+    private const SENDER_ADDRESS_CACHE_PREFIX = 'exim-sender-address:';
+
+    /** Present while the addresses a full rebuild read are still reused. */
+    private const SENDER_ADDRESSES_READ_KEY = 'exim-sender-addresses-read';
+
+    /**
+     * Held while the sender map is built and written: a build that read the projects before a change must not write
+     * its map after the one written for that change.
+     */
+    public const SENDER_MAP_LOCK = 'exim-sender-map';
+
+    private const SENDER_MAP_LOCK_SECONDS = 300;
+
+    private const SENDER_MAP_LOCK_WAIT_SECONDS = 30;
+
+    /**
      * Held while the stored mail settings change and while the files Exim reads are written and applied: two
      * update-exim4.conf runs share one temp file in the mail container, and two writers interleave the config.
      */
@@ -342,9 +363,84 @@ class Exim
      */
     public function refreshSenderMap(): void
     {
-        $map = $this->senderMap();
-        if ($this->currentContents($this->senderMapPath()) !== $map) {
-            $this->writeSenderMap($map);
+        $this->writeSenderMapLocked(null);
+    }
+
+    /**
+     * The sender map again at once after a project's domains, suspension or account container changed: the map keys a
+     * project's domains by the address its container sends from, and a line left until the every-minute rebuild let a
+     * deleted domain send, a new project that got a freed address send as the previous owner's domains, and a started
+     * project's mail wait. Docker is asked only about $username; until a full rebuild has read every account's address
+     * there is nothing to reuse and the change is left to it. Never throws: the change itself has happened.
+     */
+    public function refreshSenderMapAfterChangeOf(string $username): void
+    {
+        try {
+            if (self::sendersFollowChanges()) {
+                $this->writeSenderMapLocked($username);
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Could not refresh the mail sender map after a change of '{$username}': ".$e->getMessage());
+        }
+    }
+
+    /** {@see refreshSenderMapAfterChangeOf()} on this engine. */
+    public static function refreshSendersAfterChangeOf(string $username): void
+    {
+        if (! self::sendersFollowChanges()) {
+            return;
+        }
+        try {
+            $exim = app(EngineSystem::class)->exim();
+        } catch (\Throwable $e) {
+            Log::warning("Could not refresh the mail sender map after a change of '{$username}': ".$e->getMessage());
+
+            return;
+        }
+        $exim->refreshSenderMapAfterChangeOf($username);
+    }
+
+    /** {@see refreshSendersAfterChangeOf()} for the project that owns the domain with $userId. */
+    public static function refreshSendersAfterChangeOfUser(int $userId): void
+    {
+        try {
+            if (! self::sendersFollowChanges()) {
+                return;
+            }
+            $username = User::query()->whereKey($userId)->value('username');
+        } catch (\Throwable $e) {
+            Log::warning("Could not refresh the mail sender map after a change of project {$userId}: ".$e->getMessage());
+
+            return;
+        }
+        if (is_string($username)) {
+            self::refreshSendersAfterChangeOf($username);
+        }
+    }
+
+    private static function sendersFollowChanges(): bool
+    {
+        return Cache::has(self::SENDER_ADDRESSES_READ_KEY);
+    }
+
+    /** @param  ?string  $changed  the one account whose address is read again; null reads every account's */
+    private function writeSenderMapLocked(?string $changed): void
+    {
+        try {
+            Cache::lock(self::SENDER_MAP_LOCK, self::SENDER_MAP_LOCK_SECONDS)->block(
+                self::SENDER_MAP_LOCK_WAIT_SECONDS,
+                function () use ($changed): void {
+                    $map = $this->senderMap($changed);
+                    if ($this->currentContents($this->senderMapPath()) !== $map) {
+                        $this->writeSenderMap($map);
+                    }
+                    if ($changed === null) {
+                        Cache::put(self::SENDER_ADDRESSES_READ_KEY, true, self::SENDER_ADDRESS_TTL_SECONDS);
+                    }
+                }
+            );
+        } catch (LockTimeoutException) {
+            Log::warning('The mail sender map was not written: another write held it too long. The next rebuild writes it.');
         }
     }
 
@@ -387,8 +483,13 @@ class Exim
      *   {@see Settings::KEY_MAIL_SENDER_DOMAINS_EXTRA}, whose subdomains the ACL allows too, never under PanelAlpha's
      *   shared zones;
      * - `<address>/any yes` for a project with {@see Settings::KEY_MAIL_ANY_SENDER} on.
+     *
+     * A suspended project keeps its `project` line and loses its domains, so the ACL refuses its mail instead of letting
+     * it leave as its own domain or deferring it to be sent once it is no longer suspended.
+     *
+     * @param  ?string  $changed  the one account whose address is read from Docker, the others' reused; null: every one
      */
-    public function senderMap(): string
+    public function senderMap(?string $changed = null): string
     {
         $lines = [];
         $name = $this->senderName();
@@ -410,8 +511,9 @@ class Exim
         }
 
         $gate = $this->senderDomainGate($users);
+        $addresses = $this->senderAddresses($users, $changed);
         foreach ($users as $user) {
-            $address = $this->accountAddress($user->username);
+            $address = $addresses[$user->username] ?? null;
             if ($address === null) {
                 continue;
             }
@@ -435,6 +537,9 @@ class Exim
             }
 
             $lines[] = $address.' '.self::SENDER_PROJECT;
+            if ($user->isSuspended()) {
+                continue;
+            }
             $own = [];
             foreach ([...self::namesOf($user), ...Settings::mailSenderDomainsExtraOf($user)] as $domain) {
                 if (! isset($reserved[$domain]) && ! DomainPlan::isSharedZone($domain)) {
@@ -450,6 +555,45 @@ class Exim
         }
 
         return $lines === [] ? '' : implode("\n", $lines)."\n";
+    }
+
+    /**
+     * The address each account container sends from, null for one not running. A reused address another account now
+     * holds is read again: Docker hands a freed address to the next container, and the map must name its new owner.
+     *
+     * @param  Collection<int, User>  $users
+     * @return array<string, ?string> username => address
+     */
+    private function senderAddresses(Collection $users, ?string $changed): array
+    {
+        $addresses = [];
+        $reused = [];
+        foreach ($users as $user) {
+            $username = (string) $user->username;
+            $cached = $changed === null || $username === $changed ? null : Cache::get(self::SENDER_ADDRESS_CACHE_PREFIX.$username);
+            if (is_string($cached)) {
+                $addresses[$username] = $cached === '' ? null : $cached;
+                $reused[$username] = true;
+            } else {
+                $addresses[$username] = $this->freshSenderAddress($username);
+            }
+        }
+        $holders = array_count_values(array_filter($addresses, 'is_string'));
+        foreach (array_keys($reused) as $username) {
+            if (($holders[$addresses[$username]] ?? 0) > 1) {
+                $addresses[$username] = $this->freshSenderAddress($username);
+            }
+        }
+
+        return $addresses;
+    }
+
+    private function freshSenderAddress(string $username): ?string
+    {
+        $address = $this->accountAddress($username);
+        Cache::put(self::SENDER_ADDRESS_CACHE_PREFIX.$username, $address ?? '', self::SENDER_ADDRESS_TTL_SECONDS);
+
+        return $address;
     }
 
     /**
@@ -731,7 +875,8 @@ class Exim
      * its envelope sender, unless empty, and its one From address are on a domain the map lists for that address or a
      * subdomain of one, or on any domain with `/any yes`, and never on a reserved one or under PanelAlpha's shared zones.
      * The engine (no address, loopback) and system projects are not checked here: the rewrite rule names their senders.
-     * An address the map has no line for is deferred, not refused: the map lags a project's start by up to a minute.
+     * An address the map has no line for is deferred, not refused: a container started outside the project's own start
+     * is listed by the next every-minute rebuild.
      */
     public function senderAcl(): string
     {

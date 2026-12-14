@@ -112,6 +112,28 @@ class DomainMailDnsHttpTest extends TestCase
             ->assertJsonPath('problems.0.code', 'check_boolean');
     }
 
+    /** `check=maybe` answered the records unchecked, while the MCP tool refuses the same value. */
+    public function test_a_check_that_is_not_true_or_false_is_refused(): void
+    {
+        foreach (['maybe', '2', 'yes please'] as $value) {
+            $this->getJson('/api/projects/alice/domains/shop.example.test/mail-dns?check='.urlencode($value))
+                ->assertUnprocessable()
+                ->assertJsonPath('problems.0.code', 'check_boolean');
+        }
+    }
+
+    /** Guard: the spellings of "no" still answer the records unchecked. */
+    public function test_a_check_that_says_no_answers_unchecked_records(): void
+    {
+        Setting::setRuntimeSettings(['default_ipv4' => TestNetwork::public(10), 'default_ipv6' => null, 'exim' => null]);
+
+        foreach (['0', 'false', ''] as $value) {
+            $this->getJson('/api/projects/alice/domains/shop.example.test/mail-dns?check='.$value)
+                ->assertOk()
+                ->assertJsonPath('data.checked', false);
+        }
+    }
+
     /** As MCP sends it: no TrimStrings to take the newline off first. */
     public function test_a_selector_with_a_trailing_newline_is_refused(): void
     {

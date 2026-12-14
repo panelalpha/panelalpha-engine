@@ -19,7 +19,7 @@ class MailFailuresRequest extends FormRequest
     {
         return [
             'since' => ['nullable', 'string', 'max:64', function (string $attribute, mixed $value, Closure $fail): void {
-                if (self::time((string) $value) === null) {
+                if (! is_string($value) || self::time($value) === null) {
                     $fail('The since value must be '.self::SINCE_EXPECTED.'.');
                 }
             }],

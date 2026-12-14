@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Exceptions\NotFoundException;
 use App\System;
+use App\System\Services\Exim;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -50,6 +51,32 @@ class Domain extends Model
     protected $casts = [
         'details' => 'array',
     ];
+
+    /** The relay lets a project send from its domains and aliases, so the sender map follows each change of them. */
+    protected static function booted(): void
+    {
+        static::created(static fn (self $domain) => Exim::refreshSendersAfterChangeOfUser((int) $domain->user_id));
+        static::deleted(static fn (self $domain) => Exim::refreshSendersAfterChangeOfUser((int) $domain->user_id));
+        static::updated(static function (self $domain): void {
+            if ($domain->wasChanged(['domain', 'user_id']) || $domain->aliasesChanged()) {
+                Exim::refreshSendersAfterChangeOfUser((int) $domain->user_id);
+                if ($domain->wasChanged('user_id')) {
+                    Exim::refreshSendersAfterChangeOfUser((int) $domain->getOriginal('user_id'));
+                }
+            }
+        });
+    }
+
+    /** Read in an `updated` listener, while the original is still the row as stored before the save. */
+    private function aliasesChanged(): bool
+    {
+        if (! $this->wasChanged('details')) {
+            return false;
+        }
+        $before = $this->getOriginal('details');
+
+        return (is_array($before) ? ($before['aliases'] ?? []) : []) !== $this->getAliases();
+    }
 
     public function user(): BelongsTo
     {

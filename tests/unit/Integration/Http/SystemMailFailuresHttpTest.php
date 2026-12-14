@@ -73,6 +73,16 @@ class SystemMailFailuresHttpTest extends TestCase
         $this->assertSame([], $response->json('data'));
     }
 
+    /** `since[]=1` was a 500: the time check read the list as a string. */
+    public function test_a_since_that_is_not_one_value_is_refused(): void
+    {
+        foreach (['since[]=1', 'since[a]=1'] as $query) {
+            $response = $this->getJson('/api/system/mail/failures?'.$query)->assertStatus(422);
+
+            $this->assertContains('since_invalid', array_column((array) $response->json('problems'), 'code'), $query);
+        }
+    }
+
     public function test_a_since_or_limit_it_cannot_read_is_refused(): void
     {
         foreach (['since=yesterday', 'since=2026-12-06', 'since=2026-13-45T00:00:00Z', 'limit=0', 'limit='.(EximFailureLog::MAX_LIMIT + 1), 'limit=x'] as $query) {
