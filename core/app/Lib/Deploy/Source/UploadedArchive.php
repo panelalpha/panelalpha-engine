@@ -30,7 +30,9 @@ final class UploadedArchive
     private function __construct(
         /** The archive's resolved absolute path, inside the account home. */
         public readonly string $path,
-        public readonly bool $isZip
+        public readonly bool $isZip,
+        /** A deploy needs a file to deploy; an extraction into the home unpacks folders as they are. */
+        private readonly bool $forDeploy = true,
     ) {}
 
     /**
@@ -80,6 +82,12 @@ final class UploadedArchive
         return new self($path, $isZip);
     }
 
+    /** As {@see confined()}, for unpacking into the home rather than deploying. */
+    public static function confinedForExtract(string $path, bool $isZip): self
+    {
+        return new self($path, $isZip, forDeploy: false);
+    }
+
     /**
      * Every {@see ArchiveSafety} check on the staged copy, each listing run through $run. The mode listing
      * serves four checks: where a zip's backslashes separate folders, member types, symlink targets and the claimed size.
@@ -120,6 +128,13 @@ final class UploadedArchive
      */
     private function assertHoldsAFile(array $members): void
     {
+        if (! $this->forDeploy) {
+            if ($members === []) {
+                throw $this->emptyArchive();
+            }
+
+            return;
+        }
         foreach ($members as $member) {
             if (! str_ends_with($member, '/')) {
                 return;
@@ -131,6 +146,10 @@ final class UploadedArchive
 
     private function emptyArchive(): InvalidArgumentException
     {
+        if (! $this->forDeploy) {
+            return new InvalidArgumentException('The archive '.$this->name().' is empty: it holds no file or folder to extract.');
+        }
+
         return new InvalidArgumentException(
             'The archive '.$this->name().' '.DeployFailureExplainer::EMPTY_ARCHIVE.'. Upload a .zip or .tar.gz of the project\'s files and deploy again.'
         );

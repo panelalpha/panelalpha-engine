@@ -117,6 +117,20 @@ class FileManagerListTest extends TestCase
         $this->assertSame('missing', $entries['dangling']['target_type']);
     }
 
+    /** Every read route refuses what is not a regular file; listing a pipe as a file offered one nothing can open. */
+    public function test_a_fifo_is_listed_and_stated_as_other_not_as_a_file(): void
+    {
+        if (! function_exists('posix_mkfifo')) {
+            $this->markTestSkipped('posix_mkfifo is not available');
+        }
+        posix_mkfifo($this->homeDir . '/pipe', 0600);
+
+        $entries = $this->byName($this->files()->list('/')['entries']);
+
+        $this->assertSame('other', $entries['pipe']['type']);
+        $this->assertSame('other', $this->files()->stat('/pipe')['type']);
+    }
+
     public function test_a_link_out_of_the_home_is_listed_but_not_followed_and_says_nothing_of_its_target(): void
     {
         $outside = $this->homeDir . '.outside';

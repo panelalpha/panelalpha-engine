@@ -13,6 +13,7 @@ use App\System\Privileged;
 use App\System\Privileged\AccountFileManager;
 use App\System\Privileged\Exchange;
 use App\System\Project as UserProject;
+use App\System\Services\Webserver\VhostLock;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -521,12 +522,14 @@ class FileManager
         return $resolved === $home || str_starts_with($resolved, $home.'/');
     }
 
+    /** A pipe, socket or device is no file: every read route refuses it. */
     private function entryTypeFromFind(string $type): string
     {
         return match ($type) {
             'd' => 'dir',
             'l' => 'link',
-            default => 'file',
+            'f' => 'file',
+            default => 'other',
         };
     }
 
@@ -921,7 +924,7 @@ class FileManager
         $system = $this->project->system();
         try {
             if ($isZip || $isTar) {
-                $members = UploadedArchive::confined($zipPath, $isZip)
+                $members = UploadedArchive::confinedForExtract($zipPath, $isZip)
                     ->assertSafeContents($staged, fn (array $argv): string => $system->exec($argv, [], 120));
                 self::assertUtf8Names($members);
             }
@@ -975,7 +978,7 @@ class FileManager
      */
     private function unpack(string $zipPath, string $staged, string $unpacked, bool $isZip, bool $isTar): array
     {
-        $archive = UploadedArchive::confined($zipPath, $isZip);
+        $archive = UploadedArchive::confinedForExtract($zipPath, $isZip);
         $extraction = $this->extract($staged, $unpacked, $isZip, $isTar);
         $this->assertUnpacked($archive, $extraction, $staged);
 
@@ -1075,7 +1078,10 @@ class FileManager
     {
         $path = $this->resolvePath($path);
         $this->assertInsideHome([], [$path]);
-        $this->assertRemovable($path, $recursive);
+        $type = $this->assertRemovable($path, $recursive);
+        if ($type === 'dir' && $this->removeLeftDomainFolder($path)) {
+            return;
+        }
 
         $process = $this->runAsAccount($this->commands()->removeEntry($path, $recursive));
         if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
@@ -1098,8 +1104,51 @@ class FileManager
         return dirname($m[1]);
     }
 
+    /**
+     * The home is root's, so the account cannot remove a folder directly in it. A domain delete leaves its
+     * `/<domain>` folder there for the user to remove; root removes it once no domain of the project uses it.
+     */
+    private function removeLeftDomainFolder(string $path): bool
+    {
+        $path = rtrim($path, '/');
+        $name = basename($path);
+        if (rtrim(dirname($path), '/') !== rtrim($this->homeDirPath(), '/') || ! self::looksLikeDomain($name)) {
+            return false;
+        }
+
+        return VhostLock::run(function () use ($path, $name): bool {
+            if ($this->folderUsedByDomain($name)) {
+                return false;
+            }
+            $this->project->system()->exec(Privileged::files()->removeTree($path));
+
+            return true;
+        });
+    }
+
+    private static function looksLikeDomain(string $name): bool
+    {
+        return preg_match('/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i', $name) === 1;
+    }
+
+    private function folderUsedByDomain(string $name): bool
+    {
+        $user = $this->project->model();
+        if (strcasecmp((string) $user->domain, $name) === 0) {
+            return true;
+        }
+        foreach ($user->domains()->get() as $domain) {
+            $root = explode('/', ltrim($domain->getDocumentRoot(), '/'))[0];
+            if (strcasecmp($domain->domain, $name) === 0 || strcasecmp($root, $name) === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** rm -f is silent about a missing path, and answers a bare "Is a directory" without -r. */
-    private function assertRemovable(string $path, bool $recursive): void
+    private function assertRemovable(string $path, bool $recursive): string
     {
         $type = $this->entryType($path);
         if ($type === 'missing') {
@@ -1110,6 +1159,8 @@ class FileManager
                 'recursive' => 'The path is a directory. Set recursive to true to delete it and everything in it.',
             ]);
         }
+
+        return $type;
     }
 
     /** Megabytes under $directory, without the DinD data-root. */

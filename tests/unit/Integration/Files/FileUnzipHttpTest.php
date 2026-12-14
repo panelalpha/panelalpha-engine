@@ -95,6 +95,35 @@ class FileUnzipHttpTest extends TestCase
         $this->assertSame('<?php echo 1;', file_get_contents($this->tmpRoot . '/home/alice/public/inc/hello.php'));
     }
 
+    /** What files/zip writes for an empty folder: the folder alone, which unpacks as that folder. */
+    public function test_an_archive_of_an_empty_folder_unpacks_the_folder(): void
+    {
+        mkdir($this->tmpRoot . '/home/alice/src/empty');
+        exec('tar -czf ' . escapeshellarg($this->tmpRoot . '/home/alice/empty.tar.gz')
+            . ' -C ' . escapeshellarg($this->tmpRoot . '/home/alice/src') . ' empty');
+
+        $this->postJson('/api/projects/alice/files/unzip', ['zip_path' => 'empty.tar.gz', 'path' => 'public'])
+            ->assertOk()
+            ->assertExactJson(['success' => true]);
+
+        $this->assertDirectoryExists($this->tmpRoot . '/home/alice/public/empty');
+    }
+
+    public function test_an_archive_with_no_entry_is_refused_as_having_nothing_to_extract(): void
+    {
+        if ((new \Symfony\Component\Process\ExecutableFinder())->find('unzip') === null) {
+            $this->markTestSkipped('unzip is not installed');
+        }
+        file_put_contents($this->tmpRoot . '/home/alice/nothing.zip', "PK\x05\x06" . str_repeat("\0", 18));
+
+        $this->postJson('/api/projects/alice/files/unzip', ['zip_path' => 'nothing.zip', 'path' => 'public'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.zip_path.0', 'The archive nothing.zip is empty: it holds no file or folder to extract.')
+            ->assertJsonPath('problems.0.field', 'zip_path');
+
+        $this->assertDirectoryDoesNotExist($this->tmpRoot . '/home/alice/public');
+    }
+
     public function test_an_entry_already_in_the_destination_is_a_409_and_is_kept(): void
     {
         mkdir($this->tmpRoot . '/home/alice/public');
