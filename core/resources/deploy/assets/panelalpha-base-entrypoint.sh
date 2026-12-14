@@ -2,10 +2,13 @@
 # Baked into the shared PHP base image. Everything per-project arrives on the
 # bind mount; this only makes the container fit to receive it.
 #
-# No privilege dropping here: the compose file runs the container as the
-# account (`user: "<uid>:<gid>"`), so Docker creates its stdio owned by that
-# uid and Apache can open `ErrorLog /dev/stderr`. A process that starts as root
-# and drops keeps root-owned stdio, and Apache fails with AH00091.
+# Note what is *not* here: any dropping of privileges. The container is
+# already the hosting account, because the compose file says
+# `user: "<uid>:<gid>"`. Doing it that way rather than starting as root and
+# dropping is what lets Apache work at all -- Docker creates the container's
+# stdin/out/err owned by that uid, so `ErrorLog /dev/stderr` opens. A process
+# that starts as root and drops keeps root-owned stdio and Apache dies on
+# `AH00091: could not open error log file /dev/stderr`.
 set -e
 
 # --- stay transparent to an explicit command --------------------------------
@@ -20,13 +23,20 @@ fi
 
 # --- a vendor tree that went missing ----------------------------------------
 #
-# vendor/ lives in the customer's directory, so a restored backup or an SFTP
-# clean-up can remove it. The deploy resolves vendor/ on the host; this covers
-# a container that starts later and finds it gone. Best-effort: a boot must not
+# A failure mode the old arrangement could not have: vendor/ used to live
+# inside the image, where nobody could reach it. It lives in the customer's own
+# directory now, so a restored backup that predates it, or an SFTP session that
+# tidied it away, leaves an application that cannot autoload.
+#
+# The deploy resolves vendor/ on the host; this only covers a container that
+# starts later and finds it gone. Best-effort on purpose -- a boot must not
 # fail because packagist is unreachable.
 #
-# composer.json's `config.vendor-dir` can move it (ownCloud uses lib/composer),
-# so the path is read from there rather than assumed.
+# Where vendor/ is, is the project's to say: composer.json's
+# `config.vendor-dir` moves it, and ownCloud puts it in lib/composer. Assuming
+# `vendor/` meant the directory always looked missing on those projects, so
+# every single boot re-ran composer install to be told "Nothing to install,
+# update or remove" -- seconds of startup, for nothing, forever.
 if [ -f /app/composer.json ]; then
     pa_vendor=$(sed -n 's/.*"vendor-dir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /app/composer.json | head -n 1)
     [ -n "$pa_vendor" ] || pa_vendor=vendor

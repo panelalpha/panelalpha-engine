@@ -203,6 +203,23 @@ final class CreateShape
         };
     }
 
+    /**
+     * Why a build recipe or stages, sent as $field, do not fit this create; null when they do. Only a container project
+     * builds, an empty one has nothing to build yet, and an image runs as it is published.
+     */
+    public static function buildRefusal(string $runtime, string $sourceType, string $field): ?string
+    {
+        if ($runtime === self::RUNTIME_PHP_HOSTING) {
+            return "{$field} applies to a container project; a php_hosting project builds nothing.";
+        }
+
+        return match ($sourceType) {
+            self::SOURCE_NONE => "An empty project deploys nothing yet; send {$field} with the source that brings its files.",
+            self::SOURCE_IMAGE => "An image source runs the image as it is published, so nothing builds; {$field} is not sent.",
+            default => null,
+        };
+    }
+
     /** The template the flat create takes for a runtime. */
     public static function templateFor(string $runtime): ?string
     {

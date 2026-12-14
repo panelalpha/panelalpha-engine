@@ -523,7 +523,6 @@ final class CreateBody
         }
     }
 
-    /** Only a container project builds, an empty one has nothing to build yet, and an image is run as it is. */
     private function checkBuildFor(string $type): void
     {
         $build = $this->body['build'] ?? null;
@@ -531,21 +530,14 @@ final class CreateBody
             return;
         }
         if ($this->runtime() === CreateShape::RUNTIME_PHP_HOSTING) {
-            $this->problem('build', 'field_not_allowed', 'build applies to a container project; a php_hosting project builds nothing.');
+            $this->problem('build', 'field_not_allowed', (string) CreateShape::buildRefusal(CreateShape::RUNTIME_PHP_HOSTING, $type, 'build'));
 
             return;
         }
-        $refused = match ($type) {
-            CreateShape::SOURCE_NONE => 'An empty project deploys nothing yet; send build.%s with the source that brings its files.',
-            CreateShape::SOURCE_IMAGE => 'An image source runs the image as it is published, so nothing builds; build.%s is not sent.',
-            default => null,
-        };
-        if ($refused === null) {
-            return;
-        }
         foreach (['recipe', 'stages'] as $key) {
-            if (($build[$key] ?? null) !== null) {
-                $this->problem("build.{$key}", 'field_not_allowed', sprintf($refused, $key));
+            $refused = ($build[$key] ?? null) !== null ? CreateShape::buildRefusal($this->runtime(), $type, "build.{$key}") : null;
+            if ($refused !== null) {
+                $this->problem("build.{$key}", 'field_not_allowed', $refused);
             }
         }
     }

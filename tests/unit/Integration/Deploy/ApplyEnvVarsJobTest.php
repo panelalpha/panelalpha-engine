@@ -311,6 +311,60 @@ class ApplyEnvVarsJobTest extends TestCase
         $this->assertFalse($earlier->isRunning());
     }
 
+    /** An allow or rotate during a deploy: the apply waits for the deploy and then hands the token over. */
+    public function test_an_apply_queued_behind_a_running_deploy_waits_for_it_and_delivers_the_token(): void
+    {
+        $user = $this->dindUser([]);
+        $token = $this->mintedToken($user);
+        $this->allowance($user, $token);
+        $delivered = [];
+        $writer = Mockery::mock(ComposeWriter::class);
+        $writer->shouldReceive('mergeAccountEnv')->once();
+        $writer->shouldReceive('mergeApiAccessEnv')->once()->andReturnUsing(function (array $env) use (&$delivered): bool {
+            $delivered = $env;
+
+            return true;
+        });
+        $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('applyProjectEnvVars')->once();
+        $runtime->shouldReceive('composeWriter')->andReturn($writer);
+        $runtime->shouldReceive('system')->andReturn(new RecordingSystem);
+        $runtime->shouldReceive('projectAction')->once()->with('up')->andReturn(['stdout' => '', 'stderr' => '', 'exit_code' => 0]);
+        $runtime->shouldReceive('app')->andReturn(null);
+        $deploy = $this->holdLockElsewhere($user->username, '', 2);
+
+        try {
+            $task = $this->runJob($user, $runtime, []);
+        } finally {
+            $deploy->stop();
+        }
+
+        $this->assertSame(Task::STATUS_COMPLETED, $task->status, (string) ($task->details['error'] ?? ''));
+        $this->assertSame($token->plainTextToken, $delivered[ApiAccess::ENV_TOKEN] ?? null);
+        $this->assertNull(DeployLock::heldBy($user->username), 'the lock is released');
+    }
+
+    public function test_an_apply_does_not_wait_for_a_delete(): void
+    {
+        $user = $this->dindUser([]);
+        $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldNotReceive('applyProjectEnvVars');
+        $delete = $this->holdLockElsewhere($user->username, DeployLock::HOLDER_DELETE, 10);
+        $started = microtime(true);
+
+        try {
+            $task = $this->runJob($user, $runtime, [], 'is already running');
+        } catch (\Throwable $e) {
+            $task = null;
+        } finally {
+            $delete->stop();
+        }
+
+        $this->assertLessThan(5, microtime(true) - $started);
+        $this->assertNotNull($task);
+        $this->assertSame(Task::STATUS_FAILED, $task->status);
+    }
+
     /** The account lock held by another process for $seconds, as a running apply or deploy holds it. */
     private function holdLockElsewhere(string $username, string $holder, int $seconds): Process
     {

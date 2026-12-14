@@ -39,8 +39,8 @@ class ApplyEnvVars implements ShouldQueue
 
     public int $timeout = JobBudget::SECONDS;
 
-    /** An apply queued behind another of the same project's waits this long for it. */
-    private const WAIT_FOR_EARLIER_APPLY_SECONDS = 600;
+    /** How long an apply waits for a deploy or an earlier apply that holds the project's lock. */
+    private const WAIT_FOR_LOCK_SECONDS = 600;
 
     /** The project's warning while its app does not run with the variables last applied. */
     public const NOT_RUNNING = 'env_vars_app_not_running';
@@ -105,6 +105,9 @@ class ApplyEnvVars implements ShouldQueue
         $lock = $this->lockDeploy($user);
 
         try {
+            if ($this->project() === null) {
+                throw new TaskCancelledException;
+            }
             $this->restartWithEnvironment($runtime, $user);
         } finally {
             $lock->release();
@@ -184,26 +187,36 @@ class ApplyEnvVars implements ShouldQueue
     }
 
     /**
-     * The account lock a deploy holds. A deploy that took it since this was
-     * queued fails this task rather than starting a second `compose up`; an
-     * earlier apply is waited for, since this one delivers what is newer.
+     * The account lock. Nothing retries a failed apply, so a deploy, backup or earlier apply that holds it is waited
+     * for; a delete is not, and neither is a holder in this very process, which would never let go.
      */
     private function lockDeploy(User $user): DeployLock
     {
-        $deadline = time() + self::WAIT_FOR_EARLIER_APPLY_SECONDS;
+        $deadline = time() + self::WAIT_FOR_LOCK_SECONDS;
+        $waiting = false;
         while (true) {
             try {
                 return DeployLock::acquireFor($user->username, DeployLock::HOLDER_ENV_VARS);
             } catch (DeployAlreadyRunningException $e) {
-                if (DeployLock::heldBy($user->username) !== DeployLock::HOLDER_ENV_VARS || time() >= $deadline) {
+                if (! self::canWaitFor($user->username) || time() >= $deadline) {
                     $this->recordProblem($e->getMessage());
 
                     throw new RuntimeException($e->getMessage(), 0, $e);
+                }
+                if (! $waiting) {
+                    $this->logTaskStep($e->getMessage().' Waiting for it to finish.');
+                    $waiting = true;
                 }
                 $this->throwIfCancelled();
                 sleep(1);
             }
         }
+    }
+
+    private static function canWaitFor(string $username): bool
+    {
+        return ! DeployLock::heldByThisProcess($username)
+            && DeployLock::heldBy($username) !== DeployLock::HOLDER_DELETE;
     }
 
     private function recordProblem(string $message): void

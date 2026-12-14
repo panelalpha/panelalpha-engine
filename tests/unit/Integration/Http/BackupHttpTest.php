@@ -819,6 +819,25 @@ class BackupHttpTest extends TestCase
         $this->assertSame(2, (int) $stored->keep_last);
     }
 
+    /** Laravel's integer rule takes true as 1, and the schedule would then keep the default 7. */
+    public function test_a_boolean_keep_last_is_refused_and_nothing_is_stored(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+
+        foreach ([true, false] as $keepLast) {
+            $response = $this->putJson("/api/projects/{$user->username}/backup-schedule", [
+                'container' => (string) $container->id,
+                'cron' => '0 3 * * *',
+                'keep_last' => $keepLast,
+            ]);
+
+            $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+            $response->assertJsonValidationErrors('keep_last');
+        }
+        $this->assertSame(0, BackupSchedule::query()->count());
+    }
+
     public function test_a_disabled_schedule_reports_no_next_run(): void
     {
         $user = $this->classicUser();

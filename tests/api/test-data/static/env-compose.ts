@@ -1,8 +1,9 @@
 /**
  * One published nginx image that writes the value of a project env var into its page at
- * start, so the page tells which value the running container was given.
+ * start, so the page tells which value the running container was given. The engine refuses
+ * `PA_` names in a project's env vars: they are its own.
  */
-export const ENV_KEY = 'PA_TEST_VALUE';
+export const ENV_KEY = 'APP_TEST_VALUE';
 
 export const ENV_COMPOSE = `services:
   web:

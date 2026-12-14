@@ -224,17 +224,51 @@ class ProjectCreateHttpTest extends TestCase
         $this->assertNothingCreated();
     }
 
+    /** The flat body refuses a build the create would never run, as the typed body refuses build.recipe and build.stages. */
+    public function test_a_recipe_or_stages_on_classic_hosting_are_refused(): void
+    {
+        $stages = ['build' => [['id' => 'b', 'run' => 'make']]];
+        foreach (self::uris() as $uri) {
+            foreach ([['recipe' => 'wordpress'], ['stages' => $stages]] as $build) {
+                $field = array_key_first($build);
+                $response = $this->postJson($uri, ['username' => 'fresh', ...$build]);
+
+                $this->assertSame(422, $response->getStatusCode(), $uri.' '.$response->getContent());
+                $response->assertJsonPath('problems.0.field', $field);
+                $response->assertJsonPath('problems.0.code', 'field_not_allowed');
+                $response->assertJsonPath('problems.0.message', "{$field} applies to a container project; a php_hosting project builds nothing.");
+            }
+        }
+        $this->assertNothingCreated();
+    }
+
+    public function test_a_recipe_or_stages_on_an_empty_container_project_are_refused(): void
+    {
+        foreach (self::uris() as $uri) {
+            $response = $this->postJson($uri, ['username' => 'fresh', 'template' => 'dind', 'recipe' => 'php', 'stages' => ['build' => [['id' => 'b', 'run' => 'make']]]]);
+
+            $this->assertSame(422, $response->getStatusCode(), $uri.' '.$response->getContent());
+            $this->assertSame(
+                [['recipe', 'field_not_allowed'], ['stages', 'field_not_allowed']],
+                array_map(static fn (array $p): array => [$p['field'], $p['code']], $response->json('problems')),
+            );
+            $response->assertJsonPath('problems.0.message', 'An empty project deploys nothing yet; send recipe with the source that brings its files.');
+        }
+        $this->assertNothingCreated();
+    }
+
     /** The sync path arms the deploy before provisioning; the async one leaves it to the job. */
     public function test_the_plan_and_recipe_reach_the_deploy_context(): void
     {
         $this->makeUser('taken');
-        $stages = ['build' => [['id' => 'b', 'run' => 'make']]];
+        OutboundUrl::setResolverForTests(static fn (string $host): array => $host === 'github.com' ? [TestNetwork::routable(4)] : []);
+        $body = ['username' => 'taken', 'git_repo' => 'https://github.com/acme/app.git', 'stages' => ['build' => [['id' => 'b', 'run' => 'make']]], 'recipe' => 'php'];
 
-        $this->postJson('/api/projects', ['username' => 'taken', 'stages' => $stages, 'recipe' => 'php'])->assertStatus(422);
+        $this->postJson('/api/projects', $body)->assertStatus(422)->assertJsonPath('problems.0.field', 'username');
         $this->assertNull(app(DeployPlanContext::class)->get());
         $this->assertNull(app(RecipeChoiceContext::class)->get());
 
-        $this->postJson('/api/users', ['username' => 'taken', 'stages' => $stages, 'recipe' => 'php'])->assertStatus(422);
+        $this->postJson('/api/users', $body)->assertStatus(422)->assertJsonPath('problems.0.field', 'username');
         $this->assertNotNull(app(DeployPlanContext::class)->get());
         $this->assertSame('php', app(RecipeChoiceContext::class)->get());
     }
@@ -424,30 +458,38 @@ class ProjectCreateHttpTest extends TestCase
     }
 
     /**
-     * A repository on another host than github.com is not read before the clone, and a create with no source has
-     * nothing to read: an id this engine does not have would be accepted, the account made, and only the deploy refuse it.
+     * A repository on another host than github.com is not read before the clone: an id this engine does not have would
+     * be accepted, the account made, and only the deploy refuse it. An empty project takes no recipe at all.
      */
     public function test_a_recipe_the_engine_does_not_have_is_refused_when_nothing_of_the_source_is_read(): void
     {
         $this->probeNoRemote();
 
-        foreach ([
-            'norecipegit' => ['git_repo' => 'https://codeberg.org/alamantus/featherwiki'],
-            'norecipedind' => ['template' => 'dind'],
-        ] as $name => $source) {
-            $response = $this->postJson('/api/projects', [
-                'name' => $name,
-                'domain' => $name . '.example.test',
-                'tunnel' => 'none',
-                'recipe' => 'nosuchrecipe',
-            ] + $source);
+        $response = $this->postJson('/api/projects', [
+            'name' => 'norecipegit',
+            'domain' => 'norecipegit.example.test',
+            'tunnel' => 'none',
+            'recipe' => 'nosuchrecipe',
+            'git_repo' => 'https://codeberg.org/alamantus/featherwiki',
+        ]);
 
-            $this->assertSame(422, $response->getStatusCode(), $name . ': ' . $response->getContent());
-            $response->assertJsonPath('problems.0.field', 'recipe');
-            $response->assertJsonPath('problems.0.code', 'recipe_unknown');
-            $response->assertJsonPath('problems.0.recipe', 'nosuchrecipe');
-            $this->assertStringStartsWith("No recipe called 'nosuchrecipe'.", (string) $response->json('problems.0.message'));
-        }
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'recipe');
+        $response->assertJsonPath('problems.0.code', 'recipe_unknown');
+        $response->assertJsonPath('problems.0.recipe', 'nosuchrecipe');
+        $this->assertStringStartsWith("No recipe called 'nosuchrecipe'.", (string) $response->json('problems.0.message'));
+
+        $response = $this->postJson('/api/projects', [
+            'name' => 'norecipedind',
+            'domain' => 'norecipedind.example.test',
+            'tunnel' => 'none',
+            'recipe' => 'nosuchrecipe',
+            'template' => 'dind',
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'recipe');
+        $response->assertJsonPath('problems.0.code', 'field_not_allowed');
 
         $this->assertNothingCreated();
     }

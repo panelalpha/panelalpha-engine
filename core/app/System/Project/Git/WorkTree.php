@@ -21,6 +21,7 @@ use App\System\Privileged;
 use App\System\Privileged\Exchange;
 use App\System\Project\Git\Exception as GitException;
 use App\System\Project\Git\Ref as GitRef;
+use App\System\Project\PhpHosting\WordPress\DocrootPlaceholder;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -1517,6 +1518,10 @@ abstract class WorkTree
         $this->assertOriginHasBranch($branch);
 
         $this->addToOriginFetch($branch);
+        // A branch that tracks index.html could not be checked out over it.
+        if ($this->holdsUntouchedPlaceholder($this->git($this->commands()->status()))) {
+            $this->removeUntouchedPlaceholder();
+        }
         $this->git($this->commands()->switchBranch($branch));
         $this->setUpstreamTracking($branch);
 
@@ -1620,7 +1625,7 @@ abstract class WorkTree
      */
     private function assertCleanWorkTree(): void
     {
-        $changed = self::pathsInStatus($this->git($this->commands()->status()));
+        $changed = $this->clientChangedPaths();
         if ($changed === []) {
             return;
         }
@@ -1633,6 +1638,33 @@ abstract class WorkTree
             .'. Nothing was changed. Commit and push them, or remove them, before changing the branch.',
             422,
         );
+    }
+
+    /**
+     * The changed paths, less the untouched placeholder page a document root starts with: that page is the Engine's,
+     * and a checkout connected without a first deploy still holds it.
+     *
+     * @return list<string>
+     */
+    private function clientChangedPaths(): array
+    {
+        $status = $this->git($this->commands()->status());
+        $changed = self::pathsInStatus($status);
+
+        return $this->holdsUntouchedPlaceholder($status)
+            ? array_values(array_diff($changed, [DocrootPlaceholder::FILE]))
+            : $changed;
+    }
+
+    private function holdsUntouchedPlaceholder(string $status): bool
+    {
+        return preg_match('/^\?\? '.preg_quote(DocrootPlaceholder::FILE, '/').'$/m', str_replace("\r", '', $status)) === 1
+            && DocrootPlaceholder::isAt($this->absolutePath.'/'.DocrootPlaceholder::FILE);
+    }
+
+    protected function removeUntouchedPlaceholder(): void
+    {
+        $this->user()->project()->fileManager()->remove($this->absolutePath.'/'.DocrootPlaceholder::FILE);
     }
 
     /**
@@ -2589,7 +2621,7 @@ abstract class WorkTree
     {
         $originUrl = $this->configValue('remote.origin.url');
         $branch = $this->currentBranchName();
-        $dirty = $this->hasWorkingTreeChanges();
+        $dirty = $this->clientChangedPaths() !== [];
         [$tracking, $ahead, $behind] = $this->upstreamState();
 
         return $this->statusEnvelope([

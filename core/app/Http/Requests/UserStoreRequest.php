@@ -7,6 +7,7 @@ use App\Http\Requests\Concerns\BuildsNewProjectInput;
 use App\Http\Requests\Concerns\ReportsProblems;
 use App\Lib\Host\HostMemory;
 use App\Lib\Host\HostMemoryProbe;
+use App\Lib\Project\Create\CreateShape;
 use App\Lib\Project\NewProjectRules;
 use App\Mcp\Tools\Api\ApiTool;
 use Illuminate\Foundation\Http\FormRequest;
@@ -54,6 +55,32 @@ class UserStoreRequest extends FormRequest
             ],
             $unknown
         ));
+    }
+
+    /**
+     * A recipe or stages the create would never build with are refused as the typed body refuses them; a malformed one
+     * is reported as malformed first.
+     */
+    protected function passedValidation(): void
+    {
+        $sent = [
+            RecipeChoiceInput::FIELD => RecipeChoiceInput::parse($this->input(RecipeChoiceInput::FIELD)),
+            DeployPlanInput::FIELD => DeployPlanInput::parse($this->input(DeployPlanInput::FIELD)),
+        ];
+        $runtime = $this->createsContainer() ? CreateShape::RUNTIME_CONTAINER : CreateShape::RUNTIME_PHP_HOSTING;
+        $gitRepo = $this->input('git_repo');
+        $source = is_string($gitRepo) && trim($gitRepo) !== '' ? CreateShape::SOURCE_GIT : CreateShape::SOURCE_NONE;
+
+        $problems = [];
+        foreach ($sent as $field => $value) {
+            $refused = $value !== null ? CreateShape::buildRefusal($runtime, $source, $field) : null;
+            if ($refused !== null) {
+                $problems[] = ['field' => $field, 'code' => 'field_not_allowed', 'message' => $refused];
+            }
+        }
+        if ($problems !== []) {
+            throw ProblemException::of($problems);
+        }
     }
 
     public function rules(): array

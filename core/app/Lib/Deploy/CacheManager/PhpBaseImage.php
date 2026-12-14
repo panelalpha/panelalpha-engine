@@ -40,6 +40,7 @@ class PhpBaseImage
     /** The shim that makes the image runnable with nothing but a bind mount. */
     public const ENTRYPOINT_PATH = '/usr/local/bin/panelalpha-entrypoint';
 
+    /** Baked byte for byte, comments included: any edit changes the image's Dockerfile and rebuilds it on every host. */
     public const ENTRYPOINT_ASSET = 'panelalpha-base-entrypoint.sh';
 
     /** Turns a document root into a running server, so a manifest can declare `docroot:` instead of a script. */

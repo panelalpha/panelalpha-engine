@@ -31,12 +31,14 @@ class ApiAccessAllowCommand extends Command
 
         $access = new ApiAccess;
         $before = $access->entryFor($user);
+        $taskId = null;
 
         try {
             $entry = $access->allow(
                 $user,
                 self::scope((string) $this->option('scope')),
-                (bool) $this->option('mcp')
+                (bool) $this->option('mcp'),
+                applyTaskId: $taskId
             );
         } catch (ProblemException $e) {
             $this->error($e->getMessage());
@@ -56,12 +58,14 @@ class ApiAccessAllowCommand extends Command
         }
 
         $this->info(sprintf(
-            'Allowed %s to use the Engine API, scope %s%s, token id %s. Its containers may reach the API port, '
-            .'and the URL, token and certificate are applied to the project now and delivered again on every deploy.',
+            'Allowed %s to use the Engine API, scope %s%s, token id %s. Its containers may reach the API port. '
+            .'Queued apply task %s to hand the URL, token and certificate to the project; they are delivered '
+            .'again on every deploy.',
             $user->username,
             ApiAccess::scopeLabel($entry['scope']),
             ($entry['mcp'] ?? false) ? ' including MCP tools' : '',
-            (string) $entry['token_id']
+            (string) $entry['token_id'],
+            $taskId === null ? '-' : (string) $taskId
         ));
 
         return 0;

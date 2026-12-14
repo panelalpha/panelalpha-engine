@@ -31,11 +31,21 @@ class BackupScheduleUpdateRequest extends FormRequest
         return [
             'container' => ['sometimes', 'nullable', 'string'],
             'cron' => ['required', 'string', 'max:255'],
-            'keep_last' => ['sometimes', 'integer', 'min:1', 'max:365'],
+            'keep_last' => ['sometimes', self::notABoolean(), 'integer', 'min:1', 'max:365'],
             'files' => ['sometimes', 'boolean'],
             'databases' => ['sometimes', 'boolean'],
             'enabled' => ['sometimes', 'boolean'],
         ];
+    }
+
+    /** The integer rule takes true as 1, which keepLast() would then read as the default. */
+    private static function notABoolean(): \Closure
+    {
+        return static function (string $attribute, mixed $value, \Closure $fail): void {
+            if (is_bool($value)) {
+                $fail('keep_last must be a number of backups from 1 to 365, not true or false.');
+            }
+        };
     }
 
     public function cron(): string

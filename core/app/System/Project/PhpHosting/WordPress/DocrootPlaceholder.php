@@ -23,6 +23,13 @@ final class DocrootPlaceholder
         return preg_match('~\A<h1> [a-z0-9.-]+ </h1>\s*\z~i', $contents) === 1;
     }
 
+    public static function isAt(string $path): bool
+    {
+        $contents = AccountHomeRead::contents($path, self::READ_BYTES);
+
+        return is_string($contents) && self::isPlaceholder($contents);
+    }
+
     /**
      * Removes the placeholder from $dir, the absolute folder WordPress was put in, as the account $files acts for. A
      * failure is only logged: the install itself went through.
@@ -33,8 +40,7 @@ final class DocrootPlaceholder
     {
         $index = rtrim($dir, '/').'/'.self::FILE;
         try {
-            $contents = AccountHomeRead::contents($index, self::READ_BYTES);
-            if (! is_string($contents) || ! self::isPlaceholder($contents)) {
+            if (! self::isAt($index)) {
                 return false;
             }
             $files()->remove($index);

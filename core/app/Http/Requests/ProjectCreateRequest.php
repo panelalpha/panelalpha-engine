@@ -63,6 +63,14 @@ class ProjectCreateRequest extends UserStoreRequest
         return app(TemplateRestore::class)->resolve($source->templateContainer(), $source->templateName(), $source->templateWordpress())[0];
     }
 
+    /** The typed body's build was already checked against its source by {@see CreateBody}. */
+    protected function passedValidation(): void
+    {
+        if ($this->body === null) {
+            parent::passedValidation();
+        }
+    }
+
     public function rules(): array
     {
         return $this->body === null

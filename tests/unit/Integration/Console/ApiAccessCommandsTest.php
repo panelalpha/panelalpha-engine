@@ -148,6 +148,17 @@ class ApiAccessCommandsTest extends TestCase
         $this->assertStringContainsString('nothing changed', Artisan::output());
     }
 
+    public function test_allowing_names_the_queued_apply_task_and_does_not_claim_it_is_applied(): void
+    {
+        $this->assertSame(0, Artisan::call('system:api-access:allow', ['project' => 'alice']));
+        $output = Artisan::output();
+
+        $task = \App\Models\Task::query()->latest('id')->first();
+        $this->assertNotNull($task, 'an apply task is queued');
+        $this->assertStringNotContainsString('applied to the project now', $output);
+        $this->assertStringContainsString('apply task '.$task->id, $output);
+    }
+
     public function test_denying_a_project_revokes_its_tokens_and_removes_the_allowance(): void
     {
         $this->allow('alice');

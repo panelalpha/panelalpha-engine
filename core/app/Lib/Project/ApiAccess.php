@@ -116,16 +116,17 @@ class ApiAccess
      * the new one. $deliver false queues no apply, for a first deploy that delivers the token itself.
      *
      * @param  string|list<string>  $scope  self, all, or the projects to allow
+     * @param  ?int  $applyTaskId  set to the task the new token travels in, when one is queued
      * @return array<string, mixed> the entry, without the token
      */
-    public function allow(User $user, string|array $scope, bool $mcp, bool $deliver = true): array
+    public function allow(User $user, string|array $scope, bool $mcp, bool $deliver = true, ?int &$applyTaskId = null): array
     {
         $this->assertContainerProject($user);
         $planned = $this->mutate(fn (): array => $this->recordAllowance($user, $scope, $mcp));
         $this->firewall()->apply(self::allowedProjects($this->entries()), [$user->username]);
 
         if ($planned['apply'] && $deliver) {
-            $this->queueApply($user);
+            $applyTaskId = $this->queueApply($user);
         }
 
         return self::reported($planned['entry']);

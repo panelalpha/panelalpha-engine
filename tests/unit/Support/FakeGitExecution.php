@@ -7,8 +7,8 @@ use App\System\Project\Git\Exception as GitException;
 use App\System\Project\Git\GitCommand;
 
 /**
- * Runs git through a fake instead of the host or the DinD shell, and skips the
- * two steps that touch a real filesystem. Shared by both work-tree doubles.
+ * Runs git through a fake instead of the host or the DinD shell, skips making and
+ * removing the work tree, and removes a file directly rather than as the account. Shared by both work-tree doubles.
  *
  * @internal
  */
@@ -47,5 +47,10 @@ trait FakeGitExecution
 
     protected function removeCreatedGitDir(): void
     {
+    }
+
+    protected function removeUntouchedPlaceholder(): void
+    {
+        @unlink($this->absolutePath.'/index.html');
     }
 }
