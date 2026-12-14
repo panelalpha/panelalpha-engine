@@ -17,11 +17,13 @@ final class SenderDomainGate
      * @param  list<string>  $bases  the zones the engine names projects under, whose names are the operator's
      * @param  list<string>  $addresses  this server's own addresses
      * @param  Closure(string): list<string>  $resolve  a name's A and AAAA addresses
+     * @param  list<string>  $own  the names the engine itself sends as, which every other sender is rewritten to
      */
     public function __construct(
         private readonly array $bases,
         private readonly array $addresses,
         private readonly Closure $resolve,
+        private readonly array $own = [],
     ) {}
 
     /**
@@ -31,7 +33,7 @@ final class SenderDomainGate
     public function allows(string $domain, array $held = []): bool
     {
         $domain = self::normalised($domain);
-        if ($domain === '') {
+        if ($domain === '' || $this->isTheEnginesOwn($domain)) {
             return false;
         }
         if (in_array($domain, array_map(self::normalised(...), $held), true)) {
@@ -39,6 +41,21 @@ final class SenderDomainGate
         }
 
         return ! DomainPlan::inOnlineZone($domain) && ($this->isBelowABase($domain) || $this->resolvesHere($domain));
+    }
+
+    /**
+     * A base and the engine's sending name usually point at this server, so DNS alone would hand them to whichever
+     * project attached them first.
+     */
+    private function isTheEnginesOwn(string $domain): bool
+    {
+        foreach ([...$this->bases, ...$this->own] as $name) {
+            if (self::normalised($name) === $domain) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** A base itself is not below it: the engine's own name is not a project's to send as. */

@@ -1117,7 +1117,7 @@ class SystemController extends Controller
     #[OA\Post(
         path: '/system/exim-send-test-email',
         summary: 'Send a test email via Exim',
-        description: 'exit_code 0 only means Exim accepted the message. status says what happened to it: delivered, deferred (still queued; Exim retries it), failed (bounced), not_sent (Exim did not take it) or unknown; reason is the Exim log line for a deferral or a bounce. '
+        description: 'exit_code 0 only means Exim accepted the message. status says what happened to it: delivered, discarded (dropped on purpose, as mail to the name the engine sends as is: nobody received it), deferred (still queued; Exim retries it), failed (bounced), not_sent (Exim did not take it) or unknown; reason is the Exim log line for a discard, a deferral or a bounce. '
             .'A `config` is used for this send only: it is merged over the stored mail config and applied for the send, and the stored config is applied again afterwards; nothing is saved. Omit it to test the settings already stored. '
             .'A relay on loopback, link-local or the unspecified address, or on one of the engine\'s own ports, is refused, and a peer that does not answer as an SMTP server is not quoted.',
         security: [['bearerAuth' => []]],
@@ -1148,7 +1148,7 @@ class SystemController extends Controller
 
         $exim = (new System)->exim();
         $config = $params['config'] ?? null;
-        $result = is_array($config) ? $exim->sendTestEmailThrough($params['email'], $config) : $exim->sendTestEmail($params['email']);
+        $result = is_array($config) && $config !== [] ? $exim->sendTestEmailThrough($params['email'], $config) : $exim->sendTestEmail($params['email']);
 
         return new JsonResponse([
             'data' => $result,

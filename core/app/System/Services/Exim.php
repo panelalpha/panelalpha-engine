@@ -121,6 +121,9 @@ class Exim
      */
     private const FOREIGN_REPLY = '[not shown: the peer did not answer as an SMTP server]';
 
+    /** What Exim logs as the address of a message a router dropped on purpose. */
+    private const BLACKHOLE = ':blackhole:';
+
     /** The bases whose names are the operator's: PanelAlpha Online's zone is shared by every engine. */
     private const OWN_DOMAIN_SOURCES = [DomainPlan::SOURCE_SITES_BASE_DOMAIN, DomainPlan::SOURCE_PANELALPHA_DIRECT];
 
@@ -477,7 +480,12 @@ class Exim
     /** @param Collection<int, User> $users */
     private function senderDomainGate(Collection $users): SenderDomainGate
     {
-        return new SenderDomainGate($this->ownDomainBases(), $this->serverAddresses($users), $this->cachedAddresses(...));
+        return new SenderDomainGate(
+            $this->ownDomainBases(),
+            $this->serverAddresses($users),
+            $this->cachedAddresses(...),
+            array_filter([$this->senderName()]),
+        );
     }
 
     /** @return list<string> */
@@ -999,19 +1007,25 @@ class Exim
     /**
      * What happened to the message, read from the log lines `exim -v` prints. Exit code 0 only says exim
      * accepted it: a deferral (`==`) leaves it on the queue for a retry, and a bounce (`**`) exits 0 as well.
+     * A discard is logged as a delivery to `:blackhole:`, so it is told apart by that address.
      *
      * @return array{status: string, delivered: bool, reason: ?string}
      */
     public static function deliveryOutcome(string $output, ?int $exitCode): array
     {
         preg_match_all(
-            '/^\s*(?:\d{4}-\d\d-\d\d [\d:.]+ (?:\[\d+\] )?(?:[\w-]+ )?)?(=>|->|==|\*\*) \S+ ?(.*)$/m',
+            '/^\s*(?:\d{4}-\d\d-\d\d [\d:.]+ (?:\[\d+\] )?(?:[\w-]+ )?)?(=>|->|==|\*\*) (\S+) ?(.*)$/m',
             $output,
             $lines,
             PREG_SET_ORDER
         );
         $first = [];
-        foreach ($lines as [, $flag, $rest]) {
+        foreach ($lines as [, $flag, $address, $rest]) {
+            if ($flag !== '**' && $flag !== '==' && $address === self::BLACKHOLE) {
+                $first[self::BLACKHOLE] ??= trim($address.' '.$rest);
+
+                continue;
+            }
             $first[$flag] ??= trim($rest);
         }
 
@@ -1019,6 +1033,7 @@ class Exim
             isset($first['**']) => ['failed', $first['**']],
             isset($first['==']) => ['deferred', $first['==']],
             isset($first['=>']) || isset($first['->']) => ['delivered', null],
+            isset($first[self::BLACKHOLE]) => ['discarded', $first[self::BLACKHOLE]],
             default => [$exitCode === 0 ? 'unknown' : 'not_sent', null],
         };
 

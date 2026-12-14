@@ -72,7 +72,7 @@ class DomainMailDnsGetTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'domain' => $schema->string()->required(),
+            'domain' => $schema->string()->description('A domain of the project, or an alias of one.')->required(),
             'check' => $schema->boolean()->description('Look the records up in DNS.'),
             'dkim_selector' => $schema->string()->max(63)->description('The DKIM selector the relay signs with, to check its key.'),
         ];

@@ -78,6 +78,34 @@ class EximTestEmailTest extends TestCase
         $this->assertSame('unknown', Exim::deliveryOutcome('', 0)['status']);
     }
 
+    /** Exim logs a discard as a delivery to `:blackhole:`; the router the engine writes for its own name discards. */
+    public function test_a_message_a_router_discards_is_not_reported_as_delivered(): void
+    {
+        $output = "LOG: MAIN\n  <= root@mail U=root P=local S=361\n"
+            . "R: panelalpha_own_sender_discard for ops@198-51-100-10.panelalpha.direct\n"
+            . "LOG: MAIN\n  => :blackhole: <ops@198-51-100-10.panelalpha.direct> R=panelalpha_own_sender_discard\n"
+            . "LOG: MAIN\n  Completed\n";
+
+        $this->assertSame([
+            'status' => 'discarded',
+            'delivered' => false,
+            'reason' => ':blackhole: <ops@198-51-100-10.panelalpha.direct> R=panelalpha_own_sender_discard',
+        ], Exim::deliveryOutcome($output, 0));
+        $this->assertSame(
+            'discarded',
+            Exim::deliveryOutcome('2026-12-13 18:10:00 1xco7F-000000006z4-3Bhc => :blackhole: <a@example.org> R=x', 0)['status'],
+            'a timestamped log line reads the same'
+        );
+    }
+
+    public function test_a_delivery_next_to_a_discard_is_still_a_delivery(): void
+    {
+        $output = "  => :blackhole: <a@example.org> R=x\n"
+            . "  => b@example.org R=dnslookup T=remote_smtp H=mx.example.org [".TestNetwork::public(5)."] C=\"250 2.0.0 Ok\"\n";
+
+        $this->assertSame(['status' => 'delivered', 'delivered' => true, 'reason' => null], Exim::deliveryOutcome($output, 0));
+    }
+
     public function test_the_result_carries_the_outcome_next_to_the_raw_output(): void
     {
         $system = new class extends System {

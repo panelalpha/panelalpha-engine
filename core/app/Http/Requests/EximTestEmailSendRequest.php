@@ -36,7 +36,17 @@ class EximTestEmailSendRequest extends FormRequest
     {
         return [
             'email' => self::TEST_EMAIL_RULE,
+            // Without a rule of its own, a `config` of another shape is dropped by validation and the stored settings are tested.
+            'config' => ['nullable', 'array', self::configIsAnObject(...)],
             ...self::eximConfigRules('config.'),
         ];
+    }
+
+    /** A JSON list decodes to an array too; `{}` arrives as an empty one. */
+    private static function configIsAnObject(string $attribute, mixed $value, \Closure $fail): void
+    {
+        if (is_array($value) && $value !== [] && array_is_list($value)) {
+            $fail('The :attribute field must be an object.');
+        }
     }
 }

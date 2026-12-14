@@ -4,6 +4,7 @@ namespace Tests\Integration\Http;
 
 use App\Http\Controllers\SystemController;
 use App\Http\Middleware\Authenticate;
+use App\Http\Requests\EximTestEmailSendRequest;
 use App\Lib\Mail\MailDnsRecords;
 use App\Mcp\Tools\Api\System\SystemEximConfigSetTool;
 use App\Mcp\Tools\Api\System\SystemTestEmailSendTool;
@@ -156,6 +157,42 @@ class EximConfigInputTest extends TestCase
             ->assertJsonValidationErrors(['smtp_hostname']);
 
         $this->assertSame(self::SAVED, $this->saved());
+    }
+
+    /** @return array<string, array{mixed}> */
+    public static function configsThatAreNotObjects(): array
+    {
+        return [
+            'list' => [[['smtp_host' => 'smtp.example.com']]],
+            'string' => ['smtp_host=smtp.example.com'],
+            'number' => [5],
+            'boolean' => [true],
+        ];
+    }
+
+    /** A `config` of another shape must not be dropped: the stored settings would be tested and answered as if it had been sent. */
+    #[DataProvider('configsThatAreNotObjects')]
+    public function test_a_test_email_config_that_is_not_an_object_is_refused(mixed $config): void
+    {
+        $validator = Validator::make(
+            ['email' => 'ops@example.test', 'config' => $config],
+            (new EximTestEmailSendRequest)->rules(),
+        );
+
+        $this->assertTrue($validator->fails(), json_encode($config).' passed');
+        $this->assertArrayHasKey('config', $validator->errors()->toArray());
+    }
+
+    public function test_a_test_email_config_that_is_an_object_empty_or_left_out_passes(): void
+    {
+        foreach ([['smarthost_provider' => 'smtp', 'smtp_host' => 'smtp.example.com'], [], null] as $config) {
+            $validator = Validator::make(
+                ['email' => 'ops@example.test', 'config' => $config],
+                (new EximTestEmailSendRequest)->rules(),
+            );
+
+            $this->assertFalse($validator->fails(), json_encode($config).': '.json_encode($validator->errors()->all()));
+        }
     }
 
     public function test_the_fields_of_a_mail_setting_pass_with_clear_secrets_and_the_read_flags(): void
