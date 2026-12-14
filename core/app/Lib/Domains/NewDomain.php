@@ -7,6 +7,7 @@ use App\Lib\Project\PublicRouting\HostDomain;
 use App\Models\Domain;
 use App\Models\User;
 use App\Rules\DomainName;
+use App\System\Services\Webserver\PanelHostNames;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -28,6 +29,9 @@ final class NewDomain
 
     /** The code for a name below a domain another project holds. */
     public const IN_OTHER_PROJECT = 'domain_in_other_project';
+
+    /** The code for a name the panel's own project holds. */
+    public const PANEL_ADDRESS = 'panel_address';
 
     /** One lock for every name on the engine: a name belongs to one domain of one project. */
     public const NAMES_LOCK = 'domain-names';
@@ -278,5 +282,39 @@ final class NewDomain
         ];
 
         return $parentDomain === null ? $details : $details + ['parent_domain' => $parentDomain];
+    }
+
+    /**
+     * The first name the panel's own project holds, as a refusal that says so, or null.
+     *
+     * @param  array<mixed>  $aliases
+     * @return ?array{field: string, code: string, message: string}
+     */
+    public static function panelAddressProblem(User $user, ?string $domain, array $aliases): ?array
+    {
+        foreach (['domain' => $domain === null ? [] : [$domain], 'aliases' => $aliases] as $field => $names) {
+            foreach ($names as $name) {
+                if (is_string($name) && self::heldByPanel($user, $name)) {
+                    return [
+                        'field' => $field,
+                        'code' => self::PANEL_ADDRESS,
+                        'message' => "{$name} is the panel's own address on this server, so no project can use it.",
+                    ];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static function heldByPanel(User $user, string $name): bool
+    {
+        $holder = Domain::findByNameOrAlias(strtolower(trim($name)));
+        if ($holder === null || (int) $holder->user_id === (int) $user->id) {
+            return false;
+        }
+        $owner = User::query()->find($holder->user_id);
+
+        return $owner instanceof User && PanelHostNames::isPanel($owner);
     }
 }

@@ -222,7 +222,8 @@ class DomainController extends Controller
         $name = $this->mailDomainOr404($user, $domain);
 
         $selector = $this->dkimSelector($request);
-        if (is_array($request->query('check'))) {
+        $check = $request->query('check');
+        if ($check !== null && (! is_string($check) || filter_var($check, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === null)) {
             throw ProblemException::one('check', 'check_boolean', 'The check field must be true or false.');
         }
         $check = $request->boolean('check');
@@ -252,8 +253,9 @@ class DomainController extends Controller
         $exim = Setting::getEximConfig();
         $relay = MailDnsRecords::relay($exim['smarthost_provider']);
         $sending = MailDnsRecords::sendingDomain($domain);
+        $natMap = Ipv4NatMap::getLocalToPublicMap();
         $ips = $relay === ''
-            ? MailDnsRecords::hostAddresses(Setting::get('default_ipv4'), Setting::get('default_ipv6'), Ipv4NatMap::getLocalToPublicMap())
+            ? MailDnsRecords::hostAddresses(Setting::get('default_ipv4'), Setting::get('default_ipv6'), $natMap)
             : [];
 
         $records = MailDnsRecords::usingDns();
@@ -264,7 +266,8 @@ class DomainController extends Controller
             'relay' => $relay !== '' ? $relay : 'direct',
             'checked' => $check,
             'records' => $check
-                ? $records->check($sending, $relay, $ips, $selector)
+                ? $records->check($sending, $relay, $ips, $selector,
+                    MailDnsRecords::ownAddresses(Setting::get('default_ipv4'), Setting::get('default_ipv6'), $natMap))
                 : $records->expected($sending, $relay, $ips, $selector),
         ];
     }
@@ -315,6 +318,7 @@ class DomainController extends Controller
 
         $this->refuseWorker($user);
         $this->refuseOverLimit($user, $params['type']);
+        $this->refusePanelAddress($user, $params['domain'], $params['aliases']);
         $this->refuseNameProblem($params['domain'], $params['aliases']);
         $this->refuseClaimProblem($user, $params['domain'], $params['aliases']);
         $this->refuseZoneProblem($user, $params['domain'], $params['aliases']);
@@ -847,6 +851,19 @@ class DomainController extends Controller
      *
      * @throws ProblemException
      */
+    private function refusePanelAddress(User $user, ?string $name, array $aliases): void
+    {
+        $problem = NewDomain::panelAddressProblem($user, $name, $aliases);
+        if ($problem !== null) {
+            throw ProblemException::one($problem['field'], $problem['code'], $problem['message']);
+        }
+    }
+
+    /**
+     * @param  array<mixed>  $aliases
+     *
+     * @throws ProblemException
+     */
     private function refuseClaimProblem(User $user, string $name, array $aliases): void
     {
         $problem = NewDomain::claimProblem((string) $user->username, $name, $aliases);
@@ -1204,6 +1221,7 @@ class DomainController extends Controller
                 'aliases' => "{$alias} is the domain itself, not an alias of it.",
             ]);
         }
+        $this->refusePanelAddress($domain->getUser(), null, [$alias]);
         if (! $domain->isAliasAvailable($alias)) {
             throw ValidationException::withMessages([
                 'aliases' => "Domain alias {$alias} is not available",

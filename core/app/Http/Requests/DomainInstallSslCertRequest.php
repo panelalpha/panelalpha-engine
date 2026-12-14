@@ -108,10 +108,31 @@ class DomainInstallSslCertRequest extends FormRequest
         }
 
         $domain = (string) $this->route('domain');
+        if (! self::hasSubjectAltNames($cert)) {
+            $validator->errors()->add('cert', self::withoutSubjectAltNames((string) ($facts['common_name'] ?? ''), $domain));
+
+            return;
+        }
         $names = $facts['domains'] ?? [];
         if (! CertificateStatus::covers($names, $domain)) {
             $validator->errors()->add('cert', self::mismatch($names, $domain));
         }
+    }
+
+    /** Browsers read a certificate's names from its subjectAltName alone and refuse one that names a host only in its common name. */
+    private static function hasSubjectAltNames(string $pem): bool
+    {
+        $parsed = @openssl_x509_parse($pem);
+        $altNames = is_array($parsed) ? ($parsed['extensions']['subjectAltName'] ?? null) : null;
+
+        return is_string($altNames) && preg_match('/(^|,)\s*(DNS|IP Address):\s*\S/', $altNames) === 1;
+    }
+
+    private static function withoutSubjectAltNames(string $commonName, string $domain): string
+    {
+        return $commonName === ''
+            ? "The certificate names no domain, so it does not cover {$domain}"
+            : "The certificate names {$commonName} only as its common name and has no subjectAltName, which browsers require, so it does not cover {$domain}";
     }
 
     /**

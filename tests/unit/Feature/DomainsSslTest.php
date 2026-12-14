@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Tests\Attributes\SetsCache;
+use Tests\Integration\Ssl\TestCertificates;
 use Tests\TestCase;
 
 /**
@@ -12,35 +13,6 @@ use Tests\TestCase;
  */
 class DomainsSslTest extends TestCase
 {
-    /**
-     * @return array{cert: string, key: string}
-     */
-    private function generateSelfSignedCert(string $commonName): array
-    {
-        $privKey = openssl_pkey_new([
-            'private_key_bits' => 2048,
-            'private_key_type' => OPENSSL_KEYTYPE_RSA,
-        ]);
-        assert($privKey !== false, 'Failed to generate private key');
-
-        $csr = openssl_csr_new(
-            ['commonName' => $commonName],
-            $privKey,
-            ['digest_alg' => 'sha256']
-        );
-        assert($csr !== false, 'Failed to generate CSR');
-
-        $x509 = openssl_csr_sign($csr, null, $privKey, 365, ['digest_alg' => 'sha256']);
-        assert($x509 !== false, 'Failed to sign certificate');
-
-        $certPem = '';
-        $keyPem = '';
-        openssl_x509_export($x509, $certPem);
-        openssl_pkey_export($privKey, $keyPem);
-
-        return ['cert' => $certPem, 'key' => $keyPem];
-    }
-
     #[SetsCache('ssl_cert')]
     #[SetsCache('ssl_key')]
     public function test_install_ssl_cert(): void
@@ -49,7 +21,7 @@ class DomainsSslTest extends TestCase
         $domainName = $this->getCacheAsString('domain.domain');
         $this->authenticate();
 
-        $ssl = $this->generateSelfSignedCert($domainName);
+        $ssl = TestCertificates::selfSigned([$domainName]);
         $this->setCache('ssl_cert', $ssl['cert']);
         $this->setCache('ssl_key', $ssl['key']);
 
