@@ -14,6 +14,8 @@ use Illuminate\Http\Response;
  */
 class SitePasswordGateController extends Controller
 {
+    private const int REDIRECT_MAX_BYTES = 2048;
+
     /**
      * auth_request probe: 200 if Basic password or session cookie is valid.
      */
@@ -65,12 +67,10 @@ class SitePasswordGateController extends Controller
             return new Response('Not found', 404);
         }
 
-        $password = (string) $request->input('password', '');
+        $password = $request->input('password', '');
+        $password = is_string($password) ? $password : '';
         $siteUsername = $request->input('username');
-        $redirect = (string) $request->input('redirect', '/');
-        if ($redirect === '' || ! str_starts_with($redirect, '/') || str_starts_with($redirect, '//')) {
-            $redirect = '/';
-        }
+        $redirect = self::redirectOnTheSite($request->input('redirect', '/'));
 
         if (! SitePasswordProtection::verifyCredentials($user, is_string($siteUsername) ? $siteUsername : null, $password)) {
             return new Response($this->formHtml(true, SitePasswordProtection::username($user) !== null), 401, [
@@ -95,6 +95,23 @@ class SitePasswordGateController extends Controller
         );
 
         return redirect($redirect)->withCookie($cookie);
+    }
+
+    /**
+     * A path on the site, or `/`. The Location shares the front's 4 KB header buffer with the cookie, and nginx answers
+     * 502 when they overflow it; PHP refuses a header with a line break or another control character.
+     */
+    private static function redirectOnTheSite(mixed $redirect): string
+    {
+        if (! is_string($redirect)
+            || ! str_starts_with($redirect, '/')
+            || str_starts_with($redirect, '//')
+            || strlen($redirect) > self::REDIRECT_MAX_BYTES
+            || preg_match('/[\x00-\x1F\x7F]/', $redirect) === 1) {
+            return '/';
+        }
+
+        return $redirect;
     }
 
     private function formHtml(bool $error, bool $askUsername = false): string

@@ -65,6 +65,10 @@ server {
         location = {{ $maintenance['page'] }} {
             root /opt/panelalpha/shared-hosting/webserver-config;
             add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+{{-- The page is the answer to a visitor the window keeps out, so the site password does not gate it. --}}
+@if (!empty($site_password_enabled))
+            auth_request off;
+@endif
         }
         set $pa_maintenance_block 1;
 @if (!empty($maintenance['geo_var']))
@@ -274,6 +278,9 @@ server {
             location = {{ $maintenance['page'] }} {
                 root /opt/panelalpha/shared-hosting/webserver-config;
                 add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+@if (!empty($site_password_enabled))
+                auth_request off;
+@endif
             }
             set $pa_maintenance_block 1;
 @if (!empty($maintenance['geo_var']))
@@ -479,6 +486,9 @@ server {
         location = {{ $maintenance['page'] }} {
             root /opt/panelalpha/shared-hosting/webserver-config;
             add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+@if (!empty($site_password_enabled))
+            auth_request off;
+@endif
         }
         set $pa_maintenance_block 1;
 @if (!empty($maintenance['geo_var']))

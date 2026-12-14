@@ -102,4 +102,40 @@ class SitePasswordGateHttpTest extends TestCase
     {
         $this->post('/api/internal/site-password/open/login', ['password' => self::PASSWORD])->assertNotFound();
     }
+
+    /** A deep link with a long query string put a Location past the front's header buffer, and the login answered 502. */
+    public function test_a_redirect_too_long_for_a_header_goes_to_the_home_page(): void
+    {
+        $this->post('/api/internal/site-password/shop/login', ['password' => self::PASSWORD, 'redirect' => '/'.str_repeat('a', 4000)])
+            ->assertRedirect('/')
+            ->assertCookie(SitePasswordProtection::COOKIE_NAME, SitePasswordProtection::cookieValue($this->shop), false);
+    }
+
+    public function test_a_long_redirect_that_fits_a_header_is_kept(): void
+    {
+        $redirect = '/search?q='.str_repeat('a', 1000);
+
+        $this->post('/api/internal/site-password/shop/login', ['password' => self::PASSWORD, 'redirect' => $redirect])
+            ->assertRedirect($redirect);
+    }
+
+    /** A line break in the Location made PHP refuse the header, and the login answered 500. */
+    public function test_a_redirect_with_a_line_break_goes_to_the_home_page(): void
+    {
+        foreach (["/x\r\nSet-Cookie: evil=1", "/x\nX: y", "/x\ty", "/x\0"] as $redirect) {
+            $this->post('/api/internal/site-password/shop/login', ['password' => self::PASSWORD, 'redirect' => $redirect])
+                ->assertRedirect('/')
+                ->assertCookie(SitePasswordProtection::COOKIE_NAME, SitePasswordProtection::cookieValue($this->shop), false);
+        }
+    }
+
+    /** `redirect[]=` and `password[]=` are arrays, which the string casts turned into a 500. */
+    public function test_a_redirect_or_password_sent_as_a_list_is_not_a_500(): void
+    {
+        $this->post('/api/internal/site-password/shop/login', ['password' => self::PASSWORD, 'redirect' => ['/a']])
+            ->assertRedirect('/');
+        $this->post('/api/internal/site-password/shop/login', ['password' => [self::PASSWORD], 'redirect' => '/a'])
+            ->assertUnauthorized()
+            ->assertCookieMissing(SitePasswordProtection::COOKIE_NAME);
+    }
 }

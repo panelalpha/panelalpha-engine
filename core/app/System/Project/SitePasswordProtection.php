@@ -126,7 +126,7 @@ class SitePasswordProtection
         $hash = password_hash($password, PASSWORD_BCRYPT);
         self::locked($user, static function () use ($user, $hash, $username): void {
             $version = self::version($user);
-            if (self::isEnabled($user)) {
+            if (self::isEnabled($user) || array_key_exists(self::DETAIL_VERSION, $user->getDetails())) {
                 $version++;
             }
 
@@ -180,14 +180,16 @@ class SitePasswordProtection
         );
     }
 
-    /** Assigns the details directly: setDetails() merges, so it cannot remove keys. */
+    /**
+     * Assigns the details directly: setDetails() merges, so it cannot remove keys. The version stays, so the next
+     * password starts above it and a cookie signed before the removal never matches again.
+     */
     private static function forgetPassword(User $user): void
     {
         $details = $user->getDetails();
         unset(
             $details[self::DETAIL_ENABLED],
             $details[self::DETAIL_HASH],
-            $details[self::DETAIL_VERSION],
             $details[self::DETAIL_USERNAME],
         );
         $user->details = $details;

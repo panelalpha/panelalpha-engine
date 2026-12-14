@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Lib\Overlay\Overlay;
 use App\Lib\Overlay\OverlayPosition;
+use App\Rules\MaxBytes;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -29,7 +30,7 @@ class ProjectOverlaySetRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'html' => ['nullable', 'string', 'max:'.Overlay::MAX_HTML_BYTES, 'not_regex:/\x00/'],
+            'html' => ['nullable', 'string', 'max:'.Overlay::MAX_HTML_BYTES, new MaxBytes(Overlay::MAX_HTML_BYTES), 'not_regex:/\x00/'],
             'position' => ['nullable', Rule::in(OverlayPosition::values())],
             'show_global' => ['sometimes', 'nullable', 'boolean'],
         ];

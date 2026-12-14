@@ -73,6 +73,26 @@ class SitePasswordProtectionSetTest extends TestCase
         $this->assertTrue(SitePasswordProtection::verifyPassword($user, 'second'));
     }
 
+    /** The version restarted at 1 after a removal, so a cookie of the password before it opened the site again. */
+    public function test_removing_and_setting_a_password_again_refuses_cookies_from_before_the_removal(): void
+    {
+        $user = $this->makeUser('shop');
+        SitePasswordProtection::set($user, 'first');
+        $cookie = SitePasswordProtection::cookieValue($user);
+
+        SitePasswordProtection::unset($user);
+        SitePasswordProtection::set($user->refresh(), 'second');
+
+        $user->refresh();
+        $this->assertSame(2, SitePasswordProtection::version($user));
+        $this->assertFalse(SitePasswordProtection::cookieIsValid($user, $cookie));
+        $this->assertTrue(SitePasswordProtection::cookieIsValid($user, SitePasswordProtection::cookieValue($user)));
+
+        SitePasswordProtection::unset($user);
+        SitePasswordProtection::set($user->refresh(), 'third');
+        $this->assertSame(3, SitePasswordProtection::version($user->refresh()));
+    }
+
     public function test_an_empty_password_is_refused_and_nothing_is_stored(): void
     {
         $user = $this->makeUser('shop');
@@ -88,7 +108,7 @@ class SitePasswordProtectionSetTest extends TestCase
         $this->assertSame([], $this->askedActions());
     }
 
-    public function test_unsetting_forgets_every_password_detail_and_keeps_the_others(): void
+    public function test_unsetting_forgets_the_password_and_keeps_its_version_and_the_other_details(): void
     {
         $user = $this->makeUser('shop', ['template' => 'dind']);
         SitePasswordProtection::set($user, 'pw');
@@ -98,7 +118,7 @@ class SitePasswordProtectionSetTest extends TestCase
         $details = $user->refresh()->getDetails();
         $this->assertArrayNotHasKey(SitePasswordProtection::DETAIL_ENABLED, $details);
         $this->assertArrayNotHasKey(SitePasswordProtection::DETAIL_HASH, $details);
-        $this->assertArrayNotHasKey(SitePasswordProtection::DETAIL_VERSION, $details);
+        $this->assertSame(1, $details[SitePasswordProtection::DETAIL_VERSION] ?? null);
         $this->assertSame('dind', $details['template']);
         $this->assertSame(['site_password_enabled' => false], SitePasswordProtection::nginxTemplateVars($user));
     }

@@ -202,4 +202,30 @@ class MaintenanceVhostTest extends TestCase
         $extra = substr($vhost, (int) strpos($vhost, 'listen 8080;'));
         $this->assertLessThan(strpos($extra, 'proxy_pass'), strpos($extra, 'if ($pa_maintenance_block)'));
     }
+
+    /**
+     * The page location sits inside `location /` and took its auth_request: a visitor without the site password got a
+     * bare 401, not the page. The bypass still leads to the site, and the site to its password.
+     */
+    public function test_the_maintenance_page_is_served_without_the_site_password(): void
+    {
+        foreach (self::TEMPLATES as $template) {
+            $vars = $this->vars(maintenance: true);
+            $vars['site_password_enabled'] = true;
+            $vars['site_password_auth_request'] = "auth_request /_pa_site_auth;\n            error_page 401 = @pa_site_auth_fail;";
+            $vars['site_password_locations'] = '';
+            $vhost = preg_replace('/\s+/', ' ', $this->render($template, $vars));
+
+            $this->assertSame(2, substr_count(
+                $vhost,
+                'location = /maintenance/shop.html { root /opt/panelalpha/shared-hosting/webserver-config; add_header Retry-After 180 always; auth_request off; }'
+            ), $template);
+            $this->assertSame(2, substr_count($vhost, 'auth_request /_pa_site_auth;'), $template);
+        }
+
+        $vars = $this->vars(maintenance: true);
+        foreach (self::TEMPLATES as $template) {
+            $this->assertStringNotContainsString('auth_request', $this->render($template, $vars), $template);
+        }
+    }
 }
