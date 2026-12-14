@@ -61,6 +61,53 @@ class SsoAccountTest extends TestCase
         $this->assertSame(1, MysqlSsoUser::query()->count());
     }
 
+    /** A dump's USE of another database of the project dropped its tables while the task reported only the target. */
+    public function test_an_import_is_granted_only_the_database_it_imports_into(): void
+    {
+        $user = $this->projectWithDatabases('shop', ['shop_a', 'shop_b']);
+        $this->mysql->existingUsers = ['sso_shop'];
+
+        (new SsoAccount($this->mysql))->provision($user, 'shop_b');
+
+        $this->assertSame([
+            ['revokeAll', 'sso_shop'],
+            ['updatePrivileges', 'sso_shop', 'shop_b', 'ALL PRIVILEGES'],
+        ], $this->mysql->recorded());
+    }
+
+    public function test_a_phpmyadmin_sign_in_during_an_import_gets_only_the_database_being_imported_into(): void
+    {
+        $user = $this->projectWithDatabases('shop', ['shop_a', 'shop_b']);
+        $this->mysql->existingUsers = ['sso_shop'];
+        (new SsoAccount($this->mysql))->provision($user, 'shop_b');
+
+        (new SsoAccount($this->mysql))->freshCredentials($user);
+
+        $this->assertSame([
+            ['revokeAll', 'sso_shop'],
+            ['updatePrivileges', 'sso_shop', 'shop_b', 'ALL PRIVILEGES'],
+        ], array_slice($this->mysql->recorded(), -2));
+    }
+
+    public function test_the_end_of_an_import_gives_the_account_every_project_database_again(): void
+    {
+        $user = $this->projectWithDatabases('shop', ['shop_a', 'shop_b']);
+        $this->mysql->existingUsers = ['sso_shop'];
+        $account = new SsoAccount($this->mysql);
+        $account->provision($user, 'shop_b');
+
+        $account->endImport($user);
+        $account->freshCredentials($user);
+
+        $all = [
+            ['revokeAll', 'sso_shop'],
+            ['updatePrivileges', 'sso_shop', 'shop_a', 'ALL PRIVILEGES'],
+            ['updatePrivileges', 'sso_shop', 'shop_b', 'ALL PRIVILEGES'],
+        ];
+        $calls = array_values(array_filter($this->mysql->recorded(), static fn (array $call): bool => $call[0] !== 'changeUserPassword'));
+        $this->assertSame([...$all, ...$all], array_slice($calls, 2));
+    }
+
     public function test_the_name_is_the_project_username_behind_sso(): void
     {
         $user = new User;

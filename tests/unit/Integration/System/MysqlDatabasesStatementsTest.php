@@ -21,6 +21,17 @@ class MysqlDatabasesStatementsTest extends TestCase
         $this->assertFalse($databases->databaseExists('shop'));
     }
 
+    /** `_` and `%` matched as wildcards: a rename to the free `shop_k_z` was refused because `shop_kXz` exists. */
+    public function test_a_name_is_matched_exactly_not_as_a_pattern(): void
+    {
+        $databases = new Databases($this->server(schemata: ['shop_kXz', 'shop_wp']));
+
+        $this->assertFalse($databases->databaseExists('shop_k_z'));
+        $this->assertFalse($databases->databaseExists('shop%'));
+        $this->assertFalse($databases->databaseExists('SHOP_WP'));
+        $this->assertTrue($databases->databaseExists('shop_kXz'));
+    }
+
     public function test_create_and_drop_quote_the_name_as_an_identifier(): void
     {
         $pdo = $this->server();
@@ -93,7 +104,7 @@ class MysqlDatabasesStatementsTest extends TestCase
     }
 
     /**
-     * A SQLite stand-in for the server's information_schema; `SHOW DATABASES LIKE` reads $schemata, exec is recorded.
+     * A SQLite stand-in for the server's information_schema, which holds $schemata as `SHOW DATABASES LIKE` does; exec is recorded.
      *
      * @param  list<string>  $schemata
      * @param  list<array{0: string, 1: string, 2: string}>  $tables
@@ -111,6 +122,7 @@ class MysqlDatabasesStatementsTest extends TestCase
                 $this->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
                 parent::exec('CREATE TABLE schemata (name TEXT)');
                 parent::exec("ATTACH DATABASE ':memory:' AS information_schema");
+                parent::exec('CREATE TABLE information_schema.schemata (schema_name TEXT)');
                 parent::exec('CREATE TABLE information_schema.tables (table_schema TEXT, table_name TEXT, table_type TEXT)');
                 parent::exec('CREATE TABLE information_schema.views (table_schema TEXT)');
                 parent::exec('CREATE TABLE information_schema.triggers (trigger_schema TEXT)');
@@ -144,6 +156,7 @@ class MysqlDatabasesStatementsTest extends TestCase
 
         foreach ($schemata as $name) {
             $pdo->seed('schemata', [$name]);
+            $pdo->seed('information_schema.schemata', [$name]);
         }
         foreach ($tables as [$schema, $name, $type]) {
             $pdo->seed('information_schema.tables', [$schema, $name, $type]);

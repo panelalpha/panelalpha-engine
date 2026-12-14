@@ -24,9 +24,12 @@ export function isPhpMyAdminLoginForm(body: string): boolean {
   return /name=["']pma_username["']/i.test(body) || /name=["']pma_password["']/i.test(body);
 }
 
-/** A phpMyAdmin page that is past the login form — i.e. an established session. */
+/**
+ * phpMyAdmin's own UI: only a session renders its navigation panel. signon.php's signed-out page
+ * (a spent, tampered or missing credential) is titled "phpMyAdmin" too, so the name alone proves nothing.
+ */
 export function isPhpMyAdminLoggedIn(body: string): boolean {
-  return body.toLowerCase().includes('phpmyadmin') && !isPhpMyAdminLoginForm(body);
+  return /id=["']pma_navigation["']/i.test(body) && !isPhpMyAdminLoginForm(body);
 }
 
 export async function fetchPage(

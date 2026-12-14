@@ -34,6 +34,20 @@ class SiteDatabase
         return $this->constant($user, 'DB_USER');
     }
 
+    /** DB_PASSWORD of the same wp-config.php, null in the same cases as nameOf() and when it is empty. */
+    public function passwordOf(User $user): ?string
+    {
+        return $this->constant($user, 'DB_PASSWORD');
+    }
+
+    /** Sets DB_PASSWORD of the site's wp-config.php to $password. */
+    public function usePassword(User $user, string $password): void
+    {
+        WordPress::for($user, ClassicAppType::installPathOf($user), skipPlugins: true)
+            ->config()
+            ->set('DB_PASSWORD', $password);
+    }
+
     /** Sets DB_NAME of the site's wp-config.php to $database. */
     public function pointAt(User $user, string $database): void
     {

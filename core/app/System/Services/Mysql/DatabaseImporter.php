@@ -13,7 +13,8 @@ use RuntimeException;
 
 /**
  * Loads a plain SQL dump from the project home into one of the project's databases. The file is read as the project's
- * Linux account and imported as its {@see SsoAccount}, so the dump reaches nothing either cannot reach.
+ * Linux account and imported as its {@see SsoAccount}, granted the target database alone for the import, so the dump
+ * reaches nothing else.
  */
 class DatabaseImporter
 {
@@ -75,17 +76,25 @@ class DatabaseImporter
         Mysql::assertDatabaseName($database->database);
         [$uid, $gid] = $user->linuxIds();
         $read = Privileged::account()->readRegularFile($uid, $gid, $file);
-        $account = new ImportAccount($this->account->provision($user));
+        $account = new ImportAccount($this->account->provision($user, $database->database));
 
-        if ($log !== null) {
-            $log("Importing {$file} into {$database->database} as the MySQL user {$account->user}", 'info');
+        try {
+            if ($log !== null) {
+                $log("Importing {$file} into {$database->database} as the MySQL user {$account->user}", 'info');
+            }
+            try {
+                $output = $this->mysql->importInto(
+                    $database->database,
+                    implode(' ', array_map('escapeshellarg', $read)),
+                    $account,
+                );
+            } catch (RuntimeException $e) {
+                throw self::unreadable($e, $file);
+            }
+            $this->makeDroppedAgain($user, $database->database);
+        } finally {
+            $this->account->endImport($user);
         }
-        $output = $this->mysql->importInto(
-            $database->database,
-            implode(' ', array_map('escapeshellarg', $read)),
-            $account,
-        );
-        $this->makeDroppedAgain($user, $database->database);
 
         if ($log !== null) {
             $this->logRows($database->database, $log);
@@ -93,9 +102,23 @@ class DatabaseImporter
         }
     }
 
+    /** The account reads the dump through a descriptor the broker opened, so the read's own error names /proc/self/fd/N. */
+    private static function unreadable(RuntimeException $e, string $file): RuntimeException
+    {
+        if (preg_match('/(?:^|\s)cat: \S+: Permission denied$/m', $e->getMessage()) !== 1) {
+            return $e;
+        }
+
+        return new RuntimeException(
+            "database import failed: the project's account cannot read {$file} (Permission denied). Nothing was imported.",
+            0,
+            $e,
+        );
+    }
+
     /**
-     * The import account holds every privilege on the project's databases, DROP included, so a dump's DROP DATABASE can
-     * remove one. Each is made again, empty, so the engine lists no database that is gone, and the import fails.
+     * The import account holds every privilege on the database it imports into, DROP included, so a dump's DROP DATABASE
+     * can remove it. It is made again, empty, so the engine lists no database that is gone, and the import fails.
      *
      * @throws RuntimeException naming the databases the dump dropped
      */

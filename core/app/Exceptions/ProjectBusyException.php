@@ -84,6 +84,12 @@ class ProjectBusyException extends \RuntimeException
         };
     }
 
+    /** Another request of the project is still checking it and queueing its job. */
+    public static function queueing(string $project): self
+    {
+        return new self("Project '{$project}' is busy: another job is being queued.", self::WAIT);
+    }
+
     public static function deleting(string $project): self
     {
         return new self("Project '{$project}' is being deleted.", self::WAIT);

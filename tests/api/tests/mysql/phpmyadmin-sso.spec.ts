@@ -7,7 +7,6 @@ import {
   exchangeSsoCredential,
   fetchPage,
   isPhpMyAdminLoggedIn,
-  isPhpMyAdminLoginForm,
   phpMyAdminIndexUrl,
   ssoCredentialFrom,
 } from '@/helpers/mysql-sso-helpers';
@@ -144,12 +143,14 @@ test.describe('phpMyAdmin SSO', () => {
     const tampered = await fetchPage(anonymousRequest, `${url}-invalid`);
 
     expect(tampered.status, 'a tampered credential produced a server error').toBeLessThan(500);
-    if (tampered.body.toLowerCase().includes('phpmyadmin')) {
-      expect(
-        isPhpMyAdminLoginForm(tampered.body),
-        'a tampered credential logged straight into phpMyAdmin'
-      ).toBe(true);
-    }
+    expect(
+      isPhpMyAdminLoggedIn(tampered.body),
+      'a tampered credential logged straight into phpMyAdmin'
+    ).toBe(false);
+    const index = await fetchPage(anonymousRequest, phpMyAdminIndexUrl(setupUser.domain));
+    expect(isPhpMyAdminLoggedIn(index.body), 'a tampered credential established a session').toBe(
+      false
+    );
   });
 
   test('the session lists the account databases', async ({

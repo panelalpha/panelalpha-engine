@@ -140,6 +140,45 @@ class DatabaseImporterTest extends TestCase
         $this->assertSame(['shop_logs'], $this->created);
     }
 
+    public function test_the_import_account_holds_the_target_database_alone_until_the_import_ends(): void
+    {
+        $account = Mockery::mock(SsoAccount::class);
+        $project = $this->project();
+        $account->shouldReceive('provision')->once()->with($project, 'shop_db')->ordered()->andReturn('sso_shop');
+        $account->shouldReceive('endImport')->once()->with($project)->ordered();
+
+        $this->importer(successful: true, account: $account)->import($project, new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql');
+    }
+
+    public function test_a_failed_import_gives_the_account_its_databases_back(): void
+    {
+        $account = Mockery::mock(SsoAccount::class);
+        $account->shouldReceive('provision')->once()->andReturn('sso_shop');
+        $account->shouldReceive('endImport')->once();
+
+        try {
+            $this->importer(successful: false, account: $account)->import($this->project(), new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql');
+            $this->fail('the import should have failed');
+        } catch (\RuntimeException) {
+        }
+    }
+
+    /** The account reads the file through a descriptor the broker opened, so the read failed naming /proc/self/fd/N. */
+    public function test_a_file_the_account_cannot_read_fails_naming_the_file(): void
+    {
+        $this->stderr = "cat: /proc/self/fd/7: Permission denied\n";
+
+        try {
+            $this->importer(successful: false)->import($this->project(), new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql');
+            $this->fail('the import should have failed');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(
+                "database import failed: the project's account cannot read /home/shop/dump.sql (Permission denied). Nothing was imported.",
+                $e->getMessage(),
+            );
+        }
+    }
+
     public function test_an_invalid_database_name_never_reaches_a_shell(): void
     {
         try {
@@ -192,7 +231,7 @@ class DatabaseImporterTest extends TestCase
     }
 
     /** @param array<string, array{rows: int, exact: bool}> $tables what counting the database's rows answers */
-    private function importer(bool $successful, bool $provisions = true, array $tables = []): DatabaseImporter
+    private function importer(bool $successful, bool $provisions = true, array $tables = [], ?SsoAccount $account = null): DatabaseImporter
     {
         $mysql = new class($this->recordingSystem($successful), $tables, $this->gone, $this->created) extends Mysql
         {
@@ -243,11 +282,14 @@ class DatabaseImporterTest extends TestCase
                 };
             }
         };
-        $account = Mockery::mock(SsoAccount::class);
-        if ($provisions) {
-            $account->shouldReceive('provision')->once()->andReturn('sso_shop');
-        } else {
-            $account->shouldNotReceive('provision');
+        if ($account === null) {
+            $account = Mockery::mock(SsoAccount::class);
+            if ($provisions) {
+                $account->shouldReceive('provision')->once()->andReturn('sso_shop');
+            } else {
+                $account->shouldNotReceive('provision');
+            }
+            $account->shouldReceive('endImport');
         }
 
         return new DatabaseImporter($mysql, $account);

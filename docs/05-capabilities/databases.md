@@ -73,7 +73,7 @@ On a traditional PHP project, a staging copy or a clone brings the databases wit
 
 ## Limits
 
-Passwords must be at least 8 characters, without a tab, a line break or another control character. Changing a user's password ends the connections it has open, so nothing keeps working on the old one. Each project's plan caps how many databases it may have.
+Passwords must be at least 8 characters, without a tab, a line break or another control character. Changing a user's password ends the connections it has open, so nothing keeps working on the old one. Changing the password of the user a project's WordPress connects as (`DB_USER` in its `wp-config.php`) sets `DB_PASSWORD` there as well, so the site keeps working; when `wp-config.php` cannot be written, the password stays as it was. Each project's plan caps how many databases it may have.
 
 The list of a project's databases shows the size of each one.
 
@@ -211,7 +211,7 @@ Upload shop.sql to tshop and import it into the database shop. Then list the
 tables it holds.
 ```
 
-Mode: modify. Tools: `file_upload`, `mysql_database_import`, `task_get`. Check: the import runs as a task and finishes, the dump's tables are in shop, and a file outside the project's home, or a database of another project, is refused before anything runs. The dump is read as the project's own account and imported with the project's phpMyAdmin account, which every DEFINER in it is given to, so it cannot reach another project's databases; a compressed `.sql.gz` has to be unpacked first, which `file_unzip` does. A dump that runs `LOAD DATA LOCAL INFILE` fails by name: an import reads no file of the server. The task's log lists the tables with their rows and the warnings MySQL gave.
+Mode: modify. Tools: `file_upload`, `mysql_database_import`, `task_get`. Check: the import runs as a task and finishes, the dump's tables are in shop, and a file outside the project's home, or a database of another project, is refused before anything runs. The dump is read as the project's own account and imported with the project's phpMyAdmin account, which every DEFINER in it is given to and which holds only the database being imported into until the import ends, so it cannot reach another database, of this project or another; a file the account cannot read fails the task naming the file; a compressed `.sql.gz` has to be unpacked first, which `file_unzip` does. A dump that runs `LOAD DATA LOCAL INFILE` fails by name: an import reads no file of the server. The task's log lists the tables with their rows and the warnings MySQL gave.
 
 **Take a dump out**
 

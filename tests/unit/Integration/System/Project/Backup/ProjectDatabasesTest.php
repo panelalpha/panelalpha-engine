@@ -212,6 +212,7 @@ class ProjectDatabasesTest extends TestCase
                 parent::exec('CREATE TABLE schemata (name TEXT)');
                 parent::exec("ATTACH DATABASE ':memory:' AS information_schema");
                 parent::exec('CREATE TABLE information_schema.tables (table_schema TEXT, data_length INTEGER, index_length INTEGER)');
+                parent::exec('CREATE TABLE information_schema.schemata (schema_name TEXT)');
             }
 
             public function prepare(string $query, array $options = []): PDOStatement|false
@@ -229,6 +230,7 @@ class ProjectDatabasesTest extends TestCase
             public function seed(string $name): void
             {
                 parent::prepare('INSERT INTO schemata VALUES (?)')->execute([$name]);
+                parent::prepare('INSERT INTO information_schema.schemata VALUES (?)')->execute([$name]);
                 parent::prepare('INSERT INTO information_schema.tables VALUES (?, 3072, 1024)')->execute([$name]);
             }
         };

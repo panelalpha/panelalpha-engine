@@ -11,13 +11,16 @@ class Databases
         protected PDO $pdo,
     ) {}
 
+    /**
+     * An exact match: as a LIKE pattern, `_` and `%` in the name matched other databases. information_schema compares
+     * without regard to case, and two names that differ only in case are two databases, so the name is compared here.
+     */
     public function databaseExists(string $name): bool
     {
         $conn = new Connection($this->pdo);
-        $query = 'SHOW DATABASES LIKE ?';
-        $result = $conn->select($query, [$name]);
+        $rows = $conn->select('SELECT schema_name AS name FROM information_schema.schemata WHERE schema_name = ?', [$name]);
 
-        return ! empty($result);
+        return in_array($name, array_map(static fn (object $row): string => (string) $row->name, $rows), true);
     }
 
     public function createDatabase(string $name): void

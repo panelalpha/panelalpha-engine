@@ -327,37 +327,40 @@ class DatabaseController extends Controller
     {
         $user = $this->projectOr404($username);
         $db = $this->databaseOr404($user, $dbname);
-        $this->assertIdle($user);
 
-        /** @var array{name: string} $params */
-        $params = $request->validated();
-        $newName = $user->qualifyMysqlDatabase($params['name']);
+        $task = $this->queueWhenIdle($user, function () use ($user, $db, $request): Task {
+            /** @var array{name: string} $params */
+            $params = $request->validated();
+            $newName = $user->qualifyMysqlDatabase($params['name']);
 
-        if ($newName === $db->database) {
+            if ($newName === $db->database) {
+                $task = Task::start(
+                    jobType: RenameMysqlDatabase::class,
+                    queue: 'default',
+                    username: $user->username,
+                    details: ['action' => 'mysql_database_rename', 'from' => $db->database, 'to' => $newName],
+                );
+                $task->markCompleted();
+
+                return $task;
+            }
+
+            $this->refuseUnusableName($user, $db, $newName);
+
             $task = Task::start(
                 jobType: RenameMysqlDatabase::class,
                 queue: 'default',
                 username: $user->username,
-                details: ['action' => 'mysql_database_rename', 'from' => $db->database, 'to' => $newName],
+                details: [
+                    'action' => 'mysql_database_rename',
+                    'from' => $db->database,
+                    'to' => $newName,
+                ],
             );
-            $task->markCompleted();
+            RenameMysqlDatabase::dispatch($user->username, $db->database, $newName)->attachTask($task);
 
-            return TaskResource::make($task)->response()->setStatusCode(202);
-        }
-
-        $this->refuseUnusableName($user, $db, $newName);
-
-        $task = Task::start(
-            jobType: RenameMysqlDatabase::class,
-            queue: 'default',
-            username: $user->username,
-            details: [
-                'action' => 'mysql_database_rename',
-                'from' => $db->database,
-                'to' => $newName,
-            ],
-        );
-        RenameMysqlDatabase::dispatch($user->username, $db->database, $newName)->attachTask($task);
+            return $task;
+        });
 
         return TaskResource::make($task)->response()->setStatusCode(202);
     }
@@ -368,8 +371,10 @@ class DatabaseController extends Controller
         description: 'Loads a plain SQL file from the project home into one of the project\'s MySQL databases. '
             .'The file is read as the project\'s Linux account, so a link to a file that account cannot read fails; '
             .'every DEFINER in it is given to the project\'s own phpMyAdmin MySQL account (`sso_<username>`), which '
-            .'runs the statements and holds the project\'s databases and nothing else. The file is left as it was, '
-            .'and an open phpMyAdmin session stays signed in. A compressed dump must be unpacked first. A statement '
+            .'runs the statements and holds the target database and nothing else while the import runs, so a statement '
+            .'for another database, of this project or another, is refused; phpMyAdmin shows that database alone until '
+            .'it ends. The file is left as it was, and an open phpMyAdmin session stays signed in. A file the account '
+            .'cannot read fails the task naming it. A compressed dump must be unpacked first. A statement '
             .'MySQL rejects fails the task, and what ran before it stays in the database; `LOAD DATA LOCAL INFILE` is '
             .'one, since a dump reads no file of the server. The task log names the tables with their rows and the '
             .'warnings MySQL gave. Returns HTTP 202 with the import Task; poll `GET /tasks/{id}`.',
@@ -401,8 +406,7 @@ class DatabaseController extends Controller
     {
         $user = $this->projectOr404($username);
         $db = $this->databaseOr404($user, $dbname);
-        $this->assertIdle($user);
-        $task = DatabaseImporter::queue($user, $db, $request->dumpFile($user));
+        $task = $this->queueWhenIdle($user, fn (): Task => DatabaseImporter::queue($user, $db, $request->dumpFile($user)));
 
         return TaskResource::make($task)->response()->setStatusCode(202);
     }
@@ -444,9 +448,7 @@ class DatabaseController extends Controller
     {
         $user = $this->projectOr404($username);
         $db = $this->databaseOr404($user, $dbname);
-        $this->assertIdle($user);
-
-        $task = DatabaseExporter::queue($user, $db, $request->table());
+        $task = $this->queueWhenIdle($user, fn (): Task => DatabaseExporter::queue($user, $db, $request->table()));
 
         return TaskResource::make($task)->response()->setStatusCode(202);
     }
@@ -538,5 +540,15 @@ class DatabaseController extends Controller
     {
         Projects::assertNoPushInPair($user);
         ProjectIdle::assert($user);
+    }
+
+    /**
+     * @param  callable(): Task  $queue
+     */
+    private function queueWhenIdle(User $user, callable $queue): Task
+    {
+        Projects::assertNoPushInPair($user);
+
+        return ProjectIdle::queue($user, $queue);
     }
 }

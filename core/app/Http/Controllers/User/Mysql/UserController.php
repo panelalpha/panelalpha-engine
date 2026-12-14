@@ -255,9 +255,9 @@ class UserController extends Controller
             properties: [new OA\Property(property: 'password', type: 'string', format: 'password', example: 'NewSecureP@ss1')],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'Password changed', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
+            new OA\Response(response: 200, description: 'Password changed; when the project\'s WordPress connects as this user (DB_USER in wp-config.php), DB_PASSWORD there is changed with it', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, the database server no longer has the account (code mysql_user_missing), or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, the database server no longer has the account (code mysql_user_missing), sites-db refused the statement (code mysql_user_refused), or the site\'s wp-config.php could not be given the new password (code site_config_unwritable)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -279,7 +279,7 @@ class UserController extends Controller
         $params = $request->validated();
 
         $mysql = app(System::class)->mysql();
-        $mysql->users()->changeUserPassword($dbuser->user, $params['password']);
+        $this->keepSitePassword($user, $dbuser, $params['password'], fn () => $mysql->users()->changeUserPassword($dbuser->user, $params['password']));
         $this->endSessions($dbuser->user);
         $dbuser->touch();
         $this->keepAppDatabasePassword($user, $dbuser, $params['password']);
@@ -335,6 +335,44 @@ class UserController extends Controller
         }
 
         return $mysqlUser;
+    }
+
+    /**
+     * WordPress signs in with DB_PASSWORD of wp-config.php, so the site's user gets the new password there first, and
+     * the old one back when the server refuses the change: the account and the site never disagree.
+     *
+     * @param  callable(): void  $change
+     */
+    private function keepSitePassword(User $user, MysqlUser $dbuser, string $password, callable $change): void
+    {
+        $site = app(SiteDatabase::class);
+        if ($site->userOf($user) !== $dbuser->user) {
+            $change();
+
+            return;
+        }
+
+        $old = $site->passwordOf($user);
+        try {
+            $site->usePassword($user, $password);
+        } catch (Throwable $e) {
+            throw ProblemException::one(
+                'password',
+                'site_config_unwritable',
+                "The MySQL user '{$dbuser->user}' is the one the project's WordPress connects as, and its wp-config.php "
+                ."could not be given the new password, so the password is unchanged: {$e->getMessage()}",
+            );
+        }
+
+        try {
+            $change();
+        } catch (Throwable $e) {
+            if ($old !== null) {
+                $site->usePassword($user, $old);
+            }
+
+            throw $e;
+        }
     }
 
     /** AppDatabase::provision() re-sets the app user's stored password on every deploy, so the stored copy changes with it. */
