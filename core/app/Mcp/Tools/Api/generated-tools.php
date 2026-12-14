@@ -333,6 +333,8 @@ return [
     \App\Mcp\Tools\Api\System\SystemOverlayDeleteTool::class,
     \App\Mcp\Tools\Api\System\SystemOverlayGetTool::class,
     \App\Mcp\Tools\Api\System\SystemOverlaySetTool::class,
+    \App\Mcp\Tools\Api\System\PanelEditionStatusTool::class,
+    \App\Mcp\Tools\Api\System\PanelEditionSwitchTool::class,
     \App\Mcp\Tools\Api\System\SystemPhpWebserverSetTool::class,
     \App\Mcp\Tools\Api\System\SystemPrewarmGetTool::class,
     \App\Mcp\Tools\Api\System\SystemPrewarmSetTool::class,

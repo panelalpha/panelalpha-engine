@@ -27,6 +27,10 @@ PRUNE_PROJECT_CACHES = 'scripts/prune-project-caches.sh'
 REQUEST_ENGINE_CERTIFICATE = 'scripts/letsencrypt-request-cert.sh'
 WEBSERVER = ('webserver.sh', 'scripts/webserver.sh')
 UPDATER = ('updater.sh', 'scripts/updater.sh')
+PANEL_EDITION_SWITCH = (hostscripts.PANEL_EDITION_SWITCH, 'scripts/installer.sh')
+PANEL_EDITIONS = ('single-server-community', 'single-server-pro', 'single-server-business')
+RUN_ID = re.compile(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{6}')
+IMAGE_TAG = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}')
 NODE_MODULES_VOLUME = 'pa-nm-'
 REGISTRY_API = f'http://{HOST_CACHE_REGISTRY}/v2/'
 HTTP_METHODS = ('GET', 'HEAD', 'DELETE')
@@ -77,6 +81,9 @@ def cache_owner(value):
 
 
 certificate_flag = values.one_of(ENGINE_CERTIFICATE_FLAGS, 'certificate flag')
+panel_edition = values.one_of(PANEL_EDITIONS, 'panel edition')
+run_id = values.matching(RUN_ID, 'run id')
+image_tag = values.matching(IMAGE_TAG, 'image tag')
 http_method = values.one_of(HTTP_METHODS, 'HTTP method')
 
 
@@ -334,6 +341,14 @@ def enqueue_engine_update(context, engine, license_key):
     return ['bash', '-c', hostscripts.enqueue_engine_update(engine, license_key)]
 
 
+def enqueue_panel_edition_switch(context, engine, run, project, edition, tag, previous_image):
+    """Only the single-server editions, as ghcr.io/panelalpha/<edition>: never an image the caller names."""
+    engine_directory(context.policy, engine)
+    for script in PANEL_EDITION_SWITCH:
+        engine_script(context.policy, script)
+    return ['bash', '-c', hostscripts.enqueue_panel_edition_switch(engine, run, project, edition, tag, previous_image)]
+
+
 def change_webserver(context, engine, webserver, serial):
     """The PHP webserver switch, run on the broker's own files in the host's network namespace only, so its rebuild
     in core goes through the host's Engine API."""
@@ -412,6 +427,9 @@ ACTIONS = {
     'recordEngineUpdateRefusal': host(
         reads(values.text, values.integer),
         lambda context, output, code: script(hostscripts.record_refusal(), 'bash')(output, code),
+    ),
+    'enqueuePanelEditionSwitch': host(
+        reads(values.path, run_id, values.username, panel_edition, image_tag, values.image), enqueue_panel_edition_switch,
     ),
     'changeWebserver': host(
         reads(values.path, values.name, values.optional(values.operand)), change_webserver, secret=(2,), detach=True,

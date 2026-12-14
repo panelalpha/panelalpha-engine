@@ -10,6 +10,7 @@ use App\Http\Requests\EximConfigUpdateRequest;
 use App\Http\Requests\EximTestEmailSendRequest;
 use App\Http\Requests\System\Ipv4NatMapUpsertRequest;
 use App\Http\Requests\SystemUpdateCheckRequest;
+use App\Http\Responses\Refusal;
 use App\Lib\Deploy\Platform\RecipeSource\RecipeUpdater;
 use App\Lib\Deploy\Telemetry\HostFacts;
 use App\Lib\Domains\DomainAllocator;
@@ -34,6 +35,7 @@ use App\System;
 use App\System\AccountContainers;
 use App\System\HostScriptReport;
 use App\System\Network;
+use App\System\PanelEditionSwitch;
 use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\PhpServer;
 use App\System\Services\Webserver\ProxyServer;
@@ -611,7 +613,7 @@ class SystemController extends Controller
             new OA\Response(response: 200, description: 'The update has started; `data` is its run, still pending', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/EngineUpdateRun')],
             )),
-            new OA\Response(response: 409, description: 'An update is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'An update, or a switch of the panel\'s edition (`panel_edition_switch_running`), is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function update(Request $request): JsonResponse
@@ -635,6 +637,11 @@ class SystemController extends Controller
             return new JsonResponse([
                 'message' => 'Update script is already running',
             ], 409);
+        }
+        // The switch runs the installer, which an update replaces under it.
+        if (app(PanelEditionSwitch::class)->isRunning()) {
+            return Refusal::json(409, 'update', SystemPanelEditionController::SWITCHING, 'A switch of the panel\'s edition is '
+                .'running; update the engine once it has finished.', null);
         }
 
         $system->runUpdateScript($licenseKey);

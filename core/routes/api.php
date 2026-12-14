@@ -31,6 +31,7 @@ use App\Http\Controllers\SystemImageController;
 use App\Http\Controllers\SystemMailController;
 use App\Http\Controllers\SystemMcpScopeController;
 use App\Http\Controllers\SystemOverlayController;
+use App\Http\Controllers\SystemPanelEditionController;
 use App\Http\Controllers\SystemPrewarmController;
 use App\Http\Controllers\SystemRecipesController;
 use App\Http\Controllers\SystemSitesDbController;
@@ -634,6 +635,8 @@ Route::put('/system/engine-certificate', [SystemController::class, 'requestEngin
 Route::put('/system/network-config', [SystemController::class, 'updateNetworkConfig']);
 Route::get('/system/update', [SystemController::class, 'updateCheck']);
 Route::put('/system/update', [SystemController::class, 'update']);
+Route::get('/system/panel-edition', [SystemPanelEditionController::class, 'show']);
+Route::put('/system/panel-edition', [SystemPanelEditionController::class, 'update']);
 Route::get('/system/webserver', [SystemController::class, 'webserverDetails']);
 Route::put('/system/proxy-server', [SystemController::class, 'setProxyServer']);
 Route::put('/system/php-webserver', [SystemController::class, 'setPhpWebserver']);

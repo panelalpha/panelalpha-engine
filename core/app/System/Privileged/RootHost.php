@@ -270,6 +270,20 @@ final class RootHost
         return $this->onHost(__FUNCTION__, [$output, (string) $exitCode]);
     }
 
+    /**
+     * The run record of a panel edition switch seeded as queued, and scripts/panel-edition-switch.sh handed to `at`.
+     * The broker builds the image from the edition and the tag itself.
+     *
+     * @return list<string>
+     */
+    public function enqueuePanelEditionSwitch(string $engineDir, string $runId, string $project, string $edition, string $imageTag, string $previousImage): array
+    {
+        return $this->onHost(__FUNCTION__, [
+            Arguments::path($engineDir), Arguments::name($runId), Arguments::username($project), Arguments::name($edition),
+            Arguments::name($imageTag), Arguments::image($previousImage),
+        ]);
+    }
+
     /** @return list<string> */
     public function changeWebserver(string $engineDir, string $webserver, ?string $serialNumber): array
     {

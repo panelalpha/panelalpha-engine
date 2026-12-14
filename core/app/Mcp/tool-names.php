@@ -387,6 +387,8 @@ return [
     'DELETE /system/build-caches' => 'system_build_cache_remove',
     'GET /system/update' => 'system_update_check',
     'PUT /system/update' => 'system_update',
+    'GET /system/panel-edition' => 'panel_edition_status',
+    'PUT /system/panel-edition' => 'panel_edition_switch',
     'GET /system/webserver' => 'system_webserver_get',
     'PUT /system/proxy-server' => 'system_proxy_server_set',
     'PUT /system/php-webserver' => 'system_php_webserver_set',

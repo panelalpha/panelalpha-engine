@@ -89,6 +89,9 @@ final class HostBrokerCases
         yield 'enqueueEngineUpdate, key 0' => fn () => $h()->enqueueEngineUpdate(self::ENGINE, '0');
         yield 'seedEngineUpdatePlaceholder' => fn () => $h()->seedEngineUpdatePlaceholder();
         yield 'recordEngineUpdateRefusal' => fn () => $h()->recordEngineUpdateRefusal("Can't open /var/run/atd.pid to signal atd. No atd running?\n", 1);
+        yield 'enqueuePanelEditionSwitch' => fn () => $h()->enqueuePanelEditionSwitch(
+            self::ENGINE, '20261214-153012-a1b2c3', 'panel', 'single-server-pro', 'v2.1.0', 'ghcr.io/panelalpha/single-server-community:v2.1.0'
+        );
         yield 'changeWebserver' => fn () => $h()->changeWebserver(self::ENGINE, 'account', null);
         yield 'changeWebserver, serial' => fn () => $h()->changeWebserver(self::ENGINE, 'litespeed', 'SER-1a2B');
         yield 'changeProxyServer' => fn () => $h()->changeProxyServer(self::ENGINE, 'nginx-proxy', null);

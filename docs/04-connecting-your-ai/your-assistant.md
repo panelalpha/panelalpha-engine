@@ -114,7 +114,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 366 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 368 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -787,6 +787,8 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `system_test_email_send` | Send a test email via Exim |
 | `system_update` | Starts a background updater on the VPS. Not how you update day to day: [Updating](../02-getting-started/updating.md) |
 | `system_update_check` | Says whether a newer engine release is available, and changes nothing |
+| `panel_edition_switch` | Switch the PanelAlpha panel this engine hosts to another single-server edition image of the same tag, keeping its data; rolled back when it does not come up. See [Projects](../05-capabilities/projects.md#switching-the-panels-edition) |
+| `panel_edition_status` | How the latest panel edition switch went, and changes nothing |
 | `system_proxy_server_set` | Choose the proxy server on ports 80 and 443: `nginx-proxy` (the default), or apache, nginx, litespeed or openlitespeed kept at the edge, which then serves the PHP sites itself and leaves Docker projects and the panel to nginx-proxy on loopback. See [Request flow](../05-capabilities/request-flow.md) |
 | `system_webserver_change` | Deprecated: the earlier name of `system_php_webserver_set` |
 | `system_webserver_config_set` | Update webserver configuration |

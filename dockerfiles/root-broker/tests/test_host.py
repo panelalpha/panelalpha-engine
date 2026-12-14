@@ -431,6 +431,29 @@ class EngineScriptTest(Scratch):
         self.refused('host.requestEngineCertificate', engine, '', '-a@b.c', '')
         self.refused('host.requestEngineCertificate', engine, '', '', 'fe80::1%eth0')
 
+    def test_a_panel_edition_switch_takes_a_single_server_edition_and_a_plain_tag_only(self):
+        engine = self.roots['engine']
+        switch = self.script(hostscripts.PANEL_EDITION_SWITCH)
+        self.script('scripts/installer.sh')
+        good = ['20261214-153012-a1b2c3', 'panel', 'single-server-pro', 'v2.1.0', 'ghcr.io/panelalpha/panel:v2.1.0']
+        argv = self.plan('host.enqueuePanelEditionSwitch', engine, *good).argv
+        self.assertEqual(argv[:2], ['bash', '-c'])
+        self.assertIn(f"echo 'bash '\\''{switch}'\\'' --run-id", argv[2])
+        self.assertIn("echo 'ghcr.io/panelalpha/single-server-pro:v2.1.0' > ", argv[2])
+        for index, value in ((0, '../x'), (1, 'Panel'), (1, '-panel'), (2, 'multi-server-business'),
+                             (2, 'ghcr.io/acme/evil'), (3, 'v1;id'), (3, '-x'), (3, ''), (4, 'evil image')):
+            given = list(good)
+            given[index] = value
+            with self.subTest(index=index, value=value):
+                self.refused('host.enqueuePanelEditionSwitch', engine, *given)
+        self.refused('host.enqueuePanelEditionSwitch', self.roots['exchange'], *good, why="engine's directory")
+
+    def test_a_panel_edition_switch_script_someone_else_could_have_written_is_refused(self):
+        self.script(hostscripts.PANEL_EDITION_SWITCH, 0o666)
+        self.script('scripts/installer.sh')
+        self.refused('host.enqueuePanelEditionSwitch', self.roots['engine'], '20261214-153012-a1b2c3', 'panel',
+                     'single-server-pro', 'v2.1.0', 'ghcr.io/panelalpha/panel:v2.1.0', why='someone other')
+
     def test_the_license_key_and_the_serial_never_reach_the_audit(self):
         self.assertEqual(host.ACTIONS['enqueueEngineUpdate'].audited(['/e', 'LIC-1']), ['/e', '<secret>'])
         self.assertEqual(host.ACTIONS['changeWebserver'].audited(['/e', 'litespeed', 'SER-1']), ['/e', 'litespeed', '<secret>'])

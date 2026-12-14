@@ -8,6 +8,9 @@ from .shell import escapeshellarg
 
 ENGINE_UPDATE_LOGS = '/opt/panelalpha/log/engine-updates'
 ENGINE_UPDATE_PENDING = 'pending'
+PANEL_EDITION_RUNS = '/opt/panelalpha/log/panel-edition'
+PANEL_EDITION_SWITCH = 'scripts/panel-edition-switch.sh'
+PANEL_EDITION_REPOSITORY = 'ghcr.io/panelalpha'
 WORDPRESS_VERSION_FILE = 'wp-includes/version.php'
 COMPOSER_CACHE = 'composer'
 # One walk of a project's disk; ProjectDisk::HOST_SECONDS leaves the whole project room for several of them.
@@ -39,6 +42,29 @@ def seed_pending_placeholder():
 def record_refusal():
     tmp = ENGINE_UPDATE_LOGS + '/tmp'
     return f'printf %s "$1" > {tmp}/stderr && echo "$2" > {tmp}/exit_code'
+
+
+# PanelEditionSwitch
+
+def enqueue_panel_edition_switch(engine_dir, run_id, project, edition, image_tag, previous_image):
+    """The run record seeded as queued, then the switch handed to `at`; a job `at` refuses leaves a failed record."""
+    run = PANEL_EDITION_RUNS + '/' + run_id
+    job = (f'bash {escapeshellarg(engine_dir + "/" + PANEL_EDITION_SWITCH)} --run-id {escapeshellarg(run_id)}'
+           f' --project {escapeshellarg(project)} --edition {escapeshellarg(edition)}'
+           f' --image-tag {escapeshellarg(image_tag)} > {run}/stdout 2> {run}/stderr')
+    fields = (
+        ('status', 'queued'),
+        ('run_id', run_id),
+        ('project', project),
+        ('edition', edition),
+        ('image', f'{PANEL_EDITION_REPOSITORY}/{edition}:{image_tag}'),
+        ('previous_image', previous_image),
+    )
+    seed = ' && '.join(f'echo {escapeshellarg(value)} > {run}/{name}' for name, value in fields)
+    return (f'mkdir -p {run} && {seed} && date +%s > {run}/queued_at && ln -sfn {run} {PANEL_EDITION_RUNS}/latest'
+            f' && if ! echo {escapeshellarg(job)} | at now 2> {run}/at.log; then echo failed > {run}/status'
+            f' && echo "the switch could not be queued: $(tail -n 1 {run}/at.log)" > {run}/reason'
+            f' && date +%s > {run}/finished_at; exit 1; fi')
 
 
 # HostReadings

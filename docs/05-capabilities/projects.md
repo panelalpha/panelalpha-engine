@@ -236,6 +236,18 @@ pae project:settings:unset system --project=<name>
 
 An application reads its own project name from `GET /api/tokens/current`, which answers `project` for the token its API access holds and null for any other token.
 
+### Switching the panel's edition
+
+The one change a token may make to the panel's system project is to move it to another single-server edition: `PUT /system/panel-edition` with `{"edition": "single-server-pro"}`, or the `panel_edition_switch` tool. Only the panel's own token or a token with full access may call it. The edition is one of `single-server-community`, `single-server-pro` and `single-server-business`. The image is always `ghcr.io/panelalpha/<edition>` with the tag the panel runs now: no other image can be named, and a Multi Server panel is not switched. The answer is `202` with the run's `run_id`; the same edition, a running engine update or another switch is `409`.
+
+The switch runs on the server in the background, as root, and takes a few minutes:
+
+1. The panel stops for a few seconds while its data (`/app/data`) is saved under `/opt/panelalpha/backups/panel-edition/<run_id>/`. The last 3 snapshots are kept.
+2. The installer deploys the edition as `installer.sh --edition <edition> --allow-edition-change` would, with the Admin Area on port 8443 for a paid edition. The new panel moves its data across on its first start.
+3. The panel must run the new image and answer `200` at its own address. If it does not, the switch puts the saved data back, deploys the previous image again and restores the Admin Area port settings: the result is `rolled_back`.
+
+`GET /system/panel-edition` (the `panel_edition_status` tool) says how the latest switch went: `queued`, `running`, `succeeded`, `failed` or `rolled_back`, `idle` when there has been none, with the images and the reason. It is read from `/opt/panelalpha/log/panel-edition/`, so it answers after the panel was replaced; `installer.log` there holds the installer's output. A paid edition without a licence opens on its licence screen.
+
 ## Overlays
 
 An overlay is a piece of HTML, such as a banner, a notice or a script, that the engine's webserver writes into every page a site serves. The application is not changed. There is one global overlay for every project, and each project can have its own.
@@ -314,7 +326,7 @@ The address is only the relay. Whether the message arrives is decided by the out
 
 The engine itself and a system project keep their senders as before. A sender at a system project's own domain leaves unchanged when the engine can show the domain is this server's: it is below the server's sites base domain or its own name, a tunnel of the project holds it, or its A or AAAA record names one of this server's addresses (asked at most every 10 minutes). Any other sender of theirs leaves at the server's own sending name: the sender domain set in the server's mail settings, else the name the server's own certificate is issued for, else the address-derived `.panelalpha.direct` name of the server. A server with none of the three sends as `panelalpha-sender.invalid`, a reserved name no receiver accepts.
 
-The relay learns the projects' domains and addresses every minute. A message from a project started since then is deferred with `451` and passes when the application retries; a domain added a moment ago is refused until the next minute.
+The relay learns a project's domains and address as soon as a domain is added, removed or given an alias, and when the project starts, stops, is deleted, suspended or unsuspended; every minute it checks all of them again. A suspended project sends from none of its domains: its mail is refused until it is unsuspended.
 
 **A contact form sends from the project's own address.** Put the visitor's address in `Reply-To:`, not in `From:`: send as `noreply@shop.example` (or any address at the project's domain) with `Reply-To: visitor@example.org`, and a reply still reaches the visitor. A form that sends as the visitor is refused.
 
