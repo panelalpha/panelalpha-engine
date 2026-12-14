@@ -7,7 +7,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Logs, database dumps, backups and the per-domain .user.ini in a document root are never served, by every webserver
- * template that carries the rule, whatever dots the name ends in: `secret.sql.` is a file of its own on Linux.
+ * template that carries the rule, whatever dots the name ends in: `secret.sql.` is a file of its own on Linux. So are
+ * .env files, VCS folders and editor leftovers, which hold secrets; the ACME challenge path still serves.
  */
 class NeverServedRuleTest extends TestCase
 {
@@ -41,6 +42,29 @@ class NeverServedRuleTest extends TestCase
         }
     }
 
+    #[DataProvider('templates')]
+    public function test_secrets_and_editor_leftovers_are_never_served(string $template): void
+    {
+        $patterns = self::patternsIn($template);
+        $this->assertNotSame([], $patterns, "{$template} carries the never-served rule");
+
+        foreach ($patterns as $pattern) {
+            foreach ([
+                '/.env', '/.env.local', '/.env.production', '/.ENV', '/app/.env', '/.env.',
+                '/.git', '/.git/config', '/.git/HEAD', '/.git/objects/ab/cdef', '/.svn/entries', '/.hg/store/data',
+                '/wp-config.php~', '/wp-config.php.save', '/wp-config.php.orig', '/.wp-config.php.swp', '/.index.php.swo',
+            ] as $path) {
+                $this->assertSame(1, preg_match($pattern, $path), "{$template}: {$pattern} serves {$path}");
+            }
+            foreach ([
+                '/.well-known/acme-challenge/Xy-9_token', '/.well-known/security.txt', '/environment.php', '/.environment',
+                '/envelope.png', '/assets/git/logo.svg', '/.github/funding.yml', '/blog/original-post', '/~user/', '/css/app.css',
+            ] as $path) {
+                $this->assertSame(0, preg_match($pattern, $path), "{$template}: {$pattern} refuses {$path}");
+            }
+        }
+    }
+
     /** @return list<string> each never-served rule of $template, as a case-insensitive PCRE */
     private static function patternsIn(string $template): array
     {
@@ -56,7 +80,7 @@ class NeverServedRuleTest extends TestCase
         foreach ($matches as $match) {
             $regex = ($match['nginx'] ?? '') ?: (($match['apache'] ?? '') ?: ($match['rewrite'] ?? ''));
             if (str_contains($regex, 'sql')) {
-                $patterns[] = '~'.$regex.'~i';
+                $patterns[] = '#'.$regex.'#i';
             }
         }
 

@@ -100,12 +100,12 @@ class PhpServerLinkTest extends TestCase
     public function test_a_php_site_never_serves_its_logs_dumps_backups_or_php_settings(): void
     {
         $domain = $this->domain('alice', 'alice.test');
-        $deny = "location ~* (?:\\.(?:log|sql|bak)|\\.sql\\.gz|/\\.user\\.ini)\\.*$ {\n        return 404;\n    }";
+        $deny = "location ~* (?:\\.(?:log|sql|bak|save|orig|swp|swo)|\\.sql\\.gz|[^/]~|/\\.user\\.ini|/\\.env(?:[._-][^/]*)?|/\\.(?:git|svn|hg)(?:/.*)?)\\.*$ {\n        return 404;\n    }";
 
         foreach (['account', 'nginx'] as $server) {
             $this->linkTo($server);
             $vhost = $this->render($domain);
-            $this->assertSame(2, substr_count($vhost, 'location ~* (?:\\.(?:log|sql|bak)|\\.sql\\.gz|/\\.user\\.ini)\\.*$ {'), "{$server}: both listeners");
+            $this->assertSame(2, substr_count($vhost, 'location ~* (?:\\.(?:log|sql|bak|save|orig|swp|swo)|\\.sql\\.gz|[^/]~|/\\.user\\.ini|/\\.env(?:[._-][^/]*)?|/\\.(?:git|svn|hg)(?:/.*)?)\\.*$ {'), "{$server}: both listeners");
             $this->assertStringContainsString($deny, $vhost, $server);
             $this->assertLessThan(strpos($vhost, 'location / {'), strpos($vhost, $deny), "{$server}: before anything is proxied");
         }

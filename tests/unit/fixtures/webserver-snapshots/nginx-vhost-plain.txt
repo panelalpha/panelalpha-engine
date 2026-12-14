@@ -10,8 +10,8 @@ server {
 
     root /home/alice/alice.test/public_html;
     disable_symlinks if_not_owner from=/home/alice;
-    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
-    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ {
+    # Never served: the per-domain PHP settings, and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
+    location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
         return 404;
     }
     location ^~ /phpmyadmin {

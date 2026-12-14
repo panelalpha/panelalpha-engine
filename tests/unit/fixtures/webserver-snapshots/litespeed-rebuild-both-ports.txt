@@ -221,8 +221,8 @@ put /opt/engine/webserver-config/litespeed/vhosts/alice.test.xml 994:994
     <enable>1</enable>
     <logLevel>0</logLevel>
     <rules>
-# Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
-RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ - [NC,R=404,L]
+# Never served: the per-domain PHP settings, and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
+RewriteRule (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ - [NC,R=404,L]
 RewriteCond %{QUERY_STRING} pmassotoken=
 RewriteRule .* - [E=pmapass:1]
 RewriteCond %{HTTP_COOKIE} PMASignonSession

@@ -54,8 +54,8 @@ server {
     {!! $cookie_isolation_server !!}
 @endif
     # Files in the document root never served: the per-domain PHP settings the engine writes there, and logs, database
-    # dumps and backups a site or a plugin leaves in it (WordPress's wp-content/debug.log, with its stack traces).
-    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ {
+    # dumps, backups, editor leftovers, .env files and VCS folders a site or a plugin leaves in it.
+    location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
         return 404;
     }
     location / {
@@ -64,6 +64,10 @@ server {
         location = {{ $maintenance['page'] }} {
             root /opt/panelalpha/shared-hosting/webserver-config;
             add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+{{-- The page is the answer to a visitor the window keeps out, so the site password does not gate it. --}}
+@if (!empty($site_password_enabled))
+            auth_request off;
+@endif
         }
         set $pa_maintenance_block 1;
 @if (!empty($maintenance['geo_var']))
@@ -233,7 +237,7 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
-        location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)\.*$ {
+        location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
             return 404;
         }
         location / {
@@ -242,6 +246,9 @@ server {
             location = {{ $maintenance['page'] }} {
                 root /opt/panelalpha/shared-hosting/webserver-config;
                 add_header Retry-After {{ $maintenance['retry_after_seconds'] }} always;
+@if (!empty($site_password_enabled))
+                auth_request off;
+@endif
             }
             set $pa_maintenance_block 1;
 @if (!empty($maintenance['geo_var']))
