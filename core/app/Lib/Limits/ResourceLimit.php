@@ -42,6 +42,8 @@ final class ResourceLimit
         public readonly bool $alwaysApplies = false,
         /** The largest value that can be enforced, or null when any is. */
         public readonly ?int $max = null,
+        /** The smallest value other than UNLIMITED that can be enforced. */
+        public readonly int $min = 0,
     ) {}
 
     /** @return list<self> */
@@ -50,7 +52,7 @@ final class ResourceLimit
         static $all = null;
 
         return $all ??= [
-            new self('disk_space_limit', 'disk-space-limit', 'LIMIT_IN_MB', ' MB', false, true, true, max: self::MAX_DISK_SPACE_MB),
+            new self('disk_space_limit', 'disk-space-limit', 'LIMIT_IN_MB', ' MB', false, true, true, max: self::MAX_DISK_SPACE_MB, min: 1),
             new self('memory_limit', 'memory-limit', 'LIMIT_IN_MB', ' MB', false, false, true, true),
             new self('cpu_limit', 'cpu-limit', 'LIMIT_IN_CPUS', ' CPUs', true, false, true),
             new self('device_read_bps', 'device-read-bps', 'LIMIT_IN_BPS', ' bps', false, false, true),
@@ -62,7 +64,7 @@ final class ResourceLimit
             new self('sftp_accounts_limit', 'sftp-accounts-limit', 'LIMIT', '', false, false, false),
             new self('addon_domains_limit', 'addon-domains-limit', 'LIMIT', '', false, false, false),
             new self('subdomains_limit', 'subdomains-limit', 'LIMIT', '', false, false, false),
-            new self('inodes_limit', 'inodes-limit', 'LIMIT', '', false, false, true, max: self::MAX_INODES),
+            new self('inodes_limit', 'inodes-limit', 'LIMIT', '', false, false, true, max: self::MAX_INODES, min: 1),
         ];
     }
 
@@ -156,6 +158,10 @@ final class ResourceLimit
 
         if ($value < 0 && $value !== (float) self::UNLIMITED) {
             return 'The '.$name.' must be '.self::UNLIMITED.' for unlimited, or 0 or more.';
+        }
+
+        if ($value >= 0 && $value < $this->min) {
+            return 'The '.$name.' must be '.self::UNLIMITED.' for unlimited, or '.$this->min.$this->unit.' or more.';
         }
 
         if ($this->max !== null && $value > $this->max) {

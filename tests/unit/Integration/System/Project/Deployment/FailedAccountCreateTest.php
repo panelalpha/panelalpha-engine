@@ -104,7 +104,6 @@ class FailedAccountCreateTest extends TestCase
         $project = $this->project();
         $project->shouldReceive('up')->once();
         $project->shouldReceive('fixPermissions')->once();
-        $project->shouldReceive('configureQuota')->once();
         $project->shouldReceive('waitForAllRunning')->once()->andThrow(new \Exception('the account did not come up'));
         $project->shouldNotReceive('delete');
         $mechanics = new DindDeployMechanics($this->dind($project));
@@ -170,7 +169,6 @@ class FailedAccountCreateTest extends TestCase
         $project = $this->project();
         $project->shouldReceive('up')->once();
         $project->shouldReceive('fixPermissions')->once();
-        $project->shouldReceive('configureQuota')->once();
         $project->shouldReceive('waitForAllRunning')->once();
 
         return $project;
@@ -203,7 +201,7 @@ class FailedAccountCreateTest extends TestCase
         return (new ReflectionMethod($workflow, 'dispositionFor'))->invoke($workflow, $mechanics, $failure);
     }
 
-    /** A new account, prepared up to the step that builds and starts its container. */
+    /** A new account, prepared up to the step that builds and starts its container, its quota set before it. */
     private function project(): SystemProject&Mockery\MockInterface
     {
         $project = Mockery::mock(SystemProject::class);
@@ -211,6 +209,7 @@ class FailedAccountCreateTest extends TestCase
         $project->shouldReceive('createDirectories')->once();
         $project->shouldReceive('syncLinuxUser')->once()->andReturn(['UID' => 1000, 'GID' => 1000]);
         $project->shouldReceive('model')->andReturn(Mockery::mock(ModelsUser::class, ['save' => true]));
+        $project->shouldReceive('configureQuota')->once();
         $project->shouldReceive('createFromTemplate')->once();
 
         return $project;

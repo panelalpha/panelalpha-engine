@@ -518,6 +518,10 @@ class Projects
             $this->assertPushDiskSpace($push->fromProject, $push->fromHome, $push->toHome, $push->isDindDest);
         }
 
+        $problems = $this->tablePrefixProblems($push->from, $push->to, $push->databases, $push->tables);
+        if ($problems !== []) {
+            throw new \RuntimeException($problems[0]['message'], 422);
+        }
         $push->keptSite = $this->keptWordPress($push->from, $push->to, $push->isDindDest);
         $push->containerHosts = $push->isDindDest && $push->files && $push->databases
             ? $this->containerSiteCopy()->sourceHosts($push->from)
@@ -1038,11 +1042,10 @@ class Projects
      */
     private function restorePushDatabases(array $rollbacks, array $created, ModelsUser $from, ModelsUser $to): array
     {
-        $mysql = $this->system->mysql();
         $failures = [];
         foreach ($rollbacks as $database => $dump) {
             try {
-                $mysql->restoreFromGzip($database, $dump);
+                $this->databaseCopier()->restoreRollback($to, $database, $dump);
             } catch (\Throwable $e) {
                 $failures[] = "restoring database '{$database}'";
                 Log::warning("Push rollback failed for database '{$database}': ".$e->getMessage());
@@ -1398,6 +1401,27 @@ class Projects
         );
     }
 
+    /**
+     * A whole-database push into a WordPress whose $table_prefix is not the source's, refused before anything is copied.
+     *
+     * @param  array<int, mixed>|null  $tables
+     * @return list<array{field: string, code: string, message: string}>
+     */
+    public function tablePrefixProblems(ModelsUser $from, ModelsUser $to, bool $databases, ?array $tables): array
+    {
+        if (! $databases || $tables !== null || self::isDind($to)) {
+            return [];
+        }
+        $targetInstall = $this->wordPressInstall($to);
+        $sourceInstall = $targetInstall === null ? null : $this->wordPressInstall($from);
+        if ($targetInstall === null || $sourceInstall === null) {
+            return [];
+        }
+        $mismatch = $this->siteCopy()->tablePrefixMismatch($from, $to, $sourceInstall, $targetInstall);
+
+        return $mismatch === null ? [] : [['field' => 'databases', 'code' => 'table_prefix_mismatch', 'message' => $mismatch]];
+    }
+
     private function keptWordPress(ModelsUser $from, ModelsUser $to, bool $isDindDest): ?KeptSite
     {
         $targetInstall = $isDindDest ? null : $this->wordPressInstall($to);
@@ -1732,10 +1756,11 @@ class Projects
             'GID' => $osUser['GID'],
         ]);
         $copy->dest->save();
+        // Before the first file the account writes: a reused uid may still carry an earlier holder's quota.
+        $copy->destProject->configureQuota();
         $copy->destProject->createFromTemplate();
         $copy->destProject->start();
         $copy->destProject->fixPermissions();
-        $copy->destProject->configureQuota();
         $copy->destProject->waitForAllRunning();
     }
 

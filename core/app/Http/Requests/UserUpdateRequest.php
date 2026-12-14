@@ -12,10 +12,13 @@ use App\Lib\Project\WorkloadChange;
 use App\Models\User;
 use App\Rules\AccountCpuLimit;
 use App\Rules\AccountMemoryLimit;
+use App\Rules\DiskSpaceAboveZero;
 use App\Rules\DomainName;
 use App\Rules\FreeMainDomain;
+use App\Rules\InodesAboveZero;
 use App\Rules\LsphpWorkerCount;
 use App\Rules\PhpFpmPoolSizes;
+use App\Rules\RedisConfigValues;
 use App\Rules\RuntimeSettingsLines;
 use App\Rules\UnlimitedOrAtLeastZero;
 use App\System\Projects;
@@ -56,7 +59,7 @@ class UserUpdateRequest extends FormRequest
                 new FreeMainDomain((string) $this->route('username')),
             ],
             'email' => 'nullable|email',
-            'disk_space_limit' => ['nullable', 'integer', new UnlimitedOrAtLeastZero, 'max:'.ResourceLimit::MAX_DISK_SPACE_MB],
+            'disk_space_limit' => ['nullable', 'integer', new UnlimitedOrAtLeastZero, new DiskSpaceAboveZero, 'max:'.ResourceLimit::MAX_DISK_SPACE_MB],
             'memory_limit' => ['sometimes', 'integer', new AccountMemoryLimit(container: $this->updatesContainerProject())],
             'cpu_limit' => ['nullable', 'numeric', new UnlimitedOrAtLeastZero, new AccountCpuLimit],
             'device_read_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
@@ -68,10 +71,10 @@ class UserUpdateRequest extends FormRequest
             'sftp_accounts_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'addon_domains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'subdomains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
-            'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, 'max:'.ResourceLimit::MAX_INODES],
+            'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, new InodesAboveZero, 'max:'.ResourceLimit::MAX_INODES],
             'php_fpm_pool_settings' => ['nullable', 'string', RuntimeSettingsLines::fpmPool(), new PhpFpmPoolSizes],
             'lsphp_settings' => ['nullable', 'string', RuntimeSettingsLines::lsphp(), new LsphpWorkerCount],
-            'redis_config' => 'nullable|string',
+            'redis_config' => ['nullable', 'string', new RedisConfigValues],
             WorkloadChange::FIELD => ['sometimes', 'string', 'in:'.implode(',', Workload::VALUES), $this->workloadFits()],
         ];
     }

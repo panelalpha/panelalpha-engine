@@ -109,12 +109,14 @@ final class DindDeployMechanics implements DeployMechanics
 
     private function createAccount(ProjectAggregate $project): void
     {
-        $this->logger()?->info("Creating the account's directories and Linux user");
+        $this->logger()?->info("Creating the account's directories, Linux user and disk quota");
         $this->deleteHostingIfItFails($project, fn () => $project->createDirectories());
         // A Linux user that could not be made (useradd refusing a name a host group has) leaves the account without one:
         // the directories made for it go too, or the project would be kept with nothing a file call or deploy can act as.
         $this->deleteHostingIfItFails($project, fn () => $project->syncLinuxUser());
         $project->model()->save();
+        // Before the first file the account writes: a reused uid may still carry an earlier holder's quota.
+        $project->configureQuota();
     }
 
     private function startAccountContainer(ProjectAggregate $project): void
@@ -127,9 +129,8 @@ final class DindDeployMechanics implements DeployMechanics
 
     private function handHomeToAccount(ProjectAggregate $project): void
     {
-        $this->logger()?->info('Handing the home to the account and setting its disk quota');
+        $this->logger()?->info('Handing the home to the account');
         $project->fixPermissions();
-        $project->configureQuota();
     }
 
     /** The wait gives up silently, so a daemon that never answered would otherwise surface only as a later docker error. */

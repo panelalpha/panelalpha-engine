@@ -80,6 +80,12 @@ class Handler extends ExceptionHandler
         $this->renderable(fn (MethodNotAllowedHttpException $e, Request $request) => self::unknownApiPath($request));
         $this->renderable(fn (MysqlUserRefusedException $e, Request $request) => $this->convertValidationExceptionToResponse($e->asProblem(), $request));
         $this->renderable(fn (\ValueError $e, Request $request) => self::nulByte($e, $request));
+        $this->renderable(fn (Throwable $e) => HostDiskFullException::causedBy($e) ? self::hostDiskFull() : null);
+    }
+
+    private static function hostDiskFull(): JsonResponse
+    {
+        return new JsonResponse(['message' => HostDiskFullException::MESSAGE], HostDiskFullException::STATUS);
     }
 
     /**
@@ -217,6 +223,9 @@ class Handler extends ExceptionHandler
      */
     private static function dockerError(DockerErrorException $e): JsonResponse
     {
+        if (HostDiskFullException::inDockerOutput($e->getMessage())) {
+            return self::hostDiskFull();
+        }
         $message = Str::betweenFirst($e->getMessage(), 'Error response from daemon: ', "\n")
             ?: $e->getMessage();
 

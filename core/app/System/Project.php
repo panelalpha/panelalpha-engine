@@ -284,6 +284,14 @@ class Project
         }
     }
 
+    /** @see PhpHosting::stopLeftoverPhpHandler() */
+    public function stopLeftoverPhpHandler(string $phpVersion): void
+    {
+        if ($this->runtime instanceof PhpHosting) {
+            $this->runtime->stopLeftoverPhpHandler($phpVersion);
+        }
+    }
+
     public function reloadApache(): void
     {
         if ($this->runtime instanceof PhpHosting) {
@@ -339,6 +347,7 @@ class Project
             $this->runtime->materialize();
             $this->runtime->start();
             $this->runtime->awaitReady();
+            $this->refreshMailSenders();
 
             $this->fixPermissions();
         } catch (\Throwable $failure) {
@@ -745,6 +754,7 @@ class Project
         try {
             if ($this->exists()) {
                 $this->deprovision();
+                $this->refreshMailSenders();
 
                 return;
             }
@@ -757,6 +767,16 @@ class Project
 
         $this->removeDindRuntimeQuietly();
         $this->tearDownLinuxIsolation();
+        $this->refreshMailSenders();
+    }
+
+    /**
+     * The relay names a project's domains by the address its account container holds, and Docker gives that address
+     * to the next container once this one stops or goes.
+     */
+    private function refreshMailSenders(): void
+    {
+        $this->system->exim()->refreshSenderMapAfterChangeOf($this->username());
     }
 
     private function removeDindRuntimeQuietly(): void
@@ -984,11 +1004,13 @@ class Project
     {
         $this->runtime->start();
         $this->runtime->awaitReady();
+        $this->refreshMailSenders();
     }
 
     public function stop(): void
     {
         $this->runtime->stop();
+        $this->refreshMailSenders();
     }
 
     public function up(): void
@@ -1602,6 +1624,7 @@ class Project
             return;
         }
 
+        $this->releaseQuota();
         $this->deleteLinuxUser();
 
         if ($this->linuxUserExists()) {
@@ -1688,6 +1711,20 @@ class Project
         $this->system->exec(Privileged::files()->changeOwnerRecursively('www-data:www-data', $dir));
     }
 
+    /**
+     * userdel leaves the quota on the uid, and the next account handed that uid would start under it. Best effort: a
+     * host without quota refuses this alike, and the account must still go.
+     */
+    private function releaseQuota(): void
+    {
+        try {
+            $mountPoint = $this->system->filesystem()->getHomeFilesystemMountPoint();
+            $this->system->runProcessOnHost(Privileged::users()->setQuota($this->username(), 0, 0, $mountPoint));
+        } catch (\Throwable $e) {
+            Log::warning("Could not clear the quota of '{$this->username()}' before its removal: ".$e->getMessage());
+        }
+    }
+
     private function deleteLinuxUser(): void
     {
         $this->system->execOnHost(Privileged::users()->delete($this->username()));
@@ -1716,6 +1753,7 @@ class Project
     {
         try {
             $this->runtime->remove();
+            $this->refreshMailSenders();
             $this->tearDownLinuxIsolation();
         } catch (\Throwable $cleanupFailure) {
             Log::warning(

@@ -18,7 +18,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(
             property: 'storage',
             ref: '#/components/schemas/UsageQuota',
-            description: 'MB the project\'s files take: its home without ~/docker. Read from the measurement taken every 15 minutes (GET /projects/{username} `disk`), so it can lag that much; measured on the spot only before the first one. maximum is disk_space_limit in MB.',
+            description: 'MB the project\'s files take: its home without ~/docker. Read from the measurement taken every 15 minutes (GET /projects/{username} `disk`), so it can lag that much; measured on the spot only before the first one. maximum is disk_space_limit in MB; a container project\'s Docker data counts against it too (docker.maximum).',
         ),
         new OA\Property(
             property: 'logs',
@@ -28,7 +28,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(
             property: 'docker',
             ref: '#/components/schemas/UsageQuota',
-            description: 'Bytes of the project\'s Docker data: what its own Docker keeps in ~/docker (images, build cache, containers and volumes, its databases\' data included) and what its account container keeps outside its home (its writable layer and writable mounts). Not part of storage.usage. Null before the first measurement or without Docker data; maximum is null.',
+            description: 'Bytes of the project\'s Docker data: what its own Docker keeps in ~/docker (images, build cache, containers and volumes, its databases\' data included) and what its account container keeps outside its home (its writable layer and writable mounts). Not part of storage.usage. Null before the first measurement or without Docker data. maximum is a container project\'s disk_space_limit in bytes (-1 when unlimited, null when no limit is set), the one limit its files and its Docker data share: a deploy stops once storage and docker together pass it. null for a PHP hosting project.',
         ),
         new OA\Property(
             property: 'mysql_storage',

@@ -417,7 +417,7 @@ class BackupRestoreIntoHttpTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    /** 0 is a real zero cap (-1 is "no limit"), so it refuses any backup. */
+    /** 0 is no limit a project can be made under (-1 is "no limit"): refused before anything is created. */
     public function test_a_disk_limit_of_zero_refuses_any_backup_before_anything_is_created(): void
     {
         $source = $this->dindUser();
@@ -428,10 +428,10 @@ class BackupRestoreIntoHttpTest extends TestCase
         $flat = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test', 'disk_space_limit' => 0]);
 
         $this->assertSame(422, $typed->getStatusCode(), (string) $typed->getContent());
-        $typed->assertJsonPath('problems.0.code', 'backup_exceeds_disk_limit');
-        $typed->assertJsonPath('problems.0.limit_bytes', 0);
+        $typed->assertJsonPath('problems.0.field', 'limits.disk');
+        $typed->assertJsonPath('problems.0.code', 'disk_space_limit_min');
         $this->assertSame(422, $flat->getStatusCode(), (string) $flat->getContent());
-        $flat->assertJsonPath('problems.0.code', 'backup_exceeds_disk_limit');
+        $flat->assertJsonPath('problems.0.code', 'disk_space_limit_min');
         $this->assertNull(User::findByUsername('copyproj'));
         Queue::assertNothingPushed();
     }

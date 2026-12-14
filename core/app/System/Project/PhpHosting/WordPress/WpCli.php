@@ -2,6 +2,7 @@
 
 namespace App\System\Project\PhpHosting\WordPress;
 
+use App\Exceptions\HostDiskFullException;
 use App\Exceptions\ProblemException;
 use App\Lib\Project\ClassicAppType;
 use App\Models\Domain;
@@ -102,9 +103,23 @@ final class WpCli
         $result = $upgrader
             ? $this->oneUpgraderAtATime(fn (): array => $this->project()->runWpCli($args, $this->service))
             : $this->project()->runWpCli($args, $this->service);
+        self::failIfHostDiskFull($result);
         $this->scheduleReloadAfterCacheFlush($args, $result);
 
         return self::withValidUtf8($result);
+    }
+
+    /**
+     * WP-CLI never started: docker could not start its process on a full host disk.
+     *
+     * @param  array{exit_code: int, stdout: string, stderr: string}  $result
+     */
+    private static function failIfHostDiskFull(array $result): void
+    {
+        $output = $result['stderr']."\n".$result['stdout'];
+        if ($result['exit_code'] !== 0 && HostDiskFullException::inDockerOutput($output)) {
+            throw new Exception(HostDiskFullException::MESSAGE, HostDiskFullException::STATUS);
+        }
     }
 
     /**

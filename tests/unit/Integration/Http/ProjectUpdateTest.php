@@ -81,6 +81,34 @@ class ProjectUpdateTest extends TestCase
         $this->assertSame(2.0, User::findByUsernameOrFail('alice')->getCpuLimit());
     }
 
+    /** A 0 MB quota leaves the account no room to make its own home. */
+    public function test_a_disk_limit_of_zero_is_refused_and_not_stored(): void
+    {
+        $this->makeUser('alice', ['template' => 'wordpress', 'disk_space_limit' => 1024]);
+
+        $this->putJson('/api/projects/alice', ['disk_space_limit' => 0])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'disk_space_limit')
+            ->assertJsonPath('problems.0.code', 'disk_space_limit_min')
+            ->assertJsonPath('problems.0.expected', '-1 for unlimited, or 1 or more');
+
+        $this->assertSame(1024, User::findByUsernameOrFail('alice')->getDiskSpaceLimit());
+    }
+
+    /** A live project kept answering while every write it made failed on the inode quota. */
+    public function test_an_inodes_limit_of_zero_is_refused_and_not_stored(): void
+    {
+        $this->makeUser('alice', ['template' => 'wordpress', 'inodes_limit' => 50000]);
+
+        $this->putJson('/api/projects/alice', ['inodes_limit' => 0])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'inodes_limit')
+            ->assertJsonPath('problems.0.code', 'inodes_limit_min')
+            ->assertJsonPath('problems.0.expected', '-1 for unlimited, or 1 or more');
+
+        $this->assertSame(50000, User::findByUsernameOrFail('alice')->getInodesLimit());
+    }
+
     public function test_more_cpus_than_the_server_has_is_refused_and_not_stored(): void
     {
         $this->makeUser('alice', ['template' => 'wordpress', 'cpu_limit' => 2.0]);

@@ -20,7 +20,8 @@ class ProjectUsage
 
     /**
      * Storage is the background measurement, `du` only before the first one; only a DinD account keeps its
-     * containers' logs inside its own home. MySQL data is asked of the database server on each call.
+     * containers' logs inside its own home. MySQL data is asked of the database server on each call. A DinD
+     * project's deploys stop when its files and its Docker data together pass the disk limit, so docker carries it too.
      *
      * @return array<string, array{usage: mixed, maximum: mixed}>
      */
@@ -31,7 +32,8 @@ class ProjectUsage
         $diskUsage = $disk !== null && $disk['files_bytes'] !== null
             ? (int) ceil($disk['files_bytes'] / 1048576)
             : $project->fileManager()->diskUsage();
-        $logBytes = $project->runtime() instanceof Dind ? $project->fileManager()->containerLogBytes() : 0;
+        $inContainers = $project->runtime() instanceof Dind;
+        $logBytes = $inContainers ? $project->fileManager()->containerLogBytes() : 0;
 
         $counters = self::counters($user);
 
@@ -46,7 +48,7 @@ class ProjectUsage
             ],
             'docker' => [
                 'usage' => $disk['docker_bytes'] ?? null,
-                'maximum' => null,
+                'maximum' => $inContainers ? ResourceLimit::scaled($user->getDiskSpaceLimit(), 1048576) : null,
             ],
             'mysql_storage' => [
                 'usage' => self::mysqlBytes($user, $system),

@@ -16,6 +16,12 @@ use Tests\TestCase;
 /** What the REST create and update rules (and the MCP tools on them) take for each limit. */
 class LimitRulesTest extends TestCase
 {
+    /** A quota of 0 leaves the account no room to set up its home. */
+    private const REFUSING_ZERO = [
+        'disk_space_limit',
+        'inodes_limit',
+    ];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -61,7 +67,9 @@ class LimitRulesTest extends TestCase
     {
         foreach (self::limitsBut('memory_limit') as $key) {
             $real = $key === 'cpu_limit' ? 1 : 1000;
-            $this->assertTrue($this->passes($ruleSet, $key, 0), "{$ruleSet} {$key} refused 0");
+            if (! in_array($key, self::REFUSING_ZERO, true)) {
+                $this->assertTrue($this->passes($ruleSet, $key, 0), "{$ruleSet} {$key} refused 0");
+            }
             $this->assertTrue($this->passes($ruleSet, $key, $real), "{$ruleSet} {$key} refused {$real}");
             $this->assertTrue($this->passes($ruleSet, $key, '-1'), "{$ruleSet} {$key} refused '-1'");
         }
@@ -129,6 +137,22 @@ class LimitRulesTest extends TestCase
         $this->assertFalse($this->passes($ruleSet, 'disk_space_limit', 999999999999999999));
     }
 
+    /** A 0 MB quota leaves the account no room to set up its home. */
+    #[DataProvider('everyRuleSet')]
+    public function test_a_disk_limit_of_zero_is_refused(string $ruleSet): void
+    {
+        $rules = $this->rules($ruleSet);
+
+        foreach ([0, '0'] as $value) {
+            $this->assertFalse($this->passes($ruleSet, 'disk_space_limit', $value), "{$ruleSet} disk_space_limit took ".var_export($value, true));
+        }
+        $this->assertTrue($this->passes($ruleSet, 'disk_space_limit', 1));
+        $this->assertSame(
+            ['The disk space limit must be -1 for unlimited, or 1 MB or more: a project cannot set up its home in 0 MB.'],
+            Validator::make(['disk_space_limit' => 0], ['disk_space_limit' => $rules['disk_space_limit']])->errors()->get('disk_space_limit'),
+        );
+    }
+
     /** setquota refuses 2^63-1 inodes as an integer overflow and then sets nothing, not even the disk limit of the call. */
     #[DataProvider('everyRuleSet')]
     public function test_an_inode_limit_setquota_cannot_parse_is_refused(string $ruleSet): void
@@ -137,6 +161,21 @@ class LimitRulesTest extends TestCase
         $this->assertTrue($this->passes($ruleSet, 'inodes_limit', ResourceLimit::MAX_INODES));
         $this->assertFalse($this->passes($ruleSet, 'inodes_limit', ResourceLimit::MAX_INODES + 1));
         $this->assertFalse($this->passes($ruleSet, 'inodes_limit', PHP_INT_MAX));
+    }
+
+    #[DataProvider('everyRuleSet')]
+    public function test_an_inodes_limit_of_zero_is_refused(string $ruleSet): void
+    {
+        $rules = $this->rules($ruleSet);
+
+        foreach ([0, '0'] as $value) {
+            $this->assertFalse($this->passes($ruleSet, 'inodes_limit', $value), "{$ruleSet} inodes_limit took ".var_export($value, true));
+        }
+        $this->assertTrue($this->passes($ruleSet, 'inodes_limit', 1));
+        $this->assertSame(
+            ['The inodes limit must be -1 for unlimited, or 1 or more: a project cannot set up its home with 0 inodes.'],
+            Validator::make(['inodes_limit' => 0], ['inodes_limit' => $rules['inodes_limit']])->errors()->get('inodes_limit'),
+        );
     }
 
     #[DataProvider('everyRuleSet')]

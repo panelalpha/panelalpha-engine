@@ -7,6 +7,7 @@ interface ProjectDisk {
   docker_bytes: number | null;
   total_bytes: number | null;
   limit_bytes: number | null;
+  over_limit: boolean | null;
   measured_at: string;
 }
 
@@ -36,6 +37,7 @@ test.describe('project disk usage', () => {
       'files_bytes',
       'limit_bytes',
       'measured_at',
+      'over_limit',
       'total_bytes',
     ]);
 
@@ -63,6 +65,12 @@ test.describe('project disk usage', () => {
       if (disk.limit_bytes !== null && disk.limit_bytes !== -1) {
         expect(disk.limit_bytes, 'limit_bytes').toBeGreaterThanOrEqual(0);
       }
+    });
+
+    await test.step('over_limit compares the total with the limit, null without both', () => {
+      const known = disk.total_bytes !== null && disk.limit_bytes !== null && disk.limit_bytes >= 0;
+      const expected = known ? disk.total_bytes! > disk.limit_bytes! : null;
+      expect(disk.over_limit, 'over_limit = total_bytes > limit_bytes').toBe(expected);
     });
 
     await test.step('the measurement time is an ISO 8601 UTC time', () => {

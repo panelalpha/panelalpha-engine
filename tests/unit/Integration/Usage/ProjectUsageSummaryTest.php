@@ -59,7 +59,7 @@ class ProjectUsageSummaryTest extends TestCase
         $this->assertSame([
             'storage' => ['usage' => 6, 'maximum' => 2048],
             'logs' => ['usage' => 4096, 'maximum' => null],
-            'docker' => ['usage' => 999, 'maximum' => null],
+            'docker' => ['usage' => 999, 'maximum' => 2048 * 1048576],
             'mysql_storage' => ['usage' => 24 * 1048576, 'maximum' => null],
             'bandwidth' => ['usage' => 123456, 'maximum' => 10 * 1024 * 1024],
             'addon_domains' => ['usage' => 2, 'maximum' => 5],
@@ -107,6 +107,32 @@ class ProjectUsageSummaryTest extends TestCase
 
         $this->assertSame(['usage' => 12, 'maximum' => null], $summary['storage']);
         $this->assertSame(['usage' => 5, 'maximum' => null], $summary['docker']);
+    }
+
+    /** A container project's deploys stop when its files and its Docker data together pass the disk limit. */
+    public function test_the_docker_data_of_a_container_project_is_held_to_its_disk_limit(): void
+    {
+        $user = $this->makeUser('shop', ['disk_space_limit' => 512]);
+        DB::table('project_usage')->insert(
+            ['disk_measured_at' => '2026-10-02 00:00:00', 'username' => 'shop', 'files_bytes' => 1048576, 'docker_bytes' => 654843904]
+        );
+        $this->files->shouldReceive('containerLogBytes')->once()->andReturn(0);
+
+        $summary = $this->usage([], 0)->summary($user, $this->system($user, Mockery::mock(Dind::class)));
+
+        $this->assertSame(['usage' => 1, 'maximum' => 512], $summary['storage']);
+        $this->assertSame(['usage' => 654843904, 'maximum' => 512 * 1048576], $summary['docker']);
+    }
+
+    public function test_an_unlimited_container_project_and_a_php_hosting_project_have_no_docker_maximum(): void
+    {
+        $unlimited = $this->makeUser('shop', ['disk_space_limit' => -1]);
+        $this->files->shouldReceive('diskUsage')->andReturn(1);
+        $this->files->shouldReceive('containerLogBytes')->andReturn(0);
+        $this->assertSame(-1, $this->usage([], 0)->summary($unlimited, $this->system($unlimited, Mockery::mock(Dind::class)))['docker']['maximum']);
+
+        $hosting = $this->makeUser('blog', ['disk_space_limit' => 512]);
+        $this->assertNull($this->usage([], 0)->summary($hosting, $this->system($hosting, Mockery::mock(Runtime::class)))['docker']['maximum']);
     }
 
     /** A project at its disk quota could keep any amount in MySQL while its usage showed no change. */

@@ -147,6 +147,7 @@ class DindDeployMechanicsBehaviourTest extends TestCase
         $project->shouldReceive('hostingExists')->andReturn(false);
         $project->shouldReceive('createDirectories', 'createFromTemplate')->once();
         $project->shouldReceive('syncLinuxUser')->once()->andReturn(['UID' => 1000, 'GID' => 1000]);
+        $project->shouldReceive('configureQuota')->once();
         $project->shouldReceive('model')->andReturn($this->user());
         $project->shouldReceive('up')->once()->andThrow(new \Exception('the account image did not build'));
         $project->shouldReceive('delete')->once()->andThrow(new \Exception('nothing to delete'));

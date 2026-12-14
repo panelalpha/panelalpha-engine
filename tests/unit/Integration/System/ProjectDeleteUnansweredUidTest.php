@@ -116,6 +116,9 @@ class ProjectDeleteUnansweredUidTest extends TestCase
             return '';
         });
         $system->shouldReceive('exec')->andReturnUsing(function (array $cmd): string {
+            if (LocalRoot::action($cmd) !== 'files.removeTree') {
+                return '';
+            }
             $this->calls[] = (LocalRoot::values($cmd)[0] ?? '') === $this->projectDir
                 ? 'remove project dir'
                 : 'remove home';

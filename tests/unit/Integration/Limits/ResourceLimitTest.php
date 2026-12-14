@@ -186,6 +186,26 @@ class ResourceLimitTest extends TestCase
         );
     }
 
+    public function test_a_disk_limit_of_zero_is_refused_and_other_zeros_are_not(): void
+    {
+        $this->assertSame(
+            'The disk space limit must be -1 for unlimited, or 1 MB or more.',
+            ResourceLimit::byKey('disk_space_limit')->rejectionReason('0')
+        );
+        $this->assertNull(ResourceLimit::byKey('disk_space_limit')->rejectionReason('1'));
+        $this->assertNull(ResourceLimit::byKey('mysql_databases_limit')->rejectionReason('0'));
+    }
+
+    public function test_an_inodes_limit_of_zero_is_refused(): void
+    {
+        $this->assertSame(
+            'The inodes limit must be -1 for unlimited, or 1 or more.',
+            ResourceLimit::byKey('inodes_limit')->rejectionReason('0')
+        );
+        $this->assertNull(ResourceLimit::byKey('inodes_limit')->rejectionReason('1'));
+        $this->assertNull(ResourceLimit::byKey('inodes_limit')->rejectionReason('-1'));
+    }
+
     public function test_a_disk_limit_no_quota_can_carry_is_refused(): void
     {
         $disk = ResourceLimit::byKey('disk_space_limit');

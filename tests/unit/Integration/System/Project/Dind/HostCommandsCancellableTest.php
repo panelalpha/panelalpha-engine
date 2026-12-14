@@ -87,7 +87,7 @@ class HostCommandsCancellableTest extends TestCase
         $output = "write /var/lib/docker/tmp/layer: no space left on device\n";
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('The build ran out of disk space. Free some space in the account or move to a larger plan.');
+        $this->expectExceptionMessage("The build ran out of disk space because the server's disk is full");
 
         $this->commands()->failDeployIfDiskFull($output);
     }

@@ -1545,7 +1545,8 @@ class DeployFailureExplainer
         return [
             'disk-full' => [
                 '/(no space left on device|ENOSPC|errno=28)/i',
-                static fn (): string => 'The build ran out of disk space. Free some space in the account or move to a larger plan.',
+                // The account's own limit stops a step with its own sentence and its quota fails with EDQUOT, so ENOSPC is the host's disk.
+                static fn (): string => 'The build ran out of disk space because the server\'s disk is full. Free disk space on the server and deploy again.',
             ],
 
             'owner-id-out-of-range' => [

@@ -3,6 +3,7 @@
 namespace Tests\Integration\Project\Create;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\DeployLog\DeployStartLine;
 use App\Lib\Deploy\Registry\ImageLookup;
 use App\Lib\Deploy\Registry\ImageReference;
 use App\Lib\Deploy\Registry\RegistryClient;
@@ -112,6 +113,28 @@ class CreateFollowUpTest extends TestCase
             $logger->finish(DeployLogger::STATUS_SUCCESS);
             unset($logger);
             DeployLogger::deleteUserLogs('fromwait');
+        }
+    }
+
+    /** The create's log opens as a template's: the archive it deploys is where the deploy came from. */
+    public function test_an_archive_create_is_recorded_as_an_archive_install(): void
+    {
+        $user = $this->makeUser('fromarc', ['template' => 'dind']);
+        $logger = DeployLogger::start('fromarc');
+        $logger->info('Deploy started (source: dind template)');
+        $logger->waitForFiles();
+
+        try {
+            CreateFollowUp::for(SourceSpec::of(['type' => 'archive', 'upload_id' => 'upl_a']))->run($user, $logger, static fn (string $line) => null);
+            $logger->info('Deploy started (source: rebuild)');
+
+            $start = DeployStartLine::read($logger->entries());
+            $this->assertSame('archive', $start['source']);
+            $this->assertSame(DeployStartLine::KIND_INSTALL, $start['kind']);
+        } finally {
+            $logger->finish(DeployLogger::STATUS_SUCCESS);
+            unset($logger);
+            DeployLogger::deleteUserLogs('fromarc');
         }
     }
 

@@ -11,16 +11,20 @@ use App\Lib\Host\ProjectMemory;
 use App\Lib\Limits\ResourceLimit;
 use App\Rules\AccountCpuLimit;
 use App\Rules\AccountMemoryLimit;
+use App\Rules\DiskSpaceAboveZero;
 use App\Rules\DomainName;
 use App\Rules\EnvVarKeys;
 use App\Rules\EnvVarKeysNotReserved;
 use App\Rules\EnvVarValues;
 use App\Rules\GitAccessToken;
 use App\Rules\GitRepositoryUrl;
+use App\Rules\InodesAboveZero;
 use App\Rules\LsphpWorkerCount;
 use App\Rules\PhpFpmPoolSizes;
 use App\Rules\ProjectName;
 use App\Rules\RedirectUrl;
+use App\Rules\RedisConfigValues;
+use App\Rules\SitePasswordLength;
 use App\Rules\UnlimitedOrAtLeastZero;
 use App\System\Project\Git\Ref as GitRef;
 
@@ -118,7 +122,7 @@ final class NewProjectRules
             'domain' => 'string|regex:'.DomainName::REGEX,
             'domain_redirect_url' => ['url', 'nullable', new RedirectUrl],
             'email' => 'email',
-            'disk_space_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, 'max:'.ResourceLimit::MAX_DISK_SPACE_MB],
+            'disk_space_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, new DiskSpaceAboveZero, 'max:'.ResourceLimit::MAX_DISK_SPACE_MB],
             'memory_limit' => ['integer', new AccountMemoryLimit($memory, $container)],
             'cpu_limit' => ['numeric', 'nullable', new UnlimitedOrAtLeastZero, new AccountCpuLimit],
             'device_read_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
@@ -130,10 +134,10 @@ final class NewProjectRules
             'sftp_accounts_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'addon_domains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'subdomains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
-            'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, 'max:'.ResourceLimit::MAX_INODES],
+            'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, new InodesAboveZero, 'max:'.ResourceLimit::MAX_INODES],
             'php_fpm_pool_settings' => ['string', 'nullable', new PhpFpmPoolSizes],
             'lsphp_settings' => ['string', 'nullable', new LsphpWorkerCount],
-            'redis_config' => 'string|nullable',
+            'redis_config' => ['string', 'nullable', new RedisConfigValues],
             'dedicated_ipv4' => 'boolean|nullable',
             'dedicated_ipv6' => 'boolean|nullable',
             'template' => 'string|nullable',
@@ -147,7 +151,7 @@ final class NewProjectRules
             'git_branch' => self::gitBranchRules(),
             'git_token' => self::gitTokenRules(),
             ...self::envVarRules(),
-            'password' => 'string|nullable|min:1|max:255',
+            'password' => ['string', 'nullable', 'min:1', 'max:255', 'not_regex:/\x00/', new SitePasswordLength],
             'stages' => 'array|nullable',
             'recipe' => 'string|nullable|max:64',
             'workload' => self::workloadRules($domain, $container, $tunnel),
@@ -230,7 +234,7 @@ final class NewProjectRules
             'tunnel' => ['expected' => 'one of: '.implode(', ', DomainPlan::TUNNELS), 'examples' => DomainPlan::TUNNELS],
             'git_branch' => ['expected' => 'the name of a branch or tag in the repository', 'examples' => ['main', 'v1.2.0']],
             'env_vars' => ['expected' => 'an object of KEY: "value" strings, at most 200', 'examples' => ['{"APP_ENV": "production"}']],
-            'password' => ['expected' => 'a string of 1-255 characters'],
+            'password' => ['expected' => 'a string of 1-255 characters and at most 72 bytes'],
             'recipe' => ['expected' => 'a recipe name, at most 64 characters'],
             'workload' => ['expected' => 'one of: '.implode(', ', Workload::VALUES), 'examples' => [Workload::WORKER]],
             'template' => ['expected' => 'a template name; dind for a git_repo', 'examples' => ['dind']],
@@ -324,11 +328,23 @@ final class NewProjectRules
 
     /**
      * A PanelAlpha Online tunnel serves the name it is attached to, so naming another domain
-     * with one is a contradiction that would look like it worked; it is refused here.
+     * with one is a contradiction that would look like it worked; it is refused here, as is
+     * asking for no tunnel on a name under panelalpha.online, which only that tunnel serves.
      */
     private static function onlineTunnelServesTheDomain(mixed $domain): \Closure
     {
         return function (string $attribute, mixed $value, \Closure $fail) use ($domain): void {
+            // Without the tunnel the name is never registered with PanelAlpha Online, and its public address serves
+            // the proxy's error page while the project reports active.
+            if ($value === DomainPlan::TUNNEL_NONE && is_string($domain) && DomainPlan::inOnlineZone($domain)) {
+                $fail(
+                    'A name under panelalpha.online is served only through its PanelAlpha Online tunnel, so the '
+                    .'tunnel cannot be none for '.$domain.'. Leave the tunnel out or set it to panelalpha, or use a '
+                    .'domain of your own.'
+                );
+
+                return;
+            }
             if ($value !== DomainPlan::TUNNEL_PANELALPHA) {
                 return;
             }

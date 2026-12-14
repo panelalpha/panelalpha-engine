@@ -22,6 +22,7 @@ use App\Models\Setting;
 use App\Models\Task;
 use App\Models\Upload;
 use App\Models\User;
+use App\System\Project\SitePasswordProtection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Queue;
@@ -248,12 +249,68 @@ class ProjectCreateTypedTest extends TestCase
         $this->assertNothingCreated();
     }
 
+    /** bcrypt reads 72 bytes: a longer site password was stored whole and its first 72 bytes opened the site. */
+    public function test_a_site_password_longer_than_bcrypt_reads_is_refused_on_its_field(): void
+    {
+        foreach ([str_repeat("\u{20AC}", 40), str_repeat('A', 73)] as $password) {
+            $response = $this->create(['name' => 'locked', 'runtime' => 'container', 'site_password' => $password, 'domain' => ['name' => 'locked.example.test', 'tunnel' => 'none']]);
+
+            $response->assertStatus(422);
+            $this->assertSame(['site_password'], array_column($response->json('problems'), 'field'), (string) $response->getContent());
+            $this->assertNothingCreated();
+        }
+    }
+
+    public function test_a_site_password_with_a_nul_byte_is_refused_on_its_field(): void
+    {
+        $response = $this->create(['name' => 'locked', 'runtime' => 'container', 'site_password' => "pass\0word", 'domain' => ['name' => 'locked.example.test', 'tunnel' => 'none']]);
+
+        $response->assertStatus(422);
+        $this->assertSame(['site_password'], array_column($response->json('problems'), 'field'), (string) $response->getContent());
+        $this->assertNull(User::findByUsername('locked'));
+    }
+
+    public function test_a_site_password_of_72_bytes_protects_the_new_project(): void
+    {
+        $password = str_repeat("\u{20AC}", 24);
+
+        $this->create(['name' => 'locked', 'runtime' => 'container', 'site_password' => $password, 'domain' => ['name' => 'locked.example.test', 'tunnel' => 'none']])
+            ->assertStatus(202);
+
+        $user = User::findByUsername('locked');
+        $this->assertNotNull($user);
+        $this->assertTrue(SitePasswordProtection::verifyPassword($user, $password));
+    }
+
+    /** With no inode to spare the deploy failed on its first mkdir, and the project it was making went with it. */
+    public function test_an_inodes_limit_of_zero_is_refused_before_anything_is_created(): void
+    {
+        $typed = $this->create(['name' => 'noinodes', 'limits' => ['inodes' => 0]]);
+        $flat = $this->create(['username' => 'noinodes', 'inodes_limit' => 0]);
+
+        $typed->assertStatus(422);
+        $this->assertSame([['field' => 'limits.inodes', 'code' => 'inodes_limit_min']], $this->problems($typed, ['field', 'code']));
+        $flat->assertStatus(422);
+        $this->assertSame([['field' => 'inodes_limit', 'code' => 'inodes_limit_min']], $this->problems($flat, ['field', 'code']));
+        $this->assertNothingCreated();
+    }
+
     public function test_an_env_var_name_the_env_vars_endpoint_refuses_names_the_typed_field(): void
     {
         $response = $this->create(['name' => 'envname', 'source' => ['type' => 'none'], 'build' => ['env_vars' => ["A\nB" => 'c']]]);
 
         $response->assertStatus(422);
         $this->assertSame([['field' => 'build.env_vars', 'code' => 'env_vars_invalid_key']], $this->problems($response, ['field', 'code']));
+        $this->assertNothingCreated();
+    }
+
+    /** Redis left out a value it would not take and started with its default, after the create was answered 202. */
+    public function test_a_redis_setting_redis_would_not_take_is_refused_before_anything_is_created(): void
+    {
+        $response = $this->create(['name' => 'redisbad', 'runtime' => 'php_hosting', 'settings' => ['redis_config' => 'maxmemory abc']]);
+
+        $response->assertStatus(422);
+        $this->assertSame(['settings.redis_config'], array_column((array) $response->json('problems'), 'field'));
         $this->assertNothingCreated();
     }
 

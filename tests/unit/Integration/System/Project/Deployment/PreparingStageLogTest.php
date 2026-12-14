@@ -39,10 +39,10 @@ class PreparingStageLogTest extends TestCase
         $this->prepare(daemonAnswers: true);
 
         $this->assertSame([
-            ['info', "Creating the account's directories and Linux user"],
+            ['info', "Creating the account's directories, Linux user and disk quota"],
             ['info', "Writing the account's compose file"],
             ['info', 'Starting the account container and waiting for its Docker daemon'],
-            ['info', 'Handing the home to the account and setting its disk quota'],
+            ['info', 'Handing the home to the account'],
             ['ok', "The account's Docker daemon answered 0s after the container start"],
         ], $this->lines());
     }

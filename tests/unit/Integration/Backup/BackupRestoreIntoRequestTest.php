@@ -108,6 +108,17 @@ class BackupRestoreIntoRequestTest extends TestCase
         $this->assertSame('disk_space_limit_min', $flat['code']);
     }
 
+    public function test_a_disk_limit_of_zero_is_refused_as_sent(): void
+    {
+        $typed = $this->refusal(['new_username' => 'shop2', 'limits' => ['disk' => 0]]);
+        $this->assertSame('limits.disk', $typed['field']);
+        $this->assertSame('disk_space_limit_min', $typed['code']);
+
+        $flat = $this->refusal(['new_username' => 'shop2', 'disk_space_limit' => 0]);
+        $this->assertSame('disk_space_limit', $flat['field']);
+        $this->assertSame('disk_space_limit_min', $flat['code']);
+    }
+
     public function test_a_container_projects_memory_floor_holds(): void
     {
         $problem = $this->refusal(['new_username' => 'shop2', 'limits' => ['memory' => 64]]);

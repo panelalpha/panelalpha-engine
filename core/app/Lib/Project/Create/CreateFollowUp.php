@@ -4,6 +4,7 @@ namespace App\Lib\Project\Create;
 
 use App\Exceptions\ProblemException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\DeployLog\DeployStartLine;
 use App\Lib\Deploy\Registry\RegistryCredential;
 use App\Lib\Project\Image\ImageSource;
 use App\Lib\Project\Image\ImageSourcePreparation;
@@ -175,10 +176,11 @@ final class CreateFollowUp
         };
     }
 
-    /** The account's own deploy stopped waiting for these files, and continues with them. */
+    /** The account's own deploy stopped waiting for these files, and continues with them; its log opened as a template's. */
     private function deployArchive(User $user, ?DeployLogger $logger): void
     {
         $logger?->filesArrived();
+        $logger?->info(DeployStartLine::text(CreateShape::SOURCE_ARCHIVE));
         app(ProjectRebuild::class)->run($user, ProjectRebuild::DEPLOY_ARCHIVE, $logger, null, [], $this->archive());
     }
 

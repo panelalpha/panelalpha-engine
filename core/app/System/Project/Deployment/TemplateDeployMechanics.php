@@ -53,10 +53,11 @@ final class TemplateDeployMechanics implements DeployMechanics
             'GID' => $osUser['GID'],
         ]);
         $this->user()->save();
+        // Before the first file the account writes: a reused uid may still carry an earlier holder's quota.
+        $this->project->configureQuota();
         $this->project->createFromTemplate();
         $this->project->up();
         $this->project->fixPermissions();
-        $this->project->configureQuota();
         $this->project->waitForAllRunning();
     }
 
