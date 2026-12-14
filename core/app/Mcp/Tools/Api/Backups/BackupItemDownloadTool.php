@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     Download a backup item
 
-    Streams the stored object. Local containers serve the file directly (Range supported); S3 and FTP stream through the Engine. Available for PHP hosting and DinD projects. Answers 409 `backup_not_completed` while the backup is not completed, 404 when the backup or item is not this project's.
+    Streams the stored object. Local containers serve the file directly (Range supported); S3 and FTP stream through the Engine. Available for PHP hosting and DinD projects. Answers 409 `backup_not_completed` while the backup is not completed, 404 when the backup or item is not this project's, 503 `backup_storage_unavailable` when the store does not answer.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

@@ -2,6 +2,8 @@
 
 namespace App\Mcp\ToolSearch;
 
+use App\Auth\ReloadedToken;
+use Illuminate\Support\Collection;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
@@ -117,6 +119,26 @@ class PagedToolSearch extends ToolSearch
         }
 
         return [...$responses, $this->response(['ok' => true, 'results' => $results])];
+    }
+
+    /**
+     * Every call in a batch runs inside the request whose token was checked once, at its start, so each checks the
+     * token again: a revoke, an expiry or a narrowed limit stops the batch at its next call.
+     *
+     * @param  Collection<int, Tool>  $tools
+     * @param  array<string, mixed>  $arguments
+     * @return array{notifications: array<int, Response>, result: array<string, mixed>}
+     */
+    protected function invokeTool(Collection $tools, string $name, array $arguments, Request $parentRequest, int $index): array
+    {
+        $tool = $tools->first(fn (Tool $tool): bool => $tool->name() === $name);
+        $refusal = $tool instanceof Tool ? ReloadedToken::refusal($tool::class, $name) : null;
+
+        if ($refusal !== null) {
+            return ['notifications' => [], 'result' => $this->failedResult($refusal)];
+        }
+
+        return parent::invokeTool($tools, $name, $arguments, $parentRequest, $index);
     }
 
     /**
