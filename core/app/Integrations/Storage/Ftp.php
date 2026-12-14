@@ -61,7 +61,7 @@ final class Ftp extends AbstractStorage
         try {
             $this->filesystem->writeStream($this->normalizeKey($key), $stream);
         } catch (UnableToWriteFile $exception) {
-            throw new RuntimeException("Could not write backup object: {$key}", 0, $exception);
+            throw new RuntimeException("Could not write backup object: {$key}: ".StorageFailure::reason($exception), 0, $exception);
         }
     }
 

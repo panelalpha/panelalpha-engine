@@ -7,6 +7,8 @@ use App\Integrations\Storage\Ftp;
 use App\Integrations\Storage\S3;
 use App\Integrations\Storage\StorageUnavailableException;
 use Aws\Command;
+use Aws\Exception\MultipartUploadException;
+use Aws\Multipart\UploadState;
 use Aws\S3\Exception\S3Exception;
 use GuzzleHttp\Psr7\Response;
 use InvalidArgumentException;
@@ -42,7 +44,7 @@ class RemoteStorageFailuresTest extends TestCase
 
     /** @param class-string<Ftp|S3> $store */
     #[DataProvider('stores')]
-    public function test_a_refused_write_names_the_key(string $store): void
+    public function test_a_refused_write_names_the_key_and_the_reason(string $store): void
     {
         $filesystem = $this->filesystem();
         $filesystem->method('writeStream')->willThrowException(UnableToWriteFile::atLocation('alice/1/a.bin', 'disk full'));
@@ -51,9 +53,47 @@ class RemoteStorageFailuresTest extends TestCase
             (new $store($filesystem))->put('alice/1/a.bin', fopen('php://memory', 'r'));
             $this->fail('a refused write must raise');
         } catch (RuntimeException $e) {
-            $this->assertSame('Could not write backup object: alice/1/a.bin', $e->getMessage());
+            $this->assertSame('Could not write backup object: alice/1/a.bin: disk full.', $e->getMessage());
             $this->assertInstanceOf(UnableToWriteFile::class, $e->getPrevious());
         }
+    }
+
+    /** A full bucket is when the reason matters most; the SDK's own message wraps it in the request and its XML. */
+    public function test_an_s3_write_the_store_refused_names_the_stores_reason(): void
+    {
+        $refused = $this->s3Refusal('PutObject', 'XMinioAdminBucketQuotaExceeded', 'Bucket quota exceeded');
+        $filesystem = $this->filesystem();
+        $filesystem->method('writeStream')->willThrowException(UnableToWriteFile::atLocation('alice/1/a.bin', $refused->getMessage(), $refused));
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Could not write backup object: alice/1/a.bin: Bucket quota exceeded.');
+
+        (new S3($filesystem))->put('alice/1/a.bin', fopen('php://memory', 'r'));
+    }
+
+    /** A large backup goes up in parts; the SDK lists each part's error in one message, with no previous exception. */
+    public function test_an_s3_multipart_write_the_store_refused_names_the_stores_reason(): void
+    {
+        $parts = new MultipartUploadException(new UploadState([]), [1 => $this->s3Refusal('UploadPart', 'XMinioAdminBucketQuotaExceeded', 'Bucket quota exceeded')]);
+        $filesystem = $this->filesystem();
+        $filesystem->method('writeStream')->willThrowException(UnableToWriteFile::atLocation('alice/1/a.bin', $parts->getMessage(), $parts));
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Could not write backup object: alice/1/a.bin: Bucket quota exceeded.');
+
+        (new S3($filesystem))->put('alice/1/a.bin', fopen('php://memory', 'r'));
+    }
+
+    public function test_an_s3_write_that_could_not_connect_names_the_connection_error(): void
+    {
+        $unanswered = $this->unanswered();
+        $filesystem = $this->filesystem();
+        $filesystem->method('writeStream')->willThrowException(UnableToWriteFile::atLocation('alice/1/a.bin', $unanswered->getMessage(), $unanswered));
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Could not write backup object: alice/1/a.bin: cURL error 7: Failed to connect to s3.example.test port 9000 after 0 ms: Connection refused.');
+
+        (new S3($filesystem))->put('alice/1/a.bin', fopen('php://memory', 'r'));
     }
 
     /** @param class-string<Ftp|S3> $store */
@@ -232,6 +272,16 @@ class RemoteStorageFailuresTest extends TestCase
         return new S3Exception(
             'Error executing "HeadObject" on "https://s3.example.test:9000/bucket/alice/1/a.bin"; AWS HTTP error: cURL error 7: Failed to connect to s3.example.test port 9000 after 0 ms: Connection refused (see https://curl.haxx.se/libcurl/c/libcurl-errors.html)',
             new Command('HeadObject'),
+        );
+    }
+
+    /** What the SDK raises for an error document the store answered: its message names the request, then the code and the reason. */
+    private function s3Refusal(string $command, string $code, string $message): S3Exception
+    {
+        return new S3Exception(
+            "Error executing \"{$command}\" on \"https://s3.example.test:9000/bucket/alice/1/a.bin\"; AWS HTTP error:\n{$code} (client): {$message}",
+            new Command($command),
+            ['response' => new Response(403), 'code' => $code, 'type' => 'client', 'message' => $message],
         );
     }
 

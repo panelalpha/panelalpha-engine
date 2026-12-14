@@ -73,7 +73,7 @@ final class TaskJobQueue
                     continue;
                 }
                 DB::table($table)->where('id', $row->id)->delete();
-                app('queue.failer')->log('database', $queue, (string) $row->payload, new \RuntimeException(TaskReconciler::ORPHAN_MESSAGE));
+                app('queue.failer')->log('database', $queue, (string) $row->payload, new \RuntimeException(TaskReconciler::interruptedMessage($task)));
             }
         } catch (\Throwable $e) {
             Log::warning('Could not drop the queue row of retired task '.$task->id.': '.$e->getMessage());

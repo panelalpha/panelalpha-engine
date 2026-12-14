@@ -23,6 +23,19 @@ final class TaskReconciler
 {
     public const ORPHAN_MESSAGE = DeployLogger::INTERRUPTED_MESSAGE;
 
+    private const GONE = ' stopped without finishing — the engine process running it is gone. '
+        .'This usually means the host restarted or ran out of memory. ';
+
+    public const BACKUP_INTERRUPTED = 'The backup'.self::GONE.'Run the backup again.';
+
+    public const RESTORE_INTERRUPTED = 'The restore'.self::GONE.'Restore the backup again.';
+
+    public const BACKUP_DELETE_INTERRUPTED = 'Deleting the backup'.self::GONE.'Delete the backup again.';
+
+    public const STAGING_INTERRUPTED = 'The staging copy'.self::GONE.'Create the staging copy again.';
+
+    public const PUSH_INTERRUPTED = 'The push'.self::GONE.'Push again.';
+
     public const RETIRED_ORPHANED = 'orphaned';
 
     public const RETIRED_CANCELLED = 'cancelled';
@@ -215,9 +228,23 @@ final class TaskReconciler
             return;
         }
 
-        self::retireWithoutVerdict($task);
-        self::recordOnTheCreatedProject($task, self::ORPHAN_MESSAGE);
-        self::failWhatTheJobWasWriting($task, self::ORPHAN_MESSAGE);
+        $message = self::interruptedMessage($task);
+        self::retireWithoutVerdict($task, $message);
+        self::recordOnTheCreatedProject($task, $message);
+        self::failWhatTheJobWasWriting($task, $message);
+    }
+
+    /** Why a task whose worker died stopped, in the words of the job it ran: a backup has nothing to deploy again. */
+    public static function interruptedMessage(Task $task): string
+    {
+        return match ($task->job_type) {
+            CreateBackup::class => self::BACKUP_INTERRUPTED,
+            RestoreBackup::class => self::RESTORE_INTERRUPTED,
+            DeleteBackup::class => self::BACKUP_DELETE_INTERRUPTED,
+            CreateStaging::class => self::STAGING_INTERRUPTED,
+            PushState::class => self::PUSH_INTERRUPTED,
+            default => self::ORPHAN_MESSAGE,
+        };
     }
 
     /**
@@ -369,9 +396,9 @@ final class TaskReconciler
      * Interrupted with no verdict anywhere, so none is invented: `cancelled` is what this
      * engine already means by "stopped without a verdict".
      */
-    private static function retireWithoutVerdict(Task $task): void
+    private static function retireWithoutVerdict(Task $task, string $message): void
     {
-        $task->details = array_merge($task->details ?? [], ['reconciled' => self::ORPHAN_MESSAGE]);
+        $task->details = array_merge($task->details ?? [], ['reconciled' => $message]);
         $task->markCancelled();
         Log::warning('Task '.$task->id.' for '.$task->username
             .' was retired: its job is no longer in the queue and nothing finished it.');

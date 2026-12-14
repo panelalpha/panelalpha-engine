@@ -90,7 +90,7 @@ class InterruptedBackupAndStagingTest extends TestCase
                 'delete' => $backup->deleteStatus(),
             };
             $this->assertSame('failed', $status, $job);
-            $this->assertSame(TaskReconciler::ORPHAN_MESSAGE, $backup->error, $job);
+            $this->assertSame(TaskReconciler::interruptedMessage($task), $backup->error, $job);
         }
     }
 
@@ -107,7 +107,7 @@ class InterruptedBackupAndStagingTest extends TestCase
 
         $backup->refresh();
         $this->assertSame('failed', $backup->backupStatus());
-        $this->assertSame(TaskReconciler::ORPHAN_MESSAGE, $backup->error);
+        $this->assertSame(TaskReconciler::BACKUP_INTERRUPTED, $backup->error);
         $this->assertSame(0, BackupItem::query()->where('backup_id', $backup->id)->count());
     }
 
@@ -177,7 +177,7 @@ class InterruptedBackupAndStagingTest extends TestCase
         $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
         $target = User::findByUsername('stg1');
         $this->assertSame('failed', $target?->asyncStatus()['push'] ?? null);
-        $this->assertSame(TaskReconciler::ORPHAN_MESSAGE, $target?->getDetails()['error'] ?? null);
+        $this->assertSame(TaskReconciler::PUSH_INTERRUPTED, $target?->getDetails()['error'] ?? null);
     }
 
     public function test_a_push_that_settled_before_the_sweep_is_left_as_it_ended(): void
