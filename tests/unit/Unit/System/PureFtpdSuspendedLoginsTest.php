@@ -43,4 +43,13 @@ class PureFtpdSuspendedLoginsTest extends TestCase
     {
         $this->assertSame(self::PASSWD, PureFtpd::withLoginsEnabled(self::PASSWD, 100, false));
     }
+
+    public function test_the_logins_to_turn_are_the_uid_s_own_not_yet_in_the_state_asked_for(): void
+    {
+        $this->assertSame(['shop_ftp', 'shop_logs'], PureFtpd::loginsToTurn(self::PASSWD, 1001, false));
+        $this->assertSame([], PureFtpd::loginsToTurn(self::PASSWD, 1001, true));
+        $this->assertSame([], PureFtpd::loginsToTurn(PureFtpd::withLoginsEnabled(self::PASSWD, 1001, false), 1001, false));
+        $this->assertSame(['shop_ftp', 'shop_logs'], PureFtpd::loginsToTurn(PureFtpd::withLoginsEnabled(self::PASSWD, 1001, false), 1001, true));
+        $this->assertSame([], PureFtpd::loginsToTurn(self::PASSWD, 100, false));
+    }
 }

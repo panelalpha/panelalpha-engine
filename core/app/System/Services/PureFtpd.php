@@ -57,25 +57,39 @@ class PureFtpd
 
     /**
      * Turns every FTP login of the account's uid off while its project is suspended, and back on. pure-ftpd keeps no
-     * state of its own for this. The passwd file is changed under the lock every pure-pw write takes, and the database
-     * is rebuilt from it; turning off ends the open sessions too, since a session keeps its rights.
+     * state of its own for this. The passwd file is the ftp service's: the engine reads it to find the uid's logins,
+     * and the service changes them ({@see lockLogins()}), since the broker refuses the engine a write there. Turning
+     * off ends the open sessions too, since a session keeps its rights.
      *
      * @throws DockerErrorException
      */
     public function setLoginsEnabled(int $uid, bool $enabled): void
     {
-        $this->locked(function () use ($uid, $enabled): void {
-            $path = $this->passwdPath();
-            $current = $this->system->filesystem()->fileGetContents($path);
-            $changed = self::withLoginsEnabled($current, $uid, $enabled);
-            if ($changed !== $current) {
-                $this->system->filesystem()->filePutContents($path, $changed);
-                $this->system->exec($this->services()->ftpMakeDatabase());
-            }
-        });
+        $logins = self::loginsToTurn($this->system->filesystem()->fileGetContents($this->passwdPath()), $uid, $enabled);
+        if ($logins !== []) {
+            $this->lockLogins($logins, ! $enabled);
+        }
         if (! $enabled) {
             $this->endSessions($uid);
         }
+    }
+
+    /**
+     * The logins of $uid in $passwd that are not yet in the state asked for.
+     *
+     * @return list<string>
+     */
+    public static function loginsToTurn(string $passwd, int $uid, bool $enabled): array
+    {
+        $after = explode("\n", self::withLoginsEnabled($passwd, $uid, $enabled));
+        $logins = [];
+        foreach (explode("\n", $passwd) as $i => $line) {
+            if ($line !== $after[$i]) {
+                $logins[] = explode(':', $line, 2)[0];
+            }
+        }
+
+        return $logins;
     }
 
     /** $passwd with the hash of each login of $uid marked off ({@see SUSPENDED_MARK}) or unmarked. */
