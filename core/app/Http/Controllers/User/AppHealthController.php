@@ -18,6 +18,24 @@ use OpenApi\Attributes as OA;
  */
 class AppHealthController extends Controller
 {
+    /** Checks running at once across every caller: each holds a PHP-FPM worker of the pool the REST API and MCP share. */
+    public const CONCURRENT_CHECKS = 4;
+
+    /** The most one check's attempts wait on the app's answer, timeout times attempts. */
+    public const PROBE_SECONDS = 30;
+
+    /** The ceiling of the port probe, whatever number of ports the app publishes. */
+    public const CEILING_SECONDS = 90;
+
+    /** A check's slot outlives any check; one a dead worker held frees itself after this. */
+    public const SLOT_SECONDS = 300;
+
+    /** The attempts kept from those asked, so that timeout times attempts stays within {@see PROBE_SECONDS}. */
+    public static function attemptsWithin(int $timeout, int $attempts): int
+    {
+        return max(1, min($attempts, intdiv(self::PROBE_SECONDS, max(1, $timeout))));
+    }
+
     private function getDind(string $username): Dind
     {
         $user = $this->projectOr404($username);
@@ -49,7 +67,9 @@ class AppHealthController extends Controller
             .'whether something answered, but whether what answered is the application - a static site that has lost '
             .'its front page answers 404 on `/` while every other page works. Each check names a stable id, the group it came from, and where it can be said, '
             .'what to do about it. `serving` is the one-word summary: `ok`, or what is being served instead. '
-            .'A `secrets-readable` warning names stored secrets that cannot be decoded.',
+            .'A `secrets-readable` warning names stored secrets that cannot be decoded. '
+            .'Fewer attempts run than asked when `timeout` times `attempts` exceeds 30 seconds, and at most 4 checks run '
+            .'at once across every caller.',
         x: ['mcp-description' => 'Probes the app on its published ports from inside its container, bypassing domain, '
             .'DNS, TLS and proxy. `healthy`: the app answered (false for the engine\'s placeholder page; null: no port published). `serving`: whether it '
             .'is the app - `ok`, or what answered instead; `checks` say why and what to do. It returns that status '
@@ -98,6 +118,7 @@ class AppHealthController extends Controller
                     ], type: 'object'),
                 ],
             )),
+            new OA\Response(response: 429, description: 'As many checks as the engine runs at once are already running; try again after Retry-After', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function show(string $username, Request $request): JsonResponse
@@ -114,9 +135,11 @@ class AppHealthController extends Controller
         ]);
 
         $dind = $this->getDind($username);
+        $timeout = (int) ($params['timeout'] ?? 5);
         $report = $dind->appHealth()->check(
-            (int) ($params['timeout'] ?? 5),
-            (int) ($params['attempts'] ?? 3),
+            $timeout,
+            self::attemptsWithin($timeout, (int) ($params['attempts'] ?? 3)),
+            ceiling: self::CEILING_SECONDS,
         );
         $secrets = AppHealth::unreadableSecretsCheck($dind->userModel());
         if ($secrets !== null) {

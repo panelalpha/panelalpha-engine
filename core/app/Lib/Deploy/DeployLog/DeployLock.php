@@ -209,11 +209,25 @@ final class DeployLock
     }
 
     /**
-     * An account that writes no deploy log keeps no directory for one.
+     * An account that writes no deploy log keeps no directory for one. A delete removes the account's logs, this file
+     * with them, before it lets go: what the path names by then is the lock of a project made again under the name,
+     * and removing it makes that project's running deploy look like one whose process is gone.
      */
     private function removeLockDirectory(): void
     {
+        if (! $this->pathNamesHeldFile()) {
+            return;
+        }
         @unlink($this->paths->lock());
         @rmdir($this->paths->directory());
+    }
+
+    private function pathNamesHeldFile(): bool
+    {
+        $held = is_resource($this->handle) ? @fstat($this->handle) : false;
+        clearstatcache(true, $this->paths->lock());
+        $named = @stat($this->paths->lock());
+
+        return is_array($held) && is_array($named) && $held['dev'] === $named['dev'] && $held['ino'] === $named['ino'];
     }
 }

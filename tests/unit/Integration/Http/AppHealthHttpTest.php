@@ -2,8 +2,13 @@
 
 namespace Tests\Integration\Http;
 
+use App\Http\Controllers\User\AppHealthController;
 use App\Http\Middleware\Authenticate;
+use App\Http\Middleware\LimitConcurrentRequests;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Route;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\ScriptedBroker;
 use Tests\TestCase;
@@ -69,6 +74,49 @@ class AppHealthHttpTest extends TestCase
         $this->getJson('/api/projects/shop/app/health?timeout=60&attempts=0')
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['timeout', 'attempts']);
+    }
+
+    /** A probe holds a PHP-FPM worker while the app keeps it waiting: a burst of them must not take the whole pool. */
+    public function test_only_a_few_health_checks_run_at_once_across_every_caller(): void
+    {
+        $route = Route::getRoutes()->match(Request::create('/api/projects/shop/app/health', 'GET'));
+        $limits = array_values(array_filter(
+            $route->gatherMiddleware(),
+            static fn (mixed $middleware): bool => is_string($middleware) && str_starts_with($middleware, LimitConcurrentRequests::class.':app-health,'),
+        ));
+
+        $this->assertCount(1, $limits);
+        [, $arguments] = explode(':', $limits[0], 2);
+        [, $limit] = explode(',', $arguments);
+        $this->assertGreaterThanOrEqual(1, (int) $limit);
+        $this->assertLessThanOrEqual(4, (int) $limit);
+    }
+
+    public function test_a_check_over_the_limit_is_refused_before_anything_is_probed(): void
+    {
+        $this->makeUser('shop', ['template' => 'dind', 'UID' => 1001, 'GID' => 1001]);
+        // Every slot a limit as large as the whole worker pool could have.
+        for ($slot = 1; $slot <= 16; $slot++) {
+            $this->assertTrue(Cache::lock('concurrent-requests:app-health'.$slot, 60, 'other-worker')->get());
+        }
+
+        $this->getJson('/api/projects/shop/app/health')
+            ->assertStatus(429)
+            ->assertHeader('Retry-After');
+        $this->assertSame([], $this->broker->requests());
+    }
+
+    public function test_one_check_waits_on_the_app_a_bounded_time_whatever_it_asks(): void
+    {
+        foreach (range(1, 30) as $timeout) {
+            foreach (range(1, 10) as $attempts) {
+                $kept = AppHealthController::attemptsWithin($timeout, $attempts);
+                $this->assertGreaterThanOrEqual(1, $kept);
+                $this->assertLessThanOrEqual($attempts, $kept);
+                $this->assertLessThanOrEqual(max($timeout, AppHealthController::PROBE_SECONDS), $timeout * $kept, "timeout={$timeout} attempts={$attempts}");
+            }
+        }
+        $this->assertSame(3, AppHealthController::attemptsWithin(5, 3), 'the default stays as it is');
     }
 
     public function test_a_project_that_is_not_a_container_project_is_refused(): void

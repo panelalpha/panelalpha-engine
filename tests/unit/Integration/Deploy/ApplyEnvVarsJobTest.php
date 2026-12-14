@@ -10,10 +10,13 @@ use App\Models\Admin;
 use App\Models\PersonalAccessToken;
 use App\Models\Setting;
 use App\Models\Task;
+use App\Models\TaskLog;
 use App\Models\User;
 use App\System;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
+use App\System\Project\Dind\AbstractApplication;
+use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\ComposeWriter;
 use App\System\Project\Runtime;
 use Illuminate\Support\Facades\Crypt;
@@ -67,6 +70,79 @@ class ApplyEnvVarsJobTest extends TestCase
         $this->assertSame(Task::STATUS_FAILED, $task->status);
     }
 
+    /** A PATH or PORT the app cannot run with: compose starts the container and nothing serves. */
+    public function test_an_app_that_does_not_run_with_the_new_variables_fails_the_task_and_marks_the_project(): void
+    {
+        $user = $this->deployedDindUser(['PORT' => '9999']);
+        $runtime = $this->runtimeExpecting(['PORT' => '9999'], [], 0, 'The application is restarting, not running. It exits with code 127.');
+
+        $task = $this->runJob($user, $runtime, [], 'did not start with the new environment variables');
+
+        $this->assertSame(Task::STATUS_FAILED, $task->status);
+        $this->assertStringContainsString('It exits with code 127.', (string) ($task->details['error'] ?? ''));
+        $this->assertNotEmpty(preg_grep('/It exits with code 127\./', self::taskLogLines($task)), 'the task log says why');
+        $this->assertSame('partial', $user->refresh()->getDeploymentStatus());
+        $this->assertSame(['env_vars_app_not_running'], self::warningCodes($user));
+    }
+
+    public function test_a_failed_compose_up_says_why_in_the_task_log_and_marks_the_project(): void
+    {
+        $user = $this->deployedDindUser(['PATH' => '/nowhere']);
+        $runtime = $this->runtimeExpecting(['PATH' => '/nowhere'], [], 1);
+
+        $task = $this->runJob($user, $runtime, [], 'compose up boom');
+
+        $this->assertSame(Task::STATUS_FAILED, $task->status);
+        $this->assertNotEmpty(preg_grep('/compose up boom/', self::taskLogLines($task)), 'the task log says why');
+        $this->assertSame('partial', $user->refresh()->getDeploymentStatus());
+        $this->assertSame(['env_vars_app_not_running'], self::warningCodes($user));
+    }
+
+    /** Whether the next deploy installs or upgrades reads the status, so a project never deployed keeps its own. */
+    public function test_an_apply_on_a_project_never_deployed_keeps_its_status(): void
+    {
+        $user = $this->dindUser(['PATH' => '/nowhere']);
+        $user->setDetails(['deployment_status' => 'failed']);
+        $user->save();
+
+        $task = $this->runJob($user, $this->runtimeExpecting(['PATH' => '/nowhere'], [], 1), [], 'compose up boom');
+
+        $this->assertSame(Task::STATUS_FAILED, $task->status);
+        $this->assertSame('failed', $user->refresh()->getDeploymentStatus());
+        $this->assertSame(['env_vars_app_not_running'], self::warningCodes($user));
+    }
+
+    public function test_an_apply_the_app_runs_with_takes_back_the_warning_an_earlier_one_left(): void
+    {
+        $user = $this->dindUser([]);
+        $user->setDetails(['deployment_status' => 'partial', 'deployment_warnings' => [
+            ['code' => 'env_vars_app_not_running', 'message' => 'The app did not start with the new environment variables.'],
+        ]]);
+        $user->save();
+
+        $task = $this->runJob($user, $this->runtimeExpecting([], [], 0, null), []);
+
+        $this->assertSame(Task::STATUS_COMPLETED, $task->status);
+        $this->assertSame('success', $user->refresh()->getDeploymentStatus());
+        $this->assertSame([], self::warningCodes($user));
+    }
+
+    public function test_an_apply_the_app_runs_with_keeps_the_warnings_of_the_deploy(): void
+    {
+        $user = $this->dindUser([]);
+        $user->setDetails(['deployment_status' => 'partial', 'deployment_warnings' => [
+            ['code' => 'app_not_answering', 'message' => 'The application does not answer.'],
+            ['code' => 'env_vars_app_not_running', 'message' => 'The app did not start with the new environment variables.'],
+        ]]);
+        $user->save();
+
+        $task = $this->runJob($user, $this->runtimeExpecting([], [], 0, null), []);
+
+        $this->assertSame(Task::STATUS_COMPLETED, $task->status);
+        $this->assertSame('partial', $user->refresh()->getDeploymentStatus());
+        $this->assertSame(['app_not_answering'], self::warningCodes($user));
+    }
+
     public function test_it_holds_the_deploy_lock_while_it_applies(): void
     {
         $user = $this->dindUser(['FOO' => 'bar']);
@@ -86,6 +162,7 @@ class ApplyEnvVarsJobTest extends TestCase
             'stderr' => '',
             'exit_code' => 0,
         ]);
+        $runtime->shouldReceive('app')->andReturn(null);
 
         $task = $this->runJob($user, $runtime, []);
 
@@ -251,6 +328,16 @@ class ApplyEnvVarsJobTest extends TestCase
         return $process;
     }
 
+    /** @param  array<string, string>  $envVars */
+    private function deployedDindUser(array $envVars): User
+    {
+        $user = $this->dindUser($envVars);
+        $user->setDetails(['deployment_status' => 'success', 'deployed_before' => true]);
+        $user->save();
+
+        return $user;
+    }
+
     /**
      * @param  array<string, string>  $details
      */
@@ -285,8 +372,9 @@ class ApplyEnvVarsJobTest extends TestCase
     /**
      * @param  array<string, string>  $vars
      * @param  list<string>  $replaced
+     * @param  ?string  $notRunning  why the started app does not run, as the health check says it; null for no app to check
      */
-    private function runtimeExpecting(array $vars, array $replaced, int $exitCode): Dind
+    private function runtimeExpecting(array $vars, array $replaced, int $exitCode, ?string $notRunning = null): Dind
     {
         $writer = Mockery::mock(ComposeWriter::class);
         $writer->shouldReceive('mergeAccountEnv')->once()->with($vars, $replaced);
@@ -301,8 +389,31 @@ class ApplyEnvVarsJobTest extends TestCase
             'stderr' => $exitCode === 0 ? '' : 'compose up boom',
             'exit_code' => $exitCode,
         ]);
+        if ($notRunning === null) {
+            $runtime->shouldReceive('app')->andReturn(null);
+
+            return $runtime;
+        }
+        $health = Mockery::mock(AppHealth::class);
+        $health->shouldReceive('startFailure')->andReturn($notRunning);
+        $runtime->shouldReceive('app')->andReturn(Mockery::mock(AbstractApplication::class));
+        $runtime->shouldReceive('appHealth')->andReturn($health);
 
         return $runtime;
+    }
+
+    /** @return list<string> */
+    private static function taskLogLines(Task $task): array
+    {
+        return TaskLog::query()->where('task_id', $task->id)->orderBy('id')->pluck('log')
+            ->map(static fn (string $log): string => (string) (json_decode($log, true)['msg'] ?? $log))
+            ->all();
+    }
+
+    /** @return list<string> */
+    private static function warningCodes(User $user): array
+    {
+        return array_column($user->refresh()->getDeploymentWarnings(), 'code');
     }
 
     private function bindRuntime(User $user, Dind $runtime): void

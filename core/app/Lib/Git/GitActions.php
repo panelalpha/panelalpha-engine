@@ -327,10 +327,26 @@ class GitActions
         }
         $rebuild = app(ProjectRebuild::class);
         $rebuild->assertIdle($user);
+        if (self::pullDeploysAgain($user, $git, $action)) {
+            return $rebuild->whileIdle($user, fn (): Task => $rebuild->queue($user, ProjectRebuild::REBUILD, null, null, null));
+        }
         $this->assertChangeAllowedWhereGitRuns($git, $action, $params);
         $input = $this->queuedInput($git, $action, $params);
 
         return $rebuild->whileIdle($user, fn (): Task => $rebuild->queue($user, $action, null, null, null, $input));
+    }
+
+    /**
+     * A first deploy that failed before its clone (a full disk, an engine restart) leaves no checkout to pull into, so
+     * the pull deploys the project from its repository again. A project that served keeps the refusal: its checkout
+     * going missing is a fault to see, not something a fresh clone should hide.
+     */
+    private static function pullDeploysAgain(User $user, Git $git, string $action): bool
+    {
+        return $action === ProjectRebuild::GIT_PULL
+            && $user->getDeploymentStatus() === 'failed'
+            && ! $user->hasDeployedBefore()
+            && ! $git->hasRepository();
     }
 
     /**

@@ -163,6 +163,42 @@ class DeployLockTest extends TestCase
         $this->assertNull(DeployLock::heldBy($this->username));
     }
 
+    /**
+     * A delete removes the account's logs, its lock file with them, and then the row: a project made again under the name
+     * deploys while the delete is still finishing. The delete letting go of its lock must leave the new deploy's lock
+     * file alone, or the deploy reads as one whose process is gone and the reconcile closes it as failed mid-build.
+     */
+    public function test_a_delete_letting_go_leaves_the_lock_of_a_deploy_started_after_its_logs_went(): void
+    {
+        $username = 'lock-' . bin2hex(random_bytes(6));
+        $delete = DeployLock::acquireFor($username, DeployLock::HOLDER_DELETE);
+        DeployLogger::deleteUserLogs($username);
+        $deploy = DeployLogger::start($username);
+
+        try {
+            $delete->release();
+
+            $this->assertFileExists((new DeployLogPaths($username))->lock());
+            $this->assertTrue(DeployLogger::isLockedFor($username));
+            $this->assertNull(DeployLogger::settleOrphaned($username), 'a deploy whose process runs is not closed');
+            $this->assertSame(DeployLogger::STATUS_RUNNING, DeployLogger::readLatestFor($username)['status']);
+        } finally {
+            $deploy->finish(DeployLogger::STATUS_SUCCESS);
+            DeployLogger::deleteUserLogs($username);
+        }
+    }
+
+    public function test_a_lock_that_made_its_directory_still_removes_it_on_release(): void
+    {
+        $username = 'lock-' . bin2hex(random_bytes(6));
+        $paths = new DeployLogPaths($username);
+
+        DeployLock::acquireFor($username, DeployLock::HOLDER_DELETE)->release();
+
+        $this->assertFileDoesNotExist($paths->lock());
+        $this->assertDirectoryDoesNotExist($paths->directory());
+    }
+
     public function test_the_wait_for_a_delete_ends_after_its_seconds(): void
     {
         $delete = DeployLock::acquireFor($this->username, DeployLock::HOLDER_DELETE);

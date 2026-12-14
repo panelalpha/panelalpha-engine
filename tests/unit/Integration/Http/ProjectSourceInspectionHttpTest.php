@@ -2,12 +2,15 @@
 
 namespace Tests\Integration\Http;
 
+use App\Exceptions\DeployBusyException;
 use App\Http\Middleware\Authenticate;
+use App\Jobs\DeployProject;
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Workload\Workload;
+use App\Models\Task;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
@@ -128,6 +131,45 @@ class ProjectSourceInspectionHttpTest extends TestCase
 
     public function test_a_subdirectory_that_is_not_there_is_refused(): void
     {
+        $this->getJson('/api/projects/shop/inspect?subdirectory=missing')
+            ->assertUnprocessable()
+            ->assertJsonPath('problems.0.field', 'project');
+    }
+
+    /**
+     * A create's deploy writes ~/project part way through. Before that the project is being deployed, not a project
+     * whose files cannot be read.
+     */
+    public function test_a_project_whose_deploy_has_not_written_its_files_yet_is_busy_with_that_deploy(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->home . '/project'));
+        $deploy = Task::start(jobType: DeployProject::class, queue: 'default', username: 'shop', details: []);
+
+        foreach ([
+            $this->getJson('/api/projects/shop/inspect'),
+            $this->postJson('/api/source/inspect', ['source' => 'shop', 'type' => 'project']),
+        ] as $response) {
+            $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
+            $response->assertJsonPath('code', DeployBusyException::TASK)
+                ->assertJsonPath('task_id', $deploy->id)
+                ->assertJsonPath('problems.0.task_id', $deploy->id);
+        }
+    }
+
+    public function test_a_project_with_no_files_and_no_deploy_is_still_unreadable(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->home . '/project'));
+        Task::start(jobType: DeployProject::class, queue: 'default', username: 'other', details: []);
+
+        $this->getJson('/api/projects/shop/inspect')
+            ->assertUnprocessable()
+            ->assertJsonPath('problems.0.code', 'project_unreadable');
+    }
+
+    public function test_a_subdirectory_that_is_not_there_is_refused_while_a_deploy_runs_too(): void
+    {
+        Task::start(jobType: DeployProject::class, queue: 'default', username: 'shop', details: []);
+
         $this->getJson('/api/projects/shop/inspect?subdirectory=missing')
             ->assertUnprocessable()
             ->assertJsonPath('problems.0.field', 'project');

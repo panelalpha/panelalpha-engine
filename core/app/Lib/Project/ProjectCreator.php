@@ -260,6 +260,10 @@ class ProjectCreator
             $this->inspection = self::inspectRepository($params, $input);
             self::refuseUnknownRecipe($this->inspection);
         }
+        // An inspection judged the recipe against the repository's own files too; without one, nothing is on disk yet.
+        if ($this->inspection === null || $this->inspection->skipped !== null) {
+            RecipeChoiceInput::refuseUnknown(RecipeChoiceInput::parse($input->recipe), null, $params['git_repo'] ?? null);
+        }
 
         return self::saveUnderAllocatedDomain($params, $input->nameField, $input->envVars, $followUp);
     }
@@ -550,8 +554,8 @@ class ProjectCreator
 
     /**
      * The file list it read holds the repository's own `.panelalpha` recipes whole, so a recipe id neither they nor
-     * this engine have can never deploy and is refused before the account is made. Not inspected, the id is left to
-     * the deploy, which reads the clone.
+     * this engine have can never deploy and is refused before the account is made. Not inspected, the id is held
+     * to this engine's recipes ({@see RecipeChoiceInput::refuseUnknown()}).
      *
      * @throws ProblemException
      */

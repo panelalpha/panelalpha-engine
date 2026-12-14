@@ -776,6 +776,7 @@ class DeployLogger
     /**
      * A deploy already closed is left as it is, and so is the one that took latest.json over after it: a caller finishing
      * again once a coalesced push has started its own deploy would otherwise end that one, and write a second verdict here.
+     * One {@see settleOrphaned()} closed as gone while this process still ran it is closed again with what really happened.
      *
      * @param  list<Finding>  $warnings
      */
@@ -784,7 +785,7 @@ class DeployLogger
         $this->flushBuffers();
 
         $latest = $this->ownLatest();
-        if ($latest === null || ($latest['finished_at'] ?? null) !== null) {
+        if ($latest === null || (($latest['finished_at'] ?? null) !== null && ! self::closedAsInterrupted($latest))) {
             return;
         }
         [$status, $error] = $this->settleStatus($latest, $status, $error);
@@ -813,6 +814,14 @@ class DeployLogger
         } finally {
             unset(self::$masked[$this->deployId], self::$imageBuildMemory[$this->deployId]);
         }
+    }
+
+    /** @param  array<string, mixed>  $latest */
+    private static function closedAsInterrupted(array $latest): bool
+    {
+        $failure = $latest['failure'] ?? null;
+
+        return is_array($failure) && ($failure['code'] ?? null) === self::INTERRUPTED;
     }
 
     /**

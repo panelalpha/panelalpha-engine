@@ -195,6 +195,38 @@ class DeployLoggerOrphanTest extends TestCase
         return $username;
     }
 
+    /** A deploy closed as gone while its process still runs ends with that process's own verdict, not the interrupted one. */
+    public function test_a_deploy_closed_as_gone_while_it_ran_records_its_real_end(): void
+    {
+        $username = $this->username();
+        $logger = DeployLogger::start($username);
+        $logger->stage(DeployLogger::STAGE_RUNNING);
+        (new \ReflectionMethod(DeployLogger::class, 'closeOrphanedStatus'))->invoke(null, DeployLogger::current($username));
+        $this->assertSame(DeployLogger::STATUS_FAILED, DeployLogger::readLatestFor($username)['status']);
+
+        $logger->dim('Container project-app-1 Started');
+        $logger->finish(DeployLogger::STATUS_SUCCESS);
+
+        $latest = DeployLogger::readLatestFor($username);
+        $this->assertSame(DeployLogger::STATUS_SUCCESS, $latest['status']);
+        $this->assertNull($latest['error']);
+        $this->assertNull($latest['failure']);
+        $lines = array_column(DeployLogger::current($username)->read()['lines'], 'msg');
+        $this->assertContains('Deploy finished successfully', $lines);
+    }
+
+    public function test_a_deploy_that_finished_keeps_its_verdict_when_finished_again(): void
+    {
+        $username = $this->username();
+        $logger = DeployLogger::start($username);
+        $logger->finish(DeployLogger::STATUS_FAILED, 'The build failed.');
+
+        $logger->finish(DeployLogger::STATUS_SUCCESS);
+
+        $this->assertSame(DeployLogger::STATUS_FAILED, DeployLogger::readLatestFor($username)['status']);
+        $this->assertSame('The build failed.', DeployLogger::readLatestFor($username)['error']);
+    }
+
     public function test_a_dry_run_reports_without_closing(): void
     {
         $username = $this->diedMidBuild();

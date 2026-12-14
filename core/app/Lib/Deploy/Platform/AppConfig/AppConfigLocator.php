@@ -27,17 +27,21 @@ final class AppConfigLocator
     /**
      * Every place an app config could be, most specific first.
      * The engine's pages from before the directories are still read, so one an operator wrote on a host keeps working.
+     * With no `$projectDir`, for a source not on disk yet, only the places the engine keeps for `$gitUrl`.
      *
      * @return list<array{path: string, kind: string, origin: string}>
      */
-    public static function candidates(string $projectDir, ?string $gitUrl = null): array
+    public static function candidates(?string $projectDir, ?string $gitUrl = null): array
     {
-        $project = rtrim($projectDir, '/');
-        $candidates = [
-            ['path' => $project.'/'.AppConfigDirectory::DIRNAME, 'kind' => self::KIND_DIRECTORY, 'origin' => self::ORIGIN_REPOSITORY],
-            ['path' => $project.'/'.AppConfig::MARKDOWN_FILENAME, 'kind' => self::KIND_MARKDOWN, 'origin' => self::ORIGIN_REPOSITORY],
-            ['path' => $project.'/'.AppConfig::YAML_FILENAME, 'kind' => self::KIND_YAML, 'origin' => self::ORIGIN_REPOSITORY],
-        ];
+        $candidates = [];
+        if ($projectDir !== null) {
+            $project = rtrim($projectDir, '/');
+            $candidates = [
+                ['path' => $project.'/'.AppConfigDirectory::DIRNAME, 'kind' => self::KIND_DIRECTORY, 'origin' => self::ORIGIN_REPOSITORY],
+                ['path' => $project.'/'.AppConfig::MARKDOWN_FILENAME, 'kind' => self::KIND_MARKDOWN, 'origin' => self::ORIGIN_REPOSITORY],
+                ['path' => $project.'/'.AppConfig::YAML_FILENAME, 'kind' => self::KIND_YAML, 'origin' => self::ORIGIN_REPOSITORY],
+            ];
+        }
 
         $slug = is_string($gitUrl) && $gitUrl !== '' ? RepoUrl::slug($gitUrl) : null;
         if ($slug === null) {
@@ -74,7 +78,7 @@ final class AppConfigLocator
      */
     public static function findCandidate(
         AppConfigSource $source,
-        string $projectDir,
+        ?string $projectDir,
         ?string $gitUrl = null
     ): ?array {
         foreach (self::candidates($projectDir, $gitUrl) as $candidate) {

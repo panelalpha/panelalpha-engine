@@ -7,6 +7,7 @@ use App\Lib\Deploy\Health\CheckRunner;
 use App\Lib\Deploy\Health\HealthCheck;
 use App\Lib\Deploy\Workload\WorkerState;
 use App\Lib\Deploy\Workload\Workload;
+use App\Models\Domain;
 use App\Models\User;
 
 /**
@@ -22,7 +23,18 @@ class WorkerHealth
 
     private const LOG_LINES = 10;
 
-    public function __construct(private readonly WorkerProcesses $processes) {}
+    /** Seconds between asks of a name that still answers: the reload the withdraw issued may not have taken effect. */
+    public const RECHECK_DELAYS = [1, 2, 4];
+
+    /**
+     * @param  (\Closure(string): array{code: int, default404: bool})|null  $edge  what the webserver answers for a name over http
+     * @param  (\Closure(int): void)|null  $sleep
+     */
+    public function __construct(
+        private readonly WorkerProcesses $processes,
+        private readonly ?\Closure $edge = null,
+        private readonly ?\Closure $sleep = null,
+    ) {}
 
     /**
      * The report of a worker project, in {@see AppHealth::check()}'s shape: no ports, and `workers` beside the checks.
@@ -36,7 +48,7 @@ class WorkerHealth
             return ['healthy' => false, 'ports' => [], 'error' => 'could not ask Docker about the worker\'s containers'];
         }
 
-        $domain = $workers['check'] === null ? self::domainCheck($user) : null;
+        $domain = $workers['check'] === null ? (self::domainCheck($user) ?? $this->routedNameCheck($user)) : null;
         if ($domain !== null) {
             return [
                 'healthy' => false,
@@ -79,6 +91,55 @@ class WorkerHealth
             'fix' => 'Set the project\'s workload back to web to serve the site, or deploy it again as a worker, which removes the domain.',
             'evidence' => ['domain' => $domain],
         ];
+    }
+
+    /**
+     * The name a worker gave up, still routed to it: its domain record went, but the webserver answers the name with
+     * something other than its own 404, so visitors get an error page while nothing in the record says so. A name
+     * another project has taken since is that project's.
+     *
+     * @return ?array<string, mixed>
+     */
+    private function routedNameCheck(User $user): ?array
+    {
+        $name = trim((string) $user->domain);
+        if ($this->edge === null || ! $user->exists || $name === '' || Domain::domainOrAliasExists($name)) {
+            return null;
+        }
+        $code = $this->answerCode($name);
+        foreach (self::RECHECK_DELAYS as $delay) {
+            if ($code === null) {
+                return null;
+            }
+            ($this->sleep ?? static fn (int $seconds) => sleep($seconds))($delay);
+            $code = $this->answerCode($name);
+        }
+        if ($code === null) {
+            return null;
+        }
+
+        return [
+            'id' => self::CHECK_HAS_DOMAIN,
+            'group' => 'runtime',
+            'status' => CheckResult::STATUS_FAIL,
+            'severity' => HealthCheck::SEVERITY_ERROR,
+            'title' => 'The project runs as a worker, and its domain still points at it.',
+            'detail' => "{$name} still answers HTTP {$code}: the webserver kept its route to the project, and a worker answers no HTTP, so visitors get an error page.",
+            'fix' => 'Set the project\'s workload back to web to serve the site, or deploy it again as a worker, which removes the route.',
+            'evidence' => ['domain' => $name, 'http_code' => $code],
+        ];
+    }
+
+    /** The status the webserver answers for the name, or null when it does not route it or could not be asked. */
+    private function answerCode(string $name): ?int
+    {
+        try {
+            $answer = ($this->edge)($name);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $answer['code'] === 0 || $answer['default404'] ? null : $answer['code'];
     }
 
     /**

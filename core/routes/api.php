@@ -526,7 +526,10 @@ $projectRoutes = function (): void {
     Route::get('/{username}/app/sso-token', [AppUserController::class, 'useAppSsoToken'])
         ->withoutMiddleware('auth:api')
         ->middleware('throttle:app-sso-token');
-    Route::get('/{username}/app/health', [AppHealthController::class, 'show']);
+    // A check holds its PHP-FPM worker while the app keeps it waiting: a burst of them on one project must not take
+    // the pool every other API and MCP call needs.
+    Route::get('/{username}/app/health', [AppHealthController::class, 'show'])
+        ->middleware(LimitConcurrentRequests::using('app-health', AppHealthController::CONCURRENT_CHECKS, AppHealthController::SLOT_SECONDS));
     // The login the engine generated for the app from its recipe's `credentials:`.
     Route::get('/{username}/app-credentials', [AppCredentialsController::class, 'show']);
     Route::get('/{username}/app/info', [AppUserController::class, 'info']);

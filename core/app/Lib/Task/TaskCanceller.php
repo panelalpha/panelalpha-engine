@@ -95,9 +95,10 @@ class TaskCanceller
      * Only the create's own job makes the project's account (the home, the Linux user, the account's stack); the row
      * is written when the create is queued. A project is never kept without an account, so a create cancelled before
      * its job ran has its records removed; nothing on the host was made, so nothing there is touched. A failure leaves
-     * the project as it was and is only logged: the cancel stands.
+     * the project as it was and is only logged: the cancel stands. A create cancelled after its worker took it but
+     * before it set anything up goes the same way ({@see DeployProject}).
      */
-    private static function forgetProjectNeverCreated(Task $task): void
+    public static function forgetProjectNeverCreated(Task $task): void
     {
         try {
             $user = is_string($task->username) ? User::findByUsername($task->username) : null;

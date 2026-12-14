@@ -59,6 +59,7 @@ use App\System\Project\Dind\CpuLimitDeferred;
 use App\System\Project\FileLogins;
 use App\System\Project\PhpHosting;
 use App\System\Project\Runtime;
+use App\System\Project\StoredLimits;
 use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -437,8 +438,10 @@ class UserController extends Controller
                     nullable: true,
                     description: 'Deploy with this recipe instead of the one detection picks. Takes an id '
                         .'from `application.candidates` on POST /source/inspect, and inspecting with the '
-                        .'same id previews exactly what this deploys. An id this engine does not ship '
-                        .'fails the deploy rather than falling back to detection. The recipe is stored on the '
+                        .'same id previews exactly what this deploys. An id that neither this engine nor the '
+                        .'project\'s own `.panelalpha` recipe has is refused with 422 `recipe_unknown` before '
+                        .'anything is created or queued, never falling back to detection; a repository not read '
+                        .'before its first deploy is held to this engine\'s recipes. The recipe is stored on the '
                         .'project: a later deploy that names none, such as a plain rebuild or a push, uses it '
                         .'again, and naming another replaces it.',
                     example: 'php',
@@ -726,8 +729,10 @@ class UserController extends Controller
                     nullable: true,
                     description: 'Deploy with this recipe instead of the one detection picks. Takes an id '
                         .'from `application.candidates` on POST /source/inspect, and inspecting with the '
-                        .'same id previews exactly what this deploys. An id this engine does not ship '
-                        .'fails the deploy rather than falling back to detection. The recipe is stored on the '
+                        .'same id previews exactly what this deploys. An id that neither this engine nor the '
+                        .'project\'s own `.panelalpha` recipe has is refused with 422 `recipe_unknown` before '
+                        .'anything is created or queued, never falling back to detection; a repository not read '
+                        .'before its first deploy is held to this engine\'s recipes. The recipe is stored on the '
                         .'project: a later deploy that names none, such as a plain rebuild or a push, uses it '
                         .'again, and naming another replaces it.',
                     example: 'php',
@@ -781,6 +786,7 @@ class UserController extends Controller
         }
         $plan = DeployPlanInput::parse($request->input(DeployPlanInput::FIELD));
         $recipe = RecipeChoiceInput::parse($request->input(RecipeChoiceInput::FIELD));
+        self::refuseUnknownRecipe($user, $recipe);
         if ($zipPath !== null && $user->getTemplate() === 'dind') {
             $rebuild->assertArchive($user, $zipPath);
         }
@@ -792,6 +798,17 @@ class UserController extends Controller
         return $rebuild->whileIdle($user, fn () => $this->startRedeploy(
             $rebuild, $user, ProjectRebuild::REBUILD, $zipPath, $mode, $plan, $recipe, $stream, $envVars, $request->input('env_vars')
         ));
+    }
+
+    /**
+     * Before the deploy is queued: one refused later leaves a working project marked failed while its old app serves.
+     * The project's own recipe is read from the files it already has.
+     *
+     * @throws ProblemException
+     */
+    private static function refuseUnknownRecipe(User $user, ?string $recipe): void
+    {
+        RecipeChoiceInput::refuseUnknown($recipe, rtrim($user->getHomeDir(), '/').'/project', $user->getGitRepo());
     }
 
     /**
@@ -916,8 +933,10 @@ class UserController extends Controller
                     nullable: true,
                     description: 'Deploy with this recipe instead of the one detection picks. Takes an id '
                         .'from `application.candidates` on POST /source/inspect, and inspecting with the '
-                        .'same id previews exactly what this deploys. An id this engine does not ship '
-                        .'fails the deploy rather than falling back to detection. The recipe is stored on the '
+                        .'same id previews exactly what this deploys. An id that neither this engine nor the '
+                        .'project\'s own `.panelalpha` recipe has is refused with 422 `recipe_unknown` before '
+                        .'anything is created or queued, never falling back to detection; a repository not read '
+                        .'before its first deploy is held to this engine\'s recipes. The recipe is stored on the '
                         .'project: a later deploy that names none, such as a plain rebuild or a push, uses it '
                         .'again, and naming another replaces it.',
                     example: 'php',
@@ -969,6 +988,7 @@ class UserController extends Controller
         ProjectRebuild::refuseArchiveOnGitProject($user);
         $plan = DeployPlanInput::parse($request->input(DeployPlanInput::FIELD));
         $recipe = RecipeChoiceInput::parse($request->input(RecipeChoiceInput::FIELD));
+        self::refuseUnknownRecipe($user, $recipe);
         $rebuild->assertArchive($user, $params['zip_path']);
         $stream = $this->wantsDeployStream($request);
         $envVars = array_key_exists('env_vars', $params)
@@ -1223,7 +1243,7 @@ class UserController extends Controller
                 .'the container is next recreated. `task` is the redeploy a changed `workload` queued', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A new `domain` while a backup or restore of the project is queued or running, or while it is being deleted. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'A new `domain` while a backup or restore of the project is queued or running, or while it is being deleted; `limits_busy` when another change of its limits is still being applied (the limits are saved: send the same request again). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error; on domain: domain_taken when the domain is already on this engine, domain_proxy_zone for a name under panelalpha.online, domain_has_tunnels while the main domain has tunnels other than its own PanelAlpha Online name, domain_rename_failed when the rename itself fails', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -1369,15 +1389,21 @@ class UserController extends Controller
             return $warnings;
         }
 
-        if (array_key_exists('memory_limit', $params)) {
-            $runtime->applyMemoryLimit();
-        }
-        if (array_key_exists('cpu_limit', $params)) {
-            try {
-                $runtime->applyCpuLimit();
-            } catch (CpuLimitDeferred $deferred) {
-                $warnings[] = $deferred->getMessage();
-            }
+        if (array_intersect(array_keys($params), ['memory_limit', 'cpu_limit']) !== []) {
+            $warnings = StoredLimits::apply($project->model(), static function () use ($runtime, $params, $warnings): array {
+                if (array_key_exists('memory_limit', $params)) {
+                    $runtime->applyMemoryLimit();
+                }
+                if (array_key_exists('cpu_limit', $params)) {
+                    try {
+                        $runtime->applyCpuLimit();
+                    } catch (CpuLimitDeferred $deferred) {
+                        $warnings[] = $deferred->getMessage();
+                    }
+                }
+
+                return $warnings;
+            });
         }
 
         return [...$warnings, ...self::appliedAtTheNextRebuild($runtime, $params)];
@@ -1401,6 +1427,10 @@ class UserController extends Controller
             $warnings[] = 'The php-fpm pool settings are saved, but php-fpm keeps its current pool until the project is '
                 .'next rebuilt: rebuild the project to apply them.';
         }
+        if ($runtime instanceof PhpHosting && array_key_exists('redis_config', $params)) {
+            $warnings[] = 'The Redis settings are saved, but Redis keeps its current ones until the project is next '
+                .'rebuilt: rebuild the project to apply them.';
+        }
 
         return $warnings;
     }
@@ -1408,13 +1438,15 @@ class UserController extends Controller
     /** The limit is already saved: a quota that could not be set is a warning, not an error page. */
     private static function quotaApplied(ProjectAggregate $project): bool
     {
-        try {
-            return $project->configureQuota();
-        } catch (\Throwable $e) {
-            Log::warning("Disk limit for project {$project->username()} is NOT enforced: {$e->getMessage()}");
+        return StoredLimits::apply($project->model(), static function () use ($project): bool {
+            try {
+                return $project->configureQuota();
+            } catch (\Throwable $e) {
+                Log::warning("Disk limit for project {$project->username()} is NOT enforced: {$e->getMessage()}");
 
-            return false;
-        }
+                return false;
+            }
+        });
     }
 
     #[OA\Put(
@@ -1638,7 +1670,7 @@ class UserController extends Controller
             )),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE.' send `keep_backups`', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'The delete is refused: a task, deploy, push or main domain rename is working on the project, its staging copy still exists, or a backup it would delete is in a read-only backup container (`backup_container_read_only`; nothing is torn down). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'The delete is refused: a task, deploy, push or main domain rename is working on the project, its staging copy still exists, or a backup it would delete is in a read-only backup container (`backup_container_read_only`; nothing is torn down), or its backup container could not delete it (`backup_delete_failed`, naming the container and its error; the project stays). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error, or a field the delete does not take (`unknown_field`): nothing is deleted', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

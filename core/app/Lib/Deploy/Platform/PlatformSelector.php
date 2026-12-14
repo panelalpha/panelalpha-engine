@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Platform;
 
+use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigLocator;
 use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
 use App\Lib\Deploy\Platform\Probes\ComposeUsableProbe;
@@ -90,16 +91,7 @@ final class PlatformSelector
      */
     private static function fromSource(ProjectContext $context): ?array
     {
-        $hit = AppConfigLocator::findCandidate(
-            new LocalAppConfigSource,
-            $context->projectDir,
-            $context->sourceUrl
-        );
-        $manifest = SourceRecipes::fromAppConfig(
-            $hit['config'] ?? null,
-            $hit === null ? '' : AppConfigLocator::describe($hit),
-            $hit === null ? null : SourceRecipes::checksDirectory($hit['path'])
-        );
+        [$hit, $manifest] = self::sourceManifest($context->projectDir, $context->sourceUrl);
         if ($manifest === null || $hit === null) {
             return null;
         }
@@ -112,6 +104,50 @@ final class PlatformSelector
         $decision['source_recipe_origin'] = AppConfigLocator::origin($hit);
 
         return ['manifest' => $manifest, 'decision' => $decision];
+    }
+
+    /**
+     * Whether a deploy pinned to `$recipe` would find it ({@see pinned()}): Railpack, which the deploy takes before it asks
+     * here, a recipe this engine ships, or the one the app config for this project describes. With no `$projectDir`, for
+     * a source not on disk yet, only what the engine keeps for `$sourceUrl` is read, so a repository's own `.panelalpha`
+     * recipe is not seen. An app config that cannot be read counts as a yes: the deploy then names what is wrong with it.
+     */
+    public static function hasRecipe(string $recipe, ?string $projectDir, ?string $sourceUrl = null): bool
+    {
+        if (trim($recipe) === Strategies::RAILPACK) {
+            return true;
+        }
+        $id = PlatformRegistry::canonicalId(trim($recipe));
+        foreach (PlatformRegistry::all() as $manifest) {
+            if ($manifest->id === $id) {
+                return true;
+            }
+        }
+
+        try {
+            return self::sourceManifest($projectDir, $sourceUrl)[1]?->id === $id;
+        } catch (ManifestException) {
+            return true;
+        }
+    }
+
+    /**
+     * The app config that speaks for this project and the recipe it describes, either null when there is none.
+     *
+     * @return array{0: ?array{config: AppConfig, path: string, kind: string, origin: string}, 1: ?PlatformManifest}
+     *
+     * @throws ManifestException
+     */
+    private static function sourceManifest(?string $projectDir, ?string $sourceUrl): array
+    {
+        $hit = AppConfigLocator::findCandidate(new LocalAppConfigSource, $projectDir, $sourceUrl);
+        $manifest = SourceRecipes::fromAppConfig(
+            $hit['config'] ?? null,
+            $hit === null ? '' : AppConfigLocator::describe($hit),
+            $hit === null ? null : SourceRecipes::checksDirectory($hit['path'])
+        );
+
+        return [$hit, $manifest];
     }
 
     /**

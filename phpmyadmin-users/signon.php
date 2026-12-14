@@ -30,10 +30,7 @@ if ($token) {
         || empty($result->data->username)
         || empty($result->data->password)
     ) {
-        session_destroy();
-        @ob_clean();
-        header('Location: ..');
-        die();
+        signedOut('This phpMyAdmin link has expired or was already used. Open phpMyAdmin again from your control panel.');
     }
 
     session_regenerate_id(true);
@@ -47,7 +44,21 @@ if ($token) {
     die();
 }
 
-session_destroy();
-@ob_clean();
-header('Location: ..');
-die();
+signedOut('You are signed out of phpMyAdmin. Open it again from your control panel.');
+
+/**
+ * Answered here rather than redirected: `..` is the project's own website, and nothing under /phpmyadmin/ opens
+ * without a session. Log out and an expired session both arrive here without a token.
+ */
+function signedOut(string $message): void
+{
+    session_destroy();
+    @ob_clean();
+    http_response_code(200);
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>phpMyAdmin</title></head><body><p>'
+        . htmlspecialchars($message, ENT_QUOTES)
+        . '</p></body></html>';
+    exit;
+}

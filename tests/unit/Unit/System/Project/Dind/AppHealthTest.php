@@ -15,6 +15,16 @@ class AppHealthTest extends TestCase
 
     private const CLIENT = '/usr/local/lib/panelalpha/pa-root';
 
+    /** Each port multiplies the probe's time: a ceiling holds a probe of many silent ports to it. */
+    public function test_a_ceiling_bounds_the_probe_however_many_ports_it_has(): void
+    {
+        $ports = range(8000, 8009);
+
+        $this->assertSame(AppHealth::timeBudget($ports, 5, 3, 2), AppHealth::probeSeconds($ports, 5, 3, 2, null));
+        $this->assertSame(90, AppHealth::probeSeconds($ports, 30, 1, 2, 90));
+        $this->assertSame(AppHealth::timeBudget([8000], 1, 1, 0), AppHealth::probeSeconds([8000], 1, 1, 0, 90));
+    }
+
     public function test_probe_script_probes_every_port_over_loopback(): void
     {
         $script = AppHealth::probeScript([8080, 8443], 4, 2, 1);

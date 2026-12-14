@@ -180,7 +180,7 @@ class AppHealth
      *
      * @return array{healthy: bool|null, ports: list<array{port: int, scheme: ?string, status: string, http_code: ?int, time: ?float, detail: string}>, serving?: string, domain?: array<string, mixed>, checks?: list<array<string, mixed>>, error?: string}
      */
-    public function check(int $timeout = 5, int $attempts = 3, int $delay = 2, bool $waitOnServerError = false, ?DeployLogger $deploy = null): array
+    public function check(int $timeout = 5, int $attempts = 3, int $delay = 2, bool $waitOnServerError = false, ?DeployLogger $deploy = null, ?int $ceiling = null): array
     {
         $user = $this->dind->userModel();
         $workload = self::workloadOf($user);
@@ -188,7 +188,7 @@ class AppHealth
             return $this->dind->workerHealth()->report($user);
         }
 
-        $report = $this->webCheck($timeout, $attempts, $delay, $waitOnServerError, $deploy);
+        $report = $this->webCheck($timeout, $attempts, $delay, $waitOnServerError, $deploy, $ceiling);
 
         return $workload === null || Workload::workerServices($user) === [] ? $report : $this->dind->workerHealth()->withMarkedWorkers($report, $user);
     }
@@ -206,7 +206,7 @@ class AppHealth
     /**
      * @return array{healthy: bool|null, ports: list<array{port: int, scheme: ?string, status: string, http_code: ?int, time: ?float, detail: string}>, serving?: string, domain?: array<string, mixed>, checks?: list<array<string, mixed>>, error?: string}
      */
-    private function webCheck(int $timeout, int $attempts, int $delay, bool $waitOnServerError, ?DeployLogger $deploy): array
+    private function webCheck(int $timeout, int $attempts, int $delay, bool $waitOnServerError, ?DeployLogger $deploy, ?int $ceiling): array
     {
         try {
             $ports = $this->ports();
@@ -222,7 +222,7 @@ class AppHealth
             return ['healthy' => null, 'ports' => []];
         }
 
-        return $this->probePorts($ports, $timeout, $attempts, $delay, $waitOnServerError, $deploy);
+        return $this->probePorts($ports, $timeout, $attempts, $delay, $waitOnServerError, $deploy, $ceiling);
     }
 
     /**
@@ -232,12 +232,12 @@ class AppHealth
      * @param  list<int>  $ports
      * @return array{healthy: bool|null, ports: list<array{port: int, scheme: ?string, status: string, http_code: ?int, time: ?float, detail: string}>, serving?: string, domain?: array<string, mixed>, checks?: list<array<string, mixed>>, error?: string}
      */
-    private function probePorts(array $ports, int $timeout, int $attempts, int $delay, bool $waitOnServerError, ?DeployLogger $deploy): array
+    private function probePorts(array $ports, int $timeout, int $attempts, int $delay, bool $waitOnServerError, ?DeployLogger $deploy, ?int $ceiling): array
     {
         try {
             $raw = $this->runProbe(
                 self::probeScript($ports, $timeout, $attempts, $delay, $this->mainDomain(), $waitOnServerError, $this->httpsPorts()),
-                self::timeBudget($ports, $timeout, $attempts, $delay),
+                self::probeSeconds($ports, $timeout, $attempts, $delay, $ceiling),
                 $deploy
             );
         } catch (DeployCancelledException $e) {
@@ -2373,6 +2373,18 @@ SH;
         $perPort = ($attempts * (2 * max(1, $timeout) + max(0, $delay)));
 
         return 30 + count($ports) * $perPort;
+    }
+
+    /**
+     * {@see timeBudget()}, held to $ceiling when one is given.
+     *
+     * @param  list<int>  $ports
+     */
+    public static function probeSeconds(array $ports, int $timeout, int $attempts, int $delay, ?int $ceiling): int
+    {
+        $budget = self::timeBudget($ports, $timeout, $attempts, $delay);
+
+        return $ceiling === null ? $budget : min($budget, $ceiling);
     }
 
     /**

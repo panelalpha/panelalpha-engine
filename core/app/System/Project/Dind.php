@@ -30,6 +30,7 @@ use App\System\Project\Dind\AppCredentialDelivery;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\AppManager;
 use App\System\Project\Dind\AppPortAlignment;
+use App\System\Project\Dind\AppReachability;
 use App\System\Project\Dind\ComposeWriter;
 use App\System\Project\Dind\ContainerOperations;
 use App\System\Project\Dind\CpuLimitDeferred;
@@ -293,7 +294,12 @@ class Dind implements DeployableDindProject, Runtime
 
     public function workerHealth(): WorkerHealth
     {
-        return new WorkerHealth($this->workerProcesses());
+        return new WorkerHealth(
+            $this->workerProcesses(),
+            fn (string $name): array => AppReachability::parseFingerprint($this->system()->exec(
+                Privileged::host()->edgeProbe($name, ModelsUser::defaultBindIpAddresses()['ipv4'][0] ?? '127.0.0.1', 5, false),
+            )),
+        );
     }
 
     public function appHealth(): AppHealth

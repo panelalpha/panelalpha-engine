@@ -2,15 +2,18 @@
 
 namespace App\Http\Requests;
 
+use App\Exceptions\ProblemException;
 use App\Lib\Deploy\Platform\PlatformSelector;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
+use App\Lib\Deploy\Platform\UnknownRecipeException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 /**
  * The `recipe` field, turned into the choice the deploy will follow: which of the engine's recipes it runs
  * from, where {@see DeployPlanInput} says what it runs. Only the shape is checked here; whether the recipe
- * exists is settled by {@see PlatformSelector}, from the same registry the deploy uses.
+ * exists is settled by {@see PlatformSelector}, from the same registry the deploy uses, and refuseUnknown()
+ * asks it before a deploy is queued.
  */
 final class RecipeChoiceInput
 {
@@ -45,6 +48,31 @@ final class RecipeChoiceInput
         }
 
         return $recipe;
+    }
+
+    /**
+     * A recipe neither this engine nor the project's app config has is a 422 before anything is created or queued:
+     * the deploy refuses it only once it runs, after the account is made, or with a working project marked failed
+     * while its old app still serves.
+     *
+     * @param  ?string  $projectDir  the project's files, whose own recipe may carry an id of its own; null when the
+     *                               source is not on disk yet
+     *
+     * @throws ProblemException 422 recipe_unknown
+     */
+    public static function refuseUnknown(?string $recipe, ?string $projectDir, ?string $sourceUrl = null): void
+    {
+        if ($recipe === null || PlatformSelector::hasRecipe($recipe, $projectDir, $sourceUrl)) {
+            return;
+        }
+
+        throw ProblemException::one(
+            self::FIELD,
+            UnknownRecipeException::CODE,
+            (new UnknownRecipeException($recipe))->getMessage()
+                .' A recipe the source describes for itself in .panelalpha is used without naming it.',
+            ['recipe' => $recipe],
+        );
     }
 
     /**

@@ -7,6 +7,7 @@ use App\Exceptions\ProblemException;
 use App\Exceptions\TaskCancelledException;
 use App\Jobs\Concerns\AttachTask;
 use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Findings\Finding;
 use App\Lib\Project\ApiAccess;
 use App\Models\User;
 use App\Support\JobBudget;
@@ -40,6 +41,9 @@ class ApplyEnvVars implements ShouldQueue
 
     /** An apply queued behind another of the same project's waits this long for it. */
     private const WAIT_FOR_EARLIER_APPLY_SECONDS = 600;
+
+    /** The project's warning while its app does not run with the variables last applied. */
+    public const NOT_RUNNING = 'env_vars_app_not_running';
 
     /** The project's row; null on a job queued before it was recorded. */
     public ?int $userId = null;
@@ -110,17 +114,73 @@ class ApplyEnvVars implements ShouldQueue
     private function restartWithEnvironment(Dind $runtime, User $user): void
     {
         $api = new ApiAccess($runtime->system());
+        $this->logTaskStep('Writing the environment variables');
         $runtime->applyProjectEnvVars();
         $runtime->composeWriter()->mergeAccountEnv($user->getEnvVars(), $this->replaced);
         $apiEnv = $api->envFor($user);
         $runtime->composeWriter()->mergeApiAccessEnv($apiEnv);
 
+        $this->logTaskStep('Starting the app with them');
         $result = $runtime->projectAction('up');
         if (($result['exit_code'] ?? 1) !== 0) {
-            throw new RuntimeException(self::composeError($result));
+            $this->failNotRunning($user, self::composeError($result));
         }
 
+        // compose up returns once the containers are created, not once the app runs: a PATH or PORT it cannot run
+        // with leaves it restarting, or listening where nothing routes.
+        $notRunning = self::notRunning($runtime);
+        if ($notRunning !== null) {
+            $this->failNotRunning($user, $notRunning);
+        }
+        self::takeBackNotRunning($user);
+
         $api->confirmDelivery($this->username, $apiEnv);
+    }
+
+    private static function notRunning(Dind $runtime): ?string
+    {
+        return $runtime->app() === null ? null : $runtime->appHealth()->startFailure();
+    }
+
+    /**
+     * A deployed project reads as running with errors, as after a deploy that serves with warnings, until an apply it
+     * runs with. One never deployed keeps its status: it decides whether the next deploy installs or upgrades.
+     */
+    private function failNotRunning(User $user, ?string $why): never
+    {
+        $message = $why === null
+            ? 'The application could not be started with the new environment variables.'
+            : "The app did not start with the new environment variables: {$why}";
+        $user->refresh();
+        $warnings = array_values(array_filter(
+            Finding::allStored($user->getDeploymentWarnings()),
+            static fn (Finding $warning): bool => $warning->code !== self::NOT_RUNNING,
+        ));
+        $warnings[] = new Finding(self::NOT_RUNNING, $message);
+        $details = ['deployment_warnings' => Finding::storable($warnings)];
+        if (in_array($user->getDeploymentStatus(), ['success', 'partial'], true)) {
+            $details['deployment_status'] = 'partial';
+        }
+        $user->setDetails($details);
+        $user->save();
+
+        throw new RuntimeException($message);
+    }
+
+    private static function takeBackNotRunning(User $user): void
+    {
+        $user->refresh();
+        $warnings = Finding::allStored($user->getDeploymentWarnings());
+        $kept = array_values(array_filter($warnings, static fn (Finding $warning): bool => $warning->code !== self::NOT_RUNNING));
+        if (count($kept) === count($warnings)) {
+            return;
+        }
+        $details = ['deployment_warnings' => Finding::storable($kept)];
+        if ($kept === [] && $user->getDeploymentStatus() === 'partial') {
+            $details['deployment_status'] = 'success';
+        }
+        $user->setDetails($details);
+        $user->save();
     }
 
     /**
@@ -159,14 +219,14 @@ class ApplyEnvVars implements ShouldQueue
     }
 
     /**
+     * What compose said on stderr; null when it said nothing.
+     *
      * @param  array{stdout?: string, stderr?: string, exit_code?: int}  $result
      */
-    private static function composeError(array $result): string
+    private static function composeError(array $result): ?string
     {
         $message = trim((string) ($result['stderr'] ?? ''));
 
-        return $message === ''
-            ? 'The application could not be started with the new environment variables.'
-            : $message;
+        return $message === '' ? null : $message;
     }
 }

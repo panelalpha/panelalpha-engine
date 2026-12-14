@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\DeployBusyException;
 use App\Exceptions\ProblemException;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\ProjectSourceInspectRequest;
 use App\Http\Requests\RecipeChoiceInput;
 use App\Http\Requests\SourceInspectRequest;
+use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Inspect\AppInspector;
 use App\Lib\Deploy\Inspect\DeploymentSnapshot;
 use App\Lib\Deploy\Inspect\GitHubTree;
@@ -16,6 +18,7 @@ use App\Lib\Deploy\Inspect\ResolvedSource;
 use App\Lib\Deploy\Inspect\SourceResolver;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Findings\Hints\FindingPresenter;
+use App\Lib\Project\ProjectRebuild;
 use App\Lib\Vault\RequestVault;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
@@ -194,6 +197,7 @@ class SourceInspectionController extends Controller
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The directory cannot be read yet because a deploy of this project is queued or running; `task_id` is that deploy, to follow until it ends', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Directory could not be read', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
@@ -278,7 +282,7 @@ class SourceInspectionController extends Controller
         try {
             $home = $this->projectHome($user);
             $directory = SourceResolver::projectDirectory($home, $user->getMainDomain()?->getDocumentRoot(), $relative);
-            $resolved = $this->resolver()->fromDirectory(SourceResolver::TYPE_PROJECT, $username, $directory);
+            $resolved = $this->readProjectDirectory($user, $directory);
 
             return $this->report(
                 $resolved,
@@ -289,6 +293,26 @@ class SourceInspectionController extends Controller
             );
         } catch (InspectException $e) {
             throw ProblemException::of([$e->toProblem('project')]);
+        }
+    }
+
+    /**
+     * A deploy writes ~/project part way through: until then the directory is missing or being replaced, which is the
+     * deploy's to finish, not a broken project.
+     *
+     * @throws DeployBusyException while a deploy holds the project
+     * @throws InspectException
+     */
+    private function readProjectDirectory(User $user, string $directory): ResolvedSource
+    {
+        try {
+            return $this->resolver()->fromDirectory(SourceResolver::TYPE_PROJECT, $user->username, $directory);
+        } catch (InspectException $e) {
+            $deploy = ProjectRebuild::pendingTask($user->username);
+            if ($deploy !== null || DeployLogger::isLockedFor($user->username)) {
+                throw new DeployBusyException($user->username, $deploy);
+            }
+            throw $e;
         }
     }
 

@@ -344,6 +344,49 @@ class ProjectRebuildHttpTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    /**
+     * Refused only by the deploy, the project would be marked failed while its old app keeps serving, until another
+     * rebuild clears it.
+     */
+    public function test_a_recipe_neither_the_engine_nor_the_project_has_is_a_422_and_leaves_the_project_as_it_was(): void
+    {
+        $user = $this->dindUser();
+
+        foreach (['rebuild' => [], 'deploy-archive' => ['zip_path' => '/project/app.zip']] as $endpoint => $body) {
+            $response = $this->postJson(
+                "/api/projects/{$user->username}/{$endpoint}",
+                $body + ['recipe' => 'nosuchrecipe', 'env_vars' => ['ADDED' => 'one']],
+            );
+
+            $this->assertSame(422, $response->getStatusCode(), $endpoint . ': ' . $response->getContent());
+            $response->assertJsonPath('problems.0.field', 'recipe');
+            $response->assertJsonPath('problems.0.code', 'recipe_unknown');
+            $response->assertJsonPath('problems.0.recipe', 'nosuchrecipe');
+        }
+
+        Queue::assertNothingPushed();
+        $this->assertSame(0, Task::query()->count());
+        $this->assertEquals(['KEEP' => 'yes'], $user->refresh()->getEnvVars());
+    }
+
+    /** A project's own `.panelalpha` recipe may carry an id no shipped recipe has, and pinning it must still deploy. */
+    public function test_a_recipe_the_project_describes_for_itself_or_railpack_is_still_queued(): void
+    {
+        mkdir($this->home . '/project/.panelalpha', 0777, true);
+        file_put_contents($this->home . '/project/.panelalpha/panelalpha.yaml', "id: myshop\nextends: php\n");
+
+        foreach (['myshop', 'railpack'] as $recipe) {
+            $username = 'rb' . bin2hex(random_bytes(4));
+            $this->usernames[] = $username;
+            $user = $this->makeUser($username, ['template' => 'dind', 'UID' => 1001, 'GID' => 1001, 'home_dir' => $this->home]);
+
+            $response = $this->postJson("/api/projects/{$user->username}/rebuild", ['recipe' => $recipe]);
+
+            $this->assertSame(202, $response->getStatusCode(), $recipe . ': ' . $response->getContent());
+        }
+        Queue::assertPushed(RebuildProject::class, 2);
+    }
+
     public function test_a_second_call_while_the_first_is_queued_gets_409_with_its_task(): void
     {
         $user = $this->dindUser();

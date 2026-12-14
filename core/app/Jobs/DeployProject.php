@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Exceptions\NotFoundException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\TaskCancelledException;
+use App\Http\Controllers\User\DeployLogController;
 use App\Jobs\Concerns\AttachTask;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
@@ -16,7 +17,9 @@ use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Project\Create\CreateFollowUp;
 use App\Lib\Project\CreateInspection;
 use App\Lib\Task\DeployLogTail;
+use App\Lib\Task\TaskCanceller;
 use App\Lib\Task\TaskLogSink;
+use App\Models\Task;
 use App\Models\User;
 use App\Support\JobBudget;
 use Illuminate\Bus\Queueable;
@@ -80,6 +83,7 @@ class DeployProject implements ShouldQueue
             try {
                 $logger = $this->startDeployLog($user);
                 DeployRequest::recordTask($logger, $this->task());
+                $this->stopIfCancelledBeforeSetUp($logger);
                 $this->deploy($user, $logger, $sink);
 
                 $user->refresh();
@@ -138,6 +142,33 @@ class DeployProject implements ShouldQueue
         CreateInspection::fromArray($this->inspection)?->writeTo($logger);
 
         return $logger;
+    }
+
+    /**
+     * A cancel that came after the worker took the task, while it waited for its log, lands on the task alone
+     * ({@see DeployLogController::cancel()}). Nothing is set up yet, so the create
+     * stops as one withdrawn from the queue does. Checked once the log is open: a cancel from then on finds the log
+     * running and stops the deploy by it.
+     *
+     * @throws TaskCancelledException
+     */
+    private function stopIfCancelledBeforeSetUp(?DeployLogger $logger): void
+    {
+        $task = $this->task();
+        if ($task === null || ! $this->isCancelled()) {
+            return;
+        }
+
+        $logger?->info('Deploy cancelled before it started');
+        $logger?->finish(DeployLogger::STATUS_CANCELLED);
+        $this->forgetProjectNeverSetUp($task);
+
+        throw new TaskCancelledException;
+    }
+
+    protected function forgetProjectNeverSetUp(Task $task): void
+    {
+        TaskCanceller::forgetProjectNeverCreated($task);
     }
 
     /**

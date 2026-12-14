@@ -401,6 +401,75 @@ class ProjectCreateHttpTest extends TestCase
         Queue::assertNotPushed(DeployProject::class);
     }
 
+    private function probeNoRemote(): void
+    {
+        OutboundUrl::setResolverForTests(static fn (string $host): array => $host === 'codeberg.org' ? [TestNetwork::routable(4)] : []);
+        $this->app->instance(GitRemoteProbe::class, new class extends GitRemoteProbe {
+            public function __construct()
+            {
+            }
+
+            public function problem(
+                string $repoField,
+                string $repoUrl,
+                ?string $token,
+                string $tokenField = 'git_token',
+                ?string $branch = null,
+                string $branchField = 'git_branch',
+                ?array $deployKey = null,
+            ): ?array {
+                return null;
+            }
+        });
+    }
+
+    /**
+     * A repository on another host than github.com is not read before the clone, and a create with no source has
+     * nothing to read: an id this engine does not have would be accepted, the account made, and only the deploy refuse it.
+     */
+    public function test_a_recipe_the_engine_does_not_have_is_refused_when_nothing_of_the_source_is_read(): void
+    {
+        $this->probeNoRemote();
+
+        foreach ([
+            'norecipegit' => ['git_repo' => 'https://codeberg.org/alamantus/featherwiki'],
+            'norecipedind' => ['template' => 'dind'],
+        ] as $name => $source) {
+            $response = $this->postJson('/api/projects', [
+                'name' => $name,
+                'domain' => $name . '.example.test',
+                'tunnel' => 'none',
+                'recipe' => 'nosuchrecipe',
+            ] + $source);
+
+            $this->assertSame(422, $response->getStatusCode(), $name . ': ' . $response->getContent());
+            $response->assertJsonPath('problems.0.field', 'recipe');
+            $response->assertJsonPath('problems.0.code', 'recipe_unknown');
+            $response->assertJsonPath('problems.0.recipe', 'nosuchrecipe');
+            $this->assertStringStartsWith("No recipe called 'nosuchrecipe'.", (string) $response->json('problems.0.message'));
+        }
+
+        $this->assertNothingCreated();
+    }
+
+    public function test_a_recipe_the_engine_has_or_railpack_still_creates_a_repository_not_inspected(): void
+    {
+        $this->probeNoRemote();
+
+        foreach (['shippedrecipe' => 'php', 'railpackrecipe' => 'railpack', 'mergedrecipe' => 'nextjs-export'] as $name => $recipe) {
+            $response = $this->postJson('/api/projects', [
+                'name' => $name,
+                'domain' => $name . '.example.test',
+                'tunnel' => 'none',
+                'git_repo' => 'https://codeberg.org/alamantus/featherwiki',
+                'recipe' => $recipe,
+            ]);
+
+            $this->assertSame(202, $response->getStatusCode(), $recipe . ': ' . $response->getContent());
+        }
+        Queue::assertPushed(DeployProject::class, 3);
+    }
+
     public function test_a_create_without_a_repository_inspects_nothing(): void
     {
 

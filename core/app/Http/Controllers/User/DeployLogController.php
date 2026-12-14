@@ -5,6 +5,7 @@ namespace App\Http\Controllers\User;
 use App\Http\Controllers\Concerns\ReadsDeployLogs;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DeployCancelRequest;
+use App\Jobs\DeployProject;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployStatus;
 use App\Lib\Deploy\DeployLog\DeployTimings;
@@ -198,12 +199,34 @@ class DeployLogController extends Controller
             ->first();
 
         if (! $task instanceof Task) {
-            return new JsonResponse(['message' => 'No running or queued deploy to cancel'], 409);
+            return $this->cancelCreateBeforeItsLog($username);
         }
 
         if (! (new TaskCanceller(new ProcessTreeKiller(new System)))->withdrawQueued($task)) {
             return new JsonResponse(['message' => "Deploy task {$task->id} has just started; cancel it again."], 409);
         }
+
+        return new JsonResponse(['data' => ['cancelled' => true, 'task_id' => $task->id]]);
+    }
+
+    /**
+     * A create its worker took opens its log only after a wait (a delete holding the account's lock). A cancel meanwhile
+     * lands on its task, and the job stops once its log is open, before it sets anything up ({@see DeployProject}). A log
+     * opened as this runs is cancelled by the second request.
+     */
+    private function cancelCreateBeforeItsLog(string $username): JsonResponse
+    {
+        $task = Task::query()
+            ->where('username', $username)
+            ->where('job_type', DeployProject::class)
+            ->where('status', Task::STATUS_RUNNING)
+            ->orderByDesc('id')
+            ->first();
+
+        if (! $task instanceof Task || $task->detailText('deploy_id') !== null || ! $task->markCancelled()) {
+            return new JsonResponse(['message' => 'No running or queued deploy to cancel'], 409);
+        }
+        DeployLogger::requestCancel($username);
 
         return new JsonResponse(['data' => ['cancelled' => true, 'task_id' => $task->id]]);
     }

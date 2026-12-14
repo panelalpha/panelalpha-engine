@@ -276,7 +276,7 @@ class AppHealthEdgesTest extends TestCase
                 parent::__construct($dind);
             }
 
-            public function check(int $timeout = 5, int $attempts = 3, int $delay = 2, bool $waitOnServerError = false, ?DeployLogger $deploy = null): array
+            public function check(int $timeout = 5, int $attempts = 3, int $delay = 2, bool $waitOnServerError = false, ?DeployLogger $deploy = null, ?int $ceiling = null): array
             {
                 return $this->outcome instanceof \Throwable ? throw $this->outcome : $this->outcome;
             }
