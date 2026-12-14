@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Unsuspend a project
 
-    Its sites and its FTP and SFTP logins come back, unless its file logins are turned off (`file-logins/disable`). Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.
+    Its sites and its FTP and SFTP logins come back, unless its file logins are turned off (`file-logins/disable`). A container project's app starts again, unless it was stopped on request before; while the project is busy the unsuspend is refused with 409 and changes nothing. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]

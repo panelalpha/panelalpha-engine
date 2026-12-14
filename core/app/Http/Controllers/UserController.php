@@ -1452,7 +1452,7 @@ class UserController extends Controller
     #[OA\Put(
         path: '/projects/{username}/suspend',
         summary: 'Suspend a project',
-        description: 'Its sites show the suspended page and its FTP and SFTP logins are refused, open sessions included. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
+        description: 'Its sites show the suspended page and its FTP and SFTP logins are refused, open sessions included. A container project\'s app is stopped, its containers and volumes kept; while the project is busy (a deploy, backup or restore queued or running) the suspend is refused with 409 and changes nothing, so it is sent again once the task ends. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -1460,22 +1460,24 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'Project suspended', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE.'; or, for a container project, '.ApiDefinitions::BUSY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the project is saved in its new state and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function suspend(string $username): UserResource
     {
         $user = $this->projectOr404($username);
+        $system = app(System::class);
+        $this->assertAppCanFollow($system, $user, true);
 
         $user->status = 'suspended';
         $user->save();
 
-        $system = app(System::class);
         $this->rotatePhpMyAdminSsoPassword($system, $user);
         $this->applyFileLoginSuspension($system, $user);
         $this->applyCronSuspension($system, $user);
         $reloaded = $system->rebuildProjectDomains($user);
+        $this->applyAppSuspension($system, $user);
         $this->applyFileLogins($system, $user, 'The project is suspended');
 
         return (new UserResource($user))->additional(['reload_pending' => ! $reloaded, 'file_logins' => FileLogins::state($user)]);
@@ -1556,10 +1558,52 @@ class UserController extends Controller
         }
     }
 
+    /**
+     * A container project's app kept running behind the suspended page: its scheduled jobs ran and it held its CPU and
+     * memory. Its containers are stopped, kept with their volumes, and started on unsuspend, unless a stop asked for
+     * before keeps them down. A busy project is refused up front ({@see assertAppCanFollow()}); a failure after that is
+     * only logged, as the cron jobs: the front already refuses the site.
+     */
+    private function applyAppSuspension(System $system, User $user): void
+    {
+        $runtime = $this->appRuntime($system, $user, $user->isSuspended());
+        if ($runtime === null) {
+            return;
+        }
+        $action = $user->isSuspended() ? 'stop' : 'start';
+        try {
+            $result = app(ProjectRebuild::class)->whileIdle($user, static fn (): array => $runtime->projectAction($action));
+            if ($result['exit_code'] !== 0) {
+                Log::warning("Could not {$action} the app of {$user->username} for its suspension: ".trim($result['stderr']));
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Could not {$action} the app of {$user->username} for its suspension: ".$e->getMessage());
+        }
+    }
+
+    /** The container runtime whose app a suspend stops or an unsuspend starts, or null when there is none to switch. */
+    private function appRuntime(System $system, User $user, bool $suspend): ?Dind
+    {
+        $runtime = $system->project($user)->runtime();
+
+        return $runtime instanceof Dind && ($suspend || ! $user->isAppStoppedByRequest()) ? $runtime : null;
+    }
+
+    /**
+     * A queued deploy starts the app again and a backup holds it up, so a busy project is refused with its 409 before
+     * its state changes: a 200 would claim an app switch that never happened.
+     */
+    private function assertAppCanFollow(System $system, User $user, bool $suspend): void
+    {
+        if ($this->appRuntime($system, $user, $suspend) !== null) {
+            app(ProjectRebuild::class)->assertIdle($user);
+        }
+    }
+
     #[OA\Put(
         path: '/projects/{username}/unsuspend',
         summary: 'Unsuspend a project',
-        description: 'Its sites and its FTP and SFTP logins come back, unless its file logins are turned off (`file-logins/disable`). Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
+        description: 'Its sites and its FTP and SFTP logins come back, unless its file logins are turned off (`file-logins/disable`). A container project\'s app starts again, unless it was stopped on request before; while the project is busy the unsuspend is refused with 409 and changes nothing. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.',
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -1567,19 +1611,22 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'Project unsuspended', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'For a container project, '.ApiDefinitions::BUSY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the project is saved in its new state and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function unsuspend(string $username): UserResource
     {
         $user = $this->projectOr404($username);
+        $system = app(System::class);
+        $this->assertAppCanFollow($system, $user, false);
 
         $user->status = 'active';
         $user->save();
 
-        $system = app(System::class);
         $this->applyFileLoginSuspension($system, $user);
         $this->applyCronSuspension($system, $user);
+        $this->applyAppSuspension($system, $user);
         $reloaded = $system->rebuildProjectDomains($user);
         $this->applyFileLogins($system, $user, 'The project is unsuspended');
 

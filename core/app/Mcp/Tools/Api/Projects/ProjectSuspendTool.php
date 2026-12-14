@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Suspend a project
 
-    Its sites show the suspended page and its FTP and SFTP logins are refused, open sessions included. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.
+    Its sites show the suspended page and its FTP and SFTP logins are refused, open sessions included. A container project's app is stopped, its containers and volumes kept; while the project is busy (a deploy, backup or restore queued or running) the suspend is refused with 409 and changes nothing, so it is sent again once the task ends. Only an unscoped token may call this: a token limited to some projects is refused with 403, even on its own project.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
