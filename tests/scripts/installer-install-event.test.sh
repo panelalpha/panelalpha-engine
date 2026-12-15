@@ -10,6 +10,8 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts" && pwd)"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/test-network.sh"
+ADDRESS=$(tn_host PUBLIC 7)
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
@@ -118,12 +120,12 @@ DEPLOY_EDITION='single-server-pro' DEPLOY_IMAGE='ghcr.io/panelalpha/single-serve
 DEPLOY_FULL_PRIVILEGES=1
 check "an edition install stopped before the panel: no panel event" "none" "$(sent 1 >/dev/null; panel_sent)"
 
-PANEL_DEPLOY_RAN=1 PANEL_DEPLOY_OP=install DEPLOY_PROJECT_NAME='panelalpha' PANEL_URL='https://203.0.113.7'
+PANEL_DEPLOY_RAN=1 PANEL_DEPLOY_OP=install DEPLOY_PROJECT_NAME='panelalpha' PANEL_URL="https://$ADDRESS"
 PANELALPHA_ENGINE_VERSION='v2.5.1'
 check "a panel edition installed" "panel.install 0 deployed v2.5.1-" "$(sent >/dev/null; panel_sent)"
 check "the engine event stays first" "engine.install single-server" \
     "$(jq -r '.events[0] | "\(.type) \(.payload.software)"' "$W/event.json")"
-check "the panel event's fields" "panel install single-server-pro https://203.0.113.7 v2.5.1 v2.5.1" \
+check "the panel event's fields" "panel install single-server-pro https://$ADDRESS v2.5.1 v2.5.1" \
     "$(jq -r '.events[1].payload | "\(.software) \(.software_op) \(.edition) \(.panel_url) \(.panel_version) \(.engine_version)"' "$W/event.json")"
 check "the engine's e-mail is not repeated" "null" "$(jq -r '.events[1].payload.email' "$W/event.json")"
 

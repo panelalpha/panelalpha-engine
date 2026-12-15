@@ -46,7 +46,7 @@ class PanelDomainWithdrawal
         $others = $project->domains()->getQuery()->where('type', '!=', 'main')->pluck('domain')->all();
         if ($others !== []) {
             throw new \InvalidArgumentException("{$project->username} also has ".implode(', ', $others)
-                .": its main domain {$main->domain} stays. Make one of them the main domain with pae project:domain:main instead.");
+                .": its main domain {$main->domain} stays. Make one of them the main domain instead.");
         }
 
         $this->remove($main);
