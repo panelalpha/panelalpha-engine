@@ -117,6 +117,29 @@ class SiteCopyTest extends TestCase
         $this->assertSame('/home/live/wp-config.php', $kept->install->configPath);
     }
 
+    /** An earlier push that stopped before its rewrite left the target on the source's host: this one does not keep it. */
+    public function test_a_target_left_on_the_source_host_answers_on_its_own_domain_after_the_next_push(): void
+    {
+        $live = $this->liveSite();
+        $live->options['home'] = 'https://staging.shop.test';
+        $live->options['siteurl'] = 'https://staging.shop.test/wp';
+        $staging = new FakeWordPressSite([], [
+            'home' => 'https://staging.shop.test',
+            'siteurl' => 'https://staging.shop.test/wp',
+            'blog_public' => '0',
+            'about' => 'Visit https://staging.shop.test/about',
+        ]);
+        $siteCopy = $this->siteCopy(['live' => $live, 'stg' => $staging]);
+        $kept = $siteCopy->beforePush($this->user('stg', 'staging.shop.test'), $this->user('live', 'shop.example'), new Install('/home/live', '/home/live/wp-config.php'), new Install('/home/stg', '/home/stg/wp-config.php'));
+        $live->options = $staging->options;
+
+        $siteCopy->afterPushedDatabase($this->user('live', 'shop.example'), $kept);
+
+        $this->assertSame('https://shop.example', $live->options['home']);
+        $this->assertSame('https://shop.example/wp', $live->options['siteurl']);
+        $this->assertSame('Visit https://shop.example/about', $live->options['about']);
+    }
+
     public function test_a_target_renamed_during_the_push_answers_on_its_new_domain(): void
     {
         $live = $this->liveSite();

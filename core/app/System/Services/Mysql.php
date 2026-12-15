@@ -93,6 +93,17 @@ class Mysql
         }
     }
 
+    public function dumpIsComplete(string $dest): bool
+    {
+        try {
+            $this->assertDumpCompleted(basename($dest), $dest);
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return true;
+    }
+
     /**
      * A dump cut short still gzips cleanly; only a finished one ends with `-- Dump completed`.
      */

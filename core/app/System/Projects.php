@@ -40,6 +40,7 @@ use App\System\Project\PhpHosting\WordPress\SiteCopy;
 use App\System\Project\PhpHosting\WordPress\UnclearInstall;
 use App\System\Project\PhpHosting\WordPress\WordPress;
 use App\System\Project\PushAttempt;
+use App\System\Project\PushJournal;
 use App\System\Project\RoutingBefore;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\AccountMap;
@@ -122,6 +123,7 @@ class Projects
         try {
             $this->refuseUnfinishedPush($push);
             $this->prepareWhileRunning($push);
+            $this->openPushJournal($push);
             $log('Pausing both apps for the copy');
             $this->pauseAppForCopy($push->fromProject);
             $this->pauseAppForCopy($push->toProject);
@@ -683,6 +685,7 @@ class Projects
 
     private function startPushedTarget(PushAttempt $push): void
     {
+        $this->writePushJournal($push, applied: true);
         if ($push->keptSite !== null && $push->databases) {
             // Read again: the domain may have changed while the files and databases were copied.
             $this->siteCopy()->afterPushedDatabase(
@@ -776,6 +779,7 @@ class Projects
         if ($push->unrestoredData === [] && ! $push->keptRollbacks) {
             $this->removeRollbackDir($push->rollbackDir);
         }
+        $this->closePushJournal($push);
 
         return $this->failPush($push->to, $e, $unrestored, $push->rollbackDir);
     }
@@ -814,8 +818,172 @@ class Projects
         }
         $this->recordTableBaseline($push->from, $push->to, $push->sourceChecksums, replace: ! $push->replacesTables());
         $this->markPushCompleted($push->to);
+        $this->closePushJournal($push);
 
         return $result;
+    }
+
+    /** A container target's swap, volumes and image are not settled from a journal, so only a classic home keeps one. */
+    private function openPushJournal(PushAttempt $push): void
+    {
+        if ($push->isDindDest) {
+            return;
+        }
+        $this->writePushJournal($push, applied: false);
+        $push->journaled = true;
+    }
+
+    /** $applied: the target's files and databases are the pushed ones, and only its addresses and start remain. */
+    private function writePushJournal(PushAttempt $push, bool $applied): void
+    {
+        if (! $push->journaled && $applied) {
+            return;
+        }
+        $kept = $push->keptSite;
+        PushJournal::write(PushJournal::pathFor($push->rollbackDir), [
+            'source' => $push->from->username,
+            'databases' => $push->databases,
+            'tables' => $push->replacesTables(),
+            'pgsql' => $push->databases && ! $push->replacesTables() && ! $push->from->pgsqlDatabases->isEmpty(),
+            'target_snapshot' => $push->targetSnapshot,
+            'applied' => $applied,
+            'rewrite_tables' => $applied ? self::tablesOnTarget($push->tableReplacement, $push->tables) : null,
+            'kept' => $kept === null ? null : [
+                'dir' => $kept->install->dir,
+                'config' => $kept->install->configPath,
+                'home' => $kept->home,
+                'siteurl' => $kept->siteUrl,
+                'blog_public' => $kept->blogPublic,
+                'source_hosts' => $kept->sourceHosts,
+                'domain' => $kept->domain,
+            ],
+        ]);
+    }
+
+    private function closePushJournal(PushAttempt $push): void
+    {
+        if ($push->journaled) {
+            PushJournal::remove(PushJournal::pathFor($push->rollbackDir));
+        }
+    }
+
+    /**
+     * A push whose process died is settled from its journal: one that had put the pushed files and databases in place
+     * is finished, one that had not yet swapped the files in gets the target's databases back from its dumps. Anything
+     * else is left as it stopped, for its leftovers to refuse the next push.
+     *
+     * @return 'completed'|'rolled_back'|null
+     */
+    public function settleInterruptedPush(string $targetUsername): ?string
+    {
+        $to = ModelsUser::findByUsername($targetUsername);
+        $rollbackDir = $this->system->pushRollbacksDirPath().'/'.$targetUsername;
+        $journal = $to === null ? null : PushJournal::read(PushJournal::pathFor($rollbackDir));
+        $from = is_string($journal['source'] ?? null) ? ModelsUser::findByUsername($journal['source']) : null;
+        if ($to === null || $journal === null || $from === null) {
+            return null;
+        }
+
+        try {
+            $settled = ($journal['applied'] ?? false) === true
+                ? $this->finishInterruptedPush($from, $to, $journal, $rollbackDir)
+                : $this->rollBackInterruptedPush($from, $to, $journal, $rollbackDir);
+        } catch (\Throwable $e) {
+            Log::warning("Could not settle the interrupted push into {$targetUsername}: ".$e->getMessage());
+
+            return null;
+        }
+        if ($settled !== null) {
+            PushJournal::remove(PushJournal::pathFor($rollbackDir));
+        }
+
+        return $settled;
+    }
+
+    /**
+     * @param  array<string, mixed>  $journal
+     * @return 'completed'
+     */
+    private function finishInterruptedPush(ModelsUser $from, ModelsUser $to, array $journal, string $rollbackDir): string
+    {
+        $kept = is_array($journal['kept'] ?? null) ? $journal['kept'] : null;
+        if ($kept !== null && ($journal['databases'] ?? false) === true) {
+            $this->siteCopy()->afterPushedDatabase($to, new KeptSite(
+                new Install((string) $kept['dir'], (string) $kept['config']),
+                (string) $kept['home'],
+                (string) $kept['siteurl'],
+                (string) $kept['blog_public'],
+                array_values(array_map('strval', (array) $kept['source_hosts'])),
+                (string) $kept['domain'],
+            ), is_array($journal['rewrite_tables'] ?? null) ? $journal['rewrite_tables'] : null);
+        }
+        $fromProject = $this->system->project($from);
+        $toProject = $this->system->project($to);
+        $toHome = rtrim($toProject->homeDirPath(), '/');
+        $this->startTargetAfterPush($to, $toProject);
+        $this->resumeBoth($fromProject, $toProject);
+        $this->cleanupPushSuccess($toProject, $toHome.'/.pre-push', $toHome.'/.incoming', $rollbackDir);
+        $this->markPushCompleted($to);
+
+        return 'completed';
+    }
+
+    /**
+     * Only whole MySQL databases are put back, from the dumps that finished: a dump cut short was of a database the
+     * push had not replaced yet. Files the push had not swapped in yet were never the target's.
+     *
+     * @param  array<string, mixed>  $journal
+     * @return 'rolled_back'|null
+     */
+    private function rollBackInterruptedPush(ModelsUser $from, ModelsUser $to, array $journal, string $rollbackDir): ?string
+    {
+        $toProject = $this->system->project($to);
+        $toHome = rtrim($toProject->homeDirPath(), '/');
+        if (($journal['tables'] ?? true) !== false || ($journal['pgsql'] ?? true) !== false
+            || $this->pathIsDirectoryAsRoot($toHome.'/.pre-push')) {
+            return null;
+        }
+        $dumps = $this->interruptedPushDumps($to, $rollbackDir);
+        if ($dumps === null) {
+            return null;
+        }
+        foreach ($dumps as $database => $dump) {
+            if ($this->databaseCopier()->isCompleteRollback($dump)) {
+                $this->databaseCopier()->restoreRollback($to, $database, $dump);
+            }
+        }
+        $this->restoreTargetSnapshot($to, is_array($journal['target_snapshot'] ?? null) ? $journal['target_snapshot'] : []);
+        $this->cleanupIncomingDir($toHome.'/.incoming');
+        $this->resumeBoth($this->system->project($from), $toProject);
+        $this->removeRollbackDir($rollbackDir);
+
+        return 'rolled_back';
+    }
+
+    /**
+     * @return array<string, string>|null database => dump; null when the directory holds anything but dumps of the
+     *                                    target's own databases
+     */
+    private function interruptedPushDumps(ModelsUser $to, string $rollbackDir): ?array
+    {
+        if (is_link($rollbackDir)) {
+            return null;
+        }
+        if (! is_dir($rollbackDir)) {
+            return [];
+        }
+        $owned = $to->mysqlDatabases()->pluck('database')->all();
+        $dumps = [];
+        foreach (array_diff((array) scandir($rollbackDir), ['.', '..']) as $name) {
+            $database = substr((string) $name, 0, -strlen('.sql.gz'));
+            $path = DatabaseCopier::rollbackPath($rollbackDir, $database);
+            if (! str_ends_with((string) $name, '.sql.gz') || ! in_array($database, $owned, true) || ! is_file($path) || is_link($path)) {
+                return null;
+            }
+            $dumps[$database] = $path;
+        }
+
+        return $dumps;
     }
 
     /**

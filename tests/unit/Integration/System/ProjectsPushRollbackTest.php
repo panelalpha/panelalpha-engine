@@ -193,6 +193,82 @@ class ProjectsPushRollbackTest extends TestCase
         $this->assertSame([], $record->scripts);
     }
 
+    /** The databases a dead push had replaced come back from its dumps, and the next push is not refused. */
+    public function test_a_push_that_died_while_copying_the_databases_gets_them_back_and_can_run_again(): void
+    {
+        $record = $this->interruptedPush(dieAt: 'copy');
+
+        $settled = (new Projects($this->system($record)))->settleInterruptedPush('live');
+
+        $this->assertSame('rolled_back', $settled);
+        $this->assertSame([['live_wp', $this->rollbackDir().'/live_wp.sql.gz']], $record->restores);
+        $this->assertDirectoryDoesNotExist($this->rollbackDir());
+        $this->assertFileDoesNotExist($this->rollbackDir().'.push.json');
+        (new Projects($this->system($record)))->pushToApp('stg', 'live', files: false);
+    }
+
+    /** A dump cut short was of a database the push had not touched yet: loading it would empty that database. */
+    public function test_a_rollback_dump_cut_short_by_the_dead_push_is_not_loaded(): void
+    {
+        $record = $this->interruptedPush(dieAt: 'copy');
+        file_put_contents($this->rollbackDir().'/live_wp.sql.gz', 'cut');
+
+        $settled = (new Projects($this->system($record)))->settleInterruptedPush('live');
+
+        $this->assertSame('rolled_back', $settled);
+        $this->assertSame([], $record->restores);
+    }
+
+    /** Once the pushed databases were in place the push is finished, not reported failed over a replaced site. */
+    public function test_a_push_that_died_once_everything_was_in_place_is_finished(): void
+    {
+        $record = $this->interruptedPush(dieAt: 'start');
+
+        $settled = (new Projects($this->system($record)))->settleInterruptedPush('live');
+
+        $this->assertSame('completed', $settled);
+        $this->assertSame([], $record->restores);
+        $this->assertSame(1, $record->starts);
+        $this->assertDirectoryDoesNotExist($this->rollbackDir());
+        $this->assertFileDoesNotExist($this->rollbackDir().'.push.json');
+        $live = User::findByUsernameOrFail('live');
+        $this->assertSame('completed', $live->asyncStatus()['push'] ?? null);
+        $this->assertNull($live->getDetails()['error'] ?? null);
+    }
+
+    public function test_dumps_kept_by_a_push_that_rolled_back_are_not_settled_again(): void
+    {
+        $record = $this->recorder();
+        $this->stagingPair();
+        mkdir($this->rollbackDir(), 0777, true);
+        file_put_contents($this->rollbackDir().'/live_wp.sql.gz', 'dump');
+
+        $this->assertNull((new Projects($this->system($record)))->settleInterruptedPush('live'));
+        $this->assertSame([], $record->restores);
+        $this->assertFileExists($this->rollbackDir().'/live_wp.sql.gz');
+    }
+
+    /** The push runs until $dieAt, where the rollback dumps and journal on disk are what its dead process would leave. */
+    private function interruptedPush(string $dieAt): object
+    {
+        $record = $this->recorder();
+        $record->dieAt = $dieAt;
+        $record->onDeath = fn () => exec('cp -a '.escapeshellarg($this->root.'/rollbacks').' '.escapeshellarg($this->root.'/died'));
+        $this->stagingPair();
+
+        $this->pushFails($record, 'the core process died');
+
+        exec('rm -rf '.escapeshellarg($this->root.'/rollbacks').' && mv '.escapeshellarg($this->root.'/died').' '.escapeshellarg($this->root.'/rollbacks'));
+        $live = User::findByUsernameOrFail('live');
+        $live->mergeAsyncStatus(['push' => 'running']);
+        $live->save();
+        $record->dieAt = null;
+        $record->restores = [];
+        $record->starts = 0;
+
+        return $record;
+    }
+
     /**
      * @return array{0: User, 1: User}
      */
@@ -252,6 +328,9 @@ class ProjectsPushRollbackTest extends TestCase
             'grants' => [],
             'revoked' => [],
             'taken' => null,
+            'dieAt' => null,
+            'onDeath' => null,
+            'starts' => 0,
         ];
     }
 
@@ -289,6 +368,11 @@ class ProjectsPushRollbackTest extends TestCase
 
                     public function start(): void
                     {
+                        $this->record->starts++;
+                        if ($this->record->dieAt === 'start') {
+                            ($this->record->onDeath)();
+                            throw new \RuntimeException('the core process died');
+                        }
                         if ($this->record->failStart) {
                             throw new \RuntimeException('start exploded');
                         }
@@ -394,8 +478,17 @@ class PushRollbackMysql extends Mysql
         $this->record->events[] = "restore {$name}";
     }
 
+    public function dumpIsComplete(string $dest): bool
+    {
+        return file_get_contents($dest) === 'dump';
+    }
+
     public function copyInSitesDb(string $from, string $to, ?string $table, ImportAccount $account, string $failurePrefix): void
     {
+        if ($this->record->dieAt === 'copy') {
+            ($this->record->onDeath)();
+            throw new \RuntimeException('the core process died');
+        }
         $this->recordScript(SitesDbRequest::copy($from, $to, $table, $account), $failurePrefix);
     }
 

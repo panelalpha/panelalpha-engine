@@ -174,6 +174,11 @@ class DatabaseCopier
      * $database as dumpRollback() dumped it: emptied first, as a dump only recreates its own tables and a table the
      * push brought would stay beside them.
      */
+    public function isCompleteRollback(string $rollback): bool
+    {
+        return $this->mysql->dumpIsComplete($rollback);
+    }
+
     public function restoreRollback(User $target, string $database, string $rollback): void
     {
         Mysql::assertDatabaseName($database);

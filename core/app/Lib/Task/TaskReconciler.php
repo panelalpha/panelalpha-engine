@@ -15,6 +15,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\ProcessIdentity;
 use App\Models\Task;
 use App\Models\User;
+use App\System;
 use App\System\Project\Deployment\FailureRetention;
 use Illuminate\Support\Facades\Log;
 
@@ -43,8 +44,12 @@ final class TaskReconciler
     public const RESTORE_INTO_INTERRUPTED = 'The restore into this project'.self::GONE
         .'Delete this project, then restore the backup or template into a new one.';
 
-    public const COPY_INTERRUPTED = 'The copy into this project'.self::GONE
-        .'Delete this project, then copy the source project again.';
+    public const COPY_INTERRUPTED = 'The copy into this project'.self::GONE.'Copy the source project again.';
+
+    public const PUSH_ROLLED_BACK = 'The push'.self::GONE.'The target was put back as it was before the push. Push again.';
+
+    public const PUSH_FINISHED = 'The engine process running the push stopped once the pushed files and databases were '
+        .'in place; the push was finished afterwards.';
 
     public const RETIRED_ORPHANED = 'orphaned';
 
@@ -238,8 +243,17 @@ final class TaskReconciler
             return;
         }
 
-        $message = self::interruptedMessage($task);
-        if ($task->job_type === PushState::class) {
+        $settled = self::settleInterruptedPush($task);
+        if ($settled === 'completed') {
+            $task->details = array_merge($task->details ?? [], ['reconciled' => self::PUSH_FINISHED]);
+            $task->markCompleted();
+            Log::warning('Task '.$task->id.' for '.$task->username.' stopped once its push was in place; the push was finished.');
+
+            return;
+        }
+
+        $message = $settled === 'rolled_back' ? self::PUSH_ROLLED_BACK : self::interruptedMessage($task);
+        if ($task->job_type === PushState::class && $settled !== 'rolled_back') {
             // A push may have changed its target before it was cut off; cancelled would read as nothing happened.
             $task->markFailed($message);
             self::failWhatTheJobWasWriting($task, $message);
@@ -287,8 +301,8 @@ final class TaskReconciler
         }
     }
 
-    /** The job a retired backup, staging or push task ran, rebuilt from the task's own details; null for any other task. */
-    private static function jobOf(Task $task): CreateBackup|RestoreBackup|DeleteBackup|CreateStaging|PushState|null
+    /** The job a retired backup, restore, copy, staging or push task ran, rebuilt from the task's own details; null for any other task. */
+    private static function jobOf(Task $task): CreateBackup|RestoreBackup|RestoreBackupInto|DeleteBackup|CreateStaging|PushState|CopyProject|null
     {
         $details = $task->details ?? [];
         $backupId = $details['backup_id'] ?? null;
@@ -299,8 +313,63 @@ final class TaskReconciler
             DeleteBackup::class => is_int($backupId) ? new DeleteBackup($backupId) : null,
             CreateStaging::class => self::stagingJobOf($task),
             PushState::class => self::pushJobOf($task),
+            RestoreBackupInto::class => self::restoreIntoJobOf($task),
+            CopyProject::class => self::copyJobOf($task),
             default => null,
         };
+    }
+
+    /** Only while its project is the one the task was started for, and its restore has not settled. */
+    private static function restoreIntoJobOf(Task $task): ?RestoreBackupInto
+    {
+        $backupId = $task->details['backup_id'] ?? null;
+        $target = self::projectTheTaskMade($task, $task->details['target'] ?? $task->username);
+        if (! is_int($backupId) || $target === null) {
+            return null;
+        }
+
+        return new RestoreBackupInto($backupId, $target->username);
+    }
+
+    /** Only while the copy is the project the task was started for: a later project under the name is not. */
+    private static function copyJobOf(Task $task): ?CopyProject
+    {
+        $copy = self::projectTheTaskMade($task, $task->details['username'] ?? $task->username);
+        $from = $task->details['from'] ?? null;
+        $source = is_string($from) && $from !== '' ? User::findByUsername($from) : null;
+        if ($copy === null || $source === null) {
+            return null;
+        }
+
+        return new CopyProject((int) $source->getKey(), (int) $copy->getKey(), (bool) ($task->details['copy_databases'] ?? true));
+    }
+
+    private static function projectTheTaskMade(Task $task, mixed $username): ?User
+    {
+        if (! is_string($username) || $username === '') {
+            return null;
+        }
+        $user = User::findByUsername($username);
+        $queuedAt = $task->queued_at ?? $task->started_at;
+
+        return $user === null || ($queuedAt !== null && $user->created_at->gt($queuedAt)) ? null : $user;
+    }
+
+    /** @return 'completed'|'rolled_back'|null */
+    private static function settleInterruptedPush(Task $task): ?string
+    {
+        if ($task->job_type !== PushState::class) {
+            return null;
+        }
+        try {
+            $job = self::pushJobOf($task);
+
+            return $job === null ? null : app(System::class)->projects()->settleInterruptedPush($job->toUsername);
+        } catch (\Throwable $e) {
+            Log::warning('Could not settle the push of task '.$task->id.': '.$e->getMessage());
+
+            return null;
+        }
     }
 
     /** Only while its target still reads the push as running: a push that settled since is left as it ended. */

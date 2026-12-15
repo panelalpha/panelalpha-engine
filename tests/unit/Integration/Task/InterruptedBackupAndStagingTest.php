@@ -2,11 +2,13 @@
 
 namespace Tests\Integration\Task;
 
+use App\Jobs\CopyProject;
 use App\Jobs\CreateBackup;
 use App\Jobs\CreateStaging;
 use App\Jobs\DeleteBackup;
 use App\Jobs\PushState;
 use App\Jobs\RestoreBackup;
+use App\Jobs\RestoreBackupInto;
 use App\Lib\Task\TaskReconciler;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
@@ -15,6 +17,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\System;
 use App\System\Project;
+use App\System\Projects;
 use Mockery;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
@@ -194,14 +197,111 @@ class InterruptedBackupAndStagingTest extends TestCase
         $this->assertNull($target?->getDetails()['error'] ?? null);
     }
 
+    /** A push that had put everything in place when its worker died is finished, and its task says so. */
+    public function test_a_push_whose_worker_died_once_it_was_in_place_is_finished(): void
+    {
+        $this->makeUser('stg3', ['template' => 'default']);
+        $this->makeUser('live3', ['template' => 'default', 'async_status' => ['push' => 'running']]);
+        $this->fakeProjects(settledPush: 'completed');
+        $task = $this->runningTask(PushState::class, 'live3', [
+            'action' => 'push', 'source' => 'stg3', 'target' => 'live3', 'files' => true, 'databases' => true, 'tables' => null,
+        ]);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $task->refresh();
+        $this->assertSame(Task::STATUS_COMPLETED, $task->status);
+        $this->assertSame(TaskReconciler::PUSH_FINISHED, $task->details['reconciled'] ?? null);
+    }
+
+    public function test_a_push_whose_worker_died_before_it_was_in_place_is_rolled_back_and_says_so(): void
+    {
+        $this->makeUser('stg4', ['template' => 'default']);
+        $this->makeUser('live4', ['template' => 'default', 'async_status' => ['push' => 'running']]);
+        $this->fakeProjects(settledPush: 'rolled_back');
+        $task = $this->runningTask(PushState::class, 'live4', [
+            'action' => 'push', 'source' => 'stg4', 'target' => 'live4', 'files' => true, 'databases' => true, 'tables' => null,
+        ]);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+        $this->assertSame(TaskReconciler::PUSH_ROLLED_BACK, $task->details['reconciled'] ?? null);
+        $target = User::findByUsername('live4');
+        $this->assertSame('failed', $target?->asyncStatus()['push'] ?? null);
+        $this->assertSame(TaskReconciler::PUSH_ROLLED_BACK, $target?->getDetails()['error'] ?? null);
+    }
+
+    /** A clone or copy killed mid-copy would leave an empty project that reads as a working one. */
+    public function test_a_copy_whose_worker_died_is_removed(): void
+    {
+        $this->makeUser('src5', ['template' => 'default']);
+        $copy = $this->makeUser('copy5', ['template' => 'default']);
+        $copy->created_at = now()->subMinutes(6);
+        $copy->save();
+        $destroyed = $this->fakeProjects();
+        $task = $this->runningTask(CopyProject::class, 'copy5', ['username' => 'copy5', 'action' => 'clone', 'from' => 'src5', 'copy_databases' => true]);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+        $this->assertSame(TaskReconciler::COPY_INTERRUPTED, $task->details['reconciled'] ?? null);
+        $this->assertSame(['copy5'], $destroyed->getArrayCopy());
+    }
+
+    public function test_a_project_made_under_the_copys_name_after_the_task_is_left_alone(): void
+    {
+        $this->makeUser('src6', ['template' => 'default']);
+        $later = $this->makeUser('copy6', ['template' => 'default']);
+        $later->created_at = now();
+        $later->save();
+        $destroyed = $this->fakeProjects();
+        $this->runningTask(CopyProject::class, 'copy6', ['username' => 'copy6', 'action' => 'clone', 'from' => 'src6']);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $this->assertSame([], $destroyed->getArrayCopy());
+    }
+
+    /** A restore into a new project killed mid-task would leave it `pending` for good. */
+    public function test_a_restore_into_a_new_project_whose_worker_died_leaves_it_failed_with_the_reason(): void
+    {
+        $source = $this->makeUser('src7', ['template' => 'default']);
+        $backup = $this->backup($source, 'backup');
+        $backup->setBackupStatus('completed');
+        $backup->save();
+        $target = $this->makeUser('rest7', ['template' => 'default', 'async_status' => ['restore' => 'pending']]);
+        $target->status = 'pending';
+        $target->created_at = now()->subMinutes(6);
+        $target->save();
+        $this->fakeProjects();
+        $task = $this->runningTask(RestoreBackupInto::class, 'rest7', ['source' => 'src7', 'target' => 'rest7', 'backup_id' => $backup->id, 'action' => 'restore_into']);
+
+        TaskReconciler::reconcile(isPending: self::gone());
+
+        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+        $target = User::findByUsernameOrFail('rest7');
+        $this->assertSame('active', $target->status);
+        $this->assertSame('failed', $target->asyncStatus()['restore'] ?? null);
+        $this->assertSame(TaskReconciler::RESTORE_INTO_INTERRUPTED, $target->getDetails()['error'] ?? null);
+    }
+
     /** @return \ArrayObject<int, string> the projects destroyed */
-    private function fakeProjects(): \ArrayObject
+    private function fakeProjects(?string $settledPush = null): \ArrayObject
     {
         $destroyed = new \ArrayObject;
-        $this->app->instance(System::class, new class($destroyed) extends System
+        $this->app->instance(System::class, new class($destroyed, $settledPush) extends System
         {
             /** @param \ArrayObject<int, string> $destroyed */
-            public function __construct(private \ArrayObject $destroyed) {}
+            public function __construct(private \ArrayObject $destroyed, private ?string $settledPush) {}
+
+            public function projects(): Projects
+            {
+                $projects = Mockery::mock(Projects::class);
+                $projects->allows('settleInterruptedPush')->andReturn($this->settledPush);
+
+                return $projects;
+            }
 
             public function project(User $model): Project
             {

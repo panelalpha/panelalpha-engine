@@ -51,19 +51,36 @@ final class SiteCopy
         return InstallAnswer::from($wordPress->cli())->state === InstallState::NotInstalled;
     }
 
-    /** Before a push: what the target's install keeps. */
+    /**
+     * Before a push: what the target's install keeps. An address on a host of the source is not the target's own (an
+     * earlier push stopped before it rewrote it), so it is kept on the target's domain instead.
+     */
     public function beforePush(User $source, User $target, Install $targetInstall, Install $sourceInstall): KeptSite
     {
         $options = ($this->wordPress)($target, $targetInstall->dir)->options();
+        $sourceHosts = $this->hosts(($this->wordPress)($source, $sourceInstall->dir));
+        $domain = (string) $target->domain;
 
         return new KeptSite(
             $targetInstall,
-            $options->get('home')['value'],
-            $options->get('siteurl')['value'],
+            self::offSourceHosts($options->get('home')['value'], $sourceHosts, $domain),
+            self::offSourceHosts($options->get('siteurl')['value'], $sourceHosts, $domain),
             $options->get('blog_public')['value'],
-            $this->hosts(($this->wordPress)($source, $sourceInstall->dir)),
-            (string) $target->domain,
+            $sourceHosts,
+            $domain,
         );
+    }
+
+    /** @param list<string> $sourceHosts */
+    private static function offSourceHosts(string $url, array $sourceHosts, string $domain): string
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        if ($domain === '' || $host === '' || $host === strtolower($domain)
+            || ! in_array($host, array_map('strtolower', $sourceHosts), true)) {
+            return $url;
+        }
+
+        return self::withHost($url, $domain);
     }
 
     /**

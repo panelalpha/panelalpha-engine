@@ -68,6 +68,9 @@ final class PushAttempt
     /** Whether the target started on what the push copied, so a rollback starts it again on its own data. */
     public bool $targetStarted = false;
 
+    /** Whether this push keeps a {@see PushJournal}, which it removes once it has committed or rolled back. */
+    public bool $journaled = false;
+
     /** Rollback dumps a failed push left behind, which this push refuses to overwrite. */
     public bool $keptRollbacks = false;
 
