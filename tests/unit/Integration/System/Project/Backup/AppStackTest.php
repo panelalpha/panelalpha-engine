@@ -30,6 +30,8 @@ class AppStackTest extends TestCase
 
     private bool $stoppedOnRequest = false;
 
+    private bool $suspended = false;
+
     private bool $listingFails = false;
 
     public function test_a_stack_without_a_recorded_strategy_is_started_again(): void
@@ -72,6 +74,19 @@ class AppStackTest extends TestCase
     {
         $this->stopped = [['Id' => 'app1']];
         $this->stoppedOnRequest = true;
+        $stack = new AppStack($this->project());
+
+        $stack->stop();
+        $stack->start();
+        $stack->startIfLeftStopped();
+
+        $this->assertSame([['stop']], $this->composeCommands);
+    }
+
+    public function test_a_suspended_projects_stack_stays_stopped(): void
+    {
+        $this->stopped = [['Id' => 'app1']];
+        $this->suspended = true;
         $stack = new AppStack($this->project());
 
         $stack->stop();
@@ -163,6 +178,7 @@ class AppStackTest extends TestCase
 
         $user = $this->createStub(User::class);
         $user->method('isAppStoppedByRequest')->willReturnCallback(fn (): bool => $this->stoppedOnRequest);
+        $user->method('isSuspended')->willReturnCallback(fn (): bool => $this->suspended);
 
         $project = $this->createStub(Project::class);
         $project->method('runtime')->willReturn($dind);

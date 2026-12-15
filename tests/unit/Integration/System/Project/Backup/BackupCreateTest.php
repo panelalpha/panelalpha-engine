@@ -647,13 +647,16 @@ class BackupCreateTest extends TestCase
         $this->assertFalse(\App\Lib\Deploy\DeployLog\DeployLogger::isLockedFor('alice'), 'the lock is released again');
     }
 
+    /** A dead run's settle also asks the stack to start what it left stopped; AppStackTest covers what that starts. */
+    private const DEAD_RUN_SETTLE = ['discardVolumeScratch', 'composeStartIfLeftStopped'];
+
     /** The worker died with the app stopped for the capture: the reconciler's failInterrupted() starts it again. */
     public function test_a_backup_interrupted_while_the_app_is_stopped_starts_the_app_again(): void
     {
         $user = $this->makeUser('alice');
         $after = $this->interruptedDuringCapture($user);
 
-        $this->assertSame(['composeStart'], $after->calls);
+        $this->assertSame(['composeStart', ...self::DEAD_RUN_SETTLE], $after->calls);
         $record = $after->model()->fresh();
         $this->assertSame('failed', $record->backupStatus());
         $this->assertArrayNotHasKey('app', $record->async_status ?? []);
@@ -666,7 +669,7 @@ class BackupCreateTest extends TestCase
             $user->markAppStoppedByRequest(true);
         });
 
-        $this->assertSame([], $after->calls);
+        $this->assertSame(self::DEAD_RUN_SETTLE, $after->calls);
     }
 
     public function test_an_interrupted_backup_leaves_a_suspended_projects_app_stopped(): void
@@ -677,7 +680,7 @@ class BackupCreateTest extends TestCase
             $user->save();
         });
 
-        $this->assertSame([], $after->calls);
+        $this->assertSame(self::DEAD_RUN_SETTLE, $after->calls);
     }
 
     public function test_an_interrupted_backup_starts_nothing_it_did_not_stop(): void
@@ -685,7 +688,7 @@ class BackupCreateTest extends TestCase
         $user = $this->makeUser('alice');
         $after = $this->interruptedDuringCapture($user, stackRuns: false);
 
-        $this->assertSame([], $after->calls);
+        $this->assertSame(self::DEAD_RUN_SETTLE, $after->calls);
     }
 
     /**

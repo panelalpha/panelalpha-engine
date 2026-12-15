@@ -60,9 +60,12 @@ class AppStack
         }
     }
 
+    /** A suspended project's app is stopped on purpose, as one stopped on request. */
     private function leftStopped(ContainerOperations $containers): bool
     {
-        return ! $this->project->model()->isAppStoppedByRequest() && $containers->hasStoppedServices();
+        $user = $this->project->model();
+
+        return ! $user->isSuspended() && ! $user->isAppStoppedByRequest() && $containers->hasStoppedServices();
     }
 
     private function containers(): ContainerOperations
