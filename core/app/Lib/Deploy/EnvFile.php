@@ -152,7 +152,7 @@ class EnvFile
             }
         }
 
-        return implode("\n", $lines)."\n";
+        return $lines === [] ? '' : implode("\n", $lines)."\n";
     }
 
     /**

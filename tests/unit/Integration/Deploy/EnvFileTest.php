@@ -3,6 +3,7 @@
 namespace Tests\Integration\Deploy;
 
 use App\Lib\Deploy\EnvFile;
+use App\System\Project\Dind\ProjectEnvironment;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
@@ -347,6 +348,18 @@ class EnvFileTest extends TestCase
     public function test_merge_onto_empty_base_writes_just_the_overrides(): void
     {
         $this->assertSame("A=1\nB=2\n", EnvFile::merge('', ['A' => '1', 'B' => '2']));
+    }
+
+    public function test_serialise_of_no_rows_is_an_empty_file(): void
+    {
+        $this->assertSame('', EnvFile::serialise([]));
+    }
+
+    public function test_replacing_every_merged_key_leaves_no_blank_first_line(): void
+    {
+        [$base] = ProjectEnvironment::withoutMergedOverrides("A=1\nB=2\n", '', ['A', 'B']);
+
+        $this->assertSame("C=3\n", EnvFile::merge($base, ['C' => '3']));
     }
 
     public function test_merge_ignores_non_string_override_values(): void
