@@ -2,14 +2,39 @@
 
 namespace App\System\Services\Mysql;
 
+use App\Exceptions\MysqlDatabaseInUseException;
 use Illuminate\Database\Connection;
 use PDO;
 
 class Databases
 {
+    /**
+     * How long a drop or rename a client asked for waits for a table another connection holds: well inside the half
+     * minute a panel waits for the answer.
+     */
+    public const CLIENT_LOCK_WAIT_SECONDS = 10;
+
+    /** MySQL's ER_LOCK_WAIT_TIMEOUT, also raised when a metadata lock is not granted within lock_wait_timeout. */
+    private const LOCK_WAIT_TIMEOUT = 1205;
+
+    private ?int $lockWaitSeconds = null;
+
     public function __construct(
         protected PDO $pdo,
     ) {}
+
+    /**
+     * A drop or table rename that waits at most $seconds for a table another connection holds, then fails with
+     * {@see MysqlDatabaseInUseException} having changed nothing. The server's own wait is a day, so a caller that had
+     * given up long before saw the database dropped once the lock was released.
+     */
+    public function waitingForLocksAtMost(int $seconds): static
+    {
+        $bounded = clone $this;
+        $bounded->lockWaitSeconds = max(1, $seconds);
+
+        return $bounded;
+    }
 
     /**
      * An exact match: as a LIKE pattern, `_` and `%` in the name matched other databases. information_schema compares
@@ -33,11 +58,12 @@ class Databases
     /**
      * A database that is already gone is no failure: two deletes of one database at once both pass the record check,
      * and the second drop then finds nothing, which a plain DROP answers with an error (a 500 to the API caller).
+     *
+     * @throws MysqlDatabaseInUseException
      */
     public function deleteDatabase(string $name): void
     {
-        $query = "DROP DATABASE IF EXISTS `{$name}`";
-        $this->pdo->exec($query);
+        $this->execWaitingForLocks("DROP DATABASE IF EXISTS `{$name}`", $name);
     }
 
     /**
@@ -71,6 +97,8 @@ class Databases
      * One atomic, metadata-only statement; the destination database must exist.
      *
      * @param  list<string>  $tables
+     *
+     * @throws MysqlDatabaseInUseException
      */
     public function renameTables(string $from, string $to, array $tables): void
     {
@@ -80,7 +108,32 @@ class Databases
                 .' TO '.self::quoteIdentifier($to).'.'.self::quoteIdentifier($table);
         }
 
-        $this->pdo->exec('RENAME TABLE '.implode(', ', $moves));
+        $this->execWaitingForLocks('RENAME TABLE '.implode(', ', $moves), $from);
+    }
+
+    /**
+     * SET STATEMENT scopes the wait to this one statement, so the shared connection keeps its own for the next. A
+     * statement that times out waiting has changed nothing: the locks are all taken before any table is touched.
+     *
+     * @throws MysqlDatabaseInUseException
+     */
+    private function execWaitingForLocks(string $statement, string $database): void
+    {
+        $seconds = $this->lockWaitSeconds;
+        if ($seconds === null) {
+            $this->pdo->exec($statement);
+
+            return;
+        }
+
+        try {
+            $this->pdo->exec("SET STATEMENT lock_wait_timeout={$seconds} FOR {$statement}");
+        } catch (\PDOException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) === self::LOCK_WAIT_TIMEOUT) {
+                throw new MysqlDatabaseInUseException($database, $seconds, $e);
+            }
+            throw $e;
+        }
     }
 
     private function objectExists(string $table, string $schemaColumn, string $name): bool

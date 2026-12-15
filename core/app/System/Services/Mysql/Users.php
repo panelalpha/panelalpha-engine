@@ -118,6 +118,17 @@ class Users
         StatementRefusal::guard(fn () => $conn->statement($query, [$name, $newName]), "Renaming MySQL user '{$name}' to '{$newName}'");
     }
 
+    /**
+     * A locked account refuses new sign-ins only; the connections it already has keep running until
+     * {@see killSessions()} ends them. A user the server no longer has is nothing to lock.
+     */
+    public function setLocked(string $name, bool $locked): void
+    {
+        $conn = new Connection($this->pdo);
+        $query = "ALTER USER IF EXISTS ?@'{$this->host}' ACCOUNT ".($locked ? 'LOCK' : 'UNLOCK');
+        StatementRefusal::guard(fn () => $conn->statement($query, [$name]), ($locked ? 'Locking' : 'Unlocking')." MySQL user '{$name}'");
+    }
+
     /** Closes every open connection of the user; one with none is no error. */
     public function killSessions(string $name): void
     {

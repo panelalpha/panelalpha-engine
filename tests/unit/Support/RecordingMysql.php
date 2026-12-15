@@ -97,6 +97,11 @@ class RecordingMysql extends Mysql
             {
                 $this->calls[] = ['killSessions', $name];
             }
+
+            public function setLocked(string $name, bool $locked): void
+            {
+                $this->calls[] = [$locked ? 'lockUser' : 'unlockUser', $name];
+            }
         };
     }
 

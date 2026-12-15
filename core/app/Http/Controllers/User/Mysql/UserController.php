@@ -15,6 +15,7 @@ use App\Models\User;
 use App\System;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\PhpHosting\WordPress\SiteDatabase;
+use App\System\Services\Mysql\Logins;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -128,13 +129,17 @@ class UserController extends Controller
         $created = CreateLock::hold($user, 'mysql_users', function () use ($user, $dbuser, $params): MysqlUser {
             $this->refuseUnusableName($user, $dbuser);
 
-            app(System::class)->mysql()->users()->createUser($dbuser, $params['password']);
+            $mysql = app(System::class)->mysql();
+            $mysql->users()->createUser($dbuser, $params['password']);
 
-            /** @var MysqlUser */
-            return MysqlUser::create([
+            /** @var MysqlUser $created */
+            $created = MysqlUser::create([
                 'user_id' => $user->id,
                 'user' => $dbuser,
             ]);
+            (new Logins($user, $mysql))->lockIfSuspended($dbuser);
+
+            return $created;
         });
 
         return new MysqlUserResource($created);
@@ -237,6 +242,7 @@ class UserController extends Controller
         $dbuser->update([
             'user' => $newName,
         ]);
+        (new Logins($user, $mysql))->lockIfSuspended($newName);
 
         return new MysqlUserResource($dbuser);
     }
@@ -280,6 +286,7 @@ class UserController extends Controller
 
         $mysql = app(System::class)->mysql();
         $this->keepSitePassword($user, $dbuser, $params['password'], fn () => $mysql->users()->changeUserPassword($dbuser->user, $params['password']));
+        (new Logins($user, $mysql))->lockIfSuspended($dbuser->user);
         $this->endSessions($dbuser->user);
         $dbuser->touch();
         $this->keepAppDatabasePassword($user, $dbuser, $params['password']);

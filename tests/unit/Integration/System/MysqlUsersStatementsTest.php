@@ -74,6 +74,21 @@ class MysqlUsersStatementsTest extends TestCase
         ], $this->statements($pdo));
     }
 
+    /** A suspended project's users kept signing in to the database server, which the web server and the API never see. */
+    public function test_a_user_is_locked_and_unlocked_on_the_host_and_one_the_server_lost_is_no_failure(): void
+    {
+        $pdo = $this->server();
+        $users = new Users($pdo, '%');
+
+        $users->setLocked('alice_u', true);
+        $users->setLocked('alice_u', false);
+
+        $this->assertSame([
+            ["ALTER USER IF EXISTS ?@'%' ACCOUNT LOCK", 'alice_u', null],
+            ["ALTER USER IF EXISTS ?@'%' ACCOUNT UNLOCK", 'alice_u', null],
+        ], $this->statements($pdo));
+    }
+
     public function test_a_user_the_server_no_longer_has_is_neither_renamed_nor_given_a_password(): void
     {
         $pdo = $this->server();

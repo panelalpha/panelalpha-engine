@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\User\Mysql;
 
+use App\Exceptions\MysqlDatabaseInUseException;
 use App\Exceptions\ProblemException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MysqlDatabaseExportRequest;
@@ -24,6 +25,7 @@ use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Projects;
 use App\System\Services\Mysql\DatabaseExporter;
 use App\System\Services\Mysql\DatabaseImporter;
+use App\System\Services\Mysql\Databases;
 use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Log;
@@ -251,7 +253,7 @@ class DatabaseController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Database deleted', content: new OA\JsonContent(ref: '#/components/schemas/MysqlDatabase')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Project busy with another job (a restore, backup or rename), or a push of its staging pair is in progress', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Project busy with another job (a restore, backup or rename), or a push of its staging pair is in progress; or another connection keeps one of the database\'s tables locked (code `mysql_database_in_use`), and nothing was deleted', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'The database the project\'s site runs on', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -280,7 +282,13 @@ class DatabaseController extends Controller
         $this->assertIdle($user);
 
         $mysql = app(System::class)->mysql();
-        $mysql->databases()->deleteDatabase($db->database);
+        // A drop left waiting on a lock outlived the caller's timeout, which then reported a failure, and ran once the
+        // lock was released.
+        try {
+            $mysql->databases()->waitingForLocksAtMost(Databases::CLIENT_LOCK_WAIT_SECONDS)->deleteDatabase($db->database);
+        } catch (MysqlDatabaseInUseException $e) {
+            abort(new JsonResponse(['message' => $e->getMessage(), 'code' => MysqlDatabaseInUseException::CODE], 409));
+        }
         foreach ($user->mysqlUsers as $dbuser) {
             $mysql->privileges()->revokeAllOnDatabase($dbuser->user, $db->database);
         }

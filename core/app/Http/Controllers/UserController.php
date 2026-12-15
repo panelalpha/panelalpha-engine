@@ -60,6 +60,7 @@ use App\System\Project\FileLogins;
 use App\System\Project\PhpHosting;
 use App\System\Project\Runtime;
 use App\System\Project\StoredLimits;
+use App\System\Services\Mysql\Logins as MysqlLogins;
 use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -1476,6 +1477,7 @@ class UserController extends Controller
         $this->rotatePhpMyAdminSsoPassword($system, $user);
         $this->applyFileLoginSuspension($system, $user);
         $this->applyCronSuspension($system, $user);
+        $this->applyMysqlSuspension($system, $user);
         $reloaded = $system->rebuildProjectDomains($user);
         $this->applyAppSuspension($system, $user);
         $this->applyFileLogins($system, $user, 'The project is suspended');
@@ -1600,6 +1602,20 @@ class UserController extends Controller
         }
     }
 
+    /**
+     * The project's MySQL users sign in to the database server directly, so a suspended project still read and wrote
+     * its databases with them. They are locked, their open sessions ended, and unlocked on unsuspend. Best-effort, as
+     * the cron jobs: a failure is only logged.
+     */
+    private function applyMysqlSuspension(System $system, User $user): void
+    {
+        try {
+            (new MysqlLogins($user, $system->mysql()))->apply();
+        } catch (\Throwable $e) {
+            Log::error("Could not apply the suspension to the MySQL users of {$user->username}: ".$e->getMessage());
+        }
+    }
+
     #[OA\Put(
         path: '/projects/{username}/unsuspend',
         summary: 'Unsuspend a project',
@@ -1626,6 +1642,7 @@ class UserController extends Controller
 
         $this->applyFileLoginSuspension($system, $user);
         $this->applyCronSuspension($system, $user);
+        $this->applyMysqlSuspension($system, $user);
         $this->applyAppSuspension($system, $user);
         $reloaded = $system->rebuildProjectDomains($user);
         $this->applyFileLogins($system, $user, 'The project is unsuspended');

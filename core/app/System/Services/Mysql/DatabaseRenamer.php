@@ -67,7 +67,9 @@ class DatabaseRenamer
         $this->mysql->databases()->createDatabase($to);
         $tables = $this->mysql->databases()->tables($from);
         if ($tables !== []) {
-            $this->mysql->databases()->renameTables($from, $to, $tables);
+            // Unbounded, a move behind another connection's lock waited as long as the lock lasted and landed whenever
+            // it was released; bounded, it fails having moved nothing and the rename is undone.
+            $this->mysql->databases()->waitingForLocksAtMost(Databases::CLIENT_LOCK_WAIT_SECONDS)->renameTables($from, $to, $tables);
         }
 
         return $tables;

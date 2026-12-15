@@ -54,6 +54,26 @@ class MysqlDatabasesStatementsTest extends TestCase
         $this->assertSame(['DROP DATABASE IF EXISTS `shop_gone`'], $this->executed($pdo));
     }
 
+    /**
+     * The server waits a day for a table another connection holds: a drop the caller had long given up on ran once the
+     * lock was released. Bounded, the wait covers that one statement only.
+     */
+    public function test_a_bounded_drop_and_table_rename_wait_only_so_long_for_a_locked_table(): void
+    {
+        $pdo = $this->server();
+        $databases = new Databases($pdo);
+
+        $databases->waitingForLocksAtMost(10)->deleteDatabase('shop_wp');
+        $databases->waitingForLocksAtMost(10)->renameTables('shop_wp', 'shop_new', ['wp_posts']);
+        $databases->deleteDatabase('shop_old');
+
+        $this->assertSame([
+            'SET STATEMENT lock_wait_timeout=10 FOR DROP DATABASE IF EXISTS `shop_wp`',
+            'SET STATEMENT lock_wait_timeout=10 FOR RENAME TABLE `shop_wp`.`wp_posts` TO `shop_new`.`wp_posts`',
+            'DROP DATABASE IF EXISTS `shop_old`',
+        ], $this->executed($pdo));
+    }
+
     public function test_only_the_base_tables_of_the_database_are_listed_in_order(): void
     {
         $databases = new Databases($this->server(tables: [
