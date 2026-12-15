@@ -303,6 +303,27 @@ class ChangeWebserverWebserverTest extends TestCase
         $this->assertFalse($system->webserver()->isChangeWebserverScriptRunning());
     }
 
+    /**
+     * The run ends between the first read of its exit code and the check that its process is gone: it wrote its exit
+     * code on the way out, and a finished switch read as interrupted to whoever asked at that moment.
+     */
+    public function test_a_run_that_ends_while_it_is_read_is_finished_not_interrupted(): void
+    {
+        $latest = $this->logRoot . '/latest';
+        mkdir($latest, 0777, true);
+        file_put_contents("{$latest}/pid", "4242\n");
+        file_put_contents("{$latest}/stdout", "Rebuilding 6 PHP hosting projects, 4 at a time...\n");
+        touch("{$latest}/pid", time() - 180);
+
+        $system = $this->systemWithLogRoot($this->logRoot, killZeroExitCode: 1, endsAtProcessCheck: "0\n");
+        $info = $system->webserver()->getLatestChangeWebserverInfo();
+
+        $this->assertNotNull($info);
+        $this->assertFalse($info['interrupted']);
+        $this->assertSame(0, $info['exit_code']);
+        $this->assertSame(filemtime("{$latest}/exit_code"), $info['finished_at']);
+    }
+
     /** After a restart of the host the run's pid may belong to another process: its switch read as running for good. */
     public function test_a_run_from_before_the_host_started_is_not_running_whoever_has_its_pid_now(): void
     {
@@ -355,15 +376,17 @@ class ChangeWebserverWebserverTest extends TestCase
         $this->assertFalse($this->systemWithLogRoot($this->logRoot, killZeroExitCode: 0)->webserver()->isChangeWebserverScriptRunning());
     }
 
-    private function systemWithLogRoot(string $logRoot, ?int $killZeroExitCode = null): System
+    /** $endsAtProcessCheck: the exit code the run writes as its process is checked, as a run that ends then does. */
+    private function systemWithLogRoot(string $logRoot, ?int $killZeroExitCode = null, ?string $endsAtProcessCheck = null): System
     {
-        return new class ($logRoot, $killZeroExitCode) extends System {
+        return new class ($logRoot, $killZeroExitCode, $endsAtProcessCheck) extends System {
             /** @var list<string> */
             public array $fsCalls = [];
 
             public function __construct(
                 private string $logRoot,
                 private ?int $killZeroExitCode,
+                private ?string $endsAtProcessCheck,
             ) {
             }
 
@@ -444,6 +467,9 @@ class ChangeWebserverWebserverTest extends TestCase
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
                 if ($this->killZeroExitCode !== null && is_array($cmd) && LocalRoot::action($cmd) === 'host.processExists') {
+                    if ($this->endsAtProcessCheck !== null) {
+                        file_put_contents($this->logRoot . '/latest/exit_code', $this->endsAtProcessCheck);
+                    }
                     $process = Process::fromShellCommandline('exit ' . $this->killZeroExitCode);
                     $process->run();
 
