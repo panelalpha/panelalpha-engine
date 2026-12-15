@@ -1696,12 +1696,6 @@ parameters:
 			path: app/System/Project/Dind/RuntimeSidecars.php
 
 		-
-			message: '#^Dead catch \- App\\Exceptions\\DeployCancelledException is never thrown in the try block\.$#'
-			identifier: catch.neverThrown
-			count: 1
-			path: app/System/Project/Dind/Source/GitRepository.php
-
-		-
 			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 1
