@@ -84,6 +84,7 @@ final class MigrationStarter
      */
     public function startFromInput(array $input): WordpressMigration
     {
+        $input = WordpressMigrationStoreRequest::withAsciiHosts($input);
         $validated = Validator::make($input, WordpressMigrationStoreRequest::rulesFor($input))->validate();
         $target = (new MigrationTargetResolver)->resolveChoice(
             (string) $validated['url'],

@@ -3,6 +3,7 @@
 namespace Tests\Unit\Deploy\Compose;
 
 use App\Lib\Deploy\Compose\ServiceHardener;
+use App\Lib\Host\HostCpus;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
@@ -16,6 +17,19 @@ use Tests\Support\TestNetwork;
  */
 class ServiceHardenerTest extends TestCase
 {
+    /** CPU settings below are held to the host's count; a fixed one keeps them independent of the machine running this. */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        HostCpus::fake(64);
+    }
+
+    protected function tearDown(): void
+    {
+        HostCpus::fake(null);
+        parent::tearDown();
+    }
+
     public function test_the_container_escapes_are_stripped(): void
     {
         $service = ServiceHardener::harden('app', [
@@ -802,10 +816,21 @@ class ServiceHardenerTest extends TestCase
 
     public function test_a_policy_the_file_sets_is_kept_with_or_without_ports(): void
     {
-        foreach (['always', 'on-failure', 'unless-stopped', 'no'] as $policy) {
+        foreach (['on-failure', 'on-failure:3', 'unless-stopped', 'no'] as $policy) {
             $this->assertSame($policy, ServiceHardener::harden('worker', ['image' => 'acme/app', 'restart' => $policy])['restart']);
             $this->assertSame($policy, ServiceHardener::harden('web', ['image' => 'acme/app', 'ports' => ['80'], 'restart' => $policy])['restart']);
         }
+    }
+
+    /**
+     * `always` also starts a stopped container again when the account's Docker restarts, so a project the client stopped
+     * came back with the runtime; `unless-stopped` restarts it after a crash and a reboot alike, and keeps a stop.
+     */
+    public function test_always_becomes_unless_stopped_so_a_stopped_project_stays_stopped(): void
+    {
+        $this->assertSame('unless-stopped', ServiceHardener::harden('worker', ['image' => 'acme/app', 'restart' => 'always'])['restart']);
+        $this->assertSame('unless-stopped', ServiceHardener::harden('web', ['image' => 'acme/app', 'ports' => ['80'], 'restart' => 'always'])['restart']);
+        $this->assertSame('unless-stopped', ServiceHardener::withRestartPolicy(['image' => 'acme/app', 'restart' => 'always'])['restart']);
     }
 
     public function test_the_projects_own_restart_policy_is_respected(): void

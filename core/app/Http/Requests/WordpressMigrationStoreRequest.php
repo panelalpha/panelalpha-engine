@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Lib\Domains\RedirectTarget;
 use App\Models\WordpressMigration;
 use App\Rules\DomainName;
 use App\Rules\ProjectName;
@@ -29,9 +30,34 @@ class WordpressMigrationStoreRequest extends FormRequest
      */
     public const SOURCE_RESOLVER = 'wordpress-migration.source-resolver';
 
+    private const URL_FIELDS = ['url', 'login_url'];
+
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $this->merge(array_intersect_key(self::withAsciiHosts($this->all()), array_flip(self::URL_FIELDS)));
+    }
+
+    /**
+     * A Unicode host as a browser sends it, in punycode: DNS has no record for `bücher.de`, only for `xn--bcher-kva.de`,
+     * and the address checks, the requests and the stored URL all use the same form.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public static function withAsciiHosts(array $input): array
+    {
+        foreach (self::URL_FIELDS as $field) {
+            if (is_string($input[$field] ?? null) && $input[$field] !== '') {
+                $input[$field] = RedirectTarget::ascii($input[$field]);
+            }
+        }
+
+        return $input;
     }
 
     /**

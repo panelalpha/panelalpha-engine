@@ -3,10 +3,24 @@
 namespace Tests\Integration\Deploy;
 
 use App\Lib\Deploy\Compose\ComposeHarden;
+use App\Lib\Host\HostCpus;
 use PHPUnit\Framework\TestCase;
 
 class ComposeHardenTest extends TestCase
 {
+    /** CPU settings below are held to the host's count; a fixed one keeps them independent of the machine running this. */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        HostCpus::fake(64);
+    }
+
+    protected function tearDown(): void
+    {
+        HostCpus::fake(null);
+        parent::tearDown();
+    }
+
     public function test_extract_runtime_sidecars_keeps_datastores_drops_dev_app(): void
     {
         $path = sys_get_temp_dir() . '/compose-sidecars-' . bin2hex(random_bytes(4)) . '.yaml';

@@ -8,6 +8,7 @@ use App\Lib\Deploy\Port\PortMapping;
 use App\Lib\Deploy\Sidecar\ComposeService;
 use App\Lib\Deploy\Sidecar\SidecarDialects;
 use App\Lib\Deploy\Sidecar\SidecarEngine;
+use App\Lib\Host\HostCpus;
 use Symfony\Component\Yaml\Tag\TaggedValue;
 
 /**
@@ -102,6 +103,9 @@ final class ServiceHardener
     private const DATABASE_CPUS = '0.50';
 
     private const APPLICATION_CPUS = '0.75';
+
+    /** Docker's CFS period when a service names a quota without one, in microseconds. */
+    private const DEFAULT_CPU_PERIOD = 100000;
 
     /** Grace a CPU-capped service's own healthcheck gets when its author gave none. */
     private const CAPPED_START_PERIOD = '60s';
@@ -1202,6 +1206,8 @@ final class ServiceHardener
     /**
      * `unless-stopped` for a service that publishes a port and names no policy; one publishing none,
      * such as a `wp shell` helper, keeps compose's default and exits instead of restarting forever.
+     * `always` becomes `unless-stopped`: both bring a crashed service back, but `always` also starts a service the
+     * client stopped again whenever the account's runtime restarts.
      *
      * @see ComposeHarden::applyReporting() which gives the policy to services others depend on
      *
@@ -1211,6 +1217,11 @@ final class ServiceHardener
     public static function withRestartPolicy(array $service): array
     {
         $restart = $service['restart'] ?? null;
+        if ($restart === 'always') {
+            $service['restart'] = 'unless-stopped';
+
+            return $service;
+        }
         if ($restart !== null && $restart !== '' && $restart !== false) {
             return $service;
         }
@@ -1486,15 +1497,95 @@ final class ServiceHardener
      */
     private static function withProcessLimits(string $name, array $service, bool $systemProject = false): array
     {
+        $service = self::withCpuQuotaAsCpus($service);
         if (! $systemProject && ! isset($service['cpus']) && ! isset($service['cpu_count'])) {
             if (self::needsStartPeriodUnderCap($service)) {
                 $service['healthcheck']['start_period'] = self::CAPPED_START_PERIOD;
             }
             $service['cpus'] = self::isDatabase($name, $service) ? self::DATABASE_CPUS : self::APPLICATION_CPUS;
         }
+        $service = self::withCpusWithinHost(self::withoutQuotaBesideCpus($service));
         $service['pids_limit'] ??= self::PIDS_LIMIT;
 
         return $service;
+    }
+
+    /**
+     * A quota the service names without `cpus` is the same limit written as `cpus`, so the default is not added beside
+     * it: Docker refuses a container with both. An interpolated quota cannot be converted and gets the default instead.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withCpuQuotaAsCpus(array $service): array
+    {
+        $quota = self::literalNumber($service['cpu_quota'] ?? null);
+        if (isset($service['cpus']) || isset($service['cpu_count']) || $quota === null || $quota <= 0) {
+            return $service;
+        }
+        $period = self::literalNumber($service['cpu_period'] ?? null);
+        $cpus = $quota / ($period !== null && $period > 0 ? $period : self::DEFAULT_CPU_PERIOD);
+        unset($service['cpu_quota'], $service['cpu_period']);
+        $service['cpus'] = self::cpusValue(max(HostCpus::MIN, $cpus));
+
+        return $service;
+    }
+
+    /**
+     * Docker refuses `cpus` together with `cpu_quota` or `cpu_period` ("Conflicting options"); `cpus` sets both itself,
+     * so it is the one kept. A `cpus` of 0 or below sets neither and leaves them as written.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withoutQuotaBesideCpus(array $service): array
+    {
+        if (! isset($service['cpus'])) {
+            return $service;
+        }
+        $cpus = self::literalNumber($service['cpus']);
+        if ($cpus === null || $cpus > 0) {
+            unset($service['cpu_quota'], $service['cpu_period']);
+        }
+
+        return $service;
+    }
+
+    /**
+     * Docker takes 0.01 up to the host's CPU count and refuses the container otherwise, as `mem_limit` is held to the
+     * account rather than failing the deploy. An interpolated value, or one when the count is unknown, is left as written.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withCpusWithinHost(array $service): array
+    {
+        $cpus = self::literalNumber($service['cpus'] ?? null);
+        if ($cpus === null || $cpus <= 0) {
+            return $service;
+        }
+        $hostCpus = HostCpus::count();
+        if ($hostCpus !== null && $cpus > $hostCpus) {
+            $service['cpus'] = (string) $hostCpus;
+        } elseif ($cpus < HostCpus::MIN) {
+            $service['cpus'] = self::cpusValue(HostCpus::MIN);
+        }
+
+        return $service;
+    }
+
+    private static function literalNumber(mixed $value): ?float
+    {
+        if (is_int($value) || is_float($value)) {
+            return (float) $value;
+        }
+
+        return is_string($value) && is_numeric(trim($value)) ? (float) trim($value) : null;
+    }
+
+    private static function cpusValue(float $cpus): string
+    {
+        return rtrim(rtrim(number_format($cpus, 3, '.', ''), '0'), '.');
     }
 
     /**

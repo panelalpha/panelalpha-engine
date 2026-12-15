@@ -2,14 +2,18 @@
 
 namespace App\Http\Controllers\User;
 
+use App\Exceptions\DeployBusyException;
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Http\Controllers\Concerns\StreamsNdjson;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ContainerResource;
 use App\Http\Responses\Refusal;
+use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Project\LogTime;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Task\LogStreamLimiter;
+use App\Models\User;
 use App\OpenApi\ApiDefinitions;
 use App\System;
 use App\System\Project\Dind;
@@ -67,7 +71,18 @@ class ContainerController extends Controller
      */
     private function whileIdle(Dind $dind, callable $action): array
     {
-        return app(ProjectRebuild::class)->whileIdle($dind->userModel(), $action);
+        $username = (string) $dind->userModel()->username;
+        try {
+            $result = app(ProjectRebuild::class)->whileIdle($dind->userModel(), $action);
+        } catch (DeployBusyException|ProblemException $e) {
+            self::assertNotBeingDeleted($username);
+            throw $e;
+        }
+        if ($result['exit_code'] !== 0) {
+            self::assertNotBeingDeleted($username);
+        }
+
+        return $result;
     }
 
     public const ACTION_FAILED = 'container_action_failed';
@@ -106,6 +121,22 @@ class ContainerController extends Controller
             'message' => "Docker refused {$what}".($reason === '' ? '.' : ": {$reason}"),
             'code' => self::ACTION_FAILED,
         ] + $result, 409);
+    }
+
+    /**
+     * An action that fails, or is refused, because a delete of the project holds its lock or has removed its containers
+     * is answered as the delete leaves the project: 409 while it runs, 404 once it is gone. Anything else is left as it is.
+     *
+     * @throws ProjectBusyException
+     */
+    private static function assertNotBeingDeleted(string $username): void
+    {
+        if (DeployLock::heldBy($username) === DeployLock::HOLDER_DELETE) {
+            throw ProjectBusyException::deleting($username);
+        }
+        if (! User::query()->where('username', $username)->exists()) {
+            abort(new JsonResponse(['message' => 'Project not found'], 404));
+        }
     }
 
     private static function firstLine(string $text): string

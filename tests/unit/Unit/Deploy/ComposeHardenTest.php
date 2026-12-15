@@ -25,7 +25,7 @@ class ComposeHardenTest extends TestCase
 
         $result = ComposeHarden::apply($compose);
 
-        $this->assertSame('always', $result['services']['app']['restart']);
+        $this->assertSame('unless-stopped', $result['services']['app']['restart']);
         $this->assertSame('1', $result['services']['app']['environment']['HUSKY']);
         $this->assertSame(TestNetwork::ANY, $result['services']['app']['environment']['N8N_HOST']);
         $this->assertSame('384m', $result['services']['app']['mem_limit']);
@@ -684,8 +684,8 @@ class ComposeHardenTest extends TestCase
 
         $services = ComposeHarden::apply($compose)['services'];
 
-        $this->assertSame('always', $services['wordpress']['restart']);
-        $this->assertSame('always', $services['mysql']['restart']);
+        $this->assertSame('unless-stopped', $services['wordpress']['restart']);
+        $this->assertSame('unless-stopped', $services['mysql']['restart']);
         $this->assertSame('unless-stopped', $services['phpmyadmin']['restart']);
         $this->assertArrayNotHasKey('restart', $services['wpcli']);
         $this->assertArrayNotHasKey('restart', $services['healthcheck']);
@@ -716,10 +716,10 @@ class ComposeHardenTest extends TestCase
         // Nobody needs these; backend-api is named by nothing either.
         $this->assertArrayNotHasKey('restart', $services['wpcli']);
         $this->assertArrayNotHasKey('restart', $services['backend-api']);
-        // Waited on to finish: still a one-shot, and the author's policies win.
+        // Waited on to finish: still a one-shot, and the author's policies win (`always` as `unless-stopped`).
         $this->assertSame('no', $services['migrate']['restart']);
         $this->assertSame('on-failure', $services['worker']['restart']);
-        $this->assertSame('always', $services['khoj']['restart']);
+        $this->assertSame('unless-stopped', $services['khoj']['restart']);
     }
 
     public function test_an_authors_restart_policy_is_kept_even_on_a_one_shot(): void
@@ -738,7 +738,7 @@ class ComposeHardenTest extends TestCase
 
         $this->assertSame([], ComposeHarden::oneShotServices($compose));
         $this->assertSame('on-failure', $services['base']['restart']);
-        $this->assertSame('always', $services['worker']['restart']);
+        $this->assertSame('unless-stopped', $services['worker']['restart']);
         $this->assertSame('no', $services['init']['restart']);
     }
 
