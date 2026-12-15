@@ -7,10 +7,12 @@ use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployStartLine;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Source\GitUrl;
+use App\Lib\Deploy\Source\RepositoryAddress;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
+use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\ShellOperations;
 use App\System\Project\Git\Exception as GitException;
 use App\System\Project\Git\Path as GitPath;
@@ -22,6 +24,9 @@ use App\System\Project\Git\WorkTree;
  */
 class GitRepository extends WorkTree
 {
+    /** How long a submodule's host gets to accept a connection before the deploy goes on without it. */
+    private const SUBMODULE_CONNECT_SECONDS = 10;
+
     private ?ProjectTree $tree = null;
 
     private ?ShellOperations $shell = null;
@@ -186,11 +191,14 @@ class GitRepository extends WorkTree
 
     /**
      * The submodules the checkout records or the app config names. One not fetched is left out with a warning naming it,
-     * unless a rebuild's re-clone would drop the checkout of it the running app has.
+     * unless a rebuild's re-clone would drop the checkout of it the running app has. One whose host the engine refuses,
+     * or that does not answer at all, is not handed to git: git waits minutes on an address that never answers.
      */
     public function fetchSubmodules(string $gitRepo, ?string $gitToken): void
     {
         if (! is_file($this->absolutePath.'/.gitmodules')) {
+            $this->rememberMissingSubmodules(null);
+
             return;
         }
         $logger = $this->project->shell()->logger();
@@ -199,42 +207,50 @@ class GitRepository extends WorkTree
             $logger?->info('Fetching only the submodules the app config names: '.implode(', ', $paths));
         }
 
+        $skipped = $paths === [] ? [] : $this->unfetchableSubmodules($paths);
+        foreach ($skipped as $path => $reason) {
+            $logger?->info("Not fetching submodule {$path}: {$reason}");
+        }
+        $failure = $skipped === [] ? null : new \RuntimeException((string) reset($skipped));
+        $fetching = $skipped === [] ? $paths : array_values(array_diff($this->declaredSubmodules('HEAD', $paths) ?? [], array_keys($skipped)));
+
         try {
-            if (! $this->initSubmodules($gitToken, $paths)) {
+            if (! $this->initSubmodules($gitToken, $fetching) && $failure === null) {
+                $this->rememberMissingSubmodules(null);
+
                 return;
             }
         } catch (DeployCancelledException $e) {
             throw $e;
         } catch (\Throwable $e) {
-            $this->fetchEachSubmodule($gitToken, $paths, $e);
+            $failure = $this->fetchEachSubmodule($gitToken, $fetching, $e) ?? $failure;
+        }
+
+        if ($failure === null) {
+            $this->rememberMissingSubmodules(null);
+            $logger?->ok('Submodules fetched');
 
             return;
         }
-
-        $logger?->ok('Submodules fetched');
+        $this->submodulesNotFetched($failure, $paths);
     }
 
     /**
      * Git gives up on the remaining submodules once one fails twice, leaving those it cloned unchecked-out, so each
-     * is fetched and checked out on its own, and the ones that still fail are reported.
+     * is fetched and checked out on its own.
      *
      * @param  ?list<string>  $paths
+     * @return ?\Throwable the first failure left, null when each came down on its own
      */
-    private function fetchEachSubmodule(?string $gitToken, ?array $paths, \Throwable $failure): void
+    private function fetchEachSubmodule(?string $gitToken, ?array $paths, \Throwable $failure): ?\Throwable
     {
         $declared = $this->declaredSubmodules('HEAD', $paths);
         if ($declared === null || $declared === []) {
-            $this->submodulesNotFetched($failure, $paths);
-
-            return;
+            return $failure;
         }
         $failures = array_filter(array_map(fn (string $path): ?\Throwable => $this->fetchOneSubmodule($gitToken, $path), $declared));
-        if ($failures === []) {
-            $this->project->shell()->logger()?->ok('Submodules fetched');
 
-            return;
-        }
-        $this->submodulesNotFetched(reset($failures), $paths);
+        return $failures === [] ? null : reset($failures);
     }
 
     private function fetchOneSubmodule(?string $gitToken, string $path): ?\Throwable
@@ -253,6 +269,115 @@ class GitRepository extends WorkTree
     }
 
     /**
+     * The submodules of $paths (null: every one) whose URL names a host the engine refuses for a repository, or an
+     * http(s) host that does not answer within {@see self::SUBMODULE_CONNECT_SECONDS}, with the reason. A relative URL
+     * is on the remote's own host, which the clone just reached. Nested submodules are fetched by git itself.
+     *
+     * @param  ?list<string>  $paths
+     * @return array<string, string> path => reason
+     */
+    private function unfetchableSubmodules(?array $paths): array
+    {
+        $refused = [];
+        $probed = [];
+        foreach ($this->submoduleUrls() as $path => $url) {
+            if (($paths !== null && ! in_array($path, $paths, true)) || str_starts_with($url, './') || str_starts_with($url, '../')) {
+                continue;
+            }
+            $problem = RepositoryAddress::problem($url);
+            if ($problem !== null) {
+                $refused[$path] = (string) $problem['message'];
+            } elseif (in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+                $probed[$path] = $url;
+            }
+        }
+        $probedPaths = array_keys($probed);
+        foreach ($this->unansweredUrls(array_values($probed)) as $index) {
+            $path = $probedPaths[$index];
+            $refused[$path] = GitUrl::hostOf($probed[$path]).' did not answer within '.self::SUBMODULE_CONNECT_SECONDS.' seconds';
+        }
+
+        return $refused;
+    }
+
+    /**
+     * Each submodule's URL as `.gitmodules` in the checkout writes it, by path; none when git cannot read it.
+     *
+     * @return array<string, string>
+     */
+    private function submoduleUrls(): array
+    {
+        try {
+            $out = $this->quietly(fn (): string => $this->git($this->commands()->submoduleUrls()));
+        } catch (GitException) {
+            return [];
+        }
+        $byName = [];
+        foreach (explode("\0", $out) as $entry) {
+            if (preg_match('/^submodule\.(.+)\.(path|url)\n(.*)$/s', $entry, $m) === 1) {
+                $byName[$m[1]][$m[2]] = trim($m[3]);
+            }
+        }
+        $urls = [];
+        foreach ($byName as $entry) {
+            if (($entry['path'] ?? '') !== '' && ($entry['url'] ?? '') !== '') {
+                $urls[$entry['path']] = $entry['url'];
+            }
+        }
+
+        return $urls;
+    }
+
+    /**
+     * Which of $urls (http or https) cannot be connected to from the project's container, the network git fetches over,
+     * all asked at once; an answer of any kind, an error page included, is a host that answers.
+     *
+     * @param  list<string>  $urls
+     * @return list<int> indexes into $urls
+     */
+    protected function unansweredUrls(array $urls): array
+    {
+        if ($urls === []) {
+            return [];
+        }
+        $script = 'i=0; for u in "$@"; do (t=$(curl -s -o /dev/null --connect-timeout '.self::SUBMODULE_CONNECT_SECONDS
+            .' --max-time '.(2 * self::SUBMODULE_CONNECT_SECONDS).' -w "%{time_connect}" "${u%/}/info/refs?service=git-upload-pack");'
+            .' echo "$i $? $t") & i=$((i+1)); done; wait';
+        try {
+            $out = $this->shell()->execAsUserQuiet(['sh', '-c', $script, 'sh', ...$urls], [], 4 * self::SUBMODULE_CONNECT_SECONDS);
+        } catch (DeployCancelledException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            return [];
+        }
+        $unanswered = [];
+        foreach (explode("\n", trim($out)) as $line) {
+            // curl's 28 is a timeout; no connect time means it never got as far as a connection.
+            if (preg_match('/^(\d+) 28 ([0-9.,]+)$/', trim($line), $m) === 1 && (float) strtr($m[2], ',', '.') === 0.0 && isset($urls[(int) $m[1]])) {
+                $unanswered[] = (int) $m[1];
+            }
+        }
+
+        return $unanswered;
+    }
+
+    /**
+     * Kept on the project so submodules the deploy went on without reach its warnings ({@see AppHealth::servingWarnings()}).
+     * Only a deploy, which has a log, decides it.
+     */
+    private function rememberMissingSubmodules(?string $warning): void
+    {
+        $user = $this->user();
+        if ($this->project->shell()->logger() === null || ($user->getDetails()[AppHealth::DETAIL_SUBMODULES_MISSING] ?? null) === $warning) {
+            return;
+        }
+        $user->setDetails([AppHealth::DETAIL_SUBMODULES_MISSING => $warning]);
+        if ($user->exists) {
+            $user->save();
+        }
+    }
+
+    /**
      * @param  ?list<string>  $paths
      *
      * @throws \RuntimeException when a rebuild would drop a submodule checkout the running app has
@@ -265,6 +390,7 @@ class GitRepository extends WorkTree
         if ($lost !== []) {
             throw new \RuntimeException($failure.self::lostByReclone($lost), 0, $e);
         }
+        $this->rememberMissingSubmodules($failure.'. '.self::deployedWithout($missing));
         $this->project->shell()->logger()?->warn($failure.'. '.self::goesOnWithout($missing));
     }
 
@@ -300,6 +426,16 @@ class GitRepository extends WorkTree
     {
         return '. A rebuild clones the repository afresh, so the checkout of '.implode(', ', $lost)
             .' the running app has cannot be kept';
+    }
+
+    /** @param ?list<string> $missing */
+    private static function deployedWithout(?array $missing): string
+    {
+        return match (true) {
+            $missing === null => 'The site may be missing the submodules that did not come down.',
+            $missing === [] => 'The site runs with the submodule checkout it had before.',
+            default => 'The site runs without '.implode(', ', $missing).'.',
+        };
     }
 
     /** @param ?list<string> $missing */

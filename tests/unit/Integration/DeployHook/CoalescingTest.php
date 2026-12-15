@@ -286,6 +286,62 @@ class CoalescingTest extends DeployHookTestCase
         $this->assertNull($hook->fresh()->pending_delivery_id);
     }
 
+    /**
+     * A burst of pushes before the first one's job has started: each supersedes the queued one before it, whose job then
+     * deploys nothing, so the burst costs one deploy of the branch's head.
+     */
+    public function test_pushes_while_an_earlier_one_is_still_queued_deploy_once(): void
+    {
+        $username = $this->username();
+        $hook = $this->hookFor($username);
+
+        foreach (['guid-1', 'guid-2', 'guid-3'] as $n => $guid) {
+            $this->assertSame('queued', $this->push($hook, $guid, 'commit-' . $n)->body['outcome']);
+        }
+
+        $this->assertSame(HookDelivery::RESULT_SUPERSEDED, $this->delivery('guid-1')->result);
+        $this->assertSame(HookDelivery::RESULT_SUPERSEDED, $this->delivery('guid-2')->result);
+        $this->assertNull($this->delivery('guid-3')->result);
+
+        $sync = new class () implements CheckoutSync {
+            public int $deploys = 0;
+
+            public function pullAndRebuild(User $user, string $pathKey, ?string $pushedCommit, ?callable $onDeployStarted = null): void
+            {
+                $this->deploys++;
+                $deploy = DeployLogger::start($user->username);
+                if ($onDeployStarted !== null) {
+                    $onDeployStarted($deploy->getDeployId());
+                }
+                $deploy->finish(DeployLogger::STATUS_SUCCESS);
+            }
+        };
+        foreach (Queue::pushed(RunHookDelivery::class) as $job) {
+            $job->handle(new DeliveryRunner($sync));
+        }
+
+        $this->assertSame(1, $sync->deploys);
+        $this->assertSame(HookDelivery::RESULT_SUPERSEDED, $this->delivery('guid-1')->fresh()->result);
+        $this->assertNull($this->delivery('guid-1')->deploy_id);
+        $this->assertSame(HookDelivery::RESULT_DEPLOYED, $this->delivery('guid-3')->result);
+    }
+
+    /** A push for another hook of the same account waits on its own branch: it supersedes nothing of this one. */
+    public function test_a_queued_push_supersedes_only_its_own_hooks_queued_delivery(): void
+    {
+        $user = $this->user('main', ['site_git' => ['public_html' => [
+            'repo_url' => 'https://github.com/octocat/Hello-World.git', 'branch' => 'main', 'token' => null,
+        ]]], $this->username());
+        $hook = $this->hook($user, self::SECRET);
+        $other = $this->hook($user, self::SECRET, 'public_html');
+
+        $this->push($hook, 'guid-a', 'commit-a');
+        $this->push($other, 'guid-b', 'commit-b');
+
+        $this->assertNull($this->delivery('guid-a')->result);
+        $this->assertNull($this->delivery('guid-b')->result);
+    }
+
     public function test_three_pushes_during_one_deploy_produce_one_follow_up_and_supersede_the_earlier_two(): void
     {
         $username = $this->username();

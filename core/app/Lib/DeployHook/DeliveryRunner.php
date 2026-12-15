@@ -24,6 +24,9 @@ class DeliveryRunner
     /** Settles earlier deliveries whose deploy was killed first, so none stays `queued` with no result. */
     public function run(HookDelivery $delivery): void
     {
+        if ($delivery->result === HookDelivery::RESULT_SUPERSEDED) {
+            return;
+        }
         $hook = $delivery->hook;
         $user = $hook?->user;
         if ($hook === null || $user === null) {

@@ -171,3 +171,5 @@ class RefusedTest(support.Tree):
             with self.subTest(name=name):
                 self.assert_refused('commit', 'u', self.checkout, name, 'jane@example.com')
                 self.assert_refused('commit', 'u', self.checkout, 'Jane', name)
+                self.assert_refused('merge', 'u', self.checkout, 'main', name, 'jane@example.com')
+                self.assert_refused('merge', 'u', self.checkout, 'main', 'Jane', name)

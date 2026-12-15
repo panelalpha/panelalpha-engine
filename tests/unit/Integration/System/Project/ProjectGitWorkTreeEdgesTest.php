@@ -320,6 +320,51 @@ class ProjectGitWorkTreeEdgesTest extends TestCase
         $this->assertSame('feature', $model->getSiteGit('public_html')['branch']);
     }
 
+    /** A repository made private while a pull waited is said as a connect says it, not in git's askpass words. */
+    public function test_a_pull_whose_fetch_the_remote_no_longer_lets_through_says_so_in_a_sentence(): void
+    {
+        $git = $this->git($this->connectedUser(['token' => '']), 'public_html', [
+            ['rev-parse --is-inside-work-tree', "true\n"],
+            ['fetch', new GitException("error: unable to read askpass response from '/bin/false'\n"
+                ."fatal: could not read Username for 'https://github.com': terminal prompts disabled", 400)],
+        ]);
+
+        try {
+            $git->pull('force');
+            $this->fail('A pull the remote refused went on.');
+        } catch (GitException $e) {
+            $this->assertSame(422, $e->httpStatus);
+            $this->assertSame('git_repository_not_found', $e->problemCode);
+            $this->assertSame('The repository could not be read: github.com has no repository at this address, or it is '
+                .'private and needs a read token. Nothing was changed.', $e->getMessage());
+        }
+        $this->assertFalse($this->ran('reset --hard'));
+    }
+
+    /** A project created from a tag is on that tag, not on a branch: a pull says so and names the way out. */
+    public function test_a_pull_of_a_checkout_deployed_from_a_tag_says_it_is_a_tag(): void
+    {
+        $git = $this->git($this->connectedUser(['branch' => 'v1.0']), 'public_html', [
+            ['rev-parse --is-inside-work-tree', "true\n"],
+            ['branch --show-current', "\n"],
+            ['refs/tags/v1.0^{commit}', "9269598b8d74afc40413130a297aaa70e81c131b\n"],
+        ]);
+
+        foreach ([fn () => $git->assertPullable(), fn () => $git->pull()] as $call) {
+            try {
+                $call();
+                $this->fail('A pull of a tag checkout went on.');
+            } catch (GitException $e) {
+                $this->assertSame(422, $e->httpStatus);
+                $this->assertSame('git_ref_is_tag', $e->problemCode);
+                $this->assertStringContainsString("deployed from the tag 'v1.0'", $e->getMessage());
+                $this->assertStringContainsString('change-branch', $e->getMessage());
+            }
+        }
+        $this->assertFalse($this->ran('ls-remote'));
+        $this->assertFalse($this->ran('fetch'));
+    }
+
     public function test_an_unknown_pull_strategy_is_refused(): void
     {
         $git = $this->git($this->connectedUser(), 'public_html', [['rev-parse --is-inside-work-tree', "true\n"]]);

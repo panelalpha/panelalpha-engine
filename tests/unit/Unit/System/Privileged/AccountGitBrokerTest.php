@@ -58,7 +58,7 @@ final class AccountGitBrokerTest extends TestCase
         yield 'checkout climbing out' => [fn () => $git()->status('/home/u/../v')];
         yield 'checkout over two lines' => [fn () => $git()->status("/home/u/a\nb")];
         yield 'branch that is an option' => [fn () => $git()->switchBranch(self::CHECKOUT, '--orphan')];
-        yield 'branch that is a range' => [fn () => $git()->merge(self::CHECKOUT, 'a..b')];
+        yield 'branch that is a range' => [fn () => $git()->merge(self::CHECKOUT, 'a..b', 'Jane', 'jane@example.com')];
         yield 'branch with a space' => [fn () => $git()->fetchBranch(self::CHECKOUT, $none, 'a b')];
         yield 'ref that is an upload pack' => [fn () => $git()->fetchShallow(self::CHECKOUT, $none, '--upload-pack=id')];
         yield 'reset to an option' => [fn () => $git()->resetHard(self::CHECKOUT, '--merge')];
@@ -75,6 +75,7 @@ final class AccountGitBrokerTest extends TestCase
         yield 'path climbing out of the checkout' => [fn () => $git()->unstage(self::CHECKOUT, ['../x'])];
         yield 'absolute path' => [fn () => $git()->trackedAmong(self::CHECKOUT, ['/etc/passwd'])];
         yield 'identity over two lines' => [fn () => $git()->commit(self::CHECKOUT, "Jane\nDoe", 'jane@example.com')];
+        yield 'merge identity over two lines' => [fn () => $git()->merge(self::CHECKOUT, 'main', 'Jane', "jane@\nexample.com")];
     }
 
     /** @param  \Closure(): mixed  $build */

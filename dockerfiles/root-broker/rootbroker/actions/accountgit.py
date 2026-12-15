@@ -207,7 +207,10 @@ ACTIONS = {
     'keepBackup': local(lambda commit: ['update-ref', BACKUP_REF, commit], OBJECT_NAME),
     'deleteHead': local(lambda: ['update-ref', '-d', 'HEAD']),
     'readTree': local(lambda tree: ['read-tree', tree], OBJECT_NAME),
-    'merge': local(lambda b: ['merge', tracking(b)], BRANCH),
+    'merge': local(
+        lambda b, name, email: ['-c', 'user.name=' + name, '-c', 'user.email=' + email, 'merge', tracking(b)],
+        BRANCH, plain(identity), plain(identity),
+    ),
     'mergeFastForward': local(lambda b: ['merge', '--ff-only', tracking(b)], BRANCH),
     'abortMerge': local(lambda: ['merge', '--abort']),
     'headIsAncestorOf': local(lambda b: ['merge-base', '--is-ancestor', 'HEAD', tracking(b)], BRANCH),

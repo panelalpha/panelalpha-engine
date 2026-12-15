@@ -83,9 +83,10 @@ class HookDelivery extends Model
     public const RESULT_PULL_REFUSED = 'pull_refused';
 
     /**
-     * A later delivery coalesced into the same pending slot before this one
-     * ran, so it never gets its own deploy: the branch's current head at
-     * follow-up time is what the later delivery would have deployed too.
+     * A later delivery of the same hook came before this one ran -- into the
+     * same pending slot, or onto the queue while this one's job had not
+     * started its deploy -- so it never gets its own deploy: the branch's head
+     * when the later one runs is what this one would have deployed too.
      */
     public const RESULT_SUPERSEDED = 'superseded';
 

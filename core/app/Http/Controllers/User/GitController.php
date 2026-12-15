@@ -342,7 +342,10 @@ class GitController extends Controller
             .'(for example after a force-push); the checkout is left as it was. `push_first` commits local changes, '
             .'merges and pushes: a push the repository turns down is a 422 with `problems[].code` `git_push_rejected` '
             .'or `git_push_unauthorized`, as POST /git/push answers, and HEAD goes back, with the files the merge '
-            .'changed unless that would overwrite a local change. On a `site_git` checkout the pull '
+            .'changed unless that would overwrite a local change. A remote that is gone, private or out of reach is refused '
+            .'before anything is queued with 422 `problems[].code` `git_repository_not_found`, `git_token_refused`, '
+            .'`git_repository_unreachable` or `git_repository_unreadable`, and a checkout deployed from a tag with '
+            .'`git_ref_is_tag`. On a `site_git` checkout the pull '
             .'runs in the request: 200 with the checkout, or 422 for those refusals. '.self::QUEUED_ON_DEPLOY
             .' (`details.action: git_pull`); a refused pull fails the task the same way. '.self::BUSY
             .' Confirm with the operator before `force`.',

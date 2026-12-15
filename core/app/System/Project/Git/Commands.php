@@ -246,9 +246,13 @@ final class Commands
         return $this->local(['read-tree', $tree], fn (AccountGit $git) => $git->readTree($this->checkout, $tree));
     }
 
-    public function merge(string $branch): GitCommand
+    /** The identity goes along as on commit(): a merge that is not a fast-forward writes a commit too. */
+    public function merge(string $branch, string $name, string $email): GitCommand
     {
-        return $this->local(['merge', 'origin/'.$branch], fn (AccountGit $git) => $git->merge($this->checkout, $branch));
+        return $this->local(
+            ['-c', 'user.name='.$name, '-c', 'user.email='.$email, 'merge', 'origin/'.$branch],
+            fn (AccountGit $git) => $git->merge($this->checkout, $branch, $name, $email),
+        );
     }
 
     public function mergeFastForward(string $branch): GitCommand
@@ -461,6 +465,12 @@ final class Commands
     public function showAtHead(string $path): GitCommand
     {
         return $this->shellOnly(['show', 'HEAD:'.$path]);
+    }
+
+    /** Every `.path` and `.url` key of `.gitmodules` in the work tree, which is what `submodule update --init` reads. */
+    public function submoduleUrls(): GitCommand
+    {
+        return $this->shellOnly(['config', '--file', '.gitmodules', '-z', '--get-regexp', '\\.(path|url)$']);
     }
 
     public function submodulePathsAt(string $revision): GitCommand

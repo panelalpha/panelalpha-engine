@@ -82,7 +82,12 @@ final class CreateFields
      */
     private static function renamedProblem(array $problem, callable $typed): array
     {
-        $problem['field'] = $typed((string) ($problem['field'] ?? ''));
+        $flat = (string) ($problem['field'] ?? '');
+        $problem['field'] = $typed($flat);
+        // A hint like "omit `git_branch`" would name a field the typed body refuses.
+        if ($flat !== '' && $problem['field'] !== $flat && is_string($problem['message'] ?? null)) {
+            $problem['message'] = str_replace('`'.$flat.'`', '`'.$problem['field'].'`', $problem['message']);
+        }
 
         return $problem;
     }

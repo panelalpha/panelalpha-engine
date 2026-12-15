@@ -663,8 +663,29 @@ class GitEndpointsTest extends DeployHookTestCase
 
         $response = $this->postJson(self::URL . '/pull', []);
 
-        $response->assertStatus(400);
-        $this->assertStringContainsString('Could not resolve host', (string) $response->json('message'));
+        $response->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'git')
+            ->assertJsonPath('problems.0.code', 'git_repository_unreachable');
+        $this->assertStringContainsString('Could not reach github.com', (string) $response->json('message'));
+        Queue::assertNothingPushed();
+        $this->assertCheckoutUntouched();
+    }
+
+    /** A repository deleted or made private since the deploy is refused as connect refuses it: a 422 with its code. */
+    public function test_a_pull_of_a_repository_that_is_gone_is_a_422_naming_it(): void
+    {
+        Queue::fake();
+        $this->user('main');
+        $this->withRepository();
+        $this->respond("'ls-remote'", 128, "remote: not found\nfatal: repository '" . self::REPO . "/' not found\n");
+
+        $response = $this->postJson(self::URL . '/pull', ['strategy' => 'ff']);
+
+        $response->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'git')
+            ->assertJsonPath('problems.0.code', 'git_repository_not_found')
+            ->assertJsonPath('problems.0.message', 'The repository could not be read: github.com has no repository at '
+                .'this address, or it is private and needs a read token. Nothing was changed.');
         Queue::assertNothingPushed();
         $this->assertCheckoutUntouched();
     }

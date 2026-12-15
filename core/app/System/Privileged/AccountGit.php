@@ -270,9 +270,9 @@ final class AccountGit
     }
 
     /** @return list<string> */
-    public function merge(string $checkout, string $branch): array
+    public function merge(string $checkout, string $branch, string $name, string $email): array
     {
-        return $this->inCheckout(__FUNCTION__, $checkout, [self::ref($branch)]);
+        return $this->inCheckout(__FUNCTION__, $checkout, [self::ref($branch), self::identity($name), self::identity($email)]);
     }
 
     /** @return list<string> */

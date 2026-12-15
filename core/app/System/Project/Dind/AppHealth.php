@@ -1250,6 +1250,12 @@ SH;
     public const PORT_GUESSED = 'No service publishes a port and none names one, so the domain is routed to 8080, which is a guess. '
         .'Publish the port the application listens on in the compose file.';
 
+    /** Set by a deploy that went on without submodules the checkout declares: the sentence saying which, and why. */
+    public const DETAIL_SUBMODULES_MISSING = 'deploy_submodules_missing';
+
+    /** The deploy explainer's rule for the same failure, so the finding gets that rule's hints. */
+    public const CODE_SUBMODULES_MISSING = 'submodule-fetch-failed';
+
     /** Frozen by the deploy; the runtime decides which check group applies. */
     public const DETAIL_RUNTIME = 'deploy_runtime';
 
@@ -2019,6 +2025,10 @@ SH;
         $edge = self::edgeFailure($details);
         if ($edge !== null) {
             $warnings[] = $edge;
+        }
+        $submodules = $details[self::DETAIL_SUBMODULES_MISSING] ?? null;
+        if (is_string($submodules) && $submodules !== '' && is_string($details['git_repo'] ?? null) && $details['git_repo'] !== '') {
+            $warnings[] = new Finding(self::CODE_SUBMODULES_MISSING, $submodules);
         }
 
         return array_merge($warnings, self::errorCheckFindings($details));

@@ -5,13 +5,16 @@ namespace Tests\Integration\System\Project;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Git\DeployKey;
+use App\Lib\Http\OutboundUrl;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
+use App\System\Project\Dind\AppHealth;
 use App\System\Project\Git\Exception as GitException;
 use Symfony\Component\Process\Process;
 use Tests\Support\LocalRoot;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 use Tests\Support\FakeGitRunner;
 use Tests\Support\TestableGitRepository;
@@ -41,6 +44,8 @@ class DindSubmoduleFetchTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutboundUrl::setResolverForTests(null);
+        OutboundUrl::setPolicyForTests(null, null);
         (new \Symfony\Component\Filesystem\Filesystem())->remove($this->root);
         parent::tearDown();
     }
@@ -200,6 +205,99 @@ class DindSubmoduleFetchTest extends TestCase
             $logger->finish(DeployLogger::STATUS_SUCCESS);
             DeployLogger::deleteUserLogs('alice');
         }
+    }
+
+    /** A submodule on an address the engine refuses for a repository is never handed to git, and the warning says why. */
+    public function test_a_submodule_on_a_refused_address_is_not_fetched_and_the_warning_names_it(): void
+    {
+        OutboundUrl::setPolicyForTests(false, []);
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [TestNetwork::routable(4)]);
+        $runner = new FakeGitRunner();
+        $repository = $this->repository($runner);
+        $runner->stdout += $this->twoSubmodules('http://' . TestNetwork::PRIVATE_10 . ':8099/base.git');
+
+        $warnings = $this->warningsOf(fn () => $repository->fetchSubmodules('https://github.com/org/panel.git', null));
+
+        $this->assertSame(['--depth=1', '--', 'pub'], array_slice($this->submoduleCommand($runner), -3));
+        $this->assertSame([['https://github.com/org/pub.git']], $repository->probed);
+        $this->assertCount(1, $warnings);
+        $this->assertStringStartsWith(DeployFailureExplainer::SUBMODULE_FAILURE . ': ', $warnings[0]);
+        $this->assertStringContainsString(TestNetwork::PRIVATE_10, $warnings[0]);
+        $this->assertStringEndsWith('The deploy goes on without lan.', $warnings[0]);
+    }
+
+    /** Git waits minutes on a host that never answers; a short connect probe leaves it out instead. */
+    public function test_a_submodule_whose_host_does_not_answer_is_not_handed_to_git(): void
+    {
+        OutboundUrl::setPolicyForTests(false, []);
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [TestNetwork::routable(4)]);
+        $runner = new FakeGitRunner();
+        $repository = $this->repository($runner);
+        $repository->unanswered = [0];
+        $runner->stdout += $this->twoSubmodules('https://silent.example.test/base.git');
+
+        $warnings = $this->warningsOf(fn () => $repository->fetchSubmodules('https://github.com/org/panel.git', null));
+
+        $this->assertSame(['--depth=1', '--', 'pub'], array_slice($this->submoduleCommand($runner), -3));
+        $this->assertSame([['https://silent.example.test/base.git', 'https://github.com/org/pub.git']], $repository->probed);
+        $this->assertCount(1, $warnings);
+        $this->assertSame(
+            DeployFailureExplainer::SUBMODULE_FAILURE . ': silent.example.test did not answer within 10 seconds. The deploy goes on without lan.',
+            $warnings[0]
+        );
+    }
+
+    /** A relative URL is on the remote's own host, which the clone just reached: nothing to check or probe. */
+    public function test_a_relative_submodule_url_is_neither_checked_nor_probed(): void
+    {
+        OutboundUrl::setResolverForTests(static fn (string $host): array => throw new \LogicException("{$host} was resolved"));
+        $runner = new FakeGitRunner();
+        $repository = $this->repository($runner);
+        $runner->stdout += ['config --file .gitmodules' => "submodule.lib.path\nlib\0submodule.lib.url\n../lib.git\0"];
+
+        $repository->fetchSubmodules('https://github.com/org/panel.git', null);
+
+        $this->assertSame([], $repository->probed);
+        $this->assertSame(['submodule', 'update', '--init', '--recursive', '--depth=1'], array_slice($this->submoduleCommand($runner), -5));
+    }
+
+    /** A deploy that went on without a submodule is not a clean success: the warning stays with the project. */
+    public function test_a_deploy_that_went_on_without_a_submodule_keeps_a_warning_until_one_fetches_them_all(): void
+    {
+        $dind = $this->dind();
+        $user = $dind->userModel();
+        $failing = $this->failingCheckout(now: [self::SUBMODULE], checkedOut: []);
+        $this->warningsOf(fn () => (new TestableGitRepository($dind, $failing))->fetchSubmodules('https://github.com/org/panel.git', 'pat'));
+
+        $findings = AppHealth::servingWarnings($user->getDetails());
+        $this->assertCount(1, $findings);
+        $this->assertSame('submodule-fetch-failed', $findings[0]->code);
+        $this->assertSame(
+            DeployFailureExplainer::SUBMODULE_FAILURE . ": could not read Username for 'https://github.com': terminal prompts disabled. "
+            . 'The site runs without packages/client-area.',
+            $findings[0]->message
+        );
+
+        $runner = new FakeGitRunner();
+        $runner->stdout = ['rev-parse --is-inside-work-tree' => "true\n"];
+        $this->warningsOf(fn () => (new TestableGitRepository($dind, $runner))->fetchSubmodules('https://github.com/org/panel.git', 'pat'));
+
+        $this->assertSame([], AppHealth::servingWarnings($user->getDetails()));
+    }
+
+    /**
+     * `.gitmodules` with `lan` at $lanUrl and `pub` on github.com, `pub` checked out once fetched.
+     *
+     * @return array<string, string>
+     */
+    private function twoSubmodules(string $lanUrl): array
+    {
+        return [
+            'config --file .gitmodules' => "submodule.lan.path\nlan\0submodule.lan.url\n{$lanUrl}\0"
+                . "submodule.pub.path\npub\0submodule.pub.url\nhttps://github.com/org/pub.git\0",
+            'config --blob HEAD:.gitmodules' => self::gitmodulesPaths(['lan', 'pub']),
+            'ls-files --recurse-submodules' => "pub/index.php\0",
+        ];
     }
 
     /** Without a deploy key ssh has nothing to offer, so an ssh submodule URL is read over https. */

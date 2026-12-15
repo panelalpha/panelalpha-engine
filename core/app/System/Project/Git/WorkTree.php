@@ -57,6 +57,9 @@ abstract class WorkTree
     /** What a remote the credentials cannot read leaves of a connect, and of a credentials update. */
     private const string NOTHING_CONNECTED = 'Nothing was connected.';
 
+    /** What a remote the credentials cannot read leaves of a pull or a branch change: it is refused before either starts. */
+    private const string NOTHING_CHANGED = 'Nothing was changed.';
+
     private const string STORED_TOKEN_KEPT = 'The token was not stored; the one stored before is kept.';
 
     protected string $absolutePath;
@@ -1237,6 +1240,22 @@ abstract class WorkTree
         }
     }
 
+    /**
+     * fetchBranch(), with a remote that turned private or went away since the pre-flight said in the sentence a connect
+     * gives, not in git's askpass and prompt words.
+     */
+    private function fetchBranchReadably(string $branch, ?string $token): void
+    {
+        try {
+            $this->fetchBranch($branch, $token);
+        } catch (GitException $e) {
+            if (preg_match(self::UNREADABLE_OUTPUT, $e->getMessage()) !== 1) {
+                throw $e;
+            }
+            throw $this->unreadableRemote($e, (string) $this->remoteUrl([]), $token !== null && $token !== '', self::NOTHING_CHANGED);
+        }
+    }
+
     /** The remote has no such branch yet, which an empty repository answers before anything is fetched. */
     private static function remoteLacksBranch(GitException $e): bool
     {
@@ -1377,7 +1396,8 @@ abstract class WorkTree
         $branch = self::connectedBranch($siteGit);
         $token = $siteGit['token'] ?? null;
 
-        $this->fetchBranch($branch, $token);
+        $this->refuseTagCheckout($branch);
+        $this->fetchBranchReadably($branch, $token);
         $this->createBackup();
 
         if ($strategy === self::STRATEGY_FF) {
@@ -1534,7 +1554,7 @@ abstract class WorkTree
     private function fetchBranchOrExplain(string $branch, ?string $token): void
     {
         try {
-            $this->fetchBranch($branch, $token);
+            $this->fetchBranchReadably($branch, $token);
         } catch (GitException $e) {
             if (stripos($e->getMessage(), "couldn't find remote ref") === false) {
                 throw $e;
@@ -1564,7 +1584,26 @@ abstract class WorkTree
         self::assertKnownStrategy($strategy ?? self::STRATEGY_FF);
         $branch = self::connectedBranch($siteGit);
 
+        $this->refuseTagCheckout($branch);
         $this->assertRemoteHasBranch($branch, $siteGit['token'] ?? null);
+    }
+
+    /**
+     * A project created from a tag (the create takes a branch or a tag) has its checkout on that tag, with no branch
+     * to pull: refused as what it is, with the way to a branch, rather than as a branch the remote lacks.
+     */
+    private function refuseTagCheckout(string $ref): void
+    {
+        try {
+            if ($this->currentBranchName() !== '' || trim($this->git($this->commands()->verifyCommit('refs/tags/'.$ref))) === '') {
+                return;
+            }
+        } catch (GitException) {
+            return;
+        }
+
+        throw new GitException("This checkout was deployed from the tag '{$ref}'. A tag does not move, so there is nothing "
+            .'to pull; change to a branch (git/change-branch) to follow one.', 422, 'git_ref_is_tag');
     }
 
     /** What changeBranch() refuses, the remote's branches included, without touching the checkout. */
@@ -1689,10 +1728,14 @@ abstract class WorkTree
         return $paths;
     }
 
-    /** One round trip: the remote answers, and has `$branch`. */
+    /** One round trip: the remote answers, and has `$branch`. A remote that does not answer is refused as connect refuses it. */
     private function assertRemoteHasBranch(string $branch, ?string $token): void
     {
-        $heads = $this->gitOverNetwork($this->commands()->originHead($branch), $token);
+        try {
+            $heads = $this->gitOverNetwork($this->commands()->originHead($branch), $token);
+        } catch (GitException $e) {
+            throw $this->unreadableRemote($e, (string) $this->remoteUrl([]), $token !== null && $token !== '', self::NOTHING_CHANGED);
+        }
         if (preg_match('#\srefs/heads/'.preg_quote($branch, '#').'$#m', $heads) !== 1) {
             throw $this->branchNotFound($branch, $token);
         }
@@ -1878,8 +1921,10 @@ abstract class WorkTree
 
     private function mergeOrigin(string $branch): void
     {
+        [$name, $email] = $this->commitIdentity();
+
         try {
-            $this->git($this->commands()->merge($branch));
+            $this->git($this->commands()->merge($branch, $name, $email));
         } catch (GitException $e) {
             throw $this->abortedMerge($e);
         }

@@ -17,6 +17,20 @@ use Tests\Support\TestableProjectGit;
  */
 class ProjectGitFailedPushTest extends TestCase
 {
+    /** No identity from the environment, the global or system config, or a guess from the host name. */
+    private const NO_GIT_IDENTITY = [
+        'GIT_CONFIG_GLOBAL' => '/dev/null',
+        'GIT_CONFIG_NOSYSTEM' => '1',
+        'GIT_CONFIG_COUNT' => '1',
+        'GIT_CONFIG_KEY_0' => 'user.useConfigOnly',
+        'GIT_CONFIG_VALUE_0' => 'true',
+        'GIT_AUTHOR_NAME' => false,
+        'GIT_AUTHOR_EMAIL' => false,
+        'GIT_COMMITTER_NAME' => false,
+        'GIT_COMMITTER_EMAIL' => false,
+        'EMAIL' => false,
+    ];
+
     private string $root;
 
     private string $origin;
@@ -117,6 +131,24 @@ class ProjectGitFailedPushTest extends TestCase
         $this->assertSame(422, $e->httpStatus);
         $this->assertStringContainsString('index.php', $e->getMessage());
         $this->assertSame($before, $this->snapshot());
+        $this->assertChangesKept();
+    }
+
+    public function test_a_push_first_pull_that_has_to_merge_commits_the_merge_as_the_account_without_a_configured_identity(): void
+    {
+        $this->git($this->checkout, ['config', '--unset', 'user.name']);
+        $this->git($this->checkout, ['config', '--unset', 'user.email']);
+        $this->pushFromAuthor(['other.php' => "theirs\n"], 'Remote commit');
+        $this->changeTheCheckout();
+
+        $this->makeGit(env: self::NO_GIT_IDENTITY)->pull('push_first');
+
+        $merge = trim($this->git($this->origin, ['log', '-1', '--format=%P%n%ce', 'main']));
+        [$parents, $committer] = explode("\n", $merge);
+        $this->assertCount(2, explode(' ', $parents), 'the merge commit reached origin');
+        $this->assertSame('tester@localhost', $committer);
+        $this->assertSame($this->head($this->checkout), trim($this->git($this->origin, ['rev-parse', 'main'])));
+        $this->assertSame("theirs\n", (string) file_get_contents($this->checkout.'/other.php'));
         $this->assertChangesKept();
     }
 
@@ -381,7 +413,8 @@ class ProjectGitFailedPushTest extends TestCase
      *
      * @param  (callable(string): void)|null  $after
      */
-    private function makeGit(?string $checkout = null, ?callable $after = null, ?string $origin = null): TestableProjectGit
+    /** @param  array<string, string|false>  $env */
+    private function makeGit(?string $checkout = null, ?callable $after = null, ?string $origin = null, array $env = []): TestableProjectGit
     {
         $model = new ModelsUser;
         $model->username = 'tester';
@@ -394,8 +427,8 @@ class ProjectGitFailedPushTest extends TestCase
         return new TestableProjectGit(
             new Project(new System, $model),
             'public_html',
-            function (array $argv, ?string $token, int $timeout = 600) use ($after): string {
-                $p = new Process($argv);
+            function (array $argv, ?string $token, int $timeout = 600) use ($after, $env): string {
+                $p = new Process($argv, null, $env === [] ? null : $env);
                 $p->setTimeout($timeout);
                 $p->run();
                 if (! $p->isSuccessful()) {

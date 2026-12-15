@@ -137,6 +137,9 @@ class HookReceiver
             return $this->duplicate($event);
         }
 
+        if ($outcome === HookDelivery::OUTCOME_QUEUED) {
+            $this->supersedeQueuedBefore($hook, $delivery);
+        }
         $this->startWork($hook, $delivery, $outcome);
 
         $body = ['outcome' => $outcome];
@@ -145,6 +148,22 @@ class HookReceiver
         }
 
         return new HookResponse($this->statusFor($event), $body);
+    }
+
+    /**
+     * This hook's deliveries still on the queue, whose job has not started a deploy yet, are superseded by $delivery:
+     * every one force-pulls the branch's head, so only the last of a burst needs to deploy. One whose deploy has started
+     * holds the account's lock, and $delivery was coalesced behind it instead.
+     */
+    private function supersedeQueuedBefore(DeployHook $hook, HookDelivery $delivery): void
+    {
+        HookDelivery::query()
+            ->where('deploy_hook_id', $hook->id)
+            ->where('id', '<', $delivery->id)
+            ->where('outcome', HookDelivery::OUTCOME_QUEUED)
+            ->whereNull('result')
+            ->whereNull('deploy_id')
+            ->update(['result' => HookDelivery::RESULT_SUPERSEDED]);
     }
 
     /**
