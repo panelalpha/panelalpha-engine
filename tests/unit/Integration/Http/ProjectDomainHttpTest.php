@@ -315,7 +315,7 @@ class ProjectDomainHttpTest extends TestCase
 
         $this->putJson('/api/projects/alice/domains/shop.test', ['redirect_enabled' => true, 'redirect_url' => 'https://shoptun.panelalpha.test/'])
             ->assertUnprocessable()
-            ->assertJsonPath('errors.redirect_url.0', 'The domain cannot redirect to itself (shop.test or one of its aliases): every request would be redirected again.');
+            ->assertJsonPath('errors.redirect_url.0', 'shoptun.panelalpha.test is a tunnel hostname of shop.test and reaches the same site, so every request would be redirected again.');
 
         $this->assertFalse((bool) Domain::query()->where('domain', 'shop.test')->firstOrFail()->redirectEnabled());
     }

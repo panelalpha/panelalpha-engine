@@ -9,6 +9,7 @@ use App\System;
 use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\Databases;
+use App\System\Services\Mysql\SsoAccount;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LockedTableSitesDb;
 use Tests\Support\RecordingMysql;
@@ -100,7 +101,10 @@ class MysqlDatabaseDeleteLockedHttpTest extends TestCase
         $this->deleteJson('/api/projects/shop/mysql/databases/free')->assertOk();
 
         $this->assertSame(['SET STATEMENT lock_wait_timeout=10 FOR DROP DATABASE IF EXISTS `shop_free`'], $this->sitesDb->ran);
-        $this->assertSame([['revokeAllOnDatabase', 'shop_one', 'shop_free']], $this->mysql->recorded());
+        $this->assertSame([
+            ['revokeAllOnDatabase', 'shop_one', 'shop_free'],
+            ['revokeAllOnDatabase', SsoAccount::nameFor($this->shop), 'shop_free'],
+        ], $this->mysql->recorded());
         $this->assertFalse(MysqlDatabase::query()->where('database', 'shop_free')->exists());
     }
 }
