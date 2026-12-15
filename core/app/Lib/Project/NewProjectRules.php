@@ -34,6 +34,9 @@ use App\System\Project\Git\Ref as GitRef;
  */
 final class NewProjectRules
 {
+    /** A project served on the server's own address only: no domain, its name only reserved. Not part of the API body. */
+    public const NO_DOMAIN = 'no_domain';
+
     /**
      * The fields to overwrite before validation, and what the caller called the project name. A missing `memory_limit`
      * becomes the default, since every project has one; a schemeless `git_repo` (`github.com/owner/repo`) is accepted.
@@ -183,6 +186,30 @@ final class NewProjectRules
                 $fail('A worker has no domain to tunnel to: leave the tunnel out, or create a web project.');
             }
         };
+    }
+
+    /**
+     * {@see NO_DOMAIN}: a container project served on the server's own address, so a domain, a tunnel or a worker
+     * contradicts it.
+     *
+     * @return array<int, mixed>
+     */
+    public static function noDomainRules(mixed $domain, bool $container, mixed $tunnel, mixed $workload): array
+    {
+        return ['boolean', 'nullable', static function (string $attribute, mixed $value, \Closure $fail) use ($domain, $container, $tunnel, $workload): void {
+            if (! filter_var($value, FILTER_VALIDATE_BOOLEAN)) {
+                return;
+            }
+            if (! $container) {
+                $fail('A project with no domain is a container project served on the server\'s own address.');
+            } elseif (is_string($domain) && $domain !== '') {
+                $fail('A project with no domain takes no domain: leave one of them out.');
+            } elseif ($tunnel === DomainPlan::TUNNEL_PANELALPHA) {
+                $fail('A project with no domain has no domain to tunnel to: leave the tunnel out.');
+            } elseif ($workload === Workload::WORKER) {
+                $fail('A worker already has no domain: leave no-domain out.');
+            }
+        }];
     }
 
     /**

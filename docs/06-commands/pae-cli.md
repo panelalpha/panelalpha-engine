@@ -113,6 +113,8 @@ pae project:create --repo=https://github.com/org/panel --full-privileges
 
 What this does: before the first deploy, it does what `pae system:api-access:allow {project} --scope=all --mcp` and `pae system:public-routing:allow {project} --host-domain --ports` do, so that deploy already hands the application its Engine API token, with full privileges, which may also call and mint MCP tokens, and can move it to the server's own name. Once the application is live, it is a system project as with `pae project:settings:set system on`: hidden from every token but its own, and protected. If the deploy fails, it is neither. `--full-privileges` needs a container project: `--repo`, or `--template=dind`.
 
+`--no-domain`, with `--full-privileges`, creates the project with no domain: it is served on the server's own address, as the PanelAlpha panel the installer deploys from an edition image is (`https://<address>`, its Admin Area on port 8443). Its name is only reserved, so no certificate is made and no deploy warns about a name no one is sent to. A domain added later and made its main domain with `pae project:domain:main` serves it again. `--no-domain` is refused together with `--domain`, `--tunnel=panelalpha` or `--workload=worker`.
+
 To deploy the project that already runs this repository again, instead of creating a second one:
 
 ```bash
@@ -240,6 +242,7 @@ A remote store needs its own connection details. `pae backup:container:create --
 | `pae domain:show {domain}` | Shows how that hostname is routed. |
 | `pae domain:create {domain} --project={project}` | Adds a domain to a project. |
 | `pae domain:delete {domain}` | Removes a hostname from the project that owns it; `--project={project}` refuses a domain of any other project. Its folder and document root stay in the project home. |
+| `pae project:domain:withdraw --project={project}` | Serves the engine-hosted PanelAlpha panel on the server's own address only: removes the main domain the engine generated for it (such as `panel.<address>.panelalpha.direct`) with its certificate, tunnel and rules, and the engine's own names stop redirecting to it. Refused for any other project, for a domain someone gave the panel, and while the panel has other domains. The installer runs it when it updates a panel that answers on the address. A second run has nothing to do. |
 | `pae project:domain:main {domain} --project={project}` | Makes an addon domain of a project its main domain; the old main domain stays as an addon. Redeploys a container project so its application is told the new address; on PHP hosting each domain keeps its own document root and nothing is redeployed. |
 | `pae project:domain:https-ports {domain} --project={project} --ports=443,8443 --main=8443` | Shows or changes the ports a container project's domain answers HTTPS on, and the one its address names. A port other than 443 needs `system:public-routing:allow --ports`. |
 | `pae ssl:project-cert:request {domain}` | Requests a Let's Encrypt certificate for a site. |

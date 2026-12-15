@@ -25,6 +25,12 @@ final class Workload
     /** In the project's details: it has no main domain because it ran as a worker, so running as web gives one back. */
     public const DETAIL_DOMAIN_WITHDRAWN = 'worker_domain_withdrawn';
 
+    /**
+     * In the project's details: it is served on the server's own address only (the engine-hosted panel), so its name is
+     * only reserved, as a worker's is. A main domain added later serves it again.
+     */
+    public const DETAIL_HOST_ADDRESS_ONLY = 'served_on_host_address';
+
     public static function isValid(mixed $value): bool
     {
         return is_string($value) && in_array($value, self::VALUES, true);
@@ -48,10 +54,22 @@ final class Workload
         return self::deployed($user) === self::WORKER;
     }
 
-    /** The project's domain as it is shown: none for a worker, whose name is only reserved. */
+    /** Served on the server's own address with no main domain of its own. */
+    public static function servedOnHostAddress(User $user): bool
+    {
+        return ($user->getDetails()[self::DETAIL_HOST_ADDRESS_ONLY] ?? false) === true && $user->getMainDomain() === null;
+    }
+
+    /** No domain to publish or report on: a worker, or a project served on the server's own address only. */
+    public static function hasNoDomain(User $user): bool
+    {
+        return self::isWorker($user) || self::servedOnHostAddress($user);
+    }
+
+    /** The project's domain as it is shown: none for a project whose name is only reserved. */
     public static function shownDomain(User $user): ?string
     {
-        return self::isWorker($user) ? null : $user->domain;
+        return self::hasNoDomain($user) ? null : $user->domain;
     }
 
     /**

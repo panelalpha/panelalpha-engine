@@ -15,6 +15,7 @@ use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Hints\FindingPresenter;
 use App\Lib\Project\ApiAccess;
 use App\Lib\Project\NewProjectInput;
+use App\Lib\Project\NewProjectRules;
 use App\Lib\Project\ProjectCreator;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
@@ -45,6 +46,7 @@ class Create extends Command
                             {--git-token= : HTTPS access token for a private repository}
                             {--project= : Account username; generated from the repository when omitted}
                             {--domain= : Main domain; one is allocated when omitted}
+                            {--no-domain : No domain: served on the server\'s own address only, its name only reserved; with --full-privileges, for the engine-hosted panel}
                             {--tunnel= : panelalpha or none: whether an allocated domain may be a panelalpha.online name; the engine setting decides when omitted}
                             {--email= : Contact email for the project}
                             {--template= : Project template; dind when a repository is given}
@@ -88,6 +90,15 @@ class Create extends Command
             $this->error('--full-privileges needs a container project: give --repo, or --template=dind.');
 
             return 1;
+        }
+        if ($this->option('no-domain')) {
+            // Only the server's own address leads to it, which the catch-all gives a full-privileges project.
+            if (! $fullPrivileges) {
+                $this->error('--no-domain needs --full-privileges: only the engine\'s own panel is served on the server\'s address.');
+
+                return 1;
+            }
+            $params[NewProjectRules::NO_DOMAIN] = true;
         }
 
         if ($this->option('update-existing') && isset($params['git_repo'])) {
@@ -213,8 +224,9 @@ class Create extends Command
         }
 
         $this->info("Project {$user->username} updated.");
-        if ($user->domain) {
-            $this->info('Live at '.$this->url($user->domain));
+        $shown = Workload::shownDomain($user);
+        if ($shown) {
+            $this->info('Live at '.$this->url($shown));
         }
 
         return 0;
@@ -338,6 +350,8 @@ class Create extends Command
             $this->info('Live at '.$this->url($domain));
         } elseif (($data['app']['workload'] ?? null) === Workload::WORKER) {
             $this->info('It runs as a worker: no domain, and it is judged by its process staying up.');
+        } elseif ($this->option('no-domain')) {
+            $this->info('It has no domain: it is served on the server\'s own address.');
         }
         $this->warnAboutRepository($creator, $username);
 

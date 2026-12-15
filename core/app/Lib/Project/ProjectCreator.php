@@ -338,7 +338,7 @@ class ProjectCreator
         $user = self::newUser($params, $allocated, $sentEnvVars, $followUp);
         self::assertNameStillFree($user, $params['domain'], $nameField);
 
-        $domain = self::saveNewProject($user, self::isWorker($params) ? null : self::mainDomainFor($params), $nameField);
+        $domain = self::saveNewProject($user, self::reservesNameOnly($params) ? null : self::mainDomainFor($params), $nameField);
         $followUp?->claimFor($user);
 
         self::assignDedicatedIps($user, $params);
@@ -582,7 +582,7 @@ class ProjectCreator
             return app(DomainAllocator::class)->allocate(
                 $params['username'],
                 $params['domain'] ?? null,
-                self::isWorker($params) ? DomainPlan::TUNNEL_NONE : ($params['tunnel'] ?? null),
+                self::reservesNameOnly($params) ? DomainPlan::TUNNEL_NONE : ($params['tunnel'] ?? null),
             );
         } catch (DomainAllocationException $e) {
             throw ProblemException::one('domain', $e->reason, $e->getMessage());
@@ -598,6 +598,23 @@ class ProjectCreator
     private static function isWorker(array $params): bool
     {
         return ($params['workload'] ?? null) === Workload::WORKER;
+    }
+
+    /**
+     * `no_domain`: the project is served on the server's own address, so like a worker it gets no domain, only its name
+     * reserved; a main domain can be added later.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private static function servedOnHostAddress(array $params): bool
+    {
+        return ! empty($params[NewProjectRules::NO_DOMAIN]);
+    }
+
+    /** @param  array<string, mixed>  $params */
+    private static function reservesNameOnly(array $params): bool
+    {
+        return self::isWorker($params) || self::servedOnHostAddress($params);
     }
 
     /**
@@ -631,7 +648,7 @@ class ProjectCreator
             'domain' => $params['domain'],
             'email' => $params['email'] ?? null,
             'status' => 'active',
-            'details' => NewProjectDetails::build($params, $allocated->toDetails(), $envVars)
+            'details' => NewProjectDetails::build($params, self::servedOnHostAddress($params) ? [] : $allocated->toDetails(), $envVars)
                 + array_filter(['source' => $followUp?->sourceDetails()]),
         ]);
         $user->setEnvVars($envVars, $sentEnvVars);
@@ -640,6 +657,9 @@ class ProjectCreator
         }
         if (self::isWorker($params)) {
             $user->setDetails([Workload::DETAIL_DOMAIN_WITHDRAWN => true]);
+        }
+        if (self::servedOnHostAddress($params)) {
+            $user->setDetails([Workload::DETAIL_HOST_ADDRESS_ONLY => true]);
         }
 
         if (! empty($params['password']) && is_string($params['password'])) {

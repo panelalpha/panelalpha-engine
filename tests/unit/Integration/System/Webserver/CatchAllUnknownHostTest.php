@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Webserver;
 
+use App\Lib\Deploy\Workload\Workload;
 use App\Models\Setting;
 use App\System\Services\Webserver;
 use App\System\Services\Webserver\Apache;
@@ -168,6 +169,22 @@ class CatchAllUnknownHostTest extends TestCase
         $front = $this->host->files[self::NGINX.'/nginx.conf'];
         $this->assertStringContainsString('"engine.example.test" 2;', $this->panelHostMap($front));
         $this->assertSame(2, substr_count($front, 'return 302 https://cp2.example.com$request_uri;'));
+    }
+
+    public function test_a_panel_served_on_the_address_alone_sends_no_one_to_its_reserved_name(): void
+    {
+        Setting::setRuntimeSettings(['cert_domain' => 'host.example.test']);
+        // Its name is only reserved: the engine generated it, and the panel has no main domain row.
+        $this->makeUser('panel', ['template' => 'dind', Workload::DETAIL_HOST_ADDRESS_ONLY => true], 'panel.198-51-100-10.panelalpha.direct');
+        $this->currentWebserver('nginx-proxy');
+
+        (new NginxProxy($this->host))->rebuildConfig([]);
+
+        $main = $this->host->files[self::PROXY.'/nginx.conf'];
+        $map = $this->panelHostMap($main);
+        $this->assertStringContainsString('"host.example.test" 1;', $map, 'the engine\'s names show the panel');
+        $this->assertStringNotContainsString('return 302', $main);
+        $this->assertStringNotContainsString('panelalpha.direct', $main);
     }
 
     public function test_the_panels_own_url_and_addresses_are_never_redirected(): void

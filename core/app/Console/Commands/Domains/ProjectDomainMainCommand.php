@@ -38,6 +38,8 @@ class ProjectDomainMainCommand extends Command
             return self::FAILURE;
         }
         $before = (string) $project->domain;
+        // A project served on the server's address only reserves its name: there is no old main domain to keep.
+        $hadMain = $project->getMainDomain() !== null;
 
         try {
             $task = DomainSetLock::hold($project, static fn () => $address->apply($project, $domain, ['main' => true]));
@@ -52,7 +54,9 @@ class ProjectDomainMainCommand extends Command
 
             return self::SUCCESS;
         }
-        $this->info("{$domain->domain} is the main domain of {$project->username} now; {$before} stays as an addon domain.");
+        $this->info($hadMain
+            ? "{$domain->domain} is the main domain of {$project->username} now; {$before} stays as an addon domain."
+            : "{$domain->domain} is the main domain of {$project->username} now.");
         if ($task !== null) {
             $this->line("Redeploying so the app is told its new address (task {$task->id}).");
         } elseif ($project->getTemplate() === 'dind') {

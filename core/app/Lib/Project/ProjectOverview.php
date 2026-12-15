@@ -197,7 +197,7 @@ final class ProjectOverview
     /** A tunnel is reachable from anywhere; a bare local domain may not be. */
     public static function publicUrl(User $user, ?ProjectListFacts $facts = null): ?string
     {
-        if (! $user->exists || Workload::isWorker($user)) {
+        if (! $user->exists || Workload::hasNoDomain($user)) {
             return null;
         }
         $facts ??= ProjectListFacts::load([$user]);

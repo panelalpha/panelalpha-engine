@@ -41,7 +41,10 @@ final class NewProjectInput
 
         $params = Validator::make(
             $input,
-            NewProjectRules::rules($nameField, $input['domain'] ?? null, NewProjectRules::createsContainer($input), tunnel: $input['tunnel'] ?? null, memory: $memory),
+            [
+                ...NewProjectRules::rules($nameField, $input['domain'] ?? null, NewProjectRules::createsContainer($input), tunnel: $input['tunnel'] ?? null, memory: $memory),
+                NewProjectRules::NO_DOMAIN => NewProjectRules::noDomainRules($input['domain'] ?? null, NewProjectRules::createsContainer($input), $input['tunnel'] ?? null, $input['workload'] ?? null),
+            ],
             [],
             ['username' => $nameField],
         )->validate();

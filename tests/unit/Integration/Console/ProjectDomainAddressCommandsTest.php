@@ -4,6 +4,7 @@ namespace Tests\Integration\Console;
 
 use App\Console\Commands\Domains\ProjectDomainHttpsPortsCommand;
 use App\Console\Commands\Domains\ProjectDomainMainCommand;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\HttpsPorts;
 use App\Models\Domain;
 use App\Models\User;
@@ -62,6 +63,23 @@ class ProjectDomainAddressCommandsTest extends TestCase
             ->assertExitCode(0);
 
         $this->assertSame('shop.example.com', User::findByUsernameOrFail('shop')->domain);
+    }
+
+    public function test_a_project_served_on_the_address_gets_its_first_main_domain(): void
+    {
+        $panel = $this->makeUser('panel', ['template' => 'dind', Workload::DETAIL_HOST_ADDRESS_ONLY => true, 'domain' => []], 'panel.198-51-100-10.panelalpha.direct');
+        Domain::query()->create(['user_id' => $panel->id, 'domain' => 'cp.example.test', 'type' => 'addon', 'details' => ['document_root' => '/cp.example.test/public_html']]);
+
+        $this->artisan('project:domain:main cp.example.test --project=panel')
+            ->expectsOutput('cp.example.test is the main domain of panel now.')
+            ->doesntExpectOutputToContain('stays as an addon domain')
+            ->assertExitCode(0);
+
+        $panel = User::findByUsernameOrFail('panel');
+        $this->assertSame('cp.example.test', $panel->domain);
+        $this->assertSame('cp.example.test', $panel->getMainDomain()?->domain);
+        $this->assertFalse(Workload::servedOnHostAddress($panel), 'the domain serves it again');
+        $this->assertSame('requested', $panel->getDetails()['domain']['source'] ?? null);
     }
 
     public function test_an_addon_of_a_php_hosting_project_becomes_its_main_domain(): void

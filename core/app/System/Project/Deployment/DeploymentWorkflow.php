@@ -102,16 +102,16 @@ final class DeploymentWorkflow
         $this->finishServing($mechanics, $domain, $deployLogger);
     }
 
-    /** The main domain the deploy publishes and reports on; a worker has none. */
+    /** The main domain the deploy publishes and reports on; a worker, or a project served on the server's address, has none. */
     private static function servedDomain(DeployMechanics $mechanics): ?DomainModel
     {
-        return Workload::isWorker($mechanics->user()) ? null : $mechanics->requireMainDomain();
+        return Workload::hasNoDomain($mechanics->user()) ? null : $mechanics->requireMainDomain();
     }
 
     /** Once the source is prepared, which decides what the project runs as: a worker gave its domain up, a web project got one. */
     private static function servedAfterPrepare(DeployMechanics $mechanics, ?DomainModel $domain): ?DomainModel
     {
-        if (Workload::isWorker($mechanics->user())) {
+        if (Workload::hasNoDomain($mechanics->user())) {
             return null;
         }
 
@@ -608,7 +608,7 @@ final class DeploymentWorkflow
         $user = $mechanics->user();
         $warnings = [
             ...$mechanics->servingWarnings(),
-            ...(Workload::isWorker($user) ? [] : PublicUrl::warnings((string) $user->domain, $user->getDetails())),
+            ...(Workload::hasNoDomain($user) ? [] : PublicUrl::warnings((string) $user->domain, $user->getDetails())),
         ];
         self::logDomainNotices($logger, $user);
         // An archive deploy or a rebuild serves too: its build cache is trimmed as a checkout redeploy's is.
@@ -622,7 +622,7 @@ final class DeploymentWorkflow
     /** A fallback domain that still works: said in the log, not a warning. */
     private static function logDomainNotices(?DeployLogger $logger, $user): void
     {
-        if (Workload::isWorker($user)) {
+        if (Workload::hasNoDomain($user)) {
             return;
         }
         foreach (PublicUrl::notices((string) $user->domain, $user->getDetails()) as $notice) {

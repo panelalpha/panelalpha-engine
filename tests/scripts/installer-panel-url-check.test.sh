@@ -15,7 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in is_ip_address this_host_addresses check_panel_url_host ensure_panel_url_domain; do
+for fn in is_ip_address this_host_addresses check_panel_url_host ensure_panel_url_domain panel_has_main_domain; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -65,10 +65,27 @@ check "no --panel-url, nothing to check" "" "$(check_panel_url_host '')"
 echo "ensure_panel_url_domain"
 PANEL_PROJECT=panel
 KNOWN=''
+# The panel project's domains as domain:list prints them, and the one domain:show calls its main one.
+LISTED='panel.198-51-100-7.panelalpha.direct'
+MAIN='panel.198-51-100-7.panelalpha.direct'
 core_artisan() {
     printf '%s\n' "$*" >>"$W/artisan"
     case "$1" in
-    domain:show) [ "$2" = "$KNOWN" ] ;;
+    domain:list)
+        printf '+---------+--------+---------+---------+---------+\n| Project | Domain | Aliases | Tunnels | Created |\n'
+        local d
+        for d in $LISTED; do printf '| panel   | %s |         |         | 2026-12-01 |\n' "$d"; done
+        ;;
+    domain:show)
+        [ "$2" = "$KNOWN" ] && return 0
+        local d
+        for d in $LISTED; do
+            [ "$2" = "$d" ] || continue
+            printf '| Domain              | %s |\n| Type                | %s |\n' "$d" "$([ "$d" = "$MAIN" ] && echo main || echo addon)"
+            return 0
+        done
+        return 1
+        ;;
     domain:create) [ "$2" != refused.example.test ] || { echo 'The domain is not valid.'; return 1; } ;;
     esac
 }
@@ -77,6 +94,19 @@ PANEL_DOMAIN=panel.example.test KNOWN=''
 out=$(ensure_panel_url_domain)
 check "a panel URL the project has no domain for gets one" "domain:create panel.example.test --project=panel --type=addon --proxy-to=80 --force" "$(grep '^domain:create' "$W/artisan")"
 check "  and says so" "INFO Panel hostname panel.example.test -> panel:80" "$out"
+check "  a project that has a main domain keeps it" "0" "$(grep -c '^project:domain:main' "$W/artisan" || true)"
+# Served on this host's address: no main domain (an addon such as an Admin Area hostname at most).
+: >"$W/artisan"
+LISTED='admin.example.test' MAIN=''
+out=$(ensure_panel_url_domain)
+check "a panel with no main domain gets the name as its main domain" \
+    "project:domain:main panel.example.test --project=panel" "$(grep '^project:domain:main' "$W/artisan")"
+check "  after adding it" "yes" "$(awk '/^domain:create/ { c = NR } /^project:domain:main/ { m = NR } END { print (c && m && c < m) ? "yes" : "no" }' "$W/artisan")"
+: >"$W/artisan"
+LISTED=''
+ensure_panel_url_domain >/dev/null
+check "  also with no domain at all" "1" "$(grep -c '^project:domain:main panel.example.test' "$W/artisan")"
+LISTED='panel.198-51-100-7.panelalpha.direct' MAIN='panel.198-51-100-7.panelalpha.direct'
 : >"$W/artisan"
 PANEL_DOMAIN=panel.example.test KNOWN=panel.example.test
 ensure_panel_url_domain >/dev/null
@@ -87,6 +117,10 @@ ensure_panel_url_domain >/dev/null
 check "an address gets no domain (the catch-all serves it)" "" "$(cat "$W/artisan")"
 PANEL_DOMAIN=refused.example.test KNOWN=''
 check "a refused domain says why and how to retry" "1" "$(ensure_panel_url_domain | grep -c '^WARN Could not add the panel hostname refused.example.test: The domain is not valid. (try: pae domain:create')"
+: >"$W/artisan"
+LISTED='' MAIN=''
+ensure_panel_url_domain >/dev/null
+check "  and is not made the main domain" "0" "$(grep -c '^project:domain:main' "$W/artisan" || true)"
 
 echo "the routing line"
 check "no longer claims the host's own address serves a panel printed elsewhere" "0" "$(grep -c "This host's own address serves the panel" "$SCRIPT_DIR/installer.sh" || true)"

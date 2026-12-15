@@ -639,7 +639,7 @@ class ProjectRebuild
     {
         return array_merge(
             AppHealth::servingWarnings($user->getDetails()),
-            Workload::isWorker($user) ? [] : PublicUrl::warnings((string) $user->domain, $user->getDetails()),
+            Workload::hasNoDomain($user) ? [] : PublicUrl::warnings((string) $user->domain, $user->getDetails()),
         );
     }
 

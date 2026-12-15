@@ -889,8 +889,8 @@ resolve_edition_source() {
     # The engine-hosted panel manages this engine: always its full-privileges self-project.
     DEPLOY_FULL_PRIVILEGES=1
     # The panel's public URL: --panel-url, else --domain, else --hostname when it
-    # is a name. None is required: with no URL the engine allocates the project a
-    # default domain, read back at deploy time (deploy_panel_image).
+    # is a name. None is required: with no URL the panel answers on this host's
+    # address, settled at deploy time (deploy_panel_image).
     if [ -z "$PANEL_URL" ]; then
         if [ -n "$DOMAIN" ]; then
             PANEL_URL="$DOMAIN"
@@ -908,7 +908,7 @@ resolve_edition_source() {
         PANEL_HOST="${PANEL_HOST%%/*}"
         # The panel URL settles the project's own main domain only, never the
         # engine's DOMAIN/cert_domain. An address is no domain: the project then
-        # gets the engine's default domain and the catch-all serves the address.
+        # has none and the catch-all serves the address.
         is_ip_address "$PANEL_HOST" || PANEL_DOMAIN="$PANEL_HOST"
     fi
     # Admin Area: on a port of the panel host for a paid edition (community ships
@@ -3778,6 +3778,17 @@ core_create_takes_tunnel() {
         php artisan project:create --help 2>/dev/null | grep -q -- '--tunnel'
 }
 
+# Whether the running core's project:create knows --no-domain (Engine 2.5.1 and later).
+core_create_takes_no_domain() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        php artisan project:create --help 2>/dev/null | grep -q -- '--no-domain'
+}
+
+# Whether the running core knows project:domain:withdraw (Engine 2.5.1 and later).
+core_has_domain_withdraw() {
+    core_artisan project:domain:withdraw --help >/dev/null 2>&1
+}
+
 # Whether the running core's project:create knows --update-existing (Engine 2.3.0 and later).
 core_create_updates_existing() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
@@ -3825,6 +3836,43 @@ panel_primary_domain() {
         d == "" || d == "Domain" { next }
         { print d; exit }
     '
+}
+
+# Whether the panel project has a main domain; one served on this host's
+# address alone has none.
+panel_has_main_domain() {
+    local d
+    for d in $(core_artisan domain:list "--project=${PANEL_PROJECT}" 2>/dev/null | awk -F'|' '
+        /^[[:space:]]*\+/ { next }
+        NF < 7 { next }
+        { d = $3; gsub(/^[[:space:]]+|[[:space:]]+$/, "", d) }
+        d == "" || d == "Domain" { next }
+        { print d }
+    '); do
+        core_artisan domain:show "$d" 2>/dev/null | grep -Eq '^\|[[:space:]]*Type[[:space:]]*\|[[:space:]]*main[[:space:]]*\|' && return 0
+    done
+    return 1
+}
+
+# The panel answers on this host's address alone, so a main domain an earlier
+# install had the engine generate for it (on a certificate browsers refuse, with
+# the engine's names sent there) goes. A name someone gave it stays. Never fails
+# the run.
+panel_withdraw_generated_domain() {
+    [ -z "$PANEL_DOMAIN" ] || return 0
+    is_ip_address "$(url_host "$PANEL_URL")" || return 0
+    core_has_domain_withdraw || return 0
+    local name out
+    name=$(panel_primary_domain)
+    [ -n "$name" ] || return 0
+    if out=$(core_artisan project:domain:withdraw "--project=${PANEL_PROJECT}" 2>&1); then
+        case "$out" in
+        *"nothing to do"*) : ;;
+        *) echo_info "The panel is served on $(url_host "$PANEL_URL") only: removed its generated name ${name}" ;;
+        esac
+    else
+        echo_warning "The panel keeps the name ${name}: $(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1)"
+    fi
 }
 
 # Adopt <domain> as the panel's host/URL/main domain. Does not overwrite a URL
@@ -3955,7 +4003,9 @@ check_panel_url_host() { # <host>
 
 # The panel answers on the name --panel-url gave: a domain of the panel project
 # for it, added when the project was made before with another one (create makes
-# it the main domain). Not for an address: the catch-all serves those.
+# it the main domain), and made its main domain when it had none (one served on
+# this host's address), so the name gets its certificate and the engine's names
+# lead there. Not for an address: the catch-all serves those.
 ensure_panel_url_domain() {
     [ -n "$PANEL_DOMAIN" ] || return 0
     is_ip_address "$PANEL_DOMAIN" && return 0
@@ -3968,6 +4018,11 @@ ensure_panel_url_domain() {
         echo_info "Panel hostname ${PANEL_DOMAIN} -> ${PANEL_PROJECT}:80"
     else
         echo_warning "Could not add the panel hostname ${PANEL_DOMAIN}: $(printf '%s' "$out" | tail -n 1) (try: pae domain:create ${PANEL_DOMAIN} --project=${PANEL_PROJECT} --type=addon --proxy-to=80 --force)"
+        return 0
+    fi
+    panel_has_main_domain && return 0
+    if ! out=$(core_artisan project:domain:main "$PANEL_DOMAIN" "--project=${PANEL_PROJECT}" 2>&1); then
+        echo_warning "Could not make ${PANEL_DOMAIN} the panel's main domain: $(printf '%s' "$out" | tail -n 1) (try: pae project:domain:main ${PANEL_DOMAIN} --project=${PANEL_PROJECT})"
     fi
 }
 
@@ -4475,8 +4530,7 @@ panel_update_summary() {
 deploy_panel_image() {
     check_panel_url_host "$PANEL_DOMAIN"
     # No --panel-url: the address the panel has, or on a first install this
-    # host's own, as in 1.X. The project still gets an engine-allocated domain of
-    # its own below.
+    # host's own, as in 1.X. The project then has no domain of its own.
     [ -n "$PANEL_URL" ] || panel_default_url
     # A host whose address could not be read reuses the existing project's domain.
     panel_resolve_existing_url
@@ -4490,17 +4544,25 @@ deploy_panel_image() {
         wake_panel_project
         PANEL_IMAGE_BEFORE=$(panel_running_image_id)
         refresh_panel_image
+        panel_withdraw_generated_domain
     else
         creating=1
         # The empty self-project shell. --domain only when the panel URL settled
-        # one; with none the engine allocates the default and prints it in the
-        # JSON read back below. No env here: the image (and so its env) lands in
-        # the deploy-archive step, not this empty dind template.
+        # one; with none the panel has no domain and answers on this host's
+        # address. No env here: the image (and so its env) lands in the
+        # deploy-archive step, not this empty dind template.
         local create_args=(project:create --no-interaction --template=dind --full-privileges
             "--project=${PANEL_PROJECT}" --quiet-deploy --json)
-        [ -n "$PANEL_DOMAIN" ] && create_args+=("--domain=${PANEL_DOMAIN}")
-        # The panel answers on this host's own address or name, never on a bought panelalpha.online name.
-        [ -z "$PANEL_DOMAIN" ] && core_create_takes_tunnel && create_args+=(--tunnel=none)
+        local no_domain=0
+        if [ -n "$PANEL_DOMAIN" ]; then
+            create_args+=("--domain=${PANEL_DOMAIN}")
+        elif core_create_takes_no_domain; then
+            create_args+=(--no-domain)
+            no_domain=1
+        else
+            # An older core allocates a name: this host's own, never a bought panelalpha.online one.
+            core_create_takes_tunnel && create_args+=(--tunnel=none)
+        fi
         [ -n "$INSTALL_EMAIL" ] && create_args+=("--email=${INSTALL_EMAIL}")
         local create_out
         if ! create_out=$(core_artisan "${create_args[@]}" 2>&1); then
@@ -4510,8 +4572,13 @@ deploy_panel_image() {
             rm -f "$archive"
             return 0
         fi
-        # No --panel-url: adopt the domain the engine just allocated.
-        if [ -z "$PANEL_URL" ]; then
+        # No address could be read: the engine's own, or with an older core the
+        # domain it just allocated.
+        if [ -z "$PANEL_URL" ] && [ "$no_domain" = 1 ]; then
+            local engine_ipv4
+            engine_ipv4=$(core_artisan settings:get default_ipv4 2>/dev/null | tr -d '\r' | tail -n 1)
+            is_ip_address "$engine_ipv4" && PANEL_URL="https://${engine_ipv4}"
+        elif [ -z "$PANEL_URL" ]; then
             local create_json
             create_json=$(printf '%s\n' "$create_out" | grep -E '^\{"data":' | tail -n1 || true)
             panel_adopt_domain "$(json_field domain "$create_json")"

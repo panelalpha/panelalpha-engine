@@ -21,10 +21,13 @@ use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
 use Illuminate\Filesystem\Filesystem;
+use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 class DeploymentWorkflowTest extends TestCase
 {
+    use InMemoryDatabase;
+
     private string $coreAppRoot;
 
     protected function setUp(): void
@@ -332,6 +335,26 @@ class DeploymentWorkflowTest extends TestCase
             $mechanics = new RecordingDeployMechanics($model, $domain);
             $mechanics->hasGit = true;
             $mechanics->publicUrl = [new Finding(PublicUrl::UNRESOLVABLE, 'The application is deployed but not reachable from the internet.')];
+
+            $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+            $path === 'run' ? $workflow->run() : $workflow->rebuildFromCheckout($this->silentDeployLogger());
+
+            $this->assertFalse($mechanics->publishedDomain, $path);
+            $this->assertSame('success', $model->getDetails()['deployment_status'] ?? null, $path);
+        }
+    }
+
+    /** The engine-hosted panel served on the server's address has no main domain: nothing is published, nothing warns. */
+    public function test_a_project_served_on_the_host_address_publishes_no_domain_and_no_public_name_warns(): void
+    {
+        $this->bootInMemoryDatabase();
+        foreach (['run', 'rebuildFromCheckout'] as $path) {
+            $model = $this->dindModel(['deploy_strategy' => 'node', Workload::DETAIL_HOST_ADDRESS_ONLY => true]);
+            $domain = new DomainModel();
+            $domain->domain = 'alice.example.test';
+            $mechanics = new RecordingDeployMechanics($model, $domain);
+            $mechanics->hasGit = true;
+            $mechanics->publicUrl = [new Finding(PublicUrl::CERTIFICATE_REFUSED, 'https://alice.example.test is served a certificate browsers will refuse (self_signed).')];
 
             $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
             $path === 'run' ? $workflow->run() : $workflow->rebuildFromCheckout($this->silentDeployLogger());

@@ -3,8 +3,8 @@
 # installer.sh's edition image source (the engine-hosted PanelAlpha panel):
 # resolve_edition_source maps --edition to its image and settles the panel URL,
 # main domain and Admin Area hostname -- none of which is required, so with no
-# --panel-url it leaves them for deploy time (the engine allocates the domain)
-# and never touches the engine's own DOMAIN; build_panel_env_args assembles the
+# --panel-url it leaves them for deploy time (the panel then has no domain and
+# answers on this host's address) and never touches the engine's own DOMAIN; build_panel_env_args assembles the
 # project's env without clobbering what the caller passed, and omits APP_URL
 # when the panel URL is not known so a re-run keeps the stored one;
 # build_panel_compose_archive writes the one-service compose that runs the image.
@@ -204,7 +204,7 @@ check "--image without --edition gets no admin host" "" "$(field admin "$out")"
 
 # An address in --panel-url (or --hostname) is the panel's URL, not a
 # domain of its project: the create refused it ("The domain format is invalid")
-# and left an engine with no panel. The engine allocates the project's domain.
+# and left an engine with no panel. The project has no domain then.
 out=$(resolve single-server-community '' '' "https://$ADDRESS" '' '' '')
 check "an address panel-url is kept as the URL" "https://$ADDRESS" "$(field panelurl "$out")"
 check "an address panel-url gives the project no main domain" "" "$(field paneldomain "$out")"
@@ -214,7 +214,7 @@ out=$(resolve single-server-community '' '' 'https://[2001:db8::1]' '' '' '')
 check "an IPv6 panel-url gives the project no main domain" "" "$(field paneldomain "$out")"
 
 # No --panel-url / --domain is accepted: the URL, main domain and Admin Area
-# host are deferred to deploy time, where the engine allocates the domain.
+# host are deferred to deploy time, where the panel gets this host's address.
 out=$(resolve single-server-pro '' '' '' '' '' '')
 check "no panel url is accepted (not refused)" "" "$(field panelurl "$out")"
 check "no panel url defers the main domain" "" "$(field paneldomain "$out")"
@@ -225,6 +225,73 @@ check "no panel url does not suppress the admin host" "0" "$(field noadmin "$out
 
 out=$(resolve single-server-community '' '' '' '' '' '')
 check "community with no panel url is accepted too" "ghcr.io/panelalpha/single-server-community" "$(field image "$out")"
+
+echo
+echo "deploy_panel_image with no panel domain:"
+# The panel is served on this host's address: a core that knows --no-domain
+# creates it with none, and no allocated name is adopted as its URL.
+create=$(sed -n '/^deploy_panel_image() {/,/^}$/p' "$SCRIPT_DIR/installer.sh")
+check "a core that knows it is asked for no domain" "1" \
+    "$(grep -A3 'elif core_create_takes_no_domain; then' <<<"$create" | grep -c 'create_args+=(--no-domain)')"
+check "  --domain only when the panel URL names one" "1" "$(grep -c 'create_args+=("--domain=${PANEL_DOMAIN}")' <<<"$create")"
+check "  with no domain nothing allocated is adopted" "1" \
+    "$(grep -A3 'if \[ -z "$PANEL_URL" \] && \[ "$no_domain" = 1 \]; then' <<<"$create" | grep -c 'settings:get default_ipv4')"
+check "  an older core still adopts the name it allocated" "1" \
+    "$(grep -A4 'elif \[ -z "$PANEL_URL" \]; then' <<<"$create" | grep -c 'panel_adopt_domain')"
+check "  and is still kept off panelalpha.online" "1" "$(grep -c 'core_create_takes_tunnel && create_args+=(--tunnel=none)' <<<"$create")"
+check "an update withdraws a generated name before the deploy" "yes" \
+    "$(awk '/panel_withdraw_generated_domain/ { w = NR } /core_artisan "\$\{deploy_args\[@\]\}"/ { d = NR } END { print (w && d && w < d) ? "yes" : "no" }' <<<"$create")"
+check "the probe asks project:create for --no-domain" "1" \
+    "$(sed -n '/^core_create_takes_no_domain() {/,/^}$/p' "$SCRIPT_DIR/installer.sh" | grep -c "grep -q -- '--no-domain'")"
+
+# The create's own output: with --no-domain the JSON carries no domain.
+core_artisan() {
+    printf '%s\n' "$*" >>"$W/artisan"
+    case "$1" in
+    settings:get) [ "$2" = default_ipv4 ] && printf '%s\n' "$ADDRESS" ;;
+    esac
+}
+fresh() {
+    (
+        for fn in deploy_panel_image json_field panel_adopt_domain; do
+            sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh"
+        done >"$W/deploy.sh"
+        # shellcheck source=/dev/null
+        source "$W/deploy.sh"
+        check_panel_url_host() { :; }
+        panel_default_url() { :; }
+        panel_resolve_existing_url() { :; }
+        build_panel_compose_archive() { :; }
+        panel_project_exists() { return 1; }
+        core_create_takes_no_domain() { [ "$NEW_CORE" = 1 ]; }
+        core_create_takes_tunnel() { return 0; }
+        mkdir() { :; }
+        build_panel_env_args() { PANEL_ENV_ARGS=(); }
+        panel_health_problem() { :; }
+        ensure_panel_url_domain() { :; }
+        ensure_panel_admin_domain() { :; }
+        ensure_panel_host_routing() { :; }
+        ensure_panel_url_certificate() { :; }
+        tee() { cat >/dev/null; }
+        rm() { :; }
+        deploy_warning_of() { :; }
+        echo_warning() { :; }
+        PANEL_PROJECT=panel PANEL_URL='' PANEL_DOMAIN='' PANEL_HOST='' INSTALL_EMAIL='' DEPLOY_TARGET_LABEL=x
+        deploy_panel_image
+        printf 'url=%s\ndomain=%s\n' "$PANEL_URL" "$PANEL_DOMAIN"
+    )
+}
+: >"$W/artisan"
+out=$(NEW_CORE=1 fresh)
+check "a new core creates the panel with --no-domain" "1" "$(grep -c '^project:create .*--no-domain' "$W/artisan")"
+check "  and no --tunnel" "0" "$(grep -c '^project:create .*--tunnel' "$W/artisan" || true)"
+check "  its URL is the engine's address when none was read" "https://$ADDRESS" "$(field url "$out")"
+check "  and it adopts no domain" "" "$(field domain "$out")"
+: >"$W/artisan"
+out=$(NEW_CORE=0 fresh)
+check "an older core creates it without --no-domain" "0" "$(grep -c '^project:create .*--no-domain' "$W/artisan" || true)"
+check "  on this host's own name" "1" "$(grep -c '^project:create .*--tunnel=none' "$W/artisan")"
+check "  and the engine's address is not asked" "0" "$(grep -c '^settings:get' "$W/artisan" || true)"
 
 out=$(resolve not-an-edition '' '' http://p.test '' '' '')
 check "an unknown edition is refused" "exit:1" "$out"

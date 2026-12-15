@@ -99,7 +99,7 @@ check "with no certificate on this host's own 443 nothing is taken as leading he
 ROUTE_SRC=''
 check "no default route: the address the internet sees" "$TN_DOCUMENTATION_3" "$(panel_host_address)"
 SEEN_FROM_OUTSIDE=''
-check "no address at all: empty (the engine-allocated domain is used)" "" "$(panel_host_address)"
+check "no address at all: empty (the engine's default_ipv4 is used)" "" "$(panel_host_address)"
 SEEN_FROM_OUTSIDE=$TN_DOCUMENTATION_3
 
 echo "panel_address_note"
