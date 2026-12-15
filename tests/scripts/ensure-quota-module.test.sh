@@ -41,14 +41,19 @@ stub modinfo '[ -f "$TMP/has-module" ]'
 stub uname 'cat "$TMP/kernel"'
 stub apt-get 'case "$1" in
 update) [ -f "$TMP/update-fails" ] && exit 100; rm -f "$TMP/stale-list"; exit 0 ;;
-install) [ -f "$TMP/apt-fails" ] || [ -f "$TMP/stale-list" ] && exit 100; touch "$TMP/has-module" ;;
+download) [ -f "$TMP/download-fails" ] && exit 100; echo deb >"${@: -1}_1.0_amd64.deb" ;;
+install) [ -f "$TMP/apt-fails" ] || [ -f "$TMP/stale-list" ] && exit 100
+    case "${@: -1}" in /*.deb) [ -f "$TMP/deb-fails" ] && exit 100 ;; esac
+    touch "$TMP/has-module" ;;
 esac'
+stub chown 'exit 0'
 stub modprobe '[ ! -f "$TMP/load-fails" ]'
 printf '#!/bin/bash\necho "configure-quota $*" >>"$TMP/calls"\n' >"$TMP/configure-quota.sh"
 
 host() { # <os id> <kernel> [state files...]
     rm -f "$TMP"/calls "$TMP"/has-module "$TMP"/apt-fails "$TMP"/load-fails "$TMP"/stale-list "$TMP"/update-fails \
-        "$TMP"/wanted "$TMP"/systemd/panelalpha-quota.service
+        "$TMP"/wanted "$TMP"/systemd/panelalpha-quota.service "$TMP"/download-fails "$TMP"/deb-fails
+    rm -rf "$TMP/prefetch"
     mkdir -p "$TMP/systemd"
     printf 'NAME="X"\nID=%s\n' "$1" >"$TMP/os-release"
     echo "$2" >"$TMP/kernel"
@@ -58,7 +63,8 @@ host() { # <os id> <kernel> [state files...]
 }
 run() {
     env TMP="$TMP" PATH="$BIN:$PATH" OS_RELEASE_FILE="$TMP/os-release" PANELALPHA_QUOTA_WANTED_FILE="$TMP/wanted" \
-        PANELALPHA_SYSTEMD_DIR="$TMP/systemd" PANELALPHA_CONFIGURE_QUOTA="$TMP/configure-quota.sh" bash "$SCRIPT" 2>"$TMP/err"
+        PANELALPHA_SYSTEMD_DIR="$TMP/systemd" PANELALPHA_CONFIGURE_QUOTA="$TMP/configure-quota.sh" \
+        PANELALPHA_QUOTA_PREFETCH_DIR="$TMP/prefetch" bash "$SCRIPT" "$@" 2>"$TMP/err"
 }
 calls() { grep -v '^modinfo\|^uname' "$TMP/calls" | tr '\n' ',' | sed 's/,$//'; }
 reason() { tail -n1 "$TMP/err"; }
@@ -109,6 +115,51 @@ host debian 6.1.0-28-amd64 wanted
 run >/dev/null
 check "another distribution without the module is reported, not changed" \
     "1 0" "$? $(grep -c '^apt-get' "$TMP/calls")"
+
+echo "ensure-quota-module.sh --prefetch"
+
+host ubuntu 6.8.0-147-generic
+run --prefetch >/dev/null
+check "a kernel without quota_v2: the running kernel's package is downloaded, nothing installed, before any mark" \
+    "0 chown _apt $TMP/prefetch,apt-get download -q linux-modules-extra-6.8.0-147-generic" "$? $(calls)"
+check "  into the prefetch folder" "linux-modules-extra-6.8.0-147-generic_1.0_amd64.deb" "$(ls "$TMP/prefetch")"
+
+run >/dev/null
+check "  a later run without the mark still installs nothing" "0 " "$? $(grep -v '^chown\|^apt-get download' "$TMP/calls" | grep -v '^modinfo\|^uname' | tr '\n' ',' | sed 's/,$//')"
+
+touch "$TMP/wanted" "$TMP/calls"
+: >"$TMP/calls"
+run >/dev/null
+check "turning quota on installs the downloaded file, not the package from the mirror" \
+    "0 apt-get install -y -q --no-install-recommends $TMP/prefetch/linux-modules-extra-6.8.0-147-generic_1.0_amd64.deb,modprobe quota_v2,configure-quota " \
+    "$? $(calls)"
+check "  and removes it" "no" "$([ -e "$TMP/prefetch" ] && echo yes || echo no)"
+
+host ubuntu 6.8.0-147-generic wanted
+run --prefetch >/dev/null
+touch "$TMP/deb-fails"
+: >"$TMP/calls"
+run >/dev/null
+check "a downloaded file that does not install falls back to the package from the mirror" \
+    "0 apt-get install -y -q --no-install-recommends $TMP/prefetch/linux-modules-extra-6.8.0-147-generic_1.0_amd64.deb,apt-get install -y -q --no-install-recommends linux-modules-extra-6.8.0-147-generic,modprobe quota_v2,configure-quota " \
+    "$? $(calls)"
+
+host ubuntu 6.8.0-147-generic has-module
+run --prefetch >/dev/null
+check "a kernel that has quota_v2 downloads nothing" "0 " "$? $(calls)"
+
+host ubuntu 6.8.0-147-generic download-fails
+run --prefetch >/dev/null
+check "a download that fails exits 1 with the reason last" \
+    "1 quota module: could not download linux-modules-extra-6.8.0-147-generic ahead; turning quota on fetches it from the mirror instead" \
+    "$? $(reason)"
+
+host debian 6.1.0-28-amd64
+run --prefetch >/dev/null
+check "another distribution downloads nothing" "1 0" "$? $(grep -c '^apt-get' "$TMP/calls")"
+
+run --bogus >/dev/null
+check "an unknown option is refused" "1 quota module: unknown option: --bogus" "$? $(reason)"
 
 echo
 echo "$PASS passed, $FAIL failed"

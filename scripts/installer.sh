@@ -2886,6 +2886,41 @@ restart_docker_without_its_chains() {
     service docker restart
 }
 
+# Ubuntu's cloud kernels keep quota_v2 in linux-modules-extra (about 110 MB), and on a slow mirror its download alone
+# took 3 to 9 minutes of an install. It is downloaded in the background while the engine's images are pulled, and
+# configure_quota installs the file; only on a host whose kernel lacks the module, and never fatal: a failed download
+# leaves configure_quota to fetch the package itself.
+QUOTA_PREFETCH_PID=''
+QUOTA_PREFETCH_LOG=/opt/panelalpha/tmp/quota-module-prefetch.log
+start_quota_module_prefetch() {
+    [ "$QUOTA" = 1 ] || return 0
+    modinfo quota_v2 >/dev/null 2>&1 && return 0
+    [ -f "$INSTALL_DIR/src/scripts/ensure-quota-module.sh" ] || return 0
+    mkdir -p "${QUOTA_PREFETCH_LOG%/*}"
+    rm -f "$QUOTA_PREFETCH_LOG.status"
+    # Its exit status in a file, not wait's: the run that waits for it may be another subshell than the one that started it.
+    {
+        bash "$INSTALL_DIR/src/scripts/ensure-quota-module.sh" --prefetch >"$QUOTA_PREFETCH_LOG" 2>&1 </dev/null
+        echo $? >"$QUOTA_PREFETCH_LOG.status"
+    } &
+    QUOTA_PREFETCH_PID=$!
+    echo_info "The kernel has no quota module: downloading its package in the background"
+}
+
+wait_quota_module_prefetch() {
+    [ -n "$QUOTA_PREFETCH_PID" ] || return 0
+    if [ ! -f "$QUOTA_PREFETCH_LOG.status" ] && kill -0 "$QUOTA_PREFETCH_PID" 2>/dev/null; then
+        echo_info "Waiting for the quota module's download"
+        while [ ! -f "$QUOTA_PREFETCH_LOG.status" ] && kill -0 "$QUOTA_PREFETCH_PID" 2>/dev/null; do
+            sleep 1
+        done
+    fi
+    if [ "$(cat "$QUOTA_PREFETCH_LOG.status" 2>/dev/null)" != 0 ]; then
+        echo_warning "$(tail -n1 "$QUOTA_PREFETCH_LOG" 2>/dev/null || echo "The quota module's download failed"); fetching it now"
+    fi
+    QUOTA_PREFETCH_PID=''
+}
+
 # Without it every setquota the engine runs is a no-op. Never fatal: a
 # host that cannot have quota still gets an engine, and is told why. The mark
 # tells the root broker's daily check (ensure-quota-module.sh) that quota is
@@ -2898,6 +2933,7 @@ configure_quota() {
         return
     fi
     mkdir -p "${QUOTA_WANTED_FILE%/*}" && touch "$QUOTA_WANTED_FILE"
+    wait_quota_module_prefetch
     # Ubuntu's cloud kernels keep quota_v2 in linux-modules-extra, which cloud images leave out.
     bash /opt/panelalpha/shared-hosting/scripts/ensure-quota-module.sh ||
         echo_warning "The running kernel has no quota_v2 module; project disk limits will not be enforced until it has"
@@ -5996,6 +6032,7 @@ echo_info "Download PanelAlpha engine package"
 download_panelalpha_engine
 warn_old_host_git
 check_update_target
+start_quota_module_prefetch
 
 update_progress 30 "Preparing PanelAlpha engine images"
 echo_info "Preparing PanelAlpha engine images"
