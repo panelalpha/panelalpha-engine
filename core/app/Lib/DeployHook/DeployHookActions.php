@@ -8,6 +8,8 @@ use App\Models\DeployHook;
 use App\Models\HookDelivery;
 use App\Models\User;
 use App\System\Project\Git as ProjectGit;
+use App\System\Project\Git\Exception as GitException;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Create, show, rotate and delete a checkout's Deploy Hook for the endpoints and `git:deploy-hook` ({@see DeployHookNotFound}
@@ -22,6 +24,9 @@ class DeployHookActions
     public const PROVIDER_NOT_UPDATED_WARNING = 'The provider webhook could not be updated with the new URL and secret: update or re-register it in the git host.';
 
     public const ROTATE_TO_SIGN_WARNING = 'The hook\'s secret predates signed calls, so GitLab was given it as a secret token only: rotate the hook to have GitLab sign every call.';
+
+    /** Above the provider's own timeouts, so a slow provider call never outlives the lock. */
+    public const ROTATE_LOCK_SECONDS = 120;
 
     public function __construct(
         private readonly DeployHooks $hooks,
@@ -111,21 +116,40 @@ class DeployHookActions
      */
     public function rotate(User $user, array $params): array
     {
-        return $this->git->onCheckout($user, $params['path'] ?? null, function (ProjectGit $git) use ($user): array {
-            $rotation = $this->hooks->rotate($user, $git) ?? throw new DeployHookNotFound($git->pathKey());
-            $warning = $this->refresh($user, $git, $rotation);
+        $lock = Cache::lock(self::rotateLockKey($user), self::ROTATE_LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw new GitException('Another rotation of this project\'s deploy hook is running, and its answer will hold '
+                .'the secret in use. Rotate again when it has finished if you need a secret of your own.', 409);
+        }
 
-            $data = $this->describe($rotation->hook, $this->hooks->warningFor($git)) + [
-                'rotated' => true,
-                'secret' => $rotation->secret,
-                'registration' => $this->registration($rotation->hook),
-            ];
-            if ($warning !== null) {
-                $data['registration_warning'] = $warning;
-            }
+        try {
+            return $this->git->onCheckout($user, $params['path'] ?? null, function (ProjectGit $git) use ($user): array {
+                $rotation = $this->hooks->rotate($user, $git) ?? throw new DeployHookNotFound($git->pathKey());
+                $warning = $this->refresh($user, $git, $rotation);
 
-            return $data;
-        });
+                $data = $this->describe($rotation->hook, $this->hooks->warningFor($git)) + [
+                    'rotated' => true,
+                    'secret' => $rotation->secret,
+                    'registration' => $this->registration($rotation->hook),
+                ];
+                if ($warning !== null) {
+                    $data['registration_warning'] = $warning;
+                }
+
+                return $data;
+            });
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Held until the provider has the new secret too: a rotation that starts once the row is swapped would otherwise
+     * be answered as well, and the provider could end up on whichever secret it was given last.
+     */
+    public static function rotateLockKey(User $user): string
+    {
+        return 'deploy-hook-rotate:'.$user->id;
     }
 
     /**

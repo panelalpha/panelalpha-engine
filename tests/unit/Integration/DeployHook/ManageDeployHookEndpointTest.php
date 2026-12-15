@@ -5,6 +5,7 @@ namespace Tests\Integration\DeployHook;
 use App\Lib\DeployHook\DeployHooks;
 use App\Models\DeployHook;
 use App\Models\HookDelivery;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\TestNetwork;
 
@@ -170,6 +171,28 @@ class ManageDeployHookEndpointTest extends DeployHookTestCase
         $stored = DeployHook::firstOrFail();
         $this->assertSame($response->json('data.url'), $stored->url());
         $this->assertSame($secret, $stored->secret());
+    }
+
+    public function test_a_rotate_while_another_rotation_of_the_project_runs_is_409_and_changes_nothing(): void
+    {
+        $user = $this->user('main');
+        $hook = $this->hook($user, self::SECRET);
+        $running = Cache::lock('deploy-hook-rotate:' . $user->id, 60);
+        $this->assertTrue($running->get());
+
+        try {
+            $response = $this->postJson(self::URL . '/rotate');
+        } finally {
+            $running->release();
+        }
+
+        $response->assertStatus(409);
+        $this->assertArrayNotHasKey('data', (array) $response->json());
+        $stored = DeployHook::findOrFail($hook->id);
+        $this->assertSame($hook->public_id, $stored->public_id);
+        $this->assertSame(self::SECRET, $stored->secret());
+
+        $this->postJson(self::URL . '/rotate')->assertStatus(200);
     }
 
     public function test_after_a_rotation_a_delivery_to_the_old_url_is_404(): void

@@ -7,6 +7,7 @@ use App\Lib\DeployHook\DeployHookActions;
 use App\Lib\Http\OutboundUrl;
 use App\Models\DeployHook;
 use App\Models\User;
+use App\System\Project\Git\Exception as GitException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Artisan;
@@ -422,6 +423,44 @@ class RegisterDeployHookProviderTest extends DeployHookTestCase
             && $request['config']['url'] === $rotated->json('data.url')
             && $request['config']['secret'] === $rotated->json('data.secret')
             && $request['config']['secret'] !== $created->json('data.secret'));
+    }
+
+    /**
+     * A second rotation while the first one is still updating the provider must
+     * not be answered too: the provider would keep whichever secret reached it
+     * last, while the engine holds the other one.
+     */
+    public function test_a_rotate_while_another_is_updating_the_provider_is_409_and_the_provider_keeps_the_engines_secret(): void
+    {
+        $user = $this->project('https://github.com/octocat/Hello-World.git');
+        $patched = [];
+        $second = null;
+        Http::fake(['api.github.com/*' => function (ClientRequest $request) use ($user, &$patched, &$second) {
+            if ($request->method() === 'POST') {
+                return Http::response(['id' => 7], 201);
+            }
+            $patched[] = $request['config']['secret'];
+            if ($second === null) {
+                $second = 'answered';
+                try {
+                    app(DeployHookActions::class)->rotate($user, []);
+                } catch (GitException $e) {
+                    $second = $e->httpStatus;
+                }
+            }
+
+            return Http::response([], 200);
+        }]);
+        $this->postJson(self::URL, ['register' => true])->assertStatus(201);
+
+        $rotated = $this->postJson(self::URL . '/rotate');
+
+        $rotated->assertStatus(200);
+        $this->assertSame(409, $second);
+        $this->assertSame([$rotated->json('data.secret')], $patched);
+        $this->assertSame($rotated->json('data.secret'), DeployHook::firstOrFail()->secret());
+
+        $this->postJson(self::URL . '/rotate')->assertStatus(200);
     }
 
     /**
