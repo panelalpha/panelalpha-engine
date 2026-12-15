@@ -81,7 +81,7 @@ use OpenApi\Attributes as OA;
                     new OA\Property(property: 'finished_at', type: 'string', format: 'date-time', nullable: true, example: null, description: 'When a server that is not running stopped.'),
                     new OA\Property(property: 'exit_code', type: 'integer', nullable: true, example: null, description: 'A stopped server\'s exit code.'),
                     new OA\Property(property: 'restart_count', type: 'integer', nullable: true, example: 0),
-                    new OA\Property(property: 'image', type: 'string', nullable: true, example: 'ghcr.io/panelalpha/app-nginx:v2.5.0'),
+                    new OA\Property(property: 'image', type: 'string', nullable: true, example: 'ghcr.io/panelalpha/app-nginx:v2.5.1'),
                     new OA\Property(
                         property: 'ports',
                         description: 'The ports the engine configures the server to hold: `http`/`https` on 80/443, '
