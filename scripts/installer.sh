@@ -3122,15 +3122,17 @@ ensure_engine_image() { # <service> <image> <sources> <compose command...>
 }
 
 # A published image built from these sources is pulled, over a local copy of that tag too, so a rebuild of them reaches the
-# host; one built from other sources is never pulled; then the host's image counts only when built from these sources, else
-# it is built here.
-ensure_engine_image_now() { # <service> <image> <sources> <compose command...>
-    local service="$1" image="$2" sources="$3" published
+# host; one built from other sources is never pulled; with nothing published, or the registry out of reach, the image is
+# pulled only when the host's copy is not built from these sources.
+engine_image_wants_pull() { # <image> <sources hash> <published sources hash>
+    [ "$3" = "$2" ] || { [ -z "$3" ] && ! engine_image_built_from "$1" "$2"; }
+}
+
+# After any pull: the host's image counts only when built from these sources, else another tag built from them is tagged
+# as it, else it is built here.
+engine_image_keep_or_build() { # <service> <image> <sources> <compose command...>
+    local service="$1" image="$2" sources="$3"
     shift 3
-    published=$(engine_published_sources "$image")
-    if [ "$published" = "$sources" ] || { [ -z "$published" ] && ! engine_image_built_from "$image" "$sources"; }; then
-        "$@" pull --policy always --quiet --ignore-pull-failures "$service" >/dev/null 2>&1 || true
-    fi
     engine_image_built_from "$image" "$sources" && return 0
     engine_retag_built_from "$image" "$sources" && return 0
     "$@" build --build-arg "PANELALPHA_SOURCES=${sources}" "$service" && return 0
@@ -3141,11 +3143,76 @@ ensure_engine_image_now() { # <service> <image> <sources> <compose command...>
     "$@" build --build-arg "PANELALPHA_SOURCES=${sources}" "$service"
 }
 
+# One image on its own, as a kept webserver image is: pulled when engine_image_wants_pull says so, then kept, retagged or
+# built.
+ensure_engine_image_now() { # <service> <image> <sources> <compose command...>
+    if engine_image_wants_pull "$2" "$3" "$(engine_published_sources "$2")"; then
+        "${@:4}" pull --policy always --quiet --ignore-pull-failures "$1" >/dev/null 2>&1 || true
+    fi
+    engine_image_keep_or_build "$@"
+}
+
+# The service ensure_engine_images_at_once stopped at.
+ENGINE_IMAGE_FAILED=
+
+# ensure_engine_image for every image engine_built_images listed, with the registry's part done at once: every image's
+# sources are hashed and its published label asked for in parallel, and every image to pull is pulled in one compose
+# call, which pulls them concurrently. Keeping, retagging and building stay one image at a time, in the list's order.
+# A source hash that cannot be read stops it (2) before anything is pulled or built, a build that fails (1) after the
+# images before it; ENGINE_IMAGE_FAILED names the service.
+ensure_engine_images_at_once() { # <engine_built_images lines> <compose command...>
+    local images="$1" results service image context dockerfile i n kind value
+    local -a services=() built=() sources=() published=() before=() pull=()
+    shift
+    ENGINE_IMAGE_FAILED=
+    # One line per answer, each far below the pipe's atomic write size, so the jobs' lines never mix.
+    results=$(
+        i=0
+        while IFS=$'\t' read -r service image context dockerfile; do
+            [ -n "$service" ] || continue
+            { value=$(engine_image_sources "$context" "$dockerfile") && printf '%s\tsources\t%s\n' "$i" "$value"; } &
+            { value=$(engine_published_sources "$image") || value=''; printf '%s\tpublished\t%s\n' "$i" "${value//$'\n'/ }"; } &
+            i=$((i + 1))
+        done <<<"$images"
+        wait
+    )
+    while IFS=$'\t' read -r service image context dockerfile; do
+        [ -n "$service" ] || continue
+        services+=("$service")
+        built+=("$image")
+    done <<<"$images"
+    while IFS=$'\t' read -r i kind value; do
+        case "$kind" in
+        sources) sources[i]=$value ;;
+        published) published[i]=$value ;;
+        esac
+    done <<<"$results"
+    n=${#services[@]}
+    for ((i = 0; i < n; i++)); do
+        if [ -z "${sources[i]:-}" ]; then
+            ENGINE_IMAGE_FAILED=${services[i]}
+            return 2
+        fi
+    done
+    for ((i = 0; i < n; i++)); do
+        before[i]=$(engine_image_id "${built[i]}")
+        engine_image_wants_pull "${built[i]}" "${sources[i]}" "${published[i]:-}" && pull+=("${services[i]}")
+    done
+    # engine_built_images lists each image once, so no image is pulled twice.
+    if [ "${#pull[@]}" -gt 0 ]; then
+        "$@" pull --policy always --quiet --ignore-pull-failures "${pull[@]}" >/dev/null 2>&1 || true
+    fi
+    for ((i = 0; i < n; i++)); do
+        engine_image_keep_or_build "${services[i]}" "${built[i]}" "${sources[i]}" "$@" || ENGINE_IMAGE_FAILED=${services[i]}
+        [ "$(engine_image_id "${built[i]}")" = "${before[i]}" ] || ENGINE_IMAGES_CHANGED=$((ENGINE_IMAGES_CHANGED + 1))
+        [ -z "$ENGINE_IMAGE_FAILED" ] || return 1
+    done
+}
+
 # Before the copy: every image the release builds counts only when its label holds this release's source hash. A fresh
 # install reads the .env it is about to start from.
 prepare_engine_images() { # [host state dir: the links the images are prepared for; default the engine's own]
-    local src="$INSTALL_DIR/src" host="${1:-$PANELALPHA_DIR/shared-hosting}" images service image context dockerfile sources webserver
-    local php_server front internal
+    local src="$INSTALL_DIR/src" host="${1:-$PANELALPHA_DIR/shared-hosting}" images webserver php_server front internal
     local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml") env="$host/.env"
     [ -f "$env" ] || env="$src/.env.example"
     [ -f "$env" ] && compose+=(--env-file "$env")
@@ -3179,12 +3246,10 @@ prepare_engine_images() { # [host state dir: the links the images are prepared f
     bash "$src/scripts/refresh-webserver-image.sh" "$src" >/dev/null 2>&1 || true
     images=$(engine_built_images "${compose[@]}") ||
         echo_error "Could not read the engine images from the new docker-compose.yml"
-    while IFS=$'\t' read -r service image context dockerfile; do
-        sources=$(engine_image_sources "$context" "$dockerfile") ||
-            echo_error "Could not read the ${service} image's sources from the new release"
-        ensure_engine_image "$service" "$image" "$sources" "${compose[@]}" ||
-            echo_error "Could not build the ${service} image; the engine was not changed"
-    done <<<"$images"
+    ensure_engine_images_at_once "$images" "${compose[@]}" || case $? in
+    2) echo_error "Could not read the ${ENGINE_IMAGE_FAILED} image's sources from the new release" ;;
+    *) echo_error "Could not build the ${ENGINE_IMAGE_FAILED} image; the engine was not changed" ;;
+    esac
     prepare_kept_webserver_images "$images" "${compose[@]}"
     rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server" "$src/docker-compose.yml-proxy-internal"
     if [ "$ENGINE_IMAGES_CHANGED" = 0 ]; then

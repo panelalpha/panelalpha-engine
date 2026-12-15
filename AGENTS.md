@@ -1062,7 +1062,9 @@ An update (`prepare_engine_images`) and a source deploy (`ensure_engine_images`)
 | other sources | no | built here |
 | unknown (no buildx, registry out of reach) | no | pulled, then built if it still does not match |
 
-Before building, another tag of the same repository built from the same sources, such as the previous release's
+The registry is asked about every image at once and every image to pull is pulled in one `compose pull`, which pulls
+them concurrently (`ensure_engine_images_at_once`); keeping, re-tagging and building stay one image at a time. Before
+building, another tag of the same repository built from the same sources, such as the previous release's
 dated tag, is re-tagged instead. The images are published from PanelAlpha's release tooling when the engine is
 tagged; until a version is published, hosts build its images.
 

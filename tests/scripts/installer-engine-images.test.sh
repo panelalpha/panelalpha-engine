@@ -13,7 +13,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
     engine_published_sources engine_retag_built_from ensure_engine_image ensure_engine_image_now engine_image_id \
-    prepare_engine_images engine_image_present prepare_kept_webserver_images remove_stale_engine_image_tags; do
+    engine_image_wants_pull engine_image_keep_or_build ensure_engine_images_at_once prepare_engine_images engine_image_present prepare_kept_webserver_images remove_stale_engine_image_tags; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -57,7 +57,8 @@ image_of() {
     esac
 }
 
-# Stub state in $TMP: local/<image>, registry/<image>, unbuildable and unreadable (the registry cannot be asked).
+# Stub state in $TMP: local/<image>, registry/<image>, unbuildable, unreadable (the registry cannot be asked) and slow
+# (each registry answer takes a second).
 docker() {
     local args=("$@") service image
     case "$1" in
@@ -74,8 +75,12 @@ docker() {
             done < <(printf '%s\n' "$SERVICES"; [ -n "$(variant)" ] && printf 'sites-http\tDockerfile-%s\n' "$(variant)") | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{"sites-dns-plain":{"image":"x"},/; s/$/}}/'
             ;;
         *" pull "*)
-            [ -f "$TMP/local/$image" ] && [[ " ${args[*]} " != *" --policy always "* ]] && return 0
-            [ -f "$TMP/registry/$image" ] && cp "$TMP/registry/$image" "$TMP/local/$image"
+            # Every service named after the options, as one compose call pulls several.
+            for service in $(sed -E 's/.* pull (--policy [a-z]+ |--[a-z-]+ )*//' <<<"${args[*]}"); do
+                image=$(image_of "$service")
+                [ -f "$TMP/local/$image" ] && [[ " ${args[*]} " != *" --policy always "* ]] && continue
+                [ -f "$TMP/registry/$image" ] && cp "$TMP/registry/$image" "$TMP/local/$image"
+            done
             true
             ;;
         *" build "*)
@@ -92,6 +97,7 @@ docker() {
     buildx)
         [ "$2 $3 $4 $5" = 'imagetools inspect --format {{ index .Image.Config.Labels "panelalpha.sources.sha256" }}' ] || return 2
         [ -f "$TMP/unreadable" ] && return 1
+        [ -f "$TMP/slow" ] && sleep 1
         [ -f "$TMP/registry/${!#}" ] && cat "$TMP/registry/${!#}"
         ;;
     image)
@@ -136,7 +142,7 @@ MAIL=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-exim)
 DB=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-database)
 
 host() {
-    rm -rf "$PANELALPHA_DIR" "$TMP/local" "$TMP/registry" "$TMP/old" "$TMP/unreadable"
+    rm -rf "$PANELALPHA_DIR" "$TMP/local" "$TMP/registry" "$TMP/old" "$TMP/unreadable" "$TMP/slow"
     mkdir -p "$PANELALPHA_DIR/shared-hosting" "$TMP/local" "$TMP/registry" "$TMP/old"
     echo 'apache' >"$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver"
     echo 'COMPOSE_PROFILES=full' >"$PANELALPHA_DIR/shared-hosting/.env"
@@ -154,6 +160,7 @@ old_tag() { printf '%s' "$3" >"$TMP/old/$(image_of "$1"):$2"; }
 label() { cat "$TMP/local/$(image_of "$1")" 2>/dev/null; }
 tags() { grep -o '^tag .*' "$TMP/calls" | tr '\n' ' ' | sed 's/ $//'; }
 builds() { grep -o ' build .*' "$TMP/calls" | sed 's/ --build-arg [^ ]*//; s/^ build //' | tr '\n' ' ' | sed 's/ $//'; }
+pull_calls() { grep -c ' pull ' "$TMP/calls"; }
 pulls() { grep -o ' pull .*' "$TMP/calls" | sed -E 's/^ pull (--policy [a-z]+ |--[a-z-]+ )*//' | tr '\n' ' ' | sed 's/ $//'; }
 
 check "the images hash differently" "yes" \
@@ -178,6 +185,27 @@ all_published
 out=$(prepare_engine_images)
 check "published images from these sources are pulled even when the host has them, to take a rebuild" \
     "0|core sites-db mail root-broker|" "$?|$(pulls)|$(builds)"
+check "  all in one compose call, which pulls them concurrently" "1" "$(pull_calls)"
+check "  and an image pulled unchanged is not counted" "info:Engine images: nothing to rebuild" "$(grep '^info:Engine images' <<<"$out")"
+
+host
+all_published
+touch "$TMP/slow"
+SECONDS=0
+out=$(prepare_engine_images)
+check "the registry is asked about every image at once, not one after another (a second each here)" "0|yes" \
+    "$?|$([ "$SECONDS" -lt 3 ] && echo yes || echo "no, ${SECONDS}s")"
+
+host
+all_local
+local_image core 'a local build of the same tag'
+published core "$CORE"
+published mail 'another release'
+local_image mail 'an older release'
+out=$(prepare_engine_images)
+check "only the images published from these sources are pulled, in that one call; one from other sources is built" \
+    "0|1|core|mail|$CORE|$MAIL" "$?|$(pull_calls)|$(pulls)|$(builds)|$(label core)|$(label mail)"
+check "  and both changed images are counted" "info:Engine images: 2 rebuilt or pulled" "$(grep '^info:Engine images' <<<"$out")"
 
 host
 all_published
@@ -240,6 +268,7 @@ out=$(prepare_engine_images)
 check "a failed build stops the update" "101" "$?"
 check "and says which" "error:Could not build the mail image; the engine was not changed" "$(grep error <<<"$out")"
 check "after trying the build twice" "2" "$(grep -c ' build .* mail$' "$TMP/calls")"
+check "  with the images before it built, and none after it" "core sites-db mail mail" "$(builds)"
 
 host
 echo mail >"$TMP/flaky"
@@ -266,6 +295,7 @@ host
 rm "$SRC/dockerfiles/Dockerfile-exim"
 out=$(prepare_engine_images 2>/dev/null)
 check "a release missing a Dockerfile stops the update" "101|error:Could not read the mail image's sources from the new release" "$?|$out"
+check "  before any image is pulled or built" "0|" "$(pull_calls)|$(builds)"
 release
 
 host

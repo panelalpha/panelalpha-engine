@@ -443,30 +443,34 @@ import_engine_image_functions() {
     local fn
     ENGINE_IMAGES_CHANGED=0
     for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
-        engine_published_sources engine_retag_built_from engine_image_id ensure_engine_image_now ensure_engine_image; do
+        engine_published_sources engine_retag_built_from engine_image_id engine_image_wants_pull engine_image_keep_or_build \
+        ensure_engine_images_at_once; do
         source <(sed -n "/^${fn}() {/,/^}\$/p" scripts/installer.sh)
     done
 }
 
 # Every image the tree builds counts only when its label holds the tree's source hash: published, host copy, else built.
+# The registry is asked about every image at once and every image to pull is pulled in one call, as installer.sh does.
 ensure_engine_images() {
-    local images service image context dockerfile sources
+    local images rc=0
     step "Ensuring the engine images exist"
     import_engine_image_functions
     images=$(engine_built_images docker compose) || {
         echo "Could not read the engine images from docker-compose.yml." >&2
         exit 1
     }
-    while IFS=$'\t' read -r service image context dockerfile; do
-        sources=$(engine_image_sources "$context" "$dockerfile") || {
-            echo "Could not read the $service image's sources from this tree." >&2
-            exit 1
-        }
-        ensure_engine_image "$service" "$image" "$sources" docker compose || {
-            echo "Could not build the $service image from this tree." >&2
-            exit 1
-        }
-    done <<<"$images"
+    ensure_engine_images_at_once "$images" docker compose || rc=$?
+    case "$rc" in
+    0) ;;
+    2)
+        echo "Could not read the $ENGINE_IMAGE_FAILED image's sources from this tree." >&2
+        exit 1
+        ;;
+    *)
+        echo "Could not build the $ENGINE_IMAGE_FAILED image from this tree." >&2
+        exit 1
+        ;;
+    esac
 }
 
 # Installing Sysbox restarts Docker and brings the stack up, so it runs once the

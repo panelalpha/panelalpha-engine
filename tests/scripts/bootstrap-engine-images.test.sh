@@ -55,7 +55,13 @@ docker() {
                 printf '"%s":{"image":"image-%s","build":{"context":"%s","dockerfile":"%s"}}\n' "$s" "$s" "$TREE/dockerfiles" "$f"
             done <<<"$SERVICES" | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{/; s/$/}}/'
             ;;
-        *" pull "*) [ -f "$TMP/registry/image-$service" ] && cp "$TMP/registry/image-$service" "$TMP/local/image-$service"; true ;;
+        *" pull "*)
+            # Every service named after the options, as one compose call pulls several.
+            for service in $(sed -E 's/.* pull (--policy [a-z]+ |--[a-z-]+ )*//' <<<"${args[*]}"); do
+                [ -f "$TMP/registry/image-$service" ] && cp "$TMP/registry/image-$service" "$TMP/local/image-$service"
+            done
+            true
+            ;;
         *" build "*)
             grep -qx "$service" "$TMP/unbuildable" && return 1
             printf '%s' "${args[*]}" | sed -n 's/.* --build-arg PANELALPHA_SOURCES=\([^ ]*\) .*/\1/p' >"$TMP/local/image-$service"
@@ -87,8 +93,9 @@ builds() { grep -o ' build .*' "$TMP/calls" | sed 's/ --build-arg [^ ]*//; s/^ b
 pulls() { grep -o ' pull .*' "$TMP/calls" | sed 's/^ pull --policy always --quiet --ignore-pull-failures //' | tr '\n' ' ' | sed 's/ $//'; }
 
 import_engine_image_functions
-for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images engine_published_sources \
-    engine_retag_built_from engine_image_id ensure_engine_image_now ensure_engine_image; do
+for fn in engine_image_inputs engine_context_files engine_image_sources engine_image_built_from engine_built_images \
+    engine_published_sources engine_retag_built_from engine_image_id engine_image_wants_pull engine_image_keep_or_build \
+    ensure_engine_images_at_once; do
     check "$fn is installer.sh's own" "$(sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" | bash -c 'source /dev/stdin; declare -f '"$fn")" \
         "$(declare -f "$fn")"
 done
@@ -106,6 +113,7 @@ host
 out=$(ensure_engine_images)
 check "a host with no image and nothing published: done" "0" "$?"
 check "every image the tree builds is looked for in the registry" "core mail root-broker" "$(pulls)"
+check "  in one compose call" "1" "$(grep -c ' pull ' "$TMP/calls")"
 check "and built" "core mail root-broker" "$(builds)"
 check "each labelled with the hash of its sources" "$CORE $BROKER $MAIL" "$(label core) $(label root-broker) $(label mail)"
 check "by bare compose, so an operator's override applies" \
