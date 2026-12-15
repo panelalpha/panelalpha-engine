@@ -82,7 +82,7 @@ class MysqlSiteDatabaseDeleteHttpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.database', 'shop_spare');
 
-        $this->assertSame([['deleteDatabase', 'shop_spare']], $this->mysql->recorded());
+        $this->assertSame([['deleteDatabase', 'shop_spare'], ['revokeAllOnDatabase', 'sso_shop', 'shop_spare']], $this->mysql->recorded());
     }
 
     public function test_a_database_of_a_project_without_a_readable_wordpress_is_deleted(): void
@@ -92,7 +92,7 @@ class MysqlSiteDatabaseDeleteHttpTest extends TestCase
 
         $this->deleteJson('/api/projects/shop/mysql/databases/main')->assertOk();
 
-        $this->assertSame([['deleteDatabase', 'shop_main']], $this->mysql->recorded());
+        $this->assertSame([['deleteDatabase', 'shop_main'], ['revokeAllOnDatabase', 'sso_shop', 'shop_main']], $this->mysql->recorded());
     }
 
     public function test_the_dind_application_database_is_refused(): void
@@ -112,7 +112,7 @@ class MysqlSiteDatabaseDeleteHttpTest extends TestCase
         $this->assertSame([], $this->mysql->recorded());
 
         $this->deleteJson('/api/projects/shop/mysql/databases/extra')->assertOk();
-        $this->assertSame([['deleteDatabase', 'shop_extra']], $this->mysql->recorded());
+        $this->assertSame([['deleteDatabase', 'shop_extra'], ['revokeAllOnDatabase', 'sso_shop', 'shop_extra']], $this->mysql->recorded());
     }
 
     public function test_container_and_plain_php_projects_are_not_asked_for_a_wordpress(): void

@@ -24,6 +24,7 @@ use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Projects;
 use App\System\Services\Mysql\DatabaseExporter;
 use App\System\Services\Mysql\DatabaseImporter;
+use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -283,6 +284,9 @@ class DatabaseController extends Controller
         foreach ($user->mysqlUsers as $dbuser) {
             $mysql->privileges()->revokeAllOnDatabase($dbuser->user, $db->database);
         }
+        // The phpMyAdmin account holds every database of the project, and MySQL would apply a grant left here again to
+        // a database created later under the same name.
+        $mysql->privileges()->revokeAllOnDatabase(SsoAccount::nameFor($user), $db->database);
         $db->delete();
 
         return new MysqlDatabaseResource($db);

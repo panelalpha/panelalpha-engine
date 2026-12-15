@@ -79,10 +79,14 @@ class Privileges
         return $grants;
     }
 
+    /**
+     * Every privilege $user holds, on every database, table and routine as well as globally: REVOKE ALL ON *.* takes
+     * the global ones alone and leaves each database the user was granted.
+     */
     public function revokeAll(string $user): void
     {
         StatementRefusal::guard(
-            fn () => $this->execFlushed("REVOKE ALL ON *.* FROM `{$user}`@'{$this->host}'"),
+            fn () => $this->execFlushed("REVOKE ALL PRIVILEGES, GRANT OPTION FROM `{$user}`@'{$this->host}'"),
             "Revoking every privilege of MySQL user '{$user}'",
         );
     }

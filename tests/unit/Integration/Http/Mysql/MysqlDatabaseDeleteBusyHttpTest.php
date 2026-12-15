@@ -65,6 +65,6 @@ class MysqlDatabaseDeleteBusyHttpTest extends TestCase
     {
         $this->deleteJson('/api/projects/shop/mysql/databases/race')->assertOk();
 
-        $this->assertSame([['deleteDatabase', 'shop_race']], $this->mysql->recorded());
+        $this->assertSame([['deleteDatabase', 'shop_race'], ['revokeAllOnDatabase', 'sso_shop', 'shop_race']], $this->mysql->recorded());
     }
 }

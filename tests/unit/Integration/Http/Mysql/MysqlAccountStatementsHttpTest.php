@@ -142,6 +142,7 @@ class MysqlAccountStatementsHttpTest extends TestCase
             ['deleteDatabase', 'shop_main'],
             ['revokeAllOnDatabase', 'shop_one', 'shop_main'],
             ['revokeAllOnDatabase', 'shop_two', 'shop_main'],
+            ['revokeAllOnDatabase', 'sso_shop', 'shop_main'],
         ], $this->mysql->recorded());
         $this->assertFalse(MysqlDatabase::query()->where('database', 'shop_main')->exists());
     }
