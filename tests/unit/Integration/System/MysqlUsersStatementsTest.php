@@ -22,13 +22,43 @@ class MysqlUsersStatementsTest extends TestCase
         $this->assertFalse($users->userExists('carol_u'));
     }
 
-    public function test_a_user_is_created_on_the_host_with_its_password_bound(): void
+    /** Every project user shares sites-db's connections with the others: one site holding them all locked the rest out. */
+    public function test_a_user_is_created_on_the_host_with_its_password_bound_and_its_connections_capped(): void
     {
         $pdo = $this->server();
 
         (new Users($pdo, '%'))->createUser('alice_u', 's3cret');
 
-        $this->assertSame([["CREATE USER ?@'%' IDENTIFIED BY ?", 'alice_u', 's3cret']], $this->statements($pdo));
+        $this->assertSame([["CREATE USER ?@'%' IDENTIFIED BY ? WITH MAX_USER_CONNECTIONS 50", 'alice_u', 's3cret']], $this->statements($pdo));
+    }
+
+    public function test_a_user_made_from_a_password_hash_has_its_connections_capped(): void
+    {
+        $pdo = $this->server();
+
+        (new Users($pdo, '%'))->createUserFromNativeHash('alice_u', '*0123456789ABCDEF0123456789ABCDEF01234567');
+
+        $this->assertSame([
+            ["CREATE USER ?@'%' IDENTIFIED VIA mysql_native_password USING ? WITH MAX_USER_CONNECTIONS 50", 'alice_u', '*0123456789ABCDEF0123456789ABCDEF01234567'],
+        ], $this->statements($pdo));
+    }
+
+    /** Users made before the cap get it on update; a limit set on a user by hand stays, and root is the engine's. */
+    public function test_only_the_users_on_the_host_with_unlimited_connections_are_capped(): void
+    {
+        $pdo = $this->server();
+        $insert = $pdo->prepare('INSERT INTO mysql.user (user, host, max_user_connections) VALUES (?, ?, ?)');
+        foreach ([['alice_u', '%', 0], ['bob_u', '%', 0], ['carol_u', '%', 10], ['root', '%', 0], ['dave_u', 'localhost', 0]] as $row) {
+            $insert->execute($row);
+        }
+
+        $capped = (new Users($pdo, '%'))->capUncapped();
+
+        $this->assertSame(['alice_u', 'bob_u'], $capped);
+        $this->assertSame([
+            ["ALTER USER ?@'%' WITH MAX_USER_CONNECTIONS 50", 'alice_u', null],
+            ["ALTER USER ?@'%' WITH MAX_USER_CONNECTIONS 50", 'bob_u', null],
+        ], $this->statements($pdo));
     }
 
     /** DROP USER refused only new sign-ins: a session the user had open kept reading the database after the delete. */
@@ -236,7 +266,7 @@ class MysqlUsersStatementsTest extends TestCase
                 $this->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
                 parent::exec('CREATE TABLE statements (query TEXT, first TEXT, second TEXT)');
                 parent::exec("ATTACH DATABASE ':memory:' AS mysql");
-                parent::exec('CREATE TABLE mysql.user (user TEXT)');
+                parent::exec("CREATE TABLE mysql.user (user TEXT, host TEXT DEFAULT '%', max_user_connections INTEGER DEFAULT 0)");
             }
 
             public function prepare(string $query, array $options = []): PDOStatement|false
@@ -261,7 +291,7 @@ class MysqlUsersStatementsTest extends TestCase
             }
         };
 
-        $insert = $pdo->prepare('INSERT INTO mysql.user VALUES (?)');
+        $insert = $pdo->prepare('INSERT INTO mysql.user (user) VALUES (?)');
         foreach ($users as $user) {
             $insert->execute([$user]);
         }

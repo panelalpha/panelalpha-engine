@@ -3540,6 +3540,9 @@ EOF
     # pash-tenants, where every account reaches it.
     bash /opt/panelalpha/shared-hosting/scripts/restrict-sites-db-root.sh /opt/panelalpha/shared-hosting/docker-compose.yml ||
         echo_warning "The sites database's root may still sign in from the accounts' network; the update retries it"
+    # MySQL users made before the per-user connection cap get it, so one site cannot take every connection of sites-db.
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan mysql:users:cap-connections ||
+        echo_warning "Some MySQL users may still open connections without limit; 'pae mysql:users:cap-connections' retries"
     # PHP errors reach a project's own file only once its ini and pool carry the
     # directives; accounts from before that are rewritten here, and the PHP
     # handlers whose files changed are restarted so they read them now.

@@ -73,7 +73,7 @@ On a traditional PHP project, a staging copy or a clone brings the databases wit
 
 ## Limits
 
-Passwords must be at least 8 characters, without a tab, a line break or another control character. Changing a user's password ends the connections it has open, so nothing keeps working on the old one. Changing the password of the user a project's WordPress connects as (`DB_USER` in its `wp-config.php`) sets `DB_PASSWORD` there as well, so the site keeps working; when `wp-config.php` cannot be written, the password stays as it was. Each project's plan caps how many databases it may have.
+Passwords must be at least 8 characters, without a tab, a line break or another control character. Changing a user's password ends the connections it has open, so nothing keeps working on the old one. Changing the password of the user a project's WordPress connects as (`DB_USER` in its `wp-config.php`) sets `DB_PASSWORD` there as well, so the site keeps working; when `wp-config.php` cannot be written, the password stays as it was. Each project's plan caps how many databases it may have. Each MySQL user may hold 50 connections at once, so one busy or broken site cannot take every connection of the server the projects share (`SITES_DB_MAX_CONNECTIONS` in `.env`, 300 by default); the 51st is refused with MySQL error 1226.
 
 The list of a project's databases shows the size of each one.
 

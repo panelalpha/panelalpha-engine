@@ -10,6 +10,11 @@ use Throwable;
 
 class Users
 {
+    /** One site holding every connection it can still leaves most of sites-db's max_connections to the others and the engine. */
+    public const int MAX_USER_CONNECTIONS = 50;
+
+    private const string CAPPED = ' WITH MAX_USER_CONNECTIONS '.self::MAX_USER_CONNECTIONS;
+
     public function __construct(
         protected PDO $pdo,
         protected string $host,
@@ -81,15 +86,36 @@ class Users
     public function createUserFromNativeHash(string $name, string $hash): void
     {
         $conn = new Connection($this->pdo);
-        $query = "CREATE USER ?@'{$this->host}' IDENTIFIED VIA mysql_native_password USING ?";
+        $query = "CREATE USER ?@'{$this->host}' IDENTIFIED VIA mysql_native_password USING ?".self::CAPPED;
         StatementRefusal::guard(fn () => $conn->statement($query, [$name, $hash]), "Creating MySQL user '{$name}'", $hash);
     }
 
     public function createUser(string $name, string $password): void
     {
         $conn = new Connection($this->pdo);
-        $query = "CREATE USER ?@'{$this->host}' IDENTIFIED BY ?";
+        $query = "CREATE USER ?@'{$this->host}' IDENTIFIED BY ?".self::CAPPED;
         StatementRefusal::guard(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'", $password);
+    }
+
+    /**
+     * Caps the users on the host made before the cap, which may open connections without limit. A limit set on a user by
+     * hand is kept, and root is the engine's own.
+     *
+     * @return list<string> the users capped
+     */
+    public function capUncapped(): array
+    {
+        $conn = new Connection($this->pdo);
+        $query = "SELECT User AS name FROM mysql.user WHERE Host = ? AND max_user_connections = 0 AND User NOT IN ('', 'root') ORDER BY User";
+        $capped = [];
+        foreach ($conn->select($query, [$this->host]) as $row) {
+            $name = (string) $row->name;
+            $alter = "ALTER USER ?@'{$this->host}'".self::CAPPED;
+            StatementRefusal::guard(fn () => $conn->statement($alter, [$name]), "Capping the connections of MySQL user '{$name}'");
+            $capped[] = $name;
+        }
+
+        return $capped;
     }
 
     /**

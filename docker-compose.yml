@@ -284,10 +284,13 @@ services:
       - "MARIADB_AUTO_UPGRADE=1"
     # MariaDB's stock caches are 128 MB each (InnoDB, MyISAM, Aria) and are held
     # even when no site has a database; raise them for large hosting databases.
+    # Every project user is capped at 50 connections (Mysql\Users), so one
+    # site holding all it can leaves the rest to the other sites and the engine.
     command:
       - "--innodb-buffer-pool-size=${SITES_DB_INNODB_BUFFER_POOL_SIZE:-32M}"
       - "--key-buffer-size=${SITES_DB_KEY_BUFFER_SIZE:-8M}"
       - "--aria-pagecache-buffer-size=${SITES_DB_ARIA_PAGECACHE_BUFFER_SIZE:-8M}"
+      - "--max-connections=${SITES_DB_MAX_CONNECTIONS:-300}"
     mem_limit: ${MEM_LIMIT_SITES_DB:-${MEM_LIMIT_DATABASE_USERS:-3G}}
     memswap_limit: ${MEMSWAP_LIMIT_SITES_DB:-${MEMSWAP_LIMIT_DATABASE_USERS:-0}}
     # Accounts reach it on pash-tenants at this address only, through the

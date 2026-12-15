@@ -576,6 +576,9 @@ update_core_state() {
     step "Moving accounts onto the tenant network"
     core_artisan project:network:move --all || warn "Some accounts could not be moved onto the tenant network"
 
+    step "Capping the connections of the projects' MySQL users"
+    core_artisan mysql:users:cap-connections || warn "Some MySQL users may still open connections without limit; 'pae mysql:users:cap-connections' retries"
+
     step "Putting stored CPU limits on the accounts"
     core_artisan project:cpu-limit:apply --all || warn "Some accounts take their CPU limit only when their container is next recreated"
 
