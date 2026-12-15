@@ -419,6 +419,23 @@ class ProjectCreateCommandTest extends TestCase
         $this->assertSame('username', $input->nameField);
     }
 
+    public function test_the_tunnel_option_reaches_the_create(): void
+    {
+        $this->stubCreate(fn (User $user) => $this->deployed($user));
+
+        $this->create(['--template' => 'dind', '--project' => 'panel', '--tunnel' => 'none']);
+
+        $this->assertSame('none', app(ProjectCreator::class)->input->params['tunnel'] ?? null);
+    }
+
+    public function test_an_unknown_tunnel_is_refused(): void
+    {
+        [, $errors] = $this->refused(['--project' => 'fresh', '--template' => 'dind', '--tunnel' => 'cloudflare']);
+
+        $this->assertNotSame([], preg_grep('/tunnel/i', $errors));
+        $this->assertNothingCreated();
+    }
+
     public function test_full_privileges_without_a_container_project_is_refused_before_anything_is_created(): void
     {
         [$code, $out] = $this->create(['--project' => 'acme', '--domain' => 'acme.example.test', '--full-privileges' => true]);

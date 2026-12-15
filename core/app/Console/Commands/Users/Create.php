@@ -45,6 +45,7 @@ class Create extends Command
                             {--git-token= : HTTPS access token for a private repository}
                             {--project= : Account username; generated from the repository when omitted}
                             {--domain= : Main domain; one is allocated when omitted}
+                            {--tunnel= : panelalpha or none: whether an allocated domain may be a panelalpha.online name; the engine setting decides when omitted}
                             {--email= : Contact email for the project}
                             {--template= : Project template; dind when a repository is given}
                             {--recipe= : Deploy with this recipe instead of the detected one}
@@ -67,6 +68,7 @@ class Create extends Command
             'template' => 'template',
             'recipe' => 'recipe',
             'workload' => 'workload',
+            'tunnel' => 'tunnel',
             'git_branch' => 'branch',
             'git_token' => 'git-token',
         ] as $field => $option) {

@@ -72,6 +72,8 @@ else
 fi
 # A repository clone carries no vendor directory; composer install fills it.
 COMPOSER_IMAGE='ghcr.io/panelalpha/engine-composer:v2.3.1-20261119'
+# The panel release an --edition install falls back to when GHCR cannot say which release is the newest.
+PANEL_IMAGE_TAG_DEFAULT='v2.0.0'
 # Single files under the engine tree that this update replaced while a running container
 # mounted them. A rollback of the update touches them so the services that mount them
 # restart onto the copies it put back (restart_services_mounting_changed_files reads a
@@ -241,6 +243,8 @@ DEPLOY_EDITION=''
 ALLOW_EDITION_CHANGE=0
 DEPLOY_IMAGE=''
 DEPLOY_IMAGE_TAG=''
+# 1 when the installer picked the tag itself: an update then never moves the panel to an older release.
+PANEL_IMAGE_TAG_AUTO=0
 # The self-project's account name. Fixed so a second run updates the one panel
 # rather than adding another.
 PANEL_PROJECT='panel'
@@ -356,7 +360,8 @@ Usage: bash installer.sh [options]
                            engine-hosted panel) instead of a --repo. One of
                            single-server-community, single-server-pro,
                            single-server-business, multi-server-business. Maps to
-                           ghcr.io/panelalpha/NAME unless --image overrides it.
+                           ghcr.io/panelalpha/NAME (Community releases:
+                           ghcr.io/panelalpha/panel) unless --image overrides it.
                            Implies --full-privileges. Paid editions also get the
                            Admin Area on https://<panel host>:8443.
       --allow-edition-change
@@ -365,8 +370,12 @@ Usage: bash installer.sh [options]
                            Admin Area). Community to a paid edition needs no flag.
       --image REF          image repository to deploy (overrides the edition's
                            default), e.g. ghcr.io/panelalpha/single-server-pro
-      --image-tag TAG      image tag to deploy (default: the edition's released
-                           tag, or "develop" when none is pinned)
+      --image-tag TAG      image tag to deploy. Default with --edition: the newest
+                           vX.Y.Z release of the edition's image on GHCR (the
+                           release this installer ships with when GHCR cannot be
+                           read); an update keeps a newer release it runs.
+                           develop and other non-release tags pull the
+                           development images
       --panel-url URL      the panel's own public URL, e.g. https://panel.me.
                            Its host is the main domain; the value is APP_URL in
                            the container. Falls back to --domain / --hostname.
@@ -804,6 +813,42 @@ is_ip_address() { # <host>
     esac
 }
 
+# Every tag of a public GHCR repository (panelalpha/panel), one per line. The
+# registry pages the list and wants an anonymous token even for public images.
+ghcr_tags() { # <repository path>
+    command -v curl >/dev/null 2>&1 || return 1
+    local token url next headers body
+    token=$(curl -fsS --max-time 10 "https://ghcr.io/token?scope=repository:$1:pull" 2>/dev/null |
+        sed -n 's/.*"token" *: *"\([^"]*\)".*/\1/p') || return 1
+    [ -n "$token" ] || return 1
+    headers=$(mktemp) || return 1
+    url="https://ghcr.io/v2/$1/tags/list?n=1000"
+    while [ -n "$url" ]; do
+        if ! body=$(curl -fsS --max-time 10 -D "$headers" -H "Authorization: Bearer ${token}" "$url" 2>/dev/null); then
+            rm -f "$headers"
+            return 1
+        fi
+        printf '%s\n' "$body" | sed -n 's/.*"tags" *: *\[\([^]]*\)\].*/\1/p' | tr ',' '\n' | tr -d '" '
+        next=$(tr -d '\r' <"$headers" | sed -n 's/^[Ll]ink: *<\([^>]*\)>.*rel="next".*/\1/p' | head -n 1)
+        case "$next" in
+        '') url='' ;;
+        http*) url="$next" ;;
+        *) url="https://ghcr.io${next}" ;;
+        esac
+    done
+    rm -f "$headers"
+}
+
+# The newest stable release tag (v2.0.1) of a GHCR repository; betas, dated and
+# development tags are not releases to install.
+latest_panel_release_tag() { # <repository path>
+    local tags latest
+    tags=$(ghcr_tags "$1") || return 1
+    latest=$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+    [ -n "$latest" ] || return 1
+    printf '%s' "$latest"
+}
+
 # --- resolve the edition image source (the engine-hosted panel) -------------
 # An alternative to --repo. Run before the --full-privileges/--env-var checks
 # below, which it satisfies: the panel is always a full-privileges self-project
@@ -826,9 +871,26 @@ resolve_edition_source() {
             return 1
             ;;
         esac
-        [ -n "$DEPLOY_IMAGE" ] || DEPLOY_IMAGE="ghcr.io/panelalpha/${DEPLOY_EDITION}"
     fi
-    [ -n "$DEPLOY_IMAGE_TAG" ] || DEPLOY_IMAGE_TAG='develop'
+    if [ -z "$DEPLOY_IMAGE_TAG" ] && [ -n "$DEPLOY_EDITION" ] && [ -z "$DEPLOY_IMAGE" ]; then
+        local released=panelalpha/${DEPLOY_EDITION}
+        [ "$DEPLOY_EDITION" != single-server-community ] || released=panelalpha/panel
+        PANEL_IMAGE_TAG_AUTO=1
+        if DEPLOY_IMAGE_TAG=$(latest_panel_release_tag "$released"); then
+            echo "Panel image tag: ${DEPLOY_IMAGE_TAG} (the newest release of ghcr.io/${released})"
+        else
+            DEPLOY_IMAGE_TAG="$PANEL_IMAGE_TAG_DEFAULT"
+            echo "Panel image tag: ${DEPLOY_IMAGE_TAG} (this installer's default: the releases on ghcr.io/${released} could not be read)"
+        fi
+    fi
+    [ -n "$DEPLOY_IMAGE_TAG" ] || DEPLOY_IMAGE_TAG="$PANEL_IMAGE_TAG_DEFAULT"
+    if [ -n "$DEPLOY_EDITION" ] && [ -z "$DEPLOY_IMAGE" ]; then
+        DEPLOY_IMAGE="ghcr.io/panelalpha/${DEPLOY_EDITION}"
+        # Community is released as ghcr.io/panelalpha/panel; single-server-community carries development builds only.
+        case "$DEPLOY_EDITION:$DEPLOY_IMAGE_TAG" in
+        single-server-community:v[0-9]*) DEPLOY_IMAGE='ghcr.io/panelalpha/panel' ;;
+        esac
+    fi
     DEPLOY_TARGET_LABEL="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}"
     # The engine-hosted panel manages this engine: always its full-privileges self-project.
     DEPLOY_FULL_PRIVILEGES=1
@@ -1346,8 +1408,9 @@ refuse_engine_v1_to_v2_upgrade() {
     engine_v1_installed || return 0
     [ "$MIGRATE_V1" != 1 ] || return 0
 
-    local ver
+    local ver panel
     ver=$(detect_installed_engine_version)
+    panel=$(panel_1x_dir) || true
 
     echo -e ">>> ${red_color}In-place upgrade from PanelAlpha Engine 1.0 to 2.0 is not supported.${default_color}"
     if [[ -n "$ver" ]]; then
@@ -1360,9 +1423,35 @@ refuse_engine_v1_to_v2_upgrade() {
     echo -e ">>> ${yellow_color}  wget --https-only --max-redirect=0 -N -P /opt/panelalpha https://license.panelalpha.com/engine-updater.sh${default_color}"
     echo -e ">>> ${yellow_color}  bash /opt/panelalpha/engine-updater.sh --key 'YOUR_LICENSE_KEY'${default_color}"
     echo -e ">>> ${red_color}Or move it to this release, its sites, databases and settings carried over and Engine 1.0 kept to go back to:${default_color}"
-    echo -e ">>> ${yellow_color}  curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1${default_color}"
+    if [ -n "$panel" ]; then
+        echo -e ">>> ${red_color}The PanelAlpha panel 1.x in ${panel} moves with it, into the new panel:${default_color}"
+        echo -e ">>> ${yellow_color}  curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1 --edition multi-server-business --import-1x local${default_color}"
+    else
+        echo -e ">>> ${yellow_color}  curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1${default_color}"
+    fi
     echo -e ">>> ${red_color}See product documentation for Engine 1.0 and 2.0 install paths.${default_color}"
     echo_error "Refusing Engine 1.0 → 2.0 in-place upgrade"
+}
+
+# The panel 1.x on this host. Set aside by export-panel-1x.sh --set-aside it is app-1x/, which does not count.
+panel_1x_dir() {
+    [ -f "${PANELALPHA_DIR}/app/.env-api" ] || return 1
+    printf '%s' "${PANELALPHA_DIR}/app"
+}
+
+# Installed over, the panel 1.x would lose its ports to the Engine and keep managing its servers beside the new panel.
+refuse_over_panel_1x() {
+    [ -z "$IMPORT_1X" ] || return 0
+    local panel
+    panel=$(panel_1x_dir) || return 0
+
+    echo -e ">>> ${red_color}A PanelAlpha panel 1.x is installed on this host (${panel}).${default_color}"
+    echo -e ">>> ${red_color}This installer does not install over it. Upgrade it with --import-1x local: the panel 1.x is set aside, its data is loaded into the new panel, and it is started again if anything fails:${default_color}"
+    echo -e ">>> ${yellow_color}  curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --edition multi-server-business --import-1x local${default_color}"
+    echo -e ">>> ${red_color}Or keep the panel 1.x on the legacy updater from license.panelalpha.com:${default_color}"
+    echo -e ">>> ${yellow_color}  wget --https-only --max-redirect=0 -N -P /opt/panelalpha https://license.panelalpha.com/updater.sh${default_color}"
+    echo -e ">>> ${yellow_color}  bash /opt/panelalpha/updater.sh${default_color}"
+    echo_error "Refusing to install over a PanelAlpha panel 1.x without --import-1x"
 }
 
 # Engine 1.0 -> this release, step 1 (--migrate-v1): record what it holds, export it and set it aside,
@@ -3689,6 +3778,12 @@ EOF
     printf '%s' "$reason"
 }
 
+# Whether the running core's project:create knows --tunnel (Engine 2.5.1 and later).
+core_create_takes_tunnel() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        php artisan project:create --help 2>/dev/null | grep -q -- '--tunnel'
+}
+
 # Whether the running core's project:create knows --update-existing (Engine 2.3.0 and later).
 core_create_updates_existing() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
@@ -4101,9 +4196,12 @@ YAML
 # The edition a panel image belongs to (single-server-pro), from its reference;
 # empty for an image that is no edition's.
 edition_of_image() { # <image reference>
-    local name="${1##*/}"
-    name="${name%%@*}"
+    local ref="${1%%@*}" name owner
+    name="${ref##*/}"
     name="${name%%:*}"
+    owner="${ref%/*}"
+    # The Community release image.
+    [ "$name" = panel ] && [ "${owner##*/}" = panelalpha ] && name=single-server-community
     case "$name" in
     single-server-community | single-server-pro | single-server-business | multi-server-business) printf '%s' "$name" ;;
     esac
@@ -4136,6 +4234,26 @@ refuse_edition_change() {
     fi
     echo "To update it, run the ${running} installer. To switch anyway, run this again with --allow-edition-change." >&2
     return 1
+}
+
+# An update whose tag the installer picked keeps the release the panel runs when that one is newer: a GHCR
+# lookup that failed falls back to this installer's default, which must not take a panel back.
+keep_newer_running_panel_release() {
+    [ "${PANEL_IMAGE_TAG_AUTO:-0}" = 1 ] || return 0
+    panel_project_exists || return 0
+    local running tag
+    running=$(panel_running_image_ref)
+    case "$running" in *@* | '') return 0 ;; esac
+    [ "$(edition_of_image "$running")" = "$(edition_of_image "$DEPLOY_IMAGE")" ] || return 0
+    tag="${running##*/}"
+    case "$tag" in *:*) tag="${tag#*:}" ;; *) return 0 ;; esac
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] || return 0
+    [ "$(release_order "${BASH_REMATCH[0]}" "$DEPLOY_IMAGE_TAG")" != newer ] || return 0
+    [ "$running" != "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" ] || return 0
+    echo "Panel image tag: keeping ${tag}, the release the panel runs (${DEPLOY_IMAGE_TAG} is not newer)"
+    DEPLOY_IMAGE="${running%:*}"
+    DEPLOY_IMAGE_TAG="$tag"
+    DEPLOY_TARGET_LABEL="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}"
 }
 
 # A project of this name already exists on the engine (its account home is here).
@@ -4371,6 +4489,8 @@ deploy_panel_image() {
         local create_args=(project:create --no-interaction --template=dind --full-privileges
             "--project=${PANEL_PROJECT}" --quiet-deploy --json)
         [ -n "$PANEL_DOMAIN" ] && create_args+=("--domain=${PANEL_DOMAIN}")
+        # The panel answers on this host's own address or name, never on a bought panelalpha.online name.
+        [ -z "$PANEL_DOMAIN" ] && core_create_takes_tunnel && create_args+=(--tunnel=none)
         [ -n "$INSTALL_EMAIL" ] && create_args+=("--email=${INSTALL_EMAIL}")
         local create_out
         if ! create_out=$(core_artisan "${create_args[@]}" 2>&1); then
@@ -5108,7 +5228,7 @@ decide_repo_deploy_mode() {
     if ! engine_update_available "$installed" "$installed_sha" "$target" "$target_sha"; then
         DEPLOY_ONLY=1
         if [ -n "$installed" ] && [ -n "$target" ] && [ "$(release_order "$installed" "$target")" = older ]; then
-            # A development build ahead of the newest release (2.5.0 running, 2.4.1 released).
+            # A development build ahead of the newest release (2.5.1 running, 2.5.0 released).
             echo_info "Engine ${from_label} is newer than the release ${to_label}; deploying ${DEPLOY_REPO_LABEL} only"
         else
             echo_info "Engine is already at ${from_label}; deploying ${DEPLOY_REPO_LABEL} only"
@@ -5460,6 +5580,8 @@ refuse_edition_change || {
     trap - EXIT
     exit 1
 }
+keep_newer_running_panel_release
+refuse_over_panel_1x
 # The single-server panel 1.x keeps its database in Engine 1.0's database-core, which the move freezes and sets
 # aside: a panel on this host is exported (and set aside) first, while Engine 1.0 still runs.
 IMPORT_1X_PREPARED=0

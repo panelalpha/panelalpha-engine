@@ -22,15 +22,52 @@ trap 'rm -rf "$W"' EXIT
 
 # Pull just the functions under test out of installer.sh (its top level runs an
 # install), the same way the other installer-*.test.sh files do.
-for fn in resolve_edition_source panel_has_env panel_has_first_admin \
+for fn in ghcr_tags latest_panel_release_tag resolve_edition_source panel_has_env panel_has_first_admin \
     build_panel_env_args build_panel_compose_archive deploy_retry_command url_host \
     panel_awaits_setup panel_admin_url panel_setup_url \
     ensure_panel_admin_domain https_ports_list https_ports_main env_core_set \
     panel_drop_admin_https_port ensure_panel_host_routing is_ip_address core_sees_env_or_restart; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
+grep '^PANEL_IMAGE_TAG_DEFAULT=' "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 # shellcheck source=/dev/null
 source "$W/funcs.sh"
+
+# GHCR stand-in: no network in the tests. GHCR_TAGS holds the pages of the tag list, "|" between pages; an empty
+# GHCR_TAGS fails like an offline host. Each request is logged to $W/curl.
+GHCR_TAGS=''
+curl() {
+    local out='' url='' auth='' page
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        -D) out="$2"; shift ;;
+        -H) auth="$2"; shift ;;
+        --max-time) shift ;;
+        -*) ;;
+        *) url="$1" ;;
+        esac
+        shift
+    done
+    printf '%s %s\n' "$url" "$auth" >>"$W/curl"
+    [ -n "$GHCR_TAGS" ] || return 7
+    case "$url" in
+    https://ghcr.io/token\?scope=repository:*:pull) printf '{"token":"anon"}' ;;
+    https://ghcr.io/v2/*/tags/list*)
+        [ "$auth" = 'Authorization: Bearer anon' ] || return 22
+        page=1
+        case "$url" in *last=p*) page="${url##*last=p}" ;; esac
+        local IFS='|' pages
+        read -ra pages <<<"$GHCR_TAGS"
+        : >"$out"
+        if [ "$page" -lt "${#pages[@]}" ]; then
+            local path="${url#https://ghcr.io}"
+            printf 'link: <%s?n=1000&last=p%s>; rel="next"\r\n' "${path%%\?*}" "$((page + 1))" >"$out"
+        fi
+        printf '{"name":"x","tags":[%s]}' "${pages[$((page - 1))]}"
+        ;;
+    *) return 22 ;;
+    esac
+}
 
 PASS=0
 FAIL=0
@@ -56,7 +93,8 @@ resolve() {
         PANEL_ADMIN_PORT="${8:-}" PANEL_ADMIN_PORT_DEFAULT=8443
         DEPLOY_REPO='' DEPLOY_FULL_PRIVILEGES=0 PANEL_EDITION_PAID=0 PANEL_HOST=''
         PANEL_DOMAIN='' PANEL_NO_ADMIN=0 DEPLOY_TARGET_LABEL='' PANEL_LICENSE_KEY="${PANEL_LICENSE_KEY:-}"
-        if resolve_edition_source 2>/dev/null; then
+        if resolve_edition_source >"$W/said" 2>/dev/null; then
+            cat "$W/said"
             printf 'image=%s\ntag=%s\nlabel=%s\nfullpriv=%s\npanelurl=%s\ndomain=%s\npaneldomain=%s\nadmin=%s\nnoadmin=%s\nadminport=%s\n' \
                 "$DEPLOY_IMAGE" "$DEPLOY_IMAGE_TAG" "$DEPLOY_TARGET_LABEL" \
                 "$DEPLOY_FULL_PRIVILEGES" "$PANEL_URL" "$DOMAIN" "$PANEL_DOMAIN" \
@@ -68,10 +106,24 @@ resolve() {
 }
 field() { sed -n "s/^$1=//p" <<<"$2"; }
 
+echo "latest_panel_release_tag:"
+: >"$W/curl"
+out=$(GHCR_TAGS='"develop","v2.0.0-beta","v2.0.0","v2.0.1-20261220","v2.0.1","v2.0.2-beta","e2e"' latest_panel_release_tag panelalpha/panel)
+check "the newest stable release wins over betas, dated and develop tags" "v2.0.1" "$out"
+check "it asks for an anonymous pull token of that repository" "1" "$(grep -c '^https://ghcr.io/token?scope=repository:panelalpha/panel:pull ' "$W/curl")"
+out=$(GHCR_TAGS='"v2.0.9","develop"|"v2.0.10","v2.1.0-beta"|"v1.9.0"' latest_panel_release_tag panelalpha/panel)
+check "it follows the pages and compares versions as numbers" "v2.0.10" "$out"
+out=$(GHCR_TAGS='"develop","v2.0.0-beta"' latest_panel_release_tag panelalpha/panel || echo failed)
+check "no stable release is a failed lookup" "failed" "$out"
+out=$(latest_panel_release_tag panelalpha/panel || echo failed)
+check "an unreachable registry is a failed lookup" "failed" "$out"
+
+echo
 echo "resolve_edition_source:"
+check "the default panel tag is a release tag" "yes" "$([[ "$PANEL_IMAGE_TAG_DEFAULT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo yes)"
 out=$(resolve single-server-community '' '' p.test '' '' '')
-check "community maps to its public image" "ghcr.io/panelalpha/single-server-community" "$(field image "$out")"
-check "default tag is develop" "develop" "$(field tag "$out")"
+check "community releases come from the public panel image" "ghcr.io/panelalpha/panel" "$(field image "$out")"
+check "default tag is the panel release" "$PANEL_IMAGE_TAG_DEFAULT" "$(field tag "$out")"
 check "image mode implies full privileges" "1" "$(field fullpriv "$out")"
 check "community gets no Admin Area host" "" "$(field admin "$out")"
 check "community gets no Admin Area port" "" "$(field adminport "$out")"
@@ -79,7 +131,32 @@ check "a bare panel-url becomes https" "https://p.test" "$(field panelurl "$out"
 check "the panel host becomes the project's main domain" "p.test" "$(field paneldomain "$out")"
 check "a bare panel-url leaves the engine DOMAIN untouched" "" "$(field domain "$out")"
 
+: >"$W/curl"
+out=$(GHCR_TAGS='"develop","v2.0.0","v2.0.1"|"v2.0.2"' resolve single-server-community '' '' p.test '' '' '')
+check "community's default is the newest Community release" "ghcr.io/panelalpha/panel:v2.0.2" "$(field label "$out")"
+check "  looked up on the Community release image" "2" "$(grep -c '^https://ghcr.io/v2/panelalpha/panel/tags/list' "$W/curl")"
+check "  and says where the tag came from" "Panel image tag: v2.0.2 (the newest release of ghcr.io/panelalpha/panel)" "$(head -n 1 <<<"$out")"
+out=$(GHCR_TAGS='"develop","v2.0.3"' resolve single-server-pro '' '' p.test '' '' '')
+check "pro's default is its own newest release" "ghcr.io/panelalpha/single-server-pro:v2.0.3" "$(field label "$out")"
+out=$(resolve single-server-pro '' '' p.test '' '' '')
+check "a failed lookup falls back to the installer's default" "ghcr.io/panelalpha/single-server-pro:$PANEL_IMAGE_TAG_DEFAULT" "$(field label "$out")"
+check "  and says so" "1" "$(grep -c "^Panel image tag: $PANEL_IMAGE_TAG_DEFAULT (this installer's default" <<<"$out")"
+: >"$W/curl"
+out=$(GHCR_TAGS='"v2.0.9"' resolve single-server-pro '' v2.0.0 p.test '' '' '')
+check "an explicit --image-tag wins" "ghcr.io/panelalpha/single-server-pro:v2.0.0" "$(field label "$out")"
+check "  and GHCR is not asked" "" "$(cat "$W/curl")"
+out=$(GHCR_TAGS='"v2.0.9"' resolve '' ghcr.io/acme/panel '' p.test '' '' '')
+check "--image without a tag is not looked up" "ghcr.io/acme/panel:$PANEL_IMAGE_TAG_DEFAULT" "$(field label "$out")"
+
+out=$(resolve single-server-community '' develop p.test '' '' '')
+check "community develop keeps the development image" "ghcr.io/panelalpha/single-server-community:develop" "$(field label "$out")"
+out=$(resolve single-server-community '' e2e p.test '' '' '')
+check "community e2e keeps the development image" "ghcr.io/panelalpha/single-server-community:e2e" "$(field label "$out")"
+out=$(resolve single-server-community registry.example.test/pa/single-server-community v2.0.0 p.test '' '' '')
+check "an explicit --image wins over the Community release image" "registry.example.test/pa/single-server-community:v2.0.0" "$(field label "$out")"
+
 out=$(resolve single-server-pro '' '' https://panel.example '' '' '')
+check "pro pulls its release by default" "ghcr.io/panelalpha/single-server-pro:$PANEL_IMAGE_TAG_DEFAULT" "$(field label "$out")"
 check "pro gets the 1.X Admin Area port" "8443" "$(field adminport "$out")"
 check "pro derives no admin.<panel host>" "" "$(field admin "$out")"
 check "a full https panel-url is kept" "https://panel.example" "$(field panelurl "$out")"
@@ -137,7 +214,7 @@ check "no panel url leaves the engine DOMAIN empty" "" "$(field domain "$out")"
 check "no panel url does not suppress the admin host" "0" "$(field noadmin "$out")"
 
 out=$(resolve single-server-community '' '' '' '' '' '')
-check "community with no panel url is accepted too" "ghcr.io/panelalpha/single-server-community" "$(field image "$out")"
+check "community with no panel url is accepted too" "ghcr.io/panelalpha/panel" "$(field image "$out")"
 
 out=$(resolve not-an-edition '' '' http://p.test '' '' '')
 check "an unknown edition is refused" "exit:1" "$out"
