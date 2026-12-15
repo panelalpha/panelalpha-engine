@@ -10,6 +10,7 @@ use App\System\Services\Mysql;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingMysql;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -52,7 +53,7 @@ class MysqlCreateUnknownFieldHttpTest extends TestCase
 
     public function test_a_host_or_role_on_a_user_create_is_refused_by_name(): void
     {
-        $response = $this->postJson('/api/projects/shop/mysql/users', ['name' => 'app', 'password' => 'secret-pass', 'host' => '10.0.0.9', 'role' => 'admin']);
+        $response = $this->postJson('/api/projects/shop/mysql/users', ['name' => 'app', 'password' => 'secret-pass', 'host' => TestNetwork::private(9), 'role' => 'admin']);
 
         $this->assertUnknown($response, ['host', 'role']);
         $this->assertSame([], $this->mysql->calls->getArrayCopy());

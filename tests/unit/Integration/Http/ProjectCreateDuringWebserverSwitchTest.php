@@ -103,7 +103,7 @@ class ProjectCreateDuringWebserverSwitchTest extends TestCase
             $this->assertIsString($message);
             $this->assertStringNotContainsString('minute', $message);
             $this->assertStringContainsString('latest_webserver_change', $message);
-            $this->assertStringContainsString('GET /api/system/info', $message);
+            $this->assertStringContainsString('system information', $message);
         }
     }
 

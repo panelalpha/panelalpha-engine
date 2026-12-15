@@ -3,6 +3,7 @@
 namespace Tests\Integration\System;
 
 use Illuminate\Support\Facades\Blade;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -38,7 +39,7 @@ class NginxVhostLoadsWithoutDnsTest extends TestCase
         $blocks = $this->phpMyAdminBlocks($vhost);
         $this->assertCount(2, $blocks, 'one per server block');
         foreach ($blocks as $block) {
-            $this->assertMatchesRegularExpression('/^\s*resolver 127\.0\.0\.54\b/m', $block);
+            $this->assertMatchesRegularExpression('/^\s*resolver '.preg_quote(TestNetwork::ENGINE_DNS_PROXY, '/').'\b/m', $block);
             $this->assertStringContainsString(self::PHPMYADMIN_HOST, $block);
             $this->assertMatchesRegularExpression('/^\s*proxy_pass http:\/\/\$\w+;/m', $block);
         }

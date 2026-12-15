@@ -56,7 +56,7 @@ class ProjectCreator
      * wait, only where the end of the switch can be read.
      */
     public const WEBSERVER_SWITCHING_MESSAGE = 'The PHP webserver is being switched; try again once the switch has '
-        .'finished (latest_webserver_change.finished_at in GET /api/system/info is set then).';
+        .'finished (latest_webserver_change.finished_at in the system information is set then).';
 
     /** The action a create's deploy is recorded under, on its task and in its log. */
     private const DEPLOY_ACTION = 'deploy';
