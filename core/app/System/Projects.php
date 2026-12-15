@@ -71,6 +71,12 @@ class Projects
     /** A cache the webserver writes again right after it was removed is unlikely twice, let alone five times. */
     private const int CACHE_MOVE_ATTEMPTS = 5;
 
+    /** WordPress answers its own 503 while this file is in its directory. */
+    private const string WORDPRESS_MAINTENANCE_FILE = '.maintenance';
+
+    /** WordPress ends maintenance 10 minutes after the file's time; dated ahead, a long copy stays covered. */
+    private const int WORDPRESS_HOLD_SECONDS = 3000;
+
     public function __construct(
         protected EngineSystem $system,
     ) {}
@@ -119,6 +125,7 @@ class Projects
             $log('Pausing both apps for the copy');
             $this->pauseAppForCopy($push->fromProject);
             $this->pauseAppForCopy($push->toProject);
+            $push->heldLive = $this->holdWordPressForPush($push, $push->keptSite?->install->dir);
             if ($databases) {
                 $log('Copying the databases');
             }
@@ -133,7 +140,11 @@ class Projects
             $this->startPushedTarget($push);
         } catch (\Throwable $e) {
             $log('Rolling the push back');
-            throw $this->rollBackPush($push, $e);
+            $failure = $this->rollBackPush($push, $e);
+            if ($push->heldLive) {
+                $this->releaseWordPressAfterPush($push, bestEffort: true);
+            }
+            throw $failure;
         }
 
         $result = $this->commitPush($push);
@@ -617,6 +628,10 @@ class Projects
     /** The target's home and volumes go aside into .pre-push and the staged copy takes their place. */
     private function swapInPushedFiles(PushAttempt $push): void
     {
+        if ($push->keptSite !== null && str_starts_with($push->keptSite->install->dir, $push->toHome.'/')) {
+            $staged = $push->incomingDir.substr($push->keptSite->install->dir, strlen($push->toHome));
+            $push->heldIncoming = $this->pathIsDirectoryAsRoot($staged) && $this->holdWordPressForPush($push, $staged);
+        }
         $push->homeSwap->swap(
             $push->incomingDir,
             $push->prePushDir,
@@ -676,6 +691,9 @@ class Projects
                 self::tablesOnTarget($push->tableReplacement, $push->tables),
             );
         }
+        if ($push->files ? $push->heldIncoming : $push->heldLive) {
+            $this->releaseWordPressAfterPush($push);
+        }
 
         $this->startTargetAfterPush($push->to, $push->toProject);
         $push->targetStarted = true;
@@ -683,6 +701,58 @@ class Projects
         $this->resumeBoth($push->fromProject, $push->toProject);
         $this->pointContainerWordPressAtItself($push->to, $push->containerHosts);
         $this->refuseTargetNotRunning($push->toProject);
+    }
+
+    /**
+     * From the database copy until the rewrite puts the target's addresses back, its WordPress would serve pages that
+     * name the source's host: it answers WordPress's maintenance 503 instead. A WordPress already in maintenance is
+     * left as it is.
+     *
+     * @return bool whether this push put it there
+     */
+    private function holdWordPressForPush(PushAttempt $push, ?string $dir): bool
+    {
+        if ($dir === null || $push->keptSite === null || ! $push->databases) {
+            return false;
+        }
+        $path = $dir.'/'.self::WORDPRESS_MAINTENANCE_FILE;
+        if ($this->pathExistsAsRoot($path)) {
+            return false;
+        }
+        $temporary = tempnam(sys_get_temp_dir(), 'pa-maintenance-');
+        if ($temporary === false || file_put_contents($temporary, '<?php $upgrading = '.(time() + self::WORDPRESS_HOLD_SECONDS).';') === false) {
+            throw new \RuntimeException("Failed to put the target's WordPress in maintenance for the push");
+        }
+        [$uid, $gid] = $push->to->linuxIds();
+        try {
+            $this->runPushProcess(
+                Privileged::accountFiles($uid, $gid)->writeFrom($temporary, $path, '644'),
+                "Failed to put the target's WordPress in maintenance for the push",
+            );
+        } finally {
+            @unlink($temporary);
+        }
+
+        return true;
+    }
+
+    private function releaseWordPressAfterPush(PushAttempt $push, bool $bestEffort = false): void
+    {
+        if ($push->keptSite === null) {
+            return;
+        }
+        [$uid, $gid] = $push->to->linuxIds();
+        try {
+            $this->runPushProcess(
+                Privileged::accountFiles($uid, $gid)->removeIfExists($push->keptSite->install->dir.'/'.self::WORDPRESS_MAINTENANCE_FILE),
+                "Failed to take the target's WordPress out of maintenance",
+            );
+        } catch (\Throwable $e) {
+            if (! $bestEffort) {
+                throw $e;
+            }
+            Log::warning("Push into {$push->to->username}: {$e->getMessage()}");
+        }
     }
 
     /** A pushed app that crash-loops, stopped or never listens failed to start, as one `up` refused did. */

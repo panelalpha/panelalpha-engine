@@ -166,7 +166,7 @@ RewriteRule ^ - [R=503,L]
     <logLevel>0</logLevel>
     <rules>
 # Never served: the per-domain PHP settings, and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
-RewriteRule (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ - [NC,R=404,L]
+RewriteRule (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ - [NC,R=404,L]
 @if (!empty($behind_front))
 RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+$
 RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]

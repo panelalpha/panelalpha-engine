@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Dind\Generation;
 
+use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
@@ -413,6 +414,25 @@ final class ZeroDowntimeRedeploy
      */
     private function switchTraffic(GenerationState $state, string $nextProject, int $port): string|array
     {
+        try {
+            $result = $this->logger->moveTrafficUnlessCancelled(
+                fn (): string|array => $this->moveTraffic($state, $nextProject, $port),
+                static fn (string|array $result): bool => $result === self::SWITCHED,
+            );
+        } catch (DeployCancelledException $e) {
+            $this->discard();
+            throw $e;
+        }
+        if ($result === self::SWITCHED) {
+            sleep(self::DRAIN_SECONDS);
+        }
+
+        return $result;
+    }
+
+    /** @return string|array{stdout: string, stderr: string, exit_code: int, copy_kept: true, serving: string} */
+    private function moveTraffic(GenerationState $state, string $nextProject, int $port): string|array
+    {
         $this->switched = self::switchMap($this->routes, $this->routedPort, $this->servedPort);
         $switch = new RouteSwitch($this->project->system(), $this->project->username());
         try {
@@ -433,7 +453,6 @@ final class ZeroDowntimeRedeploy
         $state->put(GenerationState::NEXT, ['project' => $nextProject, 'routed' => $this->routedPort, 'routes' => $this->switched, 'rules' => $this->movedRules]
             + ($this->appLiteFrom === null ? [] : ['app_lite' => $this->appLiteFrom]));
         $this->logger->info("Traffic moved to the new version on port {$port}; the running one finishes its requests");
-        sleep(self::DRAIN_SECONDS);
 
         return self::SWITCHED;
     }

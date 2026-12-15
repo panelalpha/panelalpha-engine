@@ -23,6 +23,8 @@ final class DeployLogPaths
 
     private const WORDPRESS_LOCK_FILE = '.wordpress.lock';
 
+    private const CANCEL_LOCK_FILE = '.cancel.lock';
+
     /** Every path here is built from the username, so it is validated once, here. */
     public function __construct(public readonly string $username)
     {
@@ -77,6 +79,11 @@ final class DeployLogPaths
     public function wordpressLock(): string
     {
         return $this->directory().'/'.self::WORDPRESS_LOCK_FILE;
+    }
+
+    public function cancelLock(): string
+    {
+        return $this->directory().'/'.self::CANCEL_LOCK_FILE;
     }
 
     /**

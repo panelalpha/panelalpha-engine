@@ -30,7 +30,7 @@
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 @endif
     # Never served: the per-domain PHP settings, and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
-    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$"
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$
@@ -102,7 +102,7 @@
 @endif
     RewriteEngine On
     # Never served: the per-domain PHP settings, and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
-    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$"
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$

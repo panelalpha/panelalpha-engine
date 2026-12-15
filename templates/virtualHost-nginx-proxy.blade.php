@@ -55,7 +55,7 @@ server {
 @endif
     # Files in the document root never served: the per-domain PHP settings the engine writes there, and logs, database
     # dumps, backups, editor leftovers, .env files and VCS folders a site or a plugin leaves in it.
-    location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
+    location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
         return 404;
     }
     location / {
@@ -237,7 +237,7 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
-        location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
+        location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
             return 404;
         }
         location / {

@@ -8,7 +8,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Logs, database dumps, backups and the per-domain .user.ini in a document root are never served, by every webserver
  * template that carries the rule, whatever dots the name ends in: `secret.sql.` is a file of its own on Linux. So are
- * .env files, VCS folders and editor leftovers, which hold secrets; the ACME challenge path still serves.
+ * .env files, VCS folders and editor leftovers, which hold secrets, and copies of wp-config.php and of SQL dumps under
+ * any suffix; the ACME challenge path and plain archives still serve.
  */
 class NeverServedRuleTest extends TestCase
 {
@@ -59,6 +60,29 @@ class NeverServedRuleTest extends TestCase
             foreach ([
                 '/.well-known/acme-challenge/Xy-9_token', '/.well-known/security.txt', '/environment.php', '/.environment',
                 '/envelope.png', '/assets/git/logo.svg', '/.github/funding.yml', '/blog/original-post', '/~user/', '/css/app.css',
+            ] as $path) {
+                $this->assertSame(0, preg_match($pattern, $path), "{$template}: {$pattern} refuses {$path}");
+            }
+        }
+    }
+
+    #[DataProvider('templates')]
+    public function test_copies_of_wp_config_and_of_sql_dumps_are_never_served(string $template): void
+    {
+        $patterns = self::patternsIn($template);
+        $this->assertNotSame([], $patterns, "{$template} carries the never-served rule");
+
+        foreach ($patterns as $pattern) {
+            foreach ([
+                '/wp-config.php.old', '/wp-config.php.bkp', '/wp-config.php.1', '/wp-config.php.2', '/blog/wp-config.php.old',
+                '/WP-CONFIG.PHP.OLD', '/wp-config.php-backup', '/wp-config.php_old', '/wp-config.php.txt',
+                '/dump.sql.zip', '/dump.sql.bak2', '/dump.sql.bz2', '/backup/site.sql.tar.gz', '/DUMP.SQL.ZIP',
+            ] as $path) {
+                $this->assertSame(1, preg_match($pattern, $path), "{$template}: {$pattern} serves {$path}");
+            }
+            foreach ([
+                '/wp-config.php', '/blog/wp-config.php', '/wp-config-sample.php', '/backup.zip', '/backup.tar.gz',
+                '/db.sqlite', '/site.sqlite3', '/wp-config.php/', '/mysql.svg',
             ] as $path) {
                 $this->assertSame(0, preg_match($pattern, $path), "{$template}: {$pattern} refuses {$path}");
             }

@@ -164,7 +164,7 @@ class DeployLogController extends Controller
             new OA\Response(response: 200, description: 'Deploy cancellation requested', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
-            new OA\Response(response: 409, description: 'No running or queued deploy', content: new OA\JsonContent(
+            new OA\Response(response: 409, description: 'No running or queued deploy, or the deploy has already moved the site to its new version (`code`: `deploy_traffic_moved`)', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string')],
             )),
             new OA\Response(response: 422, description: 'The project is not a container project', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
@@ -175,6 +175,13 @@ class DeployLogController extends Controller
         $user = $this->projectOr404($username);
 
         $result = DeployLogger::requestCancel($username);
+        if (isset($result[DeployLogger::TRAFFIC_MOVED])) {
+            return new JsonResponse([
+                'message' => 'The deploy has already moved the site to the new version, so it can no longer be cancelled. '
+                    .'Deploy the previous version again to go back.',
+                'code' => 'deploy_traffic_moved',
+            ], 409);
+        }
         if (! $result['cancelled']) {
             return $this->cancelQueuedDeploy($username);
         }

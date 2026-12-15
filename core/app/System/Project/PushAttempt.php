@@ -83,6 +83,11 @@ final class PushAttempt
 
     public ?KeptSite $keptSite = null;
 
+    /** The target's WordPress was put in maintenance for the push: in its live directory, in the staged copy. */
+    public bool $heldLive = false;
+
+    public bool $heldIncoming = false;
+
     /** @var list<string> */
     public array $containerHosts = [];
 

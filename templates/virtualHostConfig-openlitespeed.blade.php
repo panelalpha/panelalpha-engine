@@ -131,7 +131,7 @@ rewrite  {
   logLevel                0
   RewriteEngine On
   # Never served: the per-domain PHP settings, and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
-  RewriteRule (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ - [NC,R=404,L]
+  RewriteRule (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ - [NC,R=404,L]
 @if (!empty($behind_front))
   # PHP sees the port the visitor used (the front's X-Forwarded-Port), not this server's own 8098.
   RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+$

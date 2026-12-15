@@ -27,10 +27,14 @@ server {
     }
 @endif
     # Never served: the per-domain PHP settings, and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
-    location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
+    location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
         return 404;
     }
     location ^~ /phpmyadmin {
+        # Resolved per request: a name in proxy_pass is resolved when nginx loads, and where it cannot be (a PHP
+        # webserver tried on its own network first) nginx would not start at all.
+        resolver 127.0.0.54 valid=30s;
+        set $pmahost phpmyadmin-users.shared-hosting.palocal;
         proxy_set_header X-Real-IP $remote_addr;
 @if (!empty($cookie_isolation_location))
         {!! $cookie_isolation_location !!}
@@ -45,7 +49,7 @@ server {
         if ($pmapass) {
             rewrite ^([^.]*[^/])$ $1/ permanent;
             rewrite ^/phpmyadmin(.*) /$1 break; 
-            proxy_pass http://phpmyadmin-users.shared-hosting.palocal;
+            proxy_pass http://$pmahost;
         }
     }
     @if(!empty($suspended))
@@ -128,10 +132,12 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
-        location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.gz|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
+        location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
             return 404;
         }
         location ^~ /phpmyadmin {
+            resolver 127.0.0.54 valid=30s;
+            set $pmahost phpmyadmin-users.shared-hosting.palocal;
             proxy_set_header X-Real-IP $remote_addr;
 @if (!empty($cookie_isolation_location))
             {!! $cookie_isolation_location !!}
@@ -146,7 +152,7 @@ server {
             if ($pmapass) {
                 rewrite ^([^.]*[^/])$ $1/ permanent;
                 rewrite ^/phpmyadmin(.*) /$1 break; 
-                proxy_pass http://phpmyadmin-users.shared-hosting.palocal;
+                proxy_pass http://$pmahost;
             }
         }
         @if(!empty($suspended))

@@ -34,6 +34,9 @@ class ProjectsWordPressPushTest extends TestCase
     /** @var list<list<string>> */
     private array $commands = [];
 
+    /** @var (\Closure(list<string>): void)|null sees every command and database copy as it runs */
+    private ?\Closure $onCommand = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -70,6 +73,101 @@ class ProjectsWordPressPushTest extends TestCase
             '--regex', '--regex-delimiter=~', '--all-tables-with-prefix', '--precise', '--skip-columns=guid',
             '--skip-plugins', '--skip-themes', '--path='.$this->root.'/live/shop.example/public_html',
         ]], $live->searchReplaces());
+    }
+
+    public function test_the_target_answers_maintenance_from_the_database_copy_until_its_addresses_are_back(): void
+    {
+        $this->stagingPair(withWordPress: true);
+        User::findByUsernameOrFail('stg')->mysqlDatabases()->create(['database' => 'stg_wp']);
+        User::findByUsernameOrFail('live')->mysqlDatabases()->create(['database' => 'live_wp']);
+        $live = new FakeWordPressSite(
+            ['DB_NAME' => 'live_wp', 'table_prefix' => 'wp_'],
+            ['home' => 'https://shop.example', 'siteurl' => 'https://shop.example', 'blog_public' => '1'],
+            home: "{$this->root}/live",
+        );
+        $staging = new FakeWordPressSite([], ['home' => 'https://staging.shop.test', 'siteurl' => 'https://staging.shop.test', 'blog_public' => '0'], home: "{$this->root}/stg");
+        $timeline = $this->timeline($live);
+
+        $this->projects(['live' => $live, 'stg' => $staging])->pushToApp('stg', 'live', files: false, tables: [
+            ['database' => 'stg_wp', 'name' => 'wp_options'],
+        ]);
+
+        $maintenance = "{$this->root}/live/shop.example/public_html/.maintenance";
+        $held = self::firstIndex($timeline->steps, static fn (array $step): bool => self::writes($step['argv'], $maintenance));
+        $copied = self::firstIndex($timeline->steps, static fn (array $step): bool => $step['argv'][0] === 'copyInSitesDb');
+        $released = self::firstIndex($timeline->steps, static fn (array $step): bool => self::removes($step['argv'], $maintenance));
+        $this->assertNotNull($held, 'the target is put in maintenance');
+        $this->assertNotNull($copied);
+        $this->assertLessThan($copied, $held, 'before the pushed tables reach it');
+        $this->assertNotNull($released, 'and taken out of it');
+        $this->assertTrue($timeline->steps[$released]['rewritten'], 'only once the pushed tables answer on its host');
+        $this->assertSame('https://shop.example', $timeline->steps[$released]['options']['home']);
+    }
+
+    public function test_a_push_with_files_keeps_the_swapped_in_wordpress_in_maintenance_until_its_addresses_are_back(): void
+    {
+        $this->stagingPair(withWordPress: true);
+        mkdir("{$this->root}/live/.incoming/shop.example/public_html", 0777, true);
+        $live = new FakeWordPressSite([], ['home' => 'https://shop.example', 'siteurl' => 'https://shop.example', 'blog_public' => '1'], home: "{$this->root}/live");
+        $staging = new FakeWordPressSite([], ['home' => 'https://staging.shop.test', 'siteurl' => 'https://staging.shop.test', 'blog_public' => '0'], home: "{$this->root}/stg");
+        $timeline = $this->timeline($live);
+
+        $this->projects(['live' => $live, 'stg' => $staging])->pushToApp('stg', 'live');
+
+        $staged = "{$this->root}/live/.incoming/shop.example/public_html/.maintenance";
+        $maintenance = "{$this->root}/live/shop.example/public_html/.maintenance";
+        $heldLive = self::firstIndex($timeline->steps, static fn (array $step): bool => self::writes($step['argv'], $maintenance));
+        $heldStaged = self::firstIndex($timeline->steps, static fn (array $step): bool => self::writes($step['argv'], $staged));
+        $swapped = self::firstIndex($timeline->steps, static fn (array $step): bool => $step['argv'] === ['fixPermissions']);
+        $released = self::firstIndex($timeline->steps, static fn (array $step): bool => self::removes($step['argv'], $maintenance));
+        $this->assertNotNull($heldLive, 'the running site is put in maintenance before the copy');
+        $this->assertNotNull($heldStaged, 'so is the copy that replaces it');
+        $this->assertNotNull($swapped);
+        $this->assertLessThan($swapped, $heldStaged, 'before it is swapped in');
+        $this->assertNotNull($released);
+        $this->assertTrue($timeline->steps[$released]['rewritten'], 'taken out only once it answers on its own host');
+    }
+
+    /** @return object{steps: list<array{argv: list<string>, rewritten: bool, options: array<string, string>}>} */
+    private function timeline(FakeWordPressSite $target): object
+    {
+        $timeline = new class
+        {
+            /** @var list<array{argv: list<string>, rewritten: bool, options: array<string, string>}> */
+            public array $steps = [];
+        };
+        $this->onCommand = static function (array $argv) use ($timeline, $target): void {
+            $timeline->steps[] = ['argv' => $argv, 'rewritten' => $target->searchReplaces() !== [], 'options' => $target->options];
+        };
+
+        return $timeline;
+    }
+
+    /**
+     * @param  list<array{argv: list<string>, rewritten: bool, options: array<string, string>}>  $steps
+     * @param  callable(array{argv: list<string>, rewritten: bool, options: array<string, string>}): bool  $matches
+     */
+    private static function firstIndex(array $steps, callable $matches): ?int
+    {
+        foreach ($steps as $i => $step) {
+            if ($matches($step)) {
+                return $i;
+            }
+        }
+
+        return null;
+    }
+
+    /** @param list<string> $argv */
+    private static function writes(array $argv, string $path): bool
+    {
+        return in_array('account.write', $argv, true) && in_array($path, $argv, true);
+    }
+
+    /** @param list<string> $argv */
+    private static function removes(array $argv, string $path): bool
+    {
+        return in_array('account.removeIfExists', $argv, true) && in_array($path, $argv, true);
     }
 
     public function test_a_table_push_rewrites_only_the_pushed_wordpress_tables_under_the_targets_names(): void
@@ -368,11 +466,16 @@ class ProjectsWordPressPushTest extends TestCase
     private function system(): System
     {
         $commands = &$this->commands;
+        $hook = function (array $argv): void {
+            if ($this->onCommand !== null) {
+                ($this->onCommand)($argv);
+            }
+        };
 
-        return new class($this->root, $commands) extends System
+        return new class($this->root, $commands, $hook) extends System
         {
             /** @param list<list<string>> $commands */
-            public function __construct(private string $root, private array &$commands) {}
+            public function __construct(private string $root, private array &$commands, private \Closure $hook) {}
 
             public function pushRollbacksDirPath(): string
             {
@@ -381,10 +484,10 @@ class ProjectsWordPressPushTest extends TestCase
 
             public function project(User $model): Project
             {
-                return new class($this->root.'/'.$model->username, $this->commands, $model) extends Project
+                return new class($this->root.'/'.$model->username, $this->commands, $model, $this->hook) extends Project
                 {
                     /** @param list<list<string>> $commands */
-                    public function __construct(private string $home, private array &$commands, private User $user) {}
+                    public function __construct(private string $home, private array &$commands, private User $user, private \Closure $hook) {}
 
                     public function model(): User
                     {
@@ -411,6 +514,7 @@ class ProjectsWordPressPushTest extends TestCase
                     public function fixPermissions(): void
                     {
                         $this->commands[] = ['fixPermissions'];
+                        ($this->hook)(['fixPermissions']);
                     }
 
                     public function handStagedHomeToAccount(string $stagedHome): void {}
@@ -430,18 +534,21 @@ class ProjectsWordPressPushTest extends TestCase
 
             public function mysql(): Mysql
             {
-                return new class extends Mysql
+                return new class($this->hook) extends Mysql
                 {
                     use KnowsEveryImportAccount;
 
-                    public function __construct()
+                    public function __construct(private \Closure $hook)
                     {
                         parent::__construct(null);
                     }
 
                     public function dumpToGzip(string $name, string $dest, ?string $table = null): void {}
 
-                    public function copyInSitesDb(string $from, string $to, ?string $table, ImportAccount $account, string $failurePrefix): void {}
+                    public function copyInSitesDb(string $from, string $to, ?string $table, ImportAccount $account, string $failurePrefix): void
+                    {
+                        ($this->hook)(['copyInSitesDb', $from, $to, (string) $table]);
+                    }
 
                     public function dropTableInSitesDb(string $database, string $table): void {}
 
@@ -467,6 +574,7 @@ class ProjectsWordPressPushTest extends TestCase
             {
                 $argv = is_array($cmd) ? array_values($cmd) : [$cmd];
                 $this->commands[] = $argv;
+                ($this->hook)($argv);
                 $plain = is_array($cmd) && LocalRoot::isRequest($argv) ? LocalRoot::plain($argv) : $argv;
                 $path = (string) end($plain);
                 [$from, $to] = array_pad(array_slice($plain, -2), 2, '');

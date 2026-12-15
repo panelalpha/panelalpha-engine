@@ -73,6 +73,9 @@ class DeployLogger
     /** latest.json key set by {@see markPreCheckRejected()}. */
     public const PRECHECK_REJECTED = 'precheck_rejected';
 
+    /** latest.json key: traffic is on the new version, so a cancel would no longer leave the previous one serving. */
+    public const TRAFFIC_MOVED = 'traffic_moved';
+
     private readonly DeployLogPaths $paths;
 
     private readonly DeployStatus $status;
@@ -530,23 +533,78 @@ class DeployLogger
 
     /**
      * Mark the running deploy as cancelled. The pipeline polls
-     * {@see isCancelled()} between steps and aborts.
+     * {@see isCancelled()} between steps and aborts. A deploy that has moved traffic to its new version is not
+     * cancelled: the previous version is gone or going, so a cancel would only mislabel what serves.
      *
-     * @return array{cancelled: bool, pid: ?int} pid = subprocess to kill, if any
+     * @return array{cancelled: bool, pid: ?int, traffic_moved?: true} pid = subprocess to kill, if any
      */
     public static function requestCancel(string $username): array
     {
         $logger = new self($username, '');
-        $latest = $logger->readLatest();
-        if ($latest === null || ($latest['status'] ?? null) !== self::STATUS_RUNNING || self::isIdleWaitingForFiles($username)) {
-            return ['cancelled' => false, 'pid' => null];
+
+        return $logger->underCancelLock(static function () use ($logger, $username): array {
+            $latest = $logger->readLatest();
+            if ($latest === null || ($latest['status'] ?? null) !== self::STATUS_RUNNING || self::isIdleWaitingForFiles($username)) {
+                return ['cancelled' => false, 'pid' => null];
+            }
+            if (($latest[self::TRAFFIC_MOVED] ?? false) === true) {
+                return ['cancelled' => false, 'pid' => null, self::TRAFFIC_MOVED => true];
+            }
+
+            $latest['status'] = self::STATUS_CANCELLED;
+            $logger->status->write($latest);
+            $running = ProcessIdentity::isStillRunning($latest['pid'] ?? null, $latest['pid_start_time'] ?? null);
+
+            return ['cancelled' => true, 'pid' => $running ? $latest['pid'] : null];
+        });
+    }
+
+    /**
+     * Runs $move, the switch of traffic to the new version, unless a cancel came first, and records once $moved says
+     * it happened. Under the lock a cancel takes, so a cancel either stops the switch or is refused after it.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $move
+     * @param  callable(T): bool  $moved
+     * @return T
+     *
+     * @throws DeployCancelledException
+     */
+    public function moveTrafficUnlessCancelled(callable $move, callable $moved): mixed
+    {
+        return $this->underCancelLock(function () use ($move, $moved): mixed {
+            $this->throwIfCancelled();
+            $result = $move();
+            if ($moved($result) && ($this->ownLatest() ?? []) !== []) {
+                $this->status->update([self::TRAFFIC_MOVED => true]);
+            }
+
+            return $result;
+        });
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $run
+     * @return T
+     */
+    private function underCancelLock(callable $run): mixed
+    {
+        // No directory, no deploy to cancel or switch; a cancel must not create one.
+        $handle = is_dir($this->paths->directory()) ? LogStorage::open($this->paths->cancelLock(), 'c') : false;
+        if ($handle === false) {
+            return $run();
         }
+        try {
+            flock($handle, LOCK_EX);
 
-        $latest['status'] = self::STATUS_CANCELLED;
-        $logger->status->write($latest);
-        $running = ProcessIdentity::isStillRunning($latest['pid'] ?? null, $latest['pid_start_time'] ?? null);
-
-        return ['cancelled' => true, 'pid' => $running ? $latest['pid'] : null];
+            return $run();
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
     }
 
     /**
