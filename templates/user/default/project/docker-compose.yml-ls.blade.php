@@ -27,6 +27,7 @@ services:
     {{ !empty($cpu_limit) ? ("cpus: " . $cpu_limit) : "" }}
     {{ !empty($memory_limit) ? ("mem_limit: " . $memory_limit . "M") : "" }}
     {{ !empty($memory_limit) ? ("memswap_limit: " . $memory_limit . "M") : "" }}
+    {{ !empty($pids_limit) ? ("pids_limit: " . $pids_limit) : "" }}
 @if ($device_read_bps || $device_write_bps)
     blkio_config:
 @if ($device_read_bps)

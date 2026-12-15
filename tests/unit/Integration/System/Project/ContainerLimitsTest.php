@@ -104,6 +104,32 @@ class ContainerLimitsTest extends TestCase
         $this->assertSame('1024M', $service['memswap_limit']);
     }
 
+    /**
+     * A fork bomb must reach the process cap well before the memory limit: at the memory limit the OOM killer takes
+     * php-fpm and the webserver over and over, and the account never recovers on its own.
+     *
+     * @return iterable<string, array{string, int, int}>
+     */
+    public static function processCaps(): iterable
+    {
+        foreach (self::phpHostingTemplates() as $name => [$template]) {
+            yield "{$name}, 512 MB" => [$template, 512, 256];
+            yield "{$name}, 256 MB" => [$template, 256, 256];
+            yield "{$name}, 1536 MB" => [$template, 1536, 768];
+            yield "{$name}, 16 GB" => [$template, 16384, 1024];
+        }
+    }
+
+    #[DataProvider('processCaps')]
+    public function test_php_hosting_templates_cap_the_processes_by_the_memory_limit(string $template, int $memoryMb, int $pids): void
+    {
+        $vars = ContainerLimits::templateVars($this->user(['memory_limit' => $memoryMb]), $this->system());
+
+        $service = $this->renderedPhp($template, $vars);
+        $this->assertSame("{$memoryMb}M", $service['mem_limit']);
+        $this->assertSame($pids, $service['pids_limit'] ?? null);
+    }
+
     #[DataProvider('phpHostingTemplates')]
     public function test_php_hosting_templates_leave_out_an_unlimited_cpu(string $template): void
     {

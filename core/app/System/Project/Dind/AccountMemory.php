@@ -3,6 +3,7 @@
 namespace App\System\Project\Dind;
 
 use App\System\Privileged;
+use App\System\Project\ContainerLimits;
 use App\System\Project\Dind;
 use App\System\Project\PhpHosting;
 use RuntimeException;
@@ -11,7 +12,8 @@ use Symfony\Component\Yaml\Yaml;
 /**
  * Puts a project's memory limit in its account's compose file and on the running container, nothing else:
  * re-rendering the template would move an older account onto today's image and mounts. A PHP hosting account is
- * one container too (its `php` service), capped the same way.
+ * one container too (its `php` service), capped the same way; its process cap follows the limit
+ * ({@see ContainerLimits::pidsLimit()}).
  */
 final class AccountMemory
 {
@@ -73,6 +75,10 @@ final class AccountMemory
         }
         $compose['services'][$service]['mem_limit'] = $mb.'M';
         $compose['services'][$service]['memswap_limit'] = $mb.'M';
+        if ($service === 'php') {
+            // Docker takes it when the container is next created; the running one keeps the cap it started with.
+            $compose['services'][$service]['pids_limit'] = ContainerLimits::pidsLimit($mb);
+        }
 
         $name = $compose['services'][$service]['container_name'] ?? null;
 

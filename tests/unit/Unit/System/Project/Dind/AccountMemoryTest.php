@@ -65,6 +65,26 @@ class AccountMemoryTest extends TestCase
         $this->assertSame('512M', Yaml::parse($yaml)['services']['php']['memswap_limit']);
     }
 
+    /** The process cap of a PHP hosting account follows its memory limit, so the next start takes both. */
+    public function test_a_php_hosting_accounts_process_cap_follows_the_new_limit(): void
+    {
+        $compose = "services:\n  php:\n    image: ghcr.io/panelalpha/engine-user-php-fpm-apache:v2.3.1\n    container_name: site\n    mem_limit: 20418M\n    pids_limit: 1024\n";
+
+        [$yaml] = AccountMemory::withLimit($compose, 512, 'php');
+
+        $this->assertSame(256, Yaml::parse($yaml)['services']['php']['pids_limit'] ?? null);
+    }
+
+    /** A DinD account keeps the cap its template gives it, whatever its memory. */
+    public function test_a_dind_accounts_process_cap_is_left_alone(): void
+    {
+        $compose = str_replace("    mem_limit: 2048M\n", "    pids_limit: 4096\n    mem_limit: 2048M\n", self::COMPOSE);
+
+        [$yaml] = AccountMemory::withLimit($compose, 512);
+
+        $this->assertSame(4096, Yaml::parse($yaml)['services']['dind']['pids_limit']);
+    }
+
     public function test_a_file_without_the_account_service_is_refused(): void
     {
         $this->expectException(RuntimeException::class);
