@@ -97,8 +97,9 @@ class DomainController extends Controller
         $domains = $user->domains;
         $certs = [];
         foreach ($domains as $domain) {
-            if ($domain->projectDomain()->hasSslCertificate()) {
-                $certs[] = $domain->projectDomain()->getSslCertificateInfo();
+            $cert = $domain->projectDomain()->installedCertificateInfo();
+            if ($cert !== null) {
+                $certs[] = $cert;
             }
         }
 
@@ -129,12 +130,12 @@ class DomainController extends Controller
         $user = $this->projectOr404($username);
 
         $domain = $this->domainOr404($user, $domain);
-        if (! $domain->projectDomain()->hasSslCertificate()) {
+        $cert = $domain->projectDomain()->installedCertificateInfo();
+        if ($cert === null) {
             abort(new JsonResponse([
                 'message' => 'SSL certificate not found',
             ], 404));
         }
-        $cert = $domain->projectDomain()->getSslCertificateInfo();
 
         return new SslCertificateResource($cert);
     }

@@ -618,6 +618,45 @@ class ProjectDomainTest extends TestCase
         }
     }
 
+    /** A reader that finds the `.crt` finds the rest of the set beside it, never a leaf whose chain is still being copied. */
+    public function test_generate_self_signed_certificate_puts_the_crt_in_place_last(): void
+    {
+        $tmpRoot = sys_get_temp_dir() . '/pa-domain-selfsign-' . bin2hex(random_bytes(4));
+        mkdir($tmpRoot . '/users/alice', 0777, true);
+        $certDir = $tmpRoot . '/users/alice/ssl-certs';
+
+        $user = $this->createStub(ModelsUser::class);
+        $user->method('__get')->willReturnCallback(
+            static fn (string $key): mixed => $key === 'username' ? 'alice' : null
+        );
+        $domainModel = new DomainModel();
+        $domainModel->forceFill(['domain' => 'last.example.test']);
+
+        $seenWithTheCrt = null;
+        $afterExec = static function () use ($certDir, &$seenWithTheCrt): void {
+            if ($seenWithTheCrt === null && is_file($certDir . '/last.example.test.crt')) {
+                $seenWithTheCrt = array_values(array_filter(
+                    ['key', 'ca', 'pem'],
+                    static fn (string $ext): bool => is_file($certDir . '/last.example.test.' . $ext),
+                ));
+            }
+        };
+        $domain = (new Project($this->systemWithDirectHostOps($tmpRoot, $afterExec), $user))->domain($domainModel);
+
+        try {
+            $domain->generateSelfSignedCertificate();
+
+            $this->assertSame(['key', 'ca', 'pem'], $seenWithTheCrt);
+            $this->assertSame(
+                ['last.example.test.ca', 'last.example.test.crt', 'last.example.test.key', 'last.example.test.pem'],
+                array_values(array_diff(scandir($certDir) ?: [], ['.', '..'])),
+                'nothing staged is left behind'
+            );
+        } finally {
+            $this->removeTree($tmpRoot);
+        }
+    }
+
     public function test_a_self_signed_certificate_names_the_domain_in_its_alt_name_and_a_long_one_only_there(): void
     {
         $long = 'inner1791790778236.pay1791790776217.pw22d32763-4311.panelalpha.online';
@@ -1134,10 +1173,11 @@ class ProjectDomainTest extends TestCase
     /**
      * Host exec/runProcess that apply mkdir/cp/chmod/test against a temp tree (no sudo, no Lib User).
      */
-    private function systemWithDirectHostOps(string $engineRoot): System
+    /** @param  (\Closure(): void)|null  $afterExec  called after every root command, to look at the files between them */
+    private function systemWithDirectHostOps(string $engineRoot, ?\Closure $afterExec = null): System
     {
-        return new class ($engineRoot) extends System {
-            public function __construct(private string $engineRoot)
+        return new class ($engineRoot, $afterExec) extends System {
+            public function __construct(private string $engineRoot, private ?\Closure $afterExec = null)
             {
             }
 
@@ -1164,6 +1204,9 @@ class ProjectDomainTest extends TestCase
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
                 $this->applyHostCommand($cmd);
+                if ($this->afterExec !== null) {
+                    ($this->afterExec)();
+                }
 
                 return '';
             }
@@ -1248,7 +1291,8 @@ class ProjectDomainTest extends TestCase
                     return;
                 }
                 if ($op === 'mv') {
-                    rename((string) $argv[1], (string) $argv[2]);
+                    $paths = array_values(array_filter($argv, static fn (string $word): bool => $word !== 'mv' && ! str_starts_with($word, '-')));
+                    rename((string) $paths[0], (string) $paths[1]);
 
                     return;
                 }

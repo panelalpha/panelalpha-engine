@@ -2,12 +2,15 @@
 
 namespace App\Lib\Task;
 
+use App\Jobs\CopyProject;
 use App\Jobs\CreateBackup;
 use App\Jobs\CreateStaging;
 use App\Jobs\DeleteBackup;
 use App\Jobs\DeployProject;
 use App\Jobs\PushState;
 use App\Jobs\RestoreBackup;
+use App\Jobs\RestoreBackupInto;
+use App\Jobs\RestoreStoredInto;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\ProcessIdentity;
 use App\Models\Task;
@@ -35,6 +38,12 @@ final class TaskReconciler
     public const STAGING_INTERRUPTED = 'The staging copy'.self::GONE.'Create the staging copy again.';
 
     public const PUSH_INTERRUPTED = 'The push'.self::GONE.'Push again.';
+
+    public const RESTORE_INTO_INTERRUPTED = 'The restore into this project'.self::GONE
+        .'Delete this project, then restore the backup or template into a new one.';
+
+    public const COPY_INTERRUPTED = 'The copy into this project'.self::GONE
+        .'Delete this project, then copy the source project again.';
 
     public const RETIRED_ORPHANED = 'orphaned';
 
@@ -243,6 +252,8 @@ final class TaskReconciler
             DeleteBackup::class => self::BACKUP_DELETE_INTERRUPTED,
             CreateStaging::class => self::STAGING_INTERRUPTED,
             PushState::class => self::PUSH_INTERRUPTED,
+            RestoreBackupInto::class, RestoreStoredInto::class => self::RESTORE_INTO_INTERRUPTED,
+            CopyProject::class => self::COPY_INTERRUPTED,
             default => self::ORPHAN_MESSAGE,
         };
     }

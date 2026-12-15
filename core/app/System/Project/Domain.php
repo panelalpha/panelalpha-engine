@@ -2,6 +2,7 @@
 
 namespace App\System\Project;
 
+use App\Exceptions\NotFoundException;
 use App\Integrations\Statistics\Statistics;
 use App\Integrations\Tunnels\TunnelManager;
 use App\Lib\Domains\MainDomainRename;
@@ -40,6 +41,9 @@ class Domain implements IssuableDomain
 
     /** Beside the certificate files, the mark that an authority issued them through the engine. */
     private const ISSUED_MARK = 'issued';
+
+    /** Beside a certificate file, the copy a new self-signed set is written to before it is renamed into place. */
+    private const STAGED_SUFFIX = '.new';
 
     /** The `<home>/<domain>` folder this object's create made, removed again when that create fails. */
     private ?string $madeDomainDir = null;
@@ -423,20 +427,37 @@ class Domain implements IssuableDomain
         $system->exec(Privileged::files()->changeOwnerRecursively('www-data:www-data', $certDir));
     }
 
+    /**
+     * The set is made beside the live files and renamed over them, the `.crt` last: a reader that finds the `.crt`
+     * finds a whole, readable set, never a leaf that is still private or whose chain is still being copied.
+     */
     public function generateSelfSignedCertificate(): void
     {
-        $certDir = $this->certDir();
-        $certFile = $this->certFile('crt');
-        $keyFile = $this->certFile('key');
-        $caFile = $this->certFile('ca');
-        $pemFile = $this->certFile('pem');
+        $system = $this->system();
+        $staged = [];
+        foreach (['crt', 'key', 'ca', 'pem'] as $ext) {
+            $staged[$ext] = $this->certFile($ext).self::STAGED_SUFFIX;
+        }
 
-        $this->system()->exec(Privileged::files()->makeDirectories($certDir));
-        $this->system()->exec($this->selfSignCommand($keyFile, $certFile));
-        $this->system()->exec(Privileged::files()->changeMode('600', $certFile));
-        $this->system()->exec(Privileged::files()->copy($certFile, $caFile));
-        $this->system()->exec(Privileged::files()->copy($certFile, $pemFile));
-        $this->system()->exec(Privileged::files()->changeMode('a+r', $certFile, $caFile, $pemFile));
+        $system->exec(Privileged::files()->makeDirectories($this->certDir()));
+        try {
+            $system->exec($this->selfSignCommand($staged['key'], $staged['crt']));
+            $system->exec(Privileged::files()->changeMode('600', $staged['crt']));
+            $system->exec(Privileged::files()->copy($staged['crt'], $staged['ca']));
+            $system->exec(Privileged::files()->copy($staged['crt'], $staged['pem']));
+            $system->exec(Privileged::files()->changeMode('a+r', $staged['crt'], $staged['ca'], $staged['pem']));
+            foreach (['key', 'ca', 'pem', 'crt'] as $ext) {
+                $system->exec(Privileged::files()->rename($staged[$ext], $this->certFile($ext)));
+            }
+        } catch (\Throwable $e) {
+            try {
+                $system->exec(Privileged::files()->removeIfExists(...array_values($staged)));
+            } catch (\Throwable $cleanup) {
+                Log::warning("Could not remove the staged certificate of {$this->model->domain}: ".$cleanup->getMessage());
+            }
+
+            throw $e;
+        }
     }
 
     /**
@@ -552,12 +573,35 @@ class Domain implements IssuableDomain
     }
 
     /**
+     * The installed certificate as the API reports it; null with none, or with a `.crt` the engine cannot read yet.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function installedCertificateInfo(): ?array
+    {
+        if (! $this->hasSslCertificate()) {
+            return null;
+        }
+
+        try {
+            return $this->getSslCertificateInfo();
+        } catch (NotFoundException) {
+            return null;
+        }
+    }
+
+    /**
+     * A `.ca` that is not there or not readable yet reads as no bundle: the facts come from the leaf.
+     *
      * @return array<string, mixed>
+     *
+     * @throws NotFoundException while the `.crt` is not there or not readable yet
      */
     public function getSslCertificateInfo(): array
     {
-        $cert = (string) file_get_contents($this->certFile('crt'));
-        $ca = (string) file_get_contents($this->certFile('ca'));
+        $cert = $this->readCertFile('crt')
+            ?? throw new NotFoundException("The certificate of {$this->model->domain} cannot be read yet.");
+        $ca = $this->readCertFile('ca') ?? '';
 
         $facts = CertificateFacts::fromPem($cert, $ca) ?? [
             'common_name' => '',
@@ -945,6 +989,14 @@ class Domain implements IssuableDomain
     private function certFile(string $ext): string
     {
         return "{$this->certDir()}/{$this->model->domain}.{$ext}";
+    }
+
+    /** Null for a file that is missing, empty or not readable by the engine: root writes a set one file at a time. */
+    private function readCertFile(string $ext): ?string
+    {
+        $contents = @file_get_contents($this->certFile($ext));
+
+        return is_string($contents) && trim($contents) !== '' ? $contents : null;
     }
 
     private function fileExists(string $path): bool
