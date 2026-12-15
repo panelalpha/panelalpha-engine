@@ -48,9 +48,11 @@ abstract class WorkTree
     private const string UNREACHABLE_OUTPUT = '/could not resolve host|could not resolve proxy|failed to connect'
         .'|connection (refused|timed out)|network is unreachable|no route to host|operation timed out/i';
 
+    /** `repository '<url>' not found` is git's own line under a forge's bare `remote: not found`. */
     private const string UNREADABLE_OUTPUT = '/could not read username|could not read password|unable to read askpass'
         .'|terminal prompts disabled|authentication failed|invalid username or (password|token)|http basic: access denied'
-        .'|repository not found|not found: did you run git update-server-info|does not appear to be a git repository/i';
+        .'|repository not found|not found: did you run git update-server-info|does not appear to be a git repository'
+        ."|repository '[^'\\n]+' not found/i";
 
     private const array REMOTE_SUBCOMMANDS = ['clone', 'fetch', 'pull', 'push', 'ls-remote', 'submodule'];
 
