@@ -2,6 +2,7 @@
 
 namespace App\Lib\Domains;
 
+use App\Exceptions\ProblemException;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Findings\Finding;
 use App\Models\Domain;
@@ -22,6 +23,7 @@ class PanelDomainWithdrawal
      * renders the webserver again ({@see rebuildWebserver()}).
      *
      * @throws \InvalidArgumentException naming why the domain stays
+     * @throws ProblemException 409 when another change to the project's domains is still running
      */
     public function withdraw(User $project): ?string
     {
