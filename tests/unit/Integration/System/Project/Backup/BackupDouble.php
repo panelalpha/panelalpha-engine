@@ -60,6 +60,18 @@ final class BackupDouble extends Backup
     /** The docker name of the one volume whose restore fails, beside $restoreVolumeThrows failing them all. */
     public ?string $failingVolume = null;
 
+    /** Whether the stack had nothing running to stop, as an app stopped on request has. */
+    public bool $appWasNotRunning = false;
+
+    /** @var list<string> the volume tar containers the account's daemon still runs, as the worker of a dead run leaves them */
+    public array $runningVolumeContainers = [];
+
+    /** @var list<string> the volumes a still running restore container set aside after the rollback had put them back */
+    public array $volumesLeftAside = [];
+
+    /** Whether a still running backup container wrote its archive into the scratch after the scratch was removed. */
+    public bool $scratchLeftBehind = false;
+
     private ProjectContent $contentDouble;
 
     private AppStack $stackDouble;
@@ -192,6 +204,9 @@ final class BackupDouble extends Backup
     public function restoreVolume(string $dockerName, string $archivePath): void
     {
         $this->calls[] = 'restoreVolume:' . $dockerName;
+        if (in_array($dockerName, $this->volumesLeftAside, true)) {
+            throw new \RuntimeException('leftover .panelalpha-aside exists; refusing to overwrite');
+        }
         if ($this->restoreVolumeThrows || $dockerName === $this->failingVolume) {
             throw new \RuntimeException('volume restore failed');
         }
@@ -200,6 +215,25 @@ final class BackupDouble extends Backup
     public function rollbackVolume(string $dockerName): void
     {
         $this->calls[] = 'rollbackVolume:' . $dockerName;
+        if ($this->runningVolumeContainers !== []) {
+            $this->volumesLeftAside[] = $dockerName;
+        }
+    }
+
+    public function stopVolumeContainers(): void
+    {
+        foreach ($this->runningVolumeContainers as $container) {
+            $this->calls[] = 'stopVolumeContainer:' . $container;
+        }
+        $this->runningVolumeContainers = [];
+    }
+
+    public function discardVolumeScratch(): void
+    {
+        $this->calls[] = 'discardVolumeScratch';
+        if ($this->runningVolumeContainers !== []) {
+            $this->scratchLeftBehind = true;
+        }
     }
 
     public function discardVolumeAside(string $dockerName): void
@@ -411,6 +445,11 @@ final class BackupDouble extends Backup
             {
                 $this->double->composeStartIfLeftStopped();
             }
+
+            public function willStart(): bool
+            {
+                return ! $this->double->appWasNotRunning;
+            }
         };
     }
 
@@ -572,6 +611,16 @@ final class BackupDouble extends Backup
             public function discardAside(string $dockerName): void
             {
                 $this->double->discardVolumeAside($dockerName);
+            }
+
+            public function stopLeftRuns(): void
+            {
+                $this->double->stopVolumeContainers();
+            }
+
+            public function discardScratch(): void
+            {
+                $this->double->discardVolumeScratch();
             }
         };
     }

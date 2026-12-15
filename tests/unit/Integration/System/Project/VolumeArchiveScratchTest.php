@@ -39,6 +39,16 @@ class VolumeArchiveScratchTest extends TestCase
         ], $asked);
     }
 
+    /** A backup or a restore whose worker died never reached that cleanup; its task being retired removes the copies. */
+    public function test_the_scratch_a_dead_run_left_is_removed(): void
+    {
+        $asked = [];
+
+        (new VolumeArchive($this->standInDind($this->hostWhoseTarFails($asked))))->discardScratch();
+
+        $this->assertSame([['files.removeTree', [self::SCRATCH]]], $asked);
+    }
+
     /** @param  list<array{0: string, 1: mixed}>  $asked */
     private function hostWhoseTarFails(array &$asked): System
     {

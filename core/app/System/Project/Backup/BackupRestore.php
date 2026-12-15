@@ -40,6 +40,9 @@ final class BackupRestore
     /** Whether this restore replaced the account's ~/.panelalpha, which then waits aside. */
     private bool $accountConfigReplaced = false;
 
+    /** Whether the restore started the app again; one stopped on request, or not running, stays stopped. */
+    private bool $appStarted = false;
+
     /** @var list<string> */
     private array $skippedPaths = [];
 
@@ -73,6 +76,7 @@ final class BackupRestore
         $record = $this->record;
         $this->rollbackStepFailed = false;
         $this->accountConfigReplaced = false;
+        $this->appStarted = false;
 
         try {
             $storage = ($this->storage)();
@@ -95,7 +99,7 @@ final class BackupRestore
                 fn (string $stagingDir) => $this->restoreWhileStopped($selectedItems, $storage, $stagingDir),
             );
             if ($this->copy === null) {
-                $this->step('The app is started again');
+                $this->step($this->appStarted ? 'The app is started again' : 'The app was not running, so it stays stopped');
             }
 
             $this->saveStatus('completed');
@@ -409,6 +413,7 @@ final class BackupRestore
         }
 
         if ($this->copy === null) {
+            $this->appStarted = $this->stack->willStart();
             $this->stack->start();
         }
     }

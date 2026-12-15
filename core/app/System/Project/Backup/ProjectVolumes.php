@@ -10,6 +10,9 @@ use App\System\Project\Dind\VolumeArchive;
 /** The named volumes of a DinD account's inner stack. */
 class ProjectVolumes
 {
+    /** Long enough for a tar container to finish moving entries aside, short enough for the minutely task sweep. */
+    private const LEFT_RUN_GRACE_SECONDS = 30;
+
     public function __construct(
         private UserProject $project,
         private JobDeadline $deadline,
@@ -47,6 +50,17 @@ class ProjectVolumes
     public function discardAside(string $dockerName): void
     {
         $this->archiver(JobBudget::CLEANUP_SECONDS)->discardVolumeAside($dockerName);
+    }
+
+    /** Before what a dead run left is cleaned up or put back, so none of its tar containers changes it afterwards. */
+    public function stopLeftRuns(): void
+    {
+        $this->archiver(JobBudget::CLEANUP_SECONDS)->stopLeftRuns(self::LEFT_RUN_GRACE_SECONDS);
+    }
+
+    public function discardScratch(): void
+    {
+        $this->archiver(JobBudget::CLEANUP_SECONDS)->discardScratch();
     }
 
     private function archiver(int $timeout): VolumeArchive

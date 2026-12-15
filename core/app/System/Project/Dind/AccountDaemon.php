@@ -24,6 +24,9 @@ final class AccountDaemon
 
     private const CONFIG_HASH_LABEL = 'com.docker.compose.config-hash';
 
+    /** The label the broker puts on each container {@see runOnce()} starts. */
+    private const RUN_ONCE_LABEL = 'com.panelalpha.engine=run';
+
     private const PULL_TIMEOUT_SECONDS = 900;
 
     private const EXEC_TIMEOUT_SECONDS = 3600;
@@ -244,6 +247,16 @@ final class AccountDaemon
     public function runOnce(string $image, array $mounts, array $argv, int $timeout = self::EXEC_TIMEOUT_SECONDS): string
     {
         return $this->run($this->docker()->run($image, $mounts, $argv), $timeout);
+    }
+
+    /**
+     * Full ids of the {@see runOnce()} containers still running, as one whose caller died leaves it.
+     *
+     * @return list<string>
+     */
+    public function runningOnceIds(int $timeout = self::TIMEOUT_SECONDS): array
+    {
+        return $this->containerIds(false, ['label' => [self::RUN_ONCE_LABEL]], $timeout);
     }
 
     /** One of the engine's own files, by its broker key, written as $target in $container by its default user. */

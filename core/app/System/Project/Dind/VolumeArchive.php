@@ -22,6 +22,8 @@ final class VolumeArchive
 
     private const VOLUME_SCRATCH_SUBDIR = '.panelalpha-backup-scratch';
 
+    private const LEFT_RUN_POLL_MICROSECONDS = 500_000;
+
     public function __construct(
         private DindProject $project,
         private ?int $timeout = null,
@@ -212,6 +214,28 @@ SH);
             $this->project->system()->exec(Privileged::hostFiles()->removeIfExists($scratchArchive));
             $this->cleanScratchDir($scratchDir);
         }
+    }
+
+    /**
+     * The tar containers a backup or a restore whose worker died left running: they outlive the worker and would go on
+     * changing a volume and the scratch after its rollback. Each is given $graceSeconds to end, since one stopped while
+     * it moves a volume's entries aside leaves the ones it had not moved to be discarded by the rollback; what still
+     * runs then is removed.
+     */
+    public function stopLeftRuns(int $graceSeconds): void
+    {
+        $daemon = $this->project->accountDaemon();
+        $deadline = time() + $graceSeconds;
+        while (($running = $daemon->runningOnceIds()) !== [] && time() < $deadline) {
+            usleep(self::LEFT_RUN_POLL_MICROSECONDS);
+        }
+        $daemon->removeContainers($running, force: true);
+    }
+
+    /** The archive copies a backup or a restore whose worker died left in the account's home, counted against its disk. */
+    public function discardScratch(): void
+    {
+        $this->cleanScratchDir($this->userPath(self::VOLUME_SCRATCH_SUBDIR));
     }
 
     /** The volume's data replaced by an archive already in the account's home, as a copy stages it. */

@@ -234,8 +234,9 @@ class Backup
     }
 
     /**
-     * Removes a dead run's staging copy and starts the app it stopped; for a restore, first puts back what it set aside,
-     * and leaves the app stopped when that fails, as a restore whose rollback fails does.
+     * Stops the volume archive containers a dead run left running, removes its staging copy and the volume archive copies
+     * in the account's home, and starts the app it stopped; for a restore, first puts back what it set aside, and leaves
+     * the app stopped when that fails, as a restore whose rollback fails does.
      *
      * @return string what could not be done, to add to the run's error; empty when everything was
      */
@@ -252,6 +253,22 @@ class Backup
         }
         if (! $this->project->runsInDind()) {
             return '';
+        }
+        try {
+            $this->content()->volumes->stopLeftRuns();
+        } catch (Throwable $e) {
+            Log::warning('The volume archive containers of an interrupted backup or restore could not be stopped', [
+                'backup_id' => $this->record->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+        try {
+            $this->content()->volumes->discardScratch();
+        } catch (Throwable $e) {
+            Log::warning('The volume archive copies of an interrupted backup or restore could not be removed', [
+                'backup_id' => $this->record->id,
+                'error' => $e->getMessage(),
+            ]);
         }
 
         if ($restore) {
@@ -446,7 +463,7 @@ class Backup
             $this->record->saveAppStopped(true);
         }
         $this->captureTo($stagingDir);
-        $this->step('Starting the app again');
+        $this->step($this->stack()->willStart() ? 'Starting the app again' : 'The app was not running, so it stays stopped');
         $this->stoppedStack()->tryStart($this->record->id);
         if ($this->record->appStopped()) {
             $this->record->saveAppStopped(false);

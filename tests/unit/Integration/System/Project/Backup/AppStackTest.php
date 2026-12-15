@@ -112,6 +112,23 @@ class AppStackTest extends TestCase
         $this->assertSame([['stop'], ['start']], $this->composeCommands);
     }
 
+    /** What a backup or a restore says in its log follows whether the stack will be started again. */
+    public function test_a_stack_says_whether_it_will_start_again(): void
+    {
+        $this->running = [['Id' => 'app1']];
+        $running = new AppStack($this->project());
+        $running->stop();
+
+        $this->running = [];
+        $this->stopped = [['Id' => 'app1']];
+        $this->stoppedOnRequest = true;
+        $stoppedOnRequest = new AppStack($this->project());
+        $stoppedOnRequest->stop();
+
+        $this->assertTrue($running->willStart());
+        $this->assertFalse($stoppedOnRequest->willStart());
+    }
+
     public function test_a_start_without_a_stop_starts_nothing(): void
     {
         $this->running = [['Id' => 'app1']];

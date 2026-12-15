@@ -360,6 +360,27 @@ class BackupRestoreTest extends TestCase
         ], array_slice($steps, 3));
     }
 
+    /** An app stopped on request stays stopped through a restore, so the log does not say it is started. */
+    public function test_a_restore_of_an_app_that_was_not_running_does_not_say_it_is_started_again(): void
+    {
+        $user = $this->makeUser('alice');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $container, $storage)->model()->fresh(['items']);
+        $steps = [];
+        $restore = (new BackupDouble($this->project($user), $backup, $storage))
+            ->reportingSteps(static function (string $line) use (&$steps): void {
+                $steps[] = $line;
+            });
+        $restore->appWasNotRunning = true;
+
+        $restore->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertNotContains('The app is started again', $steps);
+        $this->assertSame('The app was not running, so it stays stopped', $steps[array_key_last($steps)]);
+    }
+
     public function test_a_restore_that_fails_a_checksum_says_how_far_it_got(): void
     {
         $user = $this->makeUser('alice', template: 'default');

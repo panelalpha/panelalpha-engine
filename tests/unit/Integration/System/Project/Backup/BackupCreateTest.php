@@ -220,6 +220,25 @@ class BackupCreateTest extends TestCase
         $this->assertCount(6, $steps);
     }
 
+    /** An app stopped on request stays stopped through a backup, so the log does not say it is started. */
+    public function test_a_backup_of_an_app_that_was_not_running_does_not_say_it_is_started_again(): void
+    {
+        $user = $this->makeUser('alice');
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan');
+        $steps = [];
+        $backup = (new BackupDouble($this->project($user), $record, new FakeStorage()))
+            ->reportingSteps(static function (string $line) use (&$steps): void {
+                $steps[] = $line;
+            });
+        $backup->appWasNotRunning = true;
+
+        $backup->run();
+
+        $this->assertSame('completed', $record->fresh()->backupStatus());
+        $this->assertNotContains('Starting the app again', $steps);
+        $this->assertSame('The app was not running, so it stays stopped', $steps[3]);
+    }
+
     /** A restore of it would come up without that data, and nothing would have said so. */
     public function test_a_container_backup_names_each_anonymous_volume_it_leaves_out(): void
     {

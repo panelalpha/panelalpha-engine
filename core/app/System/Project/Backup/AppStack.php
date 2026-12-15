@@ -38,6 +38,12 @@ class AppStack
         return $this->stoppedServices;
     }
 
+    /** Whether start() has anything to start: not when nothing ran, nor when the app was stopped on request. */
+    public function willStart(): bool
+    {
+        return $this->stoppedServices;
+    }
+
     /** Starts the stack whatever this process stopped: the one that stopped it is gone. */
     public function resume(): void
     {

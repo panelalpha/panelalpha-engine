@@ -254,7 +254,8 @@ class BackupRestoreDefaultPathTest extends TestCase
 
     /**
      * A core restart killed the restore with ~/project swapped and a volume half restored: what each set aside goes back,
-     * so the next restore finds no aside to refuse on, and the app the restore stopped is started again.
+     * so the next restore finds no aside to refuse on, and the app the restore stopped is started again. The volume
+     * archive copied into the account's home goes too: it counts against the account's disk.
      */
     public function test_an_interrupted_container_restore_puts_back_what_it_set_aside_and_starts_the_app_again(): void
     {
@@ -268,6 +269,7 @@ class BackupRestoreDefaultPathTest extends TestCase
         $restore->failInterruptedRestore('The restore stopped.');
 
         $this->assertSame([
+            'discardVolumeScratch',
             'rollbackVolume:proj_dbdata',
             'rollbackAccountConfig',
             'rollbackProject:project.pre-restore',
@@ -291,13 +293,14 @@ class BackupRestoreDefaultPathTest extends TestCase
         $restore->failInterruptedRestore('The restore stopped.');
 
         $this->assertNotContains('composeStartIfLeftStopped', $restore->calls);
+        $this->assertContains('discardVolumeScratch', $restore->calls, 'the archive copies in the home go however the put-back ends');
         $backup->refresh();
         $this->assertSame('failed', $backup->restoreStatus());
         $this->assertStringStartsWith('The restore stopped.', (string) $backup->error);
         $this->assertStringContainsString('rollback failed', (string) $backup->error);
     }
 
-    public function test_an_interrupted_container_backup_starts_the_app_again_and_removes_its_staging_copy(): void
+    public function test_an_interrupted_container_backup_starts_the_app_again_and_removes_its_staging_and_scratch_copies(): void
     {
         $user = $this->makeUser('alice');
         $storage = new FakeStorage();
@@ -308,9 +311,60 @@ class BackupRestoreDefaultPathTest extends TestCase
         $backup = new BackupDouble($this->project($user, $this->recordingSystem()), $record, $storage);
         $backup->failInterrupted('The backup stopped.');
 
-        $this->assertSame(['composeStartIfLeftStopped'], $backup->calls);
+        $this->assertSame(['discardVolumeScratch', 'composeStartIfLeftStopped'], $backup->calls);
         $this->assertSame('failed', $record->fresh()->backupStatus());
         $this->assertDirectoryDoesNotExist($staging);
+    }
+
+    /**
+     * The volume's tar container outlives the core restart that killed the restore: it is stopped before the volume is
+     * put back, so it cannot set the volume's data aside afterwards, and one retry of the restore goes through.
+     */
+    public function test_an_interrupted_container_restore_stops_its_tar_container_before_putting_the_volume_back(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($user, $this->makeContainer(), $storage);
+        $backup->saveRestoreStatus('running');
+
+        $restore = new BackupDouble($this->project($user, $this->recordingSystem()), $backup, $storage);
+        $restore->runningVolumeContainers = ['tar-restore'];
+        $restore->failInterruptedRestore('The restore stopped.');
+
+        $this->assertSame([
+            'stopVolumeContainer:tar-restore',
+            'discardVolumeScratch',
+            'rollbackVolume:proj_dbdata',
+            'rollbackAccountConfig',
+            'rollbackProject:project.pre-restore',
+            'composeStartIfLeftStopped',
+        ], $restore->calls);
+        $this->assertSame([], $restore->volumesLeftAside, 'nothing sets the volume aside after it was put back');
+        $this->assertSame('failed', $backup->fresh()->restoreStatus());
+
+        $restore->calls = [];
+        $restore->restore(['files' => false, 'volumes' => ['dbdata'], 'databases' => []]);
+
+        $this->assertContains('restoreVolume:proj_dbdata', $restore->calls);
+        $this->assertContains('composeStart', $restore->calls);
+        $this->assertSame('completed', $backup->fresh()->restoreStatus(), 'one retry of the restore goes through');
+    }
+
+    /** The backup's tar container is stopped before the scratch goes, so it writes no archive into the home after it. */
+    public function test_an_interrupted_container_backup_stops_its_tar_container_before_removing_the_scratch(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan');
+        $record->saveBackupStatus('running');
+
+        $backup = new BackupDouble($this->project($user, $this->recordingSystem()), $record, $storage);
+        $backup->runningVolumeContainers = ['tar-backup'];
+        $backup->failInterrupted('The backup stopped.');
+
+        $this->assertSame(['stopVolumeContainer:tar-backup', 'discardVolumeScratch', 'composeStartIfLeftStopped'], $backup->calls);
+        $this->assertFalse($backup->scratchLeftBehind);
+        $this->assertSame('failed', $record->fresh()->backupStatus());
     }
 
     /** What a run's worker left in the staging directory when it died. */
