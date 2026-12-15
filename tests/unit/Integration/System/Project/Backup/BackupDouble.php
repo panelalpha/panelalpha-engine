@@ -48,6 +48,12 @@ final class BackupDouble extends Backup
     /** @var list<string> what the files archive's tar warned about, as a live site's writes make it */
     public array $tarWarnings = [];
 
+    /** Called while the files are captured, with the stack stopped. */
+    public mixed $onCapture = null;
+
+    /** Whether the stack ran anything for a stop to stop. */
+    public bool $stackRuns = true;
+
     /** What the home and project archives unpack to, gzipped as tar writes them; null = a stub that is no gzip. */
     public ?string $filesContents = null;
 
@@ -250,6 +256,9 @@ final class BackupDouble extends Backup
     public function tarProject(string $dest): array
     {
         $this->calls[] = 'tarProject';
+        if (is_callable($this->onCapture)) {
+            ($this->onCapture)();
+        }
         $this->writeFilesArchive($dest);
 
         return $this->tarWarnings;
@@ -368,14 +377,29 @@ final class BackupDouble extends Backup
                 parent::__construct($project);
             }
 
+            private bool $stopped = false;
+
             public function stop(): void
             {
                 $this->double->composeStop();
+                $this->stopped = $this->double->stackRuns;
             }
 
             public function start(): void
             {
                 $this->double->composeStart();
+                $this->stopped = false;
+            }
+
+            public function stoppedServices(): bool
+            {
+                return $this->stopped;
+            }
+
+            public function resume(): void
+            {
+                $this->double->composeStart();
+                $this->stopped = false;
             }
         };
     }

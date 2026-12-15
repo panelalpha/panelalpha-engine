@@ -152,12 +152,14 @@ class Kernel extends ConsoleKernel
     /**
      * Every minute, finish what a dead process left behind: a task row nobody
      * will mark terminal (after a two-minute grace, so a starting deploy is not
-     * raced) and a redeploy halfway between app generations (only when its deploy lock is free).
+     * raced), a redeploy halfway between app generations (only when its deploy lock is free) and a suspend or
+     * unsuspend that saved its status but never applied it.
      */
     private function scheduleInterruptedWorkRecovery(Schedule $schedule): void
     {
         $schedule->command('task:reconcile --older-than=120')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
         $schedule->command('deploy:generations:sweep')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
+        $schedule->command('project:suspension:reapply --older-than=120')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
     }
 
     /**

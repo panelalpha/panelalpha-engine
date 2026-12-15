@@ -628,6 +628,76 @@ class BackupCreateTest extends TestCase
         $this->assertFalse(\App\Lib\Deploy\DeployLog\DeployLogger::isLockedFor('alice'), 'the lock is released again');
     }
 
+    /** The worker died with the app stopped for the capture: the reconciler's failInterrupted() starts it again. */
+    public function test_a_backup_interrupted_while_the_app_is_stopped_starts_the_app_again(): void
+    {
+        $user = $this->makeUser('alice');
+        $after = $this->interruptedDuringCapture($user);
+
+        $this->assertSame(['composeStart'], $after->calls);
+        $record = $after->model()->fresh();
+        $this->assertSame('failed', $record->backupStatus());
+        $this->assertArrayNotHasKey('app', $record->async_status ?? []);
+    }
+
+    public function test_an_interrupted_backup_leaves_an_app_stopped_on_request_stopped(): void
+    {
+        $user = $this->makeUser('alice');
+        $after = $this->interruptedDuringCapture($user, static function (User $user): void {
+            $user->markAppStoppedByRequest(true);
+        });
+
+        $this->assertSame([], $after->calls);
+    }
+
+    public function test_an_interrupted_backup_leaves_a_suspended_projects_app_stopped(): void
+    {
+        $user = $this->makeUser('alice');
+        $after = $this->interruptedDuringCapture($user, static function (User $user): void {
+            $user->status = 'suspended';
+            $user->save();
+        });
+
+        $this->assertSame([], $after->calls);
+    }
+
+    public function test_an_interrupted_backup_starts_nothing_it_did_not_stop(): void
+    {
+        $user = $this->makeUser('alice');
+        $after = $this->interruptedDuringCapture($user, stackRuns: false);
+
+        $this->assertSame([], $after->calls);
+    }
+
+    /**
+     * Runs a backup, then puts its row back as it was stored mid-capture, as a worker killed there leaves it, and
+     * fails it as the task reconciler does, through a backup of its own as another process would.
+     *
+     * @param  (callable(User): void)|null  $meanwhile  what changes on the project before the reconciler runs
+     */
+    private function interruptedDuringCapture(User $user, ?callable $meanwhile = null, bool $stackRuns = true): BackupDouble
+    {
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan');
+        $backup = new BackupDouble($this->project($user), $record, new FakeStorage);
+        $backup->stackRuns = $stackRuns;
+        $stored = null;
+        $backup->onCapture = static function () use ($record, &$stored): void {
+            $stored = DB::table('backups')->where('id', $record->id)->first();
+        };
+        $backup->run();
+        $this->assertNotNull($stored);
+        DB::table('backups')->where('id', $record->id)->update((array) $stored);
+        if ($meanwhile !== null) {
+            $meanwhile($user->fresh());
+        }
+
+        $fresh = BackupRecord::query()->findOrFail($record->id);
+        $after = new BackupDouble($this->project($user->fresh()), $fresh, new FakeStorage);
+        $after->failInterrupted('The worker stopped.');
+
+        return $after;
+    }
+
     /** A failed backup whose cleanup fails is marked, so the hourly backup:failed:clean removes its objects later. */
     public function test_a_failed_backup_whose_cleanup_fails_is_marked_for_a_later_cleanup(): void
     {

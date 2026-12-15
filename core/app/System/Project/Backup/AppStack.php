@@ -29,6 +29,18 @@ class AppStack
         $this->stoppedServices = false;
     }
 
+    public function stoppedServices(): bool
+    {
+        return $this->stoppedServices;
+    }
+
+    /** Starts the stack whatever this process stopped: the one that stopped it is gone. */
+    public function resume(): void
+    {
+        $this->containers()->composeStart();
+        $this->stoppedServices = false;
+    }
+
     private function containers(): ContainerOperations
     {
         $dind = DindRuntime::of($this->project);

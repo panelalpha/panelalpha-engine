@@ -229,6 +229,18 @@ class Backup extends Model
         $this->setAsyncStatusValue('cleanup', $status);
     }
 
+    /** Set while a backup holds the app stopped, so one whose worker died starts it again. */
+    public function appStopped(): bool
+    {
+        return $this->asyncStatusValue('app') === 'stopped';
+    }
+
+    public function saveAppStopped(bool $stopped): void
+    {
+        $this->setAsyncStatusValue('app', $stopped ? 'stopped' : null);
+        $this->save();
+    }
+
     public function restoreStatus(): ?string
     {
         return $this->asyncStatusValue('restore');

@@ -148,6 +148,9 @@ class Backup
 
             $record->saveBackupStatus('completed');
         } catch (Throwable $e) {
+            if ($record->appStopped()) {
+                $record->saveAppStopped(false);
+            }
             $this->markBackupFailed($container, $storage, $e);
         } finally {
             $lock->release();
@@ -180,6 +183,7 @@ class Backup
 
             return;
         }
+        $this->startAppLeftStopped();
 
         try {
             $container = $this->requireContainer();
@@ -356,10 +360,37 @@ class Backup
     /** Called with the stack stopped; the upload runs once it is started again. */
     private function captureAndUpload(string $stagingDir, BackupContainer $container, BackupStorage $storage): void
     {
+        if ($this->stack()->stoppedServices()) {
+            $this->record->saveAppStopped(true);
+        }
         $this->captureTo($stagingDir);
         $this->step('Starting the app again');
         $this->stoppedStack()->tryStart($this->record->id);
+        if ($this->record->appStopped()) {
+            $this->record->saveAppStopped(false);
+        }
         $this->upload($stagingDir, $container, $storage);
+    }
+
+    /** Nothing else starts the app a dead worker stopped for the capture; one stopped on purpose stays down. */
+    private function startAppLeftStopped(): void
+    {
+        if (! $this->record->appStopped()) {
+            return;
+        }
+        $user = $this->project->model()->fresh();
+        if ($user !== null && ! $user->isSuspended() && ! $user->isAppStoppedByRequest()) {
+            try {
+                $this->stack()->resume();
+            } catch (Throwable $e) {
+                Log::warning('Could not start the app a backup left stopped', [
+                    'username' => $this->project->username(),
+                    'backup_id' => $this->record->id,
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        }
+        $this->record->saveAppStopped(false);
     }
 
     private function captureClassicAndUpload(BackupContainer $container, BackupStorage $storage): void

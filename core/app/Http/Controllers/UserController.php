@@ -45,6 +45,7 @@ use App\Lib\Project\ProjectCreator;
 use App\Lib\Project\ProjectDeleter;
 use App\Lib\Project\ProjectNameCheck;
 use App\Lib\Project\ProjectRebuild;
+use App\Lib\Project\ProjectSuspension;
 use App\Lib\Project\WorkloadChange;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
@@ -53,21 +54,17 @@ use App\Rules\EnvVarKeysNotReserved;
 use App\Rules\EnvVarValues;
 use App\System;
 use App\System\Project as ProjectAggregate;
-use App\System\Project\Cron;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
 use App\System\Project\FileLogins;
 use App\System\Project\PhpHosting;
 use App\System\Project\Runtime;
 use App\System\Project\StoredLimits;
-use App\System\Services\Mysql\Logins as MysqlLogins;
-use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -1469,17 +1466,10 @@ class UserController extends Controller
     {
         $user = $this->projectOr404($username);
         $system = app(System::class);
-        $this->assertAppCanFollow($system, $user, true);
+        $suspension = app(ProjectSuspension::class);
+        $suspension->assertAppCanFollow($user, true);
 
-        $user->status = 'suspended';
-        $user->save();
-
-        $this->rotatePhpMyAdminSsoPassword($system, $user);
-        $this->applyFileLoginSuspension($system, $user);
-        $this->applyCronSuspension($system, $user);
-        $this->applyMysqlSuspension($system, $user);
-        $reloaded = $system->rebuildProjectDomains($user);
-        $this->applyAppSuspension($system, $user);
+        $reloaded = $suspension->change($user, 'suspended');
         $this->applyFileLogins($system, $user, 'The project is suspended');
 
         return (new UserResource($user))->additional(['reload_pending' => ! $reloaded, 'file_logins' => FileLogins::state($user)]);
@@ -1503,119 +1493,6 @@ class UserController extends Controller
         }
     }
 
-    /**
-     * An open phpMyAdmin session works through any domain's /phpmyadmin, so a new SSO password cuts
-     * it off; the next token sets a fresh one. Best-effort: a failure is only logged.
-     */
-    private function rotatePhpMyAdminSsoPassword(System $system, User $user): void
-    {
-        try {
-            $sso = SsoAccount::nameFor($user);
-            if ($system->mysql()->users()->userExists($sso)) {
-                $system->mysql()->users()->changeUserPassword($sso, Str::random(27));
-            }
-        } catch (\Throwable $e) {
-            Log::warning("Could not rotate the phpMyAdmin SSO password of {$user->username}: ".$e->getMessage());
-        }
-    }
-
-    /**
-     * FTP and SFTP sign in past the web server, so a suspended project still read and wrote its files over them. Its
-     * FTP logins are turned off and its SFTP logins left out of the sftp service, with their open sessions ended; on
-     * unsuspend they come back. Best-effort, as the SSO rotation: a host without the ftp or sftp profile still
-     * suspends, and a failure is only logged.
-     */
-    private function applyFileLoginSuspension(System $system, User $user): void
-    {
-        try {
-            $user->project($system)->ftp()->applySuspension();
-        } catch (\Throwable $e) {
-            Log::warning("Could not apply the suspension to the FTP logins of {$user->username}: ".$e->getMessage());
-        }
-        try {
-            $system->sftp()->rebuildSftpAccounts();
-            if ($user->isSuspended()) {
-                $system->sftp()->endSessions($user->sftpAccounts()->pluck('username')->all());
-            }
-        } catch (\Throwable $e) {
-            Log::warning("Could not apply the suspension to the SFTP logins of {$user->username}: ".$e->getMessage());
-        }
-    }
-
-    /**
-     * cron runs the account's jobs past the web server too, so a suspended project kept running every one of them. Its
-     * crontab keeps them as comments while it is suspended ({@see Cron}), and unsuspend writes them
-     * back. Best-effort, as the file logins: a failure is only logged.
-     */
-    private function applyCronSuspension(System $system, User $user): void
-    {
-        try {
-            $project = $user->project($system);
-            $project->cron()->rewrite();
-            if ($project->cron()->contents() !== '') {
-                $project->reloadCron();
-            }
-        } catch (\Throwable $e) {
-            Log::warning("Could not apply the suspension to the cron jobs of {$user->username}: ".$e->getMessage());
-        }
-    }
-
-    /**
-     * A container project's app kept running behind the suspended page: its scheduled jobs ran and it held its CPU and
-     * memory. Its containers are stopped, kept with their volumes, and started on unsuspend, unless a stop asked for
-     * before keeps them down. A busy project is refused up front ({@see assertAppCanFollow()}); a failure after that is
-     * only logged, as the cron jobs: the front already refuses the site.
-     */
-    private function applyAppSuspension(System $system, User $user): void
-    {
-        $runtime = $this->appRuntime($system, $user, $user->isSuspended());
-        if ($runtime === null) {
-            return;
-        }
-        $action = $user->isSuspended() ? 'stop' : 'start';
-        try {
-            $result = app(ProjectRebuild::class)->whileIdle($user, static fn (): array => $runtime->projectAction($action));
-            if ($result['exit_code'] !== 0) {
-                Log::warning("Could not {$action} the app of {$user->username} for its suspension: ".trim($result['stderr']));
-            }
-        } catch (\Throwable $e) {
-            Log::warning("Could not {$action} the app of {$user->username} for its suspension: ".$e->getMessage());
-        }
-    }
-
-    /** The container runtime whose app a suspend stops or an unsuspend starts, or null when there is none to switch. */
-    private function appRuntime(System $system, User $user, bool $suspend): ?Dind
-    {
-        $runtime = $system->project($user)->runtime();
-
-        return $runtime instanceof Dind && ($suspend || ! $user->isAppStoppedByRequest()) ? $runtime : null;
-    }
-
-    /**
-     * A queued deploy starts the app again and a backup holds it up, so a busy project is refused with its 409 before
-     * its state changes: a 200 would claim an app switch that never happened.
-     */
-    private function assertAppCanFollow(System $system, User $user, bool $suspend): void
-    {
-        if ($this->appRuntime($system, $user, $suspend) !== null) {
-            app(ProjectRebuild::class)->assertIdle($user);
-        }
-    }
-
-    /**
-     * The project's MySQL users sign in to the database server directly, so a suspended project still read and wrote
-     * its databases with them. They are locked, their open sessions ended, and unlocked on unsuspend. Best-effort, as
-     * the cron jobs: a failure is only logged.
-     */
-    private function applyMysqlSuspension(System $system, User $user): void
-    {
-        try {
-            (new MysqlLogins($user, $system->mysql()))->apply();
-        } catch (\Throwable $e) {
-            Log::error("Could not apply the suspension to the MySQL users of {$user->username}: ".$e->getMessage());
-        }
-    }
-
     #[OA\Put(
         path: '/projects/{username}/unsuspend',
         summary: 'Unsuspend a project',
@@ -1635,16 +1512,10 @@ class UserController extends Controller
     {
         $user = $this->projectOr404($username);
         $system = app(System::class);
-        $this->assertAppCanFollow($system, $user, false);
+        $suspension = app(ProjectSuspension::class);
+        $suspension->assertAppCanFollow($user, false);
 
-        $user->status = 'active';
-        $user->save();
-
-        $this->applyFileLoginSuspension($system, $user);
-        $this->applyCronSuspension($system, $user);
-        $this->applyMysqlSuspension($system, $user);
-        $this->applyAppSuspension($system, $user);
-        $reloaded = $system->rebuildProjectDomains($user);
+        $reloaded = $suspension->change($user, 'active');
         $this->applyFileLogins($system, $user, 'The project is unsuspended');
 
         return (new UserResource($user))->additional(['reload_pending' => ! $reloaded, 'file_logins' => FileLogins::state($user)]);
