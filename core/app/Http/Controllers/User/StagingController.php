@@ -24,6 +24,7 @@ use App\System\Projects;
 use App\System\Services\Mysql\TableDiff;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 
@@ -241,7 +242,9 @@ class StagingController extends Controller
         try {
             Projects::assertPushIdle($from, $to);
             // Checked again and started under both projects' locks: of two pushes sent at once only one is queued.
-            $task = app(ProjectRebuild::class)->whileBothIdle($from, $to, function () use ($from, $to, $files, $databases, $tables): Task {
+            // One transaction with the job row (the queue is on the database): a request cut off before the job is
+            // queued leaves no task and no running push that nothing would ever run or retire.
+            $task = app(ProjectRebuild::class)->whileBothIdle($from, $to, fn (): Task => DB::transaction(function () use ($from, $to, $files, $databases, $tables): Task {
                 Projects::assertPushIdle($from->refresh(), $to->refresh());
 
                 $to->mergeAsyncStatus([
@@ -267,7 +270,7 @@ class StagingController extends Controller
                 PushState::dispatch($from->username, $to->username, $files, $databases, $tables)->attachTask($task);
 
                 return $task;
-            });
+            }));
         } catch (\RuntimeException $e) {
             if ($e->getCode() === 409) {
                 abort(new JsonResponse(['message' => $e->getMessage()], 409));
