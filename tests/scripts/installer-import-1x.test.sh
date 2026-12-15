@@ -155,6 +155,19 @@ out=$(command bash "${SCRIPT_DIR}/installer.sh" --edition single-server-communit
 expect 'with --edition: refused only for --hub-code' 1 "$?"
 case "$out" in *"Leave --hub-code out"*) pass 'with --edition: takes it as the panel' ;; *) fail 'with --edition: takes it as the panel' 'Leave --hub-code out' "$out" ;; esac
 
+# ---- the put-back tells the next run to install the engine again ---------
+
+# restore-panel-1x.sh removes the engine's account containers and takes its stack down; the installer reads the marker
+# it leaves (engine_stopped_for_panel_1x) and installs the engine again instead of only deploying into it.
+marker=$(sed -n "/^engine_stopped_for_panel_1x() {/,/^}\$/p" "${SCRIPT_DIR}/installer.sh" | grep -o '/engine-stopped-for-panel-1x')
+expect 'the installer names the marker' '/engine-stopped-for-panel-1x' "$marker"
+grep -q '>/opt/panelalpha/engine-stopped-for-panel-1x$' "${SCRIPT_DIR}/migrate-v1/restore-panel-1x.sh"
+expect 'restore-panel-1x.sh leaves the marker the installer reads' 0 "$?"
+expect '  only where it stops the engine' 'Stopping the Engine' \
+    "$(grep -B4 '>/opt/panelalpha/engine-stopped-for-panel-1x$' "${SCRIPT_DIR}/migrate-v1/restore-panel-1x.sh" | grep -o 'Stopping the Engine')"
+grep -A1 '^install_panelalpha_engine$' "${SCRIPT_DIR}/installer.sh" | grep -qxF 'rm -f "$(engine_stopped_for_panel_1x)"'
+expect 'the installer removes the marker once the engine is installed again' 0 "$?"
+
 echo
 if [ "$failures" -gt 0 ]; then
     echo "$failures failure(s)"

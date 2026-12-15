@@ -545,6 +545,30 @@ expect 'persisted choice → update' 'update' "$ENGINE_OP"
 rm -rf "$RUN_DIR"
 RUN_DIR=''
 
+# restore-panel-1x.sh stopped the engine and removed its accounts' containers to put the panel 1.x back:
+# the same commit, asked for nothing, is installed again before the panel is deployed, not only deployed into.
+printf '2026-12-15T17:37:00Z\n' >"${PANELALPHA_DIR}/engine-stopped-for-panel-1x"
+DEPLOY_ONLY=1
+ENGINE_OP=install
+UPDATE_ENGINE=0
+FORCE_DEPLOY_ONLY=0
+REINSTALL=0
+STUB_INSTALLED=2.0.1
+STUB_INSTALLED_SHA=b9f8c105
+STUB_TARGET=2.0.1
+STUB_TARGET_COMMIT=b9f8c105
+DEPLOY_REPO_LABEL='ghcr.io/panelalpha/multi-server-business:v2.0.0'
+decide_repo_deploy_mode >"${WORK_DIR}/decide-stopped.out" 2>&1
+expect 'engine stopped for the panel 1.x → not deploy-only' '0' "$DEPLOY_ONLY"
+expect '  → the engine is installed again' 'update 1' "$ENGINE_OP $REINSTALL"
+expect '  → and the run says why' \
+    "warn:The engine's install did not finish (it was stopped to put the panel 1.x back); installing it again before deploying ghcr.io/panelalpha/multi-server-business:v2.0.0" \
+    "$(grep '^warn:' "${WORK_DIR}/decide-stopped.out")"
+rm -f "${PANELALPHA_DIR}/engine-stopped-for-panel-1x"
+REINSTALL=0
+RESUMED_INSTALL=''
+DEPLOY_REPO_LABEL=''
+
 # Fresh host (no compose): leave DEPLOY_ONLY alone.
 rm -f "${PANELALPHA_DIR}/shared-hosting/docker-compose.yml"
 DEPLOY_ONLY=0

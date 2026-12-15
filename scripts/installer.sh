@@ -4782,7 +4782,9 @@ deploy_warning_of() { # <deploy output>
 
 # An earlier run stopped mid-redeploy can leave sysbox and the panel's account container stopped. The deploy starts
 # neither, so each plain re-run failed on the next one in turn. Started before the deploy: start, not restart, so
-# whatever still runs keeps its containers.
+# whatever still runs keeps its containers. A failed --import-1x that put the panel 1.x back (restore-panel-1x.sh)
+# removed the container instead: it is brought up again from the project's compose file, as
+# `pae project:dind:recover --recreate` does, without the redeploy from source that command adds; the deploy follows.
 wake_panel_project() {
     if systemctl cat sysbox.service >/dev/null 2>&1 &&
         { ! systemctl is-active --quiet sysbox-mgr || ! systemctl is-active --quiet sysbox-fs; }; then
@@ -4790,10 +4792,24 @@ wake_panel_project() {
         systemctl start sysbox 2>/dev/null ||
             echo_warning "Could not start sysbox; the deploy will fail until it runs (systemctl status sysbox-mgr sysbox-fs)"
     fi
-    if [ "$(docker inspect -f '{{.State.Running}}' "$PANEL_PROJECT" 2>/dev/null)" = false ]; then
+    local running compose_file="${PANELALPHA_DIR:-/opt/panelalpha}/shared-hosting/users/${PANEL_PROJECT}/docker-compose.yml"
+    running=$(docker inspect -f '{{.State.Running}}' "$PANEL_PROJECT" 2>/dev/null) || running=missing
+    if [ "$running" = false ]; then
         echo_info "The container of ${PANEL_PROJECT} is stopped; starting it before the deploy"
         docker start "$PANEL_PROJECT" >/dev/null 2>&1 ||
             echo_warning "Could not start the container of ${PANEL_PROJECT}; the deploy will fail until it runs (docker start ${PANEL_PROJECT})"
+    elif [ "$running" = missing ] && [ -f "$compose_file" ]; then
+        echo_info "The container of ${PANEL_PROJECT} is gone; bringing it up from its compose file before the deploy"
+        if ! (cd "${compose_file%/*}" && docker compose up -d) >/dev/null 2>&1; then
+            echo_warning "Could not bring the container of ${PANEL_PROJECT} back; the deploy will fail until it runs (pae project:dind:recover --project=${PANEL_PROJECT} --recreate)"
+            return 0
+        fi
+        local _
+        for _ in $(seq 1 30); do
+            docker exec "$PANEL_PROJECT" docker info >/dev/null 2>&1 && return 0
+            sleep 2
+        done
+        echo_warning "The container of ${PANEL_PROJECT} is back, but its Docker did not answer within a minute; the deploy may fail on it"
     fi
 }
 
@@ -5492,6 +5508,13 @@ stop_if_update_is_pointless() {
 # nothing is decided on a guess.
 engine_install_unfinished() {
     local status why=()
+    # restore-panel-1x.sh took the engine down and removed its accounts' containers to put the panel 1.x back on
+    # ports 80 and 443. Nothing else shows it: the stack had started before, so it is installed again, as an install
+    # that stopped early is.
+    if [ -e "$(engine_stopped_for_panel_1x)" ]; then
+        printf '%s' 'it was stopped to put the panel 1.x back'
+        return 0
+    fi
     if status=$(core_artisan migrate:status --no-ansi 2>&1); then
         printf '%s\n' "$status" | grep -q 'Pending' && why+=("database migrations pending")
     elif printf '%s\n' "$status" | grep -qi 'migration table not found\|no such table\|table .* doesn.t exist'; then
@@ -5505,6 +5528,11 @@ engine_install_unfinished() {
     [ "${#why[@]}" -gt 0 ] || return 0
     local IFS=','
     printf '%s' "${why[*]}" | sed 's/,/, /g'
+}
+
+# Left by restore-panel-1x.sh when it stops this engine; removed once the engine is installed again.
+engine_stopped_for_panel_1x() {
+    printf '%s' "${PANELALPHA_DIR:-/opt/panelalpha}/engine-stopped-for-panel-1x"
 }
 
 # True only when it is certain the engine's stack was never brought up: docker answers, there is no core container,
@@ -5943,6 +5971,7 @@ else
     echo_info "Installing PanelAlpha engine"
 fi
 install_panelalpha_engine
+rm -f "$(engine_stopped_for_panel_1x)"
 leave_engine_maintenance
 discard_engine_snapshot
 refresh_saved_installer

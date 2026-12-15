@@ -5,7 +5,8 @@
 #
 # The multi-server panel (/opt/panelalpha/app): an Engine installed on this host since is stopped first, because
 # both need ports 80 and 443: its containers and its accounts' containers go, its tree, data and images stay, and
-# `cd /opt/panelalpha/shared-hosting && docker compose up -d` starts it again. The firewall goes back to what it was
+# /opt/panelalpha/engine-stopped-for-panel-1x tells the installer's next run to install the Engine again (which starts
+# it and its host services) and to bring the panel's account container back before it deploys the panel. The firewall goes back to what it was
 # (the old panel ran without ufw), and the old panel starts on its own volumes.
 #
 # The single-server panel (/opt/panelalpha/app-lite) keeps its database in Engine 1.0's database-core: when the Engine
@@ -38,6 +39,9 @@ if [ "$APP" = /opt/panelalpha/app-lite ]; then
     fi
 elif [ -f "$ENGINE/docker-compose.yml" ]; then
     say "Stopping the Engine on this host and its accounts"
+    # For the installer's next run: the engine is to be installed again (its accounts' containers are gone), not
+    # only deployed into. The installer removes it once the engine runs.
+    date -u +%Y-%m-%dT%H:%M:%SZ >/opt/panelalpha/engine-stopped-for-panel-1x
     for dir in "$ENGINE"/users/*/; do
         [ -d "$dir" ] && docker rm -f "$(basename "$dir")" >/dev/null 2>&1 || true
     done
