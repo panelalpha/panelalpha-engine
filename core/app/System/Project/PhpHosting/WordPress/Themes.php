@@ -97,22 +97,68 @@ final class Themes
     }
 
     /**
+     * WordPress switches to a theme without loading it, so one whose PHP fails would take the site and every later
+     * WP-CLI call down: it is refused before the switch, as a plugin that fails is. A switch that fails because the
+     * active theme fails is made again without loading it, so such a theme can still be left and then deleted.
+     *
      * @return array{theme: string, message: string}
      */
     public function activate(string $slug): array
     {
-        $result = $this->cli->run(['theme', 'activate', WpCli::positional($slug)]);
-        $message = trim($result['stdout']);
+        $args = ['theme', 'activate', WpCli::positional($slug)];
+        $this->refuseIfItBreaksTheSite($slug);
+        $result = $this->cli->run($args);
         if ($result['exit_code'] === 0) {
-            // WP-CLI only warns, on stderr, when the theme is already the active one.
-            return $this->mutationBody($slug, $message !== '' ? $message : "Theme '{$slug}' is already active.");
+            return $this->activated($slug, $result);
         }
         // Concurrent activations of one theme can fail mid-switch while the theme ends up active.
         if ($this->cli->run(['theme', 'is-active', $slug])['exit_code'] === 0) {
             return $this->mutationBody($slug, "Theme '{$slug}' is already active.");
         }
+        $withoutActiveTheme = $this->cli->run([...$args, '--skip-themes']);
+        if ($withoutActiveTheme['exit_code'] === 0) {
+            return $this->activated($slug, $withoutActiveTheme);
+        }
 
         throw new Exception($this->cli->failureMessage($result));
+    }
+
+    /**
+     * @param  array{exit_code: int, stdout: string, stderr: string}  $result
+     * @return array{theme: string, message: string}
+     */
+    private function activated(string $slug, array $result): array
+    {
+        $message = trim($result['stdout']);
+
+        // WP-CLI only warns, on stderr, when the theme is already the active one.
+        return $this->mutationBody($slug, $message !== '' ? $message : "Theme '{$slug}' is already active.");
+    }
+
+    /**
+     * WordPress is loaded as if $slug were active, its parent included. A failure is the theme's only when WordPress
+     * loads without any theme; any other is left to the switch, which reports it.
+     */
+    private function refuseIfItBreaksTheSite(string $slug): void
+    {
+        $previewed = $this->cli->run(['theme', 'is-installed', $slug, '--exec='.self::previewing($slug)]);
+        if ($previewed['exit_code'] === 0) {
+            return;
+        }
+        if ($this->cli->run(['theme', 'is-installed', $slug, '--skip-themes'])['exit_code'] !== 0) {
+            return;
+        }
+
+        throw new Exception("Theme '{$slug}' was not activated: WordPress fails when it loads the theme.\n".$this->cli->failureMessage($previewed));
+    }
+
+    /** Run by WP-CLI before WordPress loads: the options naming the active theme read as $slug and its parent. */
+    public static function previewing(string $slug): string
+    {
+        $theme = var_export($slug, true);
+
+        return "WP_CLI::add_wp_hook('pre_option_stylesheet', static function () { return {$theme}; });"
+            ." WP_CLI::add_wp_hook('pre_option_template', static function () { return function_exists('wp_get_theme') ? wp_get_theme({$theme})->get_template() : false; });";
     }
 
     /**

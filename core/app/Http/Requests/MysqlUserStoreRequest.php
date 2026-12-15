@@ -2,17 +2,24 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ResolvesVaultFields;
 use App\Http\Requests\Concerns\ValidatesMysqlName;
 use Illuminate\Foundation\Http\FormRequest;
 
 class MysqlUserStoreRequest extends FormRequest
 {
+    use RefusesUnknownFields;
     use ResolvesVaultFields;
     use ValidatesMysqlName;
 
+    /**
+     * A `host` or `role` is not taken: the user would be created for any host with no grants instead. Refused before a
+     * vault reference is read, so a refused body uses no entry.
+     */
     protected function prepareForValidation(): void
     {
+        $this->refuseUnknownFields();
         $this->resolveVaultFields(['password']);
     }
 

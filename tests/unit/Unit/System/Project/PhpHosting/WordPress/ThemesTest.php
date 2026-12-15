@@ -93,11 +93,11 @@ class ThemesTest extends TestCase
         );
     }
 
-    public function test_activate_update_delete_pass_slug(): void
+    /** Activation loads the theme first; {@see ThemeActivateTest} covers its calls. */
+    public function test_update_delete_pass_slug(): void
     {
         foreach (
             [
-                'activate' => ['theme', 'activate', 'twentytwentyfour'],
                 'update' => ['theme', 'update', 'twentytwentyfour'],
                 'delete' => ['theme', 'delete', 'twentytwentyfour'],
             ] as $method => $prefix
