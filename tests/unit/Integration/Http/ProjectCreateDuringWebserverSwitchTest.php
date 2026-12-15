@@ -80,12 +80,31 @@ class ProjectCreateDuringWebserverSwitchTest extends TestCase
 
         $this->postJson('/api/projects', ['username' => 'switchuser', 'email' => 'a@example.com'])
             ->assertStatus(409)
-            ->assertJsonPath('problems.0.code', 'webserver_switching')
-            ->assertJsonPath('message', fn (string $message): bool => str_contains($message, 'try again in a minute'));
+            ->assertJsonPath('problems.0.code', 'webserver_switching');
 
         Queue::assertNothingPushed();
         $this->assertSame(0, User::query()->count());
         $this->assertSame(0, DB::table('tasks')->count());
+    }
+
+    /**
+     * A switch lasts from under a minute to several minutes (6 minutes measured with an image to pull), and a client
+     * that waited the minute the refusal promised was refused again: it names where the end can be read instead.
+     */
+    public function test_the_refusal_promises_no_wait_and_says_where_the_end_of_the_switch_is_read(): void
+    {
+        Queue::fake();
+
+        $response = $this->postJson('/api/projects', ['username' => 'switchuser', 'email' => 'a@example.com'])
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', 'webserver_switching');
+
+        foreach ([$response->json('message'), $response->json('problems.0.message'), $response->json('errors.webserver.0')] as $message) {
+            $this->assertIsString($message);
+            $this->assertStringNotContainsString('minute', $message);
+            $this->assertStringContainsString('latest_webserver_change', $message);
+            $this->assertStringContainsString('GET /api/system/info', $message);
+        }
     }
 
     public function test_a_copy_is_refused_before_it_looks_for_the_original(): void

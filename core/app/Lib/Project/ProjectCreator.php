@@ -51,6 +51,13 @@ use Illuminate\Validation\ValidationException;
  */
 class ProjectCreator
 {
+    /**
+     * A switch rebuilds every project, so it lasts from under a minute to several minutes: the refusal names no
+     * wait, only where the end of the switch can be read.
+     */
+    public const WEBSERVER_SWITCHING_MESSAGE = 'The PHP webserver is being switched; try again once the switch has '
+        .'finished (latest_webserver_change.finished_at in GET /api/system/info is set then).';
+
     /** The action a create's deploy is recorded under, on its task and in its log. */
     private const DEPLOY_ACTION = 'deploy';
 
@@ -95,11 +102,7 @@ class ProjectCreator
     public static function refuseWhileWebserverSwitches(): void
     {
         if (app(System::class)->isChangeWebserverScriptRunning()) {
-            throw ProblemException::conflict(
-                'webserver',
-                'webserver_switching',
-                'The PHP webserver is being switched; try again in a minute.',
-            );
+            throw ProblemException::conflict('webserver', 'webserver_switching', self::WEBSERVER_SWITCHING_MESSAGE);
         }
     }
 
