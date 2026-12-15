@@ -193,7 +193,7 @@ While it is suspended, an API or MCP token cannot change it: its files, database
 
 ## Maintenance mode
 
-Maintenance mode is the planned-work switch. nginx-proxy answers `503` with a maintenance page for the project's domains, sets `Retry-After`, and leaves the application's containers running. Unlike suspension it does not touch phpMyAdmin or the database. A suspended project shows the suspension page, whether it is in maintenance or not.
+Maintenance mode closes a project's sites for planned work. nginx-proxy answers `503` with a maintenance page for the project's domains and sets `Retry-After`, while the application's containers keep running. Unlike suspension it does not touch phpMyAdmin or the database. A suspended project shows the suspension page, whether it is in maintenance or not.
 
 A custom HTML page is optional; without one the engine serves its own. Visitors from listed IP addresses or CIDR ranges, and browsers holding the bypass cookie, reach the application instead. The cookie is returned when maintenance is turned on and can be rotated.
 
@@ -202,7 +202,9 @@ Put this project into maintenance mode until tomorrow at 06:00.
 Turn off maintenance mode for this project.
 ```
 
-`ends_at` is honoured to the minute by a scheduled command, so a window ends without another call. Projects in maintenance are skipped by the automatic health report, because the proxy's `503` is deliberate and not a fault. A Cloudflare tunnel of the project is sent through nginx-proxy while maintenance is on, so its visitors get the page too.
+What you should see: visitors get the maintenance page, and the answer carries the bypass cookie.
+
+A window with an end time (`ends_at`) closes on its own, to the minute, without another call. Projects in maintenance are skipped by the automatic health report, because the proxy's `503` is deliberate and not a fault. A Cloudflare tunnel of the project is sent through nginx-proxy while maintenance is on, so its visitors get the page too.
 
 Maintenance mode needs nginx-proxy in front of the site. With your own webserver at the edge (see [Request flow](request-flow.md#keep-your-webserver-at-the-edge)), a Docker or git project can still go into maintenance, because the internal nginx-proxy routes it; a PHP site is served by your webserver itself and answers `409`. This is not WordPress's own maintenance mode (`wp_maintenance_set`), which WordPress shows from inside the site.
 
@@ -238,9 +240,17 @@ An application reads its own project name from `GET /api/tokens/current`, which 
 
 ### Switching the panel's edition
 
-The one change a token may make to the panel's system project is to move it to another single-server edition: `PUT /system/panel-edition` with `{"edition": "single-server-pro"}`, or the `panel_edition_switch` tool. Only the panel's own token or a token with full access may call it. The edition is one of `single-server-community`, `single-server-pro` and `single-server-business`. The image is always `ghcr.io/panelalpha/<edition>` with the tag the panel runs now: no other image can be named, and a Multi Server panel is not switched. The answer is `202` with the run's `run_id`; the same edition, a running engine update or another switch is `409`.
+The panel the engine hosts can move to another single-server edition in place, with its data.
 
-The switch runs on the server in the background, as root, and takes a few minutes:
+```text
+Switch the panel on this PanelAlpha Engine to Single Server Pro.
+```
+
+What you should see: the switch starts in the background and takes a few minutes. Ask how it went afterwards.
+
+Over the API it is `PUT /system/panel-edition` with `{"edition": "single-server-pro"}`, or the `panel_edition_switch` tool. This is the one change a token may make to the panel's system project, and only the panel's own token or a token with full access may make it. The edition is one of `single-server-community`, `single-server-pro` and `single-server-business`. The image is always `ghcr.io/panelalpha/<edition>` with the tag the panel runs now: no other image can be named, and a Multi Server panel is not switched. The answer is `202` with the run's `run_id`. The same edition, a running engine update or another switch answers `409`.
+
+The switch runs on the server in the background:
 
 1. The panel stops for a few seconds while its data (`/app/data`) is saved under `/opt/panelalpha/backups/panel-edition/<run_id>/`. The last 3 snapshots are kept.
 2. The installer deploys the edition as `installer.sh --edition <edition> --allow-edition-change` would, with the Admin Area on port 8443 for a paid edition. The new panel moves its data across on its first start.
@@ -318,13 +328,29 @@ In PHP, read them with `getenv('PA_SMTP_HOST')` and `getenv('PA_SMTP_PORT')`. Th
 
 A project deployed from your own Docker Compose file receives both in `.env.panelalpha`, which the engine's app service loads after `.env`, so a value of either name in your own `.env` or in the project's environment variables does not replace it. Names starting with `PA_` belong to the engine here too.
 
-The relay takes up to 100 connections at once, at most 10 from one project's address, and keeps the last 10 for the engine and the panel it hosts, so a site that holds connections open slows only itself. A bounce the relay cannot deliver is dropped at the first queue run after an hour, and any other message frozen in its queue after a day.
+The relay takes up to 100 connections at once and at most 10 from one project's address. It keeps the last 10 for the engine and the panel it hosts, so a site that holds connections open slows only itself. A bounce the relay cannot deliver is dropped at the first queue run after an hour, and any other message frozen in its queue after a day.
 
 The address is only the relay. Whether the message arrives is decided by the outgoing-mail settings: the smarthost or relay configured for the server, and the sender domain's SPF, DKIM and DMARC records. Mail a domain has no records for is refused, bounced or filed as spam by the receiver.
 
-**A project sends mail only from its own domains.** The relay passes a project's message only when both its envelope sender and its `From:` address are at one of the project's own domains: its main domain, an alias or an additional domain, or a subdomain of one of them (`news.shop.example` for `shop.example`). A domain under the server's own sites base domain counts as the project's own. Anything else is refused with `550 Sender domain is not a domain of this project`, and the application sees the refusal at once. The relay changes no address: a message that passes keeps its envelope sender and its `From:`, `Reply-To:` and `Sender:` headers as the application wrote them. A message with more than one `From:` address is refused, and a bounce (an empty envelope sender) passes when its `From:` is the project's own. Three kinds of sender are never a project's, whatever the settings below say: a name under `panelalpha.online` or `panelalpha.direct`, zones many unrelated servers share, even when it is the project's own domain; the server's own sending name; and any domain of a system project, such as the panel the engine hosts, so no site can send as the panel's own notification address.
+**A project sends mail only from its own domains.** The relay passes a project's message only when both its envelope sender and its `From:` address are at one of the project's own domains: its main domain, an alias or an additional domain, or a subdomain of one of them (`news.shop.example` for `shop.example`). A domain under the server's own sites base domain counts as the project's own. Anything else is refused with `550 Sender domain is not a domain of this project`, and the application sees the refusal at once. The relay changes no address: a message that passes keeps its envelope sender and its `From:`, `Reply-To:` and `Sender:` headers as the application wrote them. A message with more than one `From:` address is refused, and a bounce (an empty envelope sender) passes when its `From:` is the project's own. Three kinds of sender are never a project's, whatever the settings below say:
 
-The engine itself and a system project keep their senders as before. A sender at a system project's own domain leaves unchanged when the engine can show the domain is this server's: it is below the server's sites base domain or its own name, a tunnel of the project holds it, or its A or AAAA record names one of this server's addresses (asked at most every 10 minutes). Any other sender of theirs leaves at the server's own sending name: the sender domain set in the server's mail settings, else the name the server's own certificate is issued for, else the address-derived `.panelalpha.direct` name of the server. A server with none of the three sends as `panelalpha-sender.invalid`, a reserved name no receiver accepts.
+- A name under `panelalpha.online` or `panelalpha.direct`, zones many unrelated servers share, even when it is the project's own domain.
+- The server's own sending name.
+- Any domain of a system project, such as the panel the engine hosts, so no site can send as the panel's own notification address.
+
+The engine itself and a system project follow their own rule. A sender at a system project's own domain leaves unchanged when the engine can show the domain is this server's:
+
+- It is below the server's sites base domain or the server's own name.
+- A tunnel of the project holds it.
+- Its A or AAAA record names one of this server's addresses (checked at most every 10 minutes).
+
+Any other sender of theirs leaves at the server's own sending name. That is the first of these the server has:
+
+1. The sender domain set in the server's mail settings.
+2. The name the server's own certificate is issued for.
+3. The server's `.panelalpha.direct` name, derived from its address.
+
+A server with none of the three sends as `panelalpha-sender.invalid`, a reserved name no receiver accepts.
 
 The relay learns a project's domains and address as soon as a domain is added, removed or given an alias, and when the project starts, stops, is deleted, suspended or unsuspended; every minute it checks all of them again. A suspended project sends from none of its domains: its mail is refused until it is unsuspended.
 

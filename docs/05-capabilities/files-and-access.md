@@ -78,7 +78,7 @@ An upload keeps the permissions the file has on your computer. A file only you c
 
 The name must be a plain file name, with no folder part. PHP keeps only the part after the last `/` or `\` of a multipart file name, so the engine refuses a name such as `sub\upload.txt` with `file_name_changed` and writes nothing, rather than replace another file of the shortened name.
 
-A name that is not valid UTF-8 (a raw `0xFF` byte, say) is refused with `file_name_not_utf8` and nothing is written: the listing could only show it with U+FFFD in place of those bytes, which is not the name on disk, so the file could not be opened, renamed or deleted through the API afterwards.
+A name that is not valid UTF-8 (a raw `0xFF` byte, say) is refused with `file_name_not_utf8` and nothing is written, because the file could not be opened, renamed or deleted through the API afterwards.
 
 ## Troubleshooting
 
@@ -203,7 +203,7 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIApWAkKVzgReKYul8SQpaYM0MJfdnc92MJi/XNWjUoKh
 Delete it afterwards.
 ```
 
-Mode: full. Tools: `sftp_account_create`, `sftp_account_list`, `sftp_account_update` with `auth_method` set to `public_key` and the key as `public_key`, `sftp_account_delete`. Check: an SFTP account name is the project's name, an underscore and a suffix (`tshop_sftp1`), a suffix alone gets the prefix added, and a login over 32 characters is refused. After the update the account accepts the key and not the password. The key is one line of a `.pub` file: Ed25519, ECDSA, a security-key form of either, or RSA of at least 2048 bits, with an optional comment that may have spaces (`Jan Kowalski@laptop`). A shorter RSA key is refused as `ssh_key_too_weak`, a DSA key as `ssh_key_type_not_accepted`, and a line whose key data is not a key of its type as `ssh_key_corrupt`. Prefer SFTP in the answer over plain FTP.
+Mode: full. Tools: `sftp_account_create`, `sftp_account_list`, `sftp_account_update` with `auth_method` set to `public_key` and the key as `public_key`, `sftp_account_delete`. Check: an SFTP account name is the project's name, an underscore and a suffix (`tshop_sftp1`), a suffix alone gets the prefix added and a login over 32 characters is refused. After the update the account accepts the key and not the password. The key is one line of a `.pub` file: Ed25519, ECDSA, a security-key form of either, or RSA of at least 2048 bits, with an optional comment that may have spaces (`Jan Kowalski@laptop`). A shorter RSA key is refused as `ssh_key_too_weak`, a DSA key as `ssh_key_type_not_accepted` and a line whose key data is not a key of its type as `ssh_key_corrupt`. Prefer SFTP in the answer over plain FTP.
 
 **End SFTP sessions**
 

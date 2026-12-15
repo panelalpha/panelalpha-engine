@@ -60,7 +60,7 @@ Export the database shop on this project to a file.
 You get `~/exports/<database>-<timestamp>.sql.gz`, a gzip dump of that one database, as the project's own file. It is owned by the project's account and readable by it alone, so it counts against the project's disk space, and you download it the same way as any other file of the project: over SFTP, or with `pae project:file:download`. One table only:
 
 ```text
-Export just the wp_posts table of the database shop on this project.
+Export only the wp_posts table of the database shop on this project.
 ```
 
 The export runs as a task, so it needs a project that is not deploying or busy with another job, and it holds the project's deploy lock while the dump is read: a rename, a push or a deploy that would move the data is refused until it finishes. An export that fails leaves no file behind, and one that would not fit on the disk is refused before it starts. Delete the dumps you no longer need: the engine does not remove them.
@@ -211,9 +211,9 @@ Upload shop.sql to tshop and import it into the database shop. Then list the
 tables it holds.
 ```
 
-Mode: modify. Tools: `file_upload`, `mysql_database_import`, `task_get`. Check: the import runs as a task and finishes, the dump's tables are in shop, and a file outside the project's home, or a database of another project, is refused before anything runs. The dump is read as the project's own account and imported with the project's phpMyAdmin account, which every DEFINER in it is given to and which holds only the database being imported into until the import ends, so it cannot reach another database, of this project or another; a file the account cannot read fails the task naming the file; a compressed `.sql.gz` has to be unpacked first, which `file_unzip` does. A dump that runs `LOAD DATA LOCAL INFILE` fails by name: an import reads no file of the server. The task's log lists the tables with their rows and the warnings MySQL gave.
+Mode: modify. Tools: `file_upload`, `mysql_database_import`, `task_get`. Check: the import runs as a task and finishes, the dump's tables are in shop and a file outside the project's home, or a database of another project, is refused before anything runs. The dump is read as the project's own account and imported with the project's phpMyAdmin account, which every DEFINER in it is given to and which holds only the database being imported into until the import ends, so it cannot reach another database, of this project or another; a file the account cannot read fails the task naming the file; a compressed `.sql.gz` has to be unpacked first, which `file_unzip` does. A dump that runs `LOAD DATA LOCAL INFILE` fails by name: an import reads no file of the server. The task's log lists the tables with their rows and the warnings MySQL gave.
 
-**Take a dump out**
+**Export a database**
 
 ```text
 Export the database shop on tshop to a file, then download it.
