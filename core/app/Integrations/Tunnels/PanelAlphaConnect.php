@@ -290,12 +290,7 @@ class PanelAlphaConnect
     {
         $path = self::assertPanelAlphaOnlineHostname($hostname);
 
-        $targetIp = trim((string) Setting::get('default_ipv4'));
-        if ($targetIp === '' || filter_var($targetIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
-            throw new PanelAlphaException(
-                'default_ipv4 must be set to a valid IPv4 before creating a PanelAlpha Online tunnel.'
-            );
-        }
+        $targetIp = self::targetIpv4();
 
         $targetDomain = $forwardDomain ? strtolower(trim((string) $domain->domain)) : self::pathFqdnFromHostname($hostname);
         $connect = new self;
@@ -308,6 +303,29 @@ class PanelAlphaConnect
         }
 
         return self::recordPanelAlphaTunnel($user, $domain, $created + ['target_ip' => $targetIp, 'target_domain' => $targetDomain]);
+    }
+
+    /**
+     * The address the proxy forwards a tunnel to. A private one is refused: the proxy cannot reach it, so the name
+     * would only ever show the proxy's error page.
+     */
+    public static function targetIpv4(): string
+    {
+        $targetIp = trim((string) Setting::get('default_ipv4'));
+        if ($targetIp === '' || filter_var($targetIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+            throw new PanelAlphaException(
+                'default_ipv4 must be set to a valid IPv4 before creating a PanelAlpha Online tunnel.'
+            );
+        }
+        if (! DomainPlan::hasPublicIpv4(['default_ipv4' => $targetIp])) {
+            throw new PanelAlphaException(
+                "PanelAlpha Online tunnels need a public IPv4 on this engine, and default_ipv4 is {$targetIp}, an "
+                .'address the proxy cannot reach from the internet. Set default_ipv4 to a public address of this host, '
+                .'or use a Cloudflare tunnel, which this host dials out to.'
+            );
+        }
+
+        return $targetIp;
     }
 
     /**

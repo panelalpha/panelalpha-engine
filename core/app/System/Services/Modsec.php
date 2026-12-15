@@ -237,6 +237,8 @@ class Modsec
 
     private function switchRuleset(string $name, bool $enabled): void
     {
+        // The request may have read the settings before it waited for the lock.
+        Setting::flushCache();
         $previous = Setting::getModsecConfig()['enabled_rulesets'];
         if (in_array($name, $previous, true) === $enabled) {
             return;

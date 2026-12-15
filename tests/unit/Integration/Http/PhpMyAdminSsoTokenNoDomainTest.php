@@ -52,4 +52,19 @@ class PhpMyAdminSsoTokenNoDomainTest extends TestCase
         $token = MysqlSsoToken::query()->sole();
         $this->assertSame("https://shop.test/phpmyadmin/signon.php?pmassotoken={$token->token}", $url);
     }
+
+    /** Two tabs, or a double click: the link opened second must not turn the first into an "already used" page. */
+    public function test_a_second_link_leaves_the_first_one_usable(): void
+    {
+        $this->makeMainDomain($this->makeUser('alice', ['template' => 'dind']), 'shop.test');
+
+        $first = $this->postJson('/api/projects/alice/mysql/phpmyadmin-sso-token')->assertSuccessful()->json('data.url');
+        $second = $this->postJson('/api/projects/alice/mysql/phpmyadmin-sso-token')->assertSuccessful()->json('data.url');
+
+        $this->assertNotSame($first, $second);
+        foreach ([$first, $second] as $url) {
+            parse_str((string) parse_url((string) $url, PHP_URL_QUERY), $query);
+            $this->assertNotNull(MysqlSsoToken::claim((string) $query['pmassotoken']), (string) $url);
+        }
+    }
 }

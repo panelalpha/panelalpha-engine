@@ -72,6 +72,15 @@ class SecretVaultControllerGlobalTest extends VaultTestCase
         $this->mint(['type' => 'git_token', 'expires_in' => 10]);
     }
 
+    /** One that overflows the stored date would make an entry that is expired from the start. */
+    public function test_an_expiry_beyond_ten_years_is_rejected(): void
+    {
+        $this->assertNotNull($this->mint(['type' => 'git_token', 'expires_in' => 10 * 365 * 86400])['expires_at']);
+
+        $this->expectException(ValidationException::class);
+        $this->mint(['type' => 'git_token', 'expires_in' => 1000000000000]);
+    }
+
     public function test_an_unknown_scope_is_rejected(): void
     {
         $this->expectException(ValidationException::class);

@@ -105,7 +105,7 @@ class VaultFormController
     /** Whether this page will still take a paste. */
     private function closed(SecretVaultEntry $entry): bool
     {
-        return $entry->linkExpired();
+        return $entry->linkExpired() || $entry->expired();
     }
 
     /**
@@ -132,7 +132,7 @@ class VaultFormController
 
     private function expired(SecretVaultEntry $entry): View
     {
-        $at = $entry->link_expires_at;
+        $at = $entry->expired() ? $entry->expires_at : $entry->link_expires_at;
 
         return $this->unavailable(
             'This link expired',

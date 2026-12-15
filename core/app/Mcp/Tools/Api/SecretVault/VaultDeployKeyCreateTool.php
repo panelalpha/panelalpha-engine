@@ -55,7 +55,7 @@ class VaultDeployKeyCreateTool extends ApiTool
             'project' => $schema->string()->description('A `project` key\'s owner from the start; omitted, the first project created with it owns it.'),
             'purpose' => $schema->string()->max(255)->description('Free text shown in listings, to tell keys apart. Example: shop repository.'),
             'host' => $schema->string()->max(260)->description('A git server other than github.com, gitlab.com or bitbucket.org, whose SSH host keys are pinned now. Example: git.example.com:2222.'),
-            'expires_in' => $schema->integer()->min(60)->description('Seconds until the vault entry expires and is deleted; omitted, never. A project already using the key keeps it.'),
+            'expires_in' => $schema->integer()->min(60)->max(315360000)->description('Seconds until the vault entry expires and is deleted; omitted, never. A project already using the key keeps it.'),
         ];
     }
 }

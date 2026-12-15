@@ -9,11 +9,14 @@ use App\System\Services\Webserver;
 use App\System\Services\Webserver\WebserverInterface;
 use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Process\Process;
+use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 class ModsecRulesetSwitchTest extends TestCase
 {
+    use InMemoryDatabase;
+
     private string $root;
 
     /** @var object{applies: int, lockFreeDuringApply: list<bool>} */
@@ -69,6 +72,29 @@ class ModsecRulesetSwitchTest extends TestCase
         $this->assertSame([false], $this->probe->lockFreeDuringApply);
         $this->assertSame(['owasp-crs', 'panelalpha-wordpress'], Setting::getModsecConfig()['enabled_rulesets']);
         $this->assertTrue(Cache::lock(Modsec::RULESETS_LOCK, 1)->get());
+    }
+
+    /**
+     * Another request switched a rule set while this one waited for the lock; the settings this one read before
+     * waiting must not write that switch away.
+     */
+    public function test_a_switch_made_while_waiting_for_the_lock_is_kept(): void
+    {
+        Setting::clearRuntimeSettings();
+        $this->bootInMemoryDatabase();
+        Setting::set('modsec', json_encode(['mode' => 'on', 'enabled_rulesets' => ['owasp-crs', 'panelalpha-wordpress']]));
+        $modsec = $this->modsec(failures: 0);
+
+        $this->assertSame(['owasp-crs', 'panelalpha-wordpress'], Setting::getModsecConfig()['enabled_rulesets']);
+        Setting::query()->where('name', 'modsec')->update([
+            'value' => json_encode(['mode' => 'on', 'enabled_rulesets' => ['panelalpha-wordpress']]),
+        ]);
+
+        $modsec->setRulesetEnabled('panelalpha-wordpress', false);
+
+        Setting::flushCache();
+        $this->assertSame([], Setting::getModsecConfig()['enabled_rulesets']);
+        $this->assertStringNotContainsString('rulesets/owasp-crs/', $this->mainConf());
     }
 
     public function test_switching_to_the_current_state_applies_nothing(): void

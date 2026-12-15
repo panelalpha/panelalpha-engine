@@ -146,6 +146,18 @@ class VaultFormPageTest extends VaultTestCase
         $response->assertDontSee('ghp_first');
     }
 
+    /** The secret's own expiry closes the form too, not only the link's hour: a paste there would be dropped. */
+    public function test_a_secret_past_its_expiry_offers_no_form(): void
+    {
+        [, $ref] = $this->entry(['expires_at' => now()->subMinute()]);
+
+        $response = $this->page($ref);
+
+        $response->assertOk();
+        $response->assertSee('This link expired');
+        $response->assertDontSee('name="secret"', false);
+    }
+
     public function test_a_paste_to_an_expired_entry_stores_nothing(): void
     {
         [$entry, $ref] = $this->entry(['link_expires_at' => now()->subMinute()]);

@@ -21,6 +21,9 @@ class SecretMinter
     /** Shorter than this and the secret could expire before anyone pastes it. */
     public const MIN_EXPIRY_SECONDS = 60;
 
+    /** Ten years; far larger values overflow the stored date and make an entry that is expired from the start. */
+    public const MAX_EXPIRY_SECONDS = 315360000;
+
     /**
      * A new slot of `$type`, and the raw ref of its paste URL.
      *
@@ -66,6 +69,11 @@ class SecretMinter
         if ($expiresIn !== null && $expiresIn < self::MIN_EXPIRY_SECONDS) {
             throw ValidationException::withMessages([
                 'expires_in' => 'A secret must live at least '.self::MIN_EXPIRY_SECONDS.' seconds.',
+            ]);
+        }
+        if ($expiresIn !== null && $expiresIn > self::MAX_EXPIRY_SECONDS) {
+            throw ValidationException::withMessages([
+                'expires_in' => 'A secret can live at most '.self::MAX_EXPIRY_SECONDS.' seconds (ten years).',
             ]);
         }
     }

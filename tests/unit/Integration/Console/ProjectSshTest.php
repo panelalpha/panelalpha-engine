@@ -8,6 +8,7 @@ use App\System\Project\Dind\ShellOperations;
 use App\System\Project\PhpHosting;
 use Illuminate\Support\Facades\Route as RouteFacade;
 use Illuminate\Support\Facades\Validator;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 /**
@@ -67,16 +68,30 @@ class ProjectSshTest extends TestCase
 
         $this->assertSame('ls -la', $compose('ls -la', null));
         $this->assertSame('ls -la', $compose('ls -la', ''));
-        $this->assertSame('cd ' . escapeshellarg('/home/demo/project') . ' && ls -la', $compose('ls -la', '/home/demo/project'));
+        $this->assertSame('cd -- ' . escapeshellarg('/home/demo/project') . ' || exit; ls -la', $compose('ls -la', '/home/demo/project'));
 
         // A cwd carrying shell syntax stays one argument to cd, so the worst
         // it can do is fail to change directory.
-        $this->assertSame('cd ' . escapeshellarg('/tmp; rm -rf /') . ' && ls', $compose('ls', '/tmp; rm -rf /'));
-        $this->assertSame('cd ' . escapeshellarg("/tmp'x") . ' && ls', $compose('ls', "/tmp'x"));
+        $this->assertSame('cd -- ' . escapeshellarg('/tmp; rm -rf /') . ' || exit; ls', $compose('ls', '/tmp; rm -rf /'));
+        $this->assertSame('cd -- ' . escapeshellarg("/tmp'x") . ' || exit; ls', $compose('ls', "/tmp'x"));
+    }
 
-        // && and not ; - a missing directory must stop the command.
-        $this->assertStringContainsString(' && ', $compose('ls', '/nope'));
-        $this->assertStringNotContainsString('; ls', $compose('ls', '/nope'));
+    /** A list of commands after a failed cd ran in the home directory and answered exit 0. */
+    public function test_an_unusable_working_directory_stops_every_part_of_the_command(): void
+    {
+        $home = sys_get_temp_dir() . '/pa-ssh-cwd-' . bin2hex(random_bytes(4));
+        mkdir($home);
+        try {
+            foreach ([$home . '/missing', '-P'] as $cwd) {
+                $process = new Process(['bash', '-c', ShellOperations::composeShellCommand('echo first; echo second | cat', $cwd)], $home);
+                $process->run();
+
+                $this->assertNotSame(0, $process->getExitCode(), $cwd);
+                $this->assertSame('', $process->getOutput(), $cwd);
+            }
+        } finally {
+            rmdir($home);
+        }
     }
 
     /**

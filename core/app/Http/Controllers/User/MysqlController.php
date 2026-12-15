@@ -70,17 +70,15 @@ class MysqlController extends Controller
         $this->refuseSuspendedProject($user);
         $domain = $user->getMainDomain() ?? abort(404, 'Not found');
 
-        $token = $this->replaceSsoToken($user);
+        $token = $this->mintSsoToken($user);
         $url = "https://{$domain->domain}/phpmyadmin/signon.php?pmassotoken={$token->token}";
 
         return new JsonResponse(['data' => ['url' => $url]]);
     }
 
-    /** The project's only SSO token: any earlier one is revoked. */
-    private function replaceSsoToken(User $user): MysqlSsoToken
+    /** Earlier unspent links stay valid: each is single-use and short-lived, and a second tab must not break the first. */
+    private function mintSsoToken(User $user): MysqlSsoToken
     {
-        $user->mysqlSsoTokens()->delete();
-
         return MysqlSsoToken::create([
             'user_id' => $user->id,
             'token' => Str::random(64),

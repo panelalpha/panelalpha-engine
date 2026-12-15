@@ -41,6 +41,9 @@ class TunnelManager
 
     private const CREATE_LOCK_SECONDS = 60;
 
+    /** Siblings (`api-<name>` and the like) one project may hold; labels are fleet-wide, so this stays small. */
+    public const MAX_SIBLING_LABELS = 5;
+
     /**
      * Everything that must hold before a tunnel is worth attempting, shared by the API and the console command,
      * which fails before its confirmation prompt. Returns the normalised pair.
@@ -92,9 +95,91 @@ class TunnelManager
         }
         if ($provider === Tunnel::PROVIDER_PANELALPHA) {
             PanelAlphaConnect::assertPanelAlphaOnlineHostname($hostname);
+            PanelAlphaConnect::targetIpv4();
+            self::assertProjectsOwnLabel($user, $domain, $hostname);
         }
 
         return [$hostname, $provider];
+    }
+
+    /**
+     * Labels are fleet-wide, so a project gets only names built from its own: the project or domain name, a sibling
+     * (`api-<name>`), a suffixed one (`<name>-<suffix>`) or an allocated preview label, with a cap on siblings.
+     */
+    private static function assertProjectsOwnLabel(User $user, Domain $domain, string $hostname): void
+    {
+        $label = (string) PanelAlphaConnect::pathFromHostname($hostname);
+        if (self::isPreviewLabel($label)) {
+            return;
+        }
+
+        $names = self::projectNames($user, $domain);
+        if (in_array($label, $names, true)) {
+            return;
+        }
+        if (! self::isSiblingOf($label, $names)) {
+            throw new PanelAlphaException(
+                "Hostname '{$hostname}' is not a name of this project. Use ".implode(' or ', array_map(
+                    static fn (string $name): string => "{$name}.".PanelAlphaConnect::PARENT_DOMAIN,
+                    $names
+                )).", a sibling such as api-{$names[0]}.".PanelAlphaConnect::PARENT_DOMAIN
+                .', or omit the hostname for an allocated preview name.'
+            );
+        }
+
+        $siblings = Tunnel::query()
+            ->where('user_id', $user->id)
+            ->where('provider', Tunnel::PROVIDER_PANELALPHA)
+            ->with('domain')
+            ->get()
+            ->filter(static function (Tunnel $tunnel) use ($user): bool {
+                $own = (string) PanelAlphaConnect::pathFromHostname((string) $tunnel->hostname);
+                $domain = $tunnel->domain;
+
+                return ! self::isPreviewLabel($own)
+                    && ! in_array($own, $domain instanceof Domain ? self::projectNames($user, $domain) : [], true);
+            })
+            ->count();
+        if ($siblings >= self::MAX_SIBLING_LABELS) {
+            throw new PanelAlphaException(
+                'This project already has '.self::MAX_SIBLING_LABELS.' sibling *.'.PanelAlphaConnect::PARENT_DOMAIN
+                .' names. Delete one before adding another.'
+            );
+        }
+    }
+
+    private static function isPreviewLabel(string $label): bool
+    {
+        return preg_match('/^'.self::PREVIEW_LABEL_PREFIX.'[a-z0-9]{'.self::PREVIEW_LABEL_LENGTH.'}$/', $label) === 1;
+    }
+
+    /** @param  list<string>  $names */
+    private static function isSiblingOf(string $label, array $names): bool
+    {
+        foreach ($names as $name) {
+            if (str_ends_with($label, '-'.$name) || str_starts_with($label, $name.'-')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The domain's own label (`shop` for shop.panelalpha.online, `shop-example-com` for shop.example.com) and the
+     * project's username.
+     *
+     * @return non-empty-list<string>
+     */
+    private static function projectNames(User $user, Domain $domain): array
+    {
+        $domainName = strtolower(rtrim(trim((string) $domain->domain), '.'));
+        $names = [
+            PanelAlphaConnect::pathFromHostname($domainName) ?? trim((string) preg_replace('/[^a-z0-9]+/', '-', $domainName), '-'),
+            trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower((string) $user->username)), '-'),
+        ];
+
+        return array_values(array_unique(array_filter($names, static fn (string $name): bool => $name !== '')));
     }
 
     public static function createTunnel(

@@ -451,7 +451,8 @@ final class ShellOperations
             return $command;
         }
 
-        return 'cd '.escapeshellarg($cwd).' && '.$command;
+        // Not `cd x && a; b`: b would still run, in the home directory, when cd fails.
+        return 'cd -- '.escapeshellarg($cwd).' || exit; '.$command;
     }
 
     /**

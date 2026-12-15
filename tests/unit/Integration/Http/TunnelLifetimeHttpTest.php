@@ -56,7 +56,7 @@ class TunnelLifetimeHttpTest extends TestCase
         $response->assertJsonPath('data.valid_until', null);
     }
 
-    public function test_a_tunnel_to_a_private_address_says_the_proxy_cannot_reach_it(): void
+    public function test_a_tunnel_to_a_private_address_is_refused_before_connect_hears_of_it(): void
     {
         Setting::setRuntimeSettings(['license_key' => 'K', 'default_ipv4' => TestNetwork::private(25)]);
         $this->fakeConnect();
@@ -65,8 +65,10 @@ class TunnelLifetimeHttpTest extends TestCase
             'hostname' => 'shop.panelalpha.online',
         ]);
 
-        $response->assertStatus(201);
-        $this->assertStringContainsString(TestNetwork::private(25).', an address it cannot reach', (string) $response->json('warnings.0'));
+        $response->assertStatus(422);
+        $this->assertStringContainsString('default_ipv4 is '.TestNetwork::private(25).', an address the proxy cannot reach', (string) $response->json('errors.hostname.0'));
+        Http::assertNothingSent();
+        $this->assertSame(0, Tunnel::query()->count());
     }
 
     public function test_a_tunnel_to_a_public_address_has_no_warning(): void

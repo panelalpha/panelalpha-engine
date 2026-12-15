@@ -579,7 +579,7 @@ class FileAndSshCommandsTest extends TestCase
         ]);
         $this->assertSame([[
             'pa-root', 'account-container.exec', '--', self::USER, '', '', '0',
-            'su', '-s', '/bin/bash', '-l', self::USER, '-c', 'exec timeout -k 5 30 bash -c ' . escapeshellarg("cd '/home/clidemo/project' && ls | wc -l"),
+            'su', '-s', '/bin/bash', '-l', self::USER, '-c', 'exec timeout -k 5 30 bash -c ' . escapeshellarg("cd -- '/home/clidemo/project' || exit; ls | wc -l"),
         ]], $this->calls());
     }
 

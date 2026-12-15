@@ -77,6 +77,7 @@ class SecretVaultController extends Controller
                 new OA\Property(
                     property: 'expires_in',
                     type: 'integer',
+                    maximum: SecretMinter::MAX_EXPIRY_SECONDS,
                     minimum: 60,
                     description: 'Seconds until the secret expires. After that it is refused and deleted, with '
                         .'no one having to remove it. Omitted, it never expires. A project that already used '
@@ -160,7 +161,7 @@ class SecretVaultController extends Controller
                 new OA\Property(property: 'project', type: 'string', nullable: true, description: 'A `project` key\'s owner from the start; omitted, the first project created with it owns it.'),
                 new OA\Property(property: 'purpose', type: 'string', nullable: true, maxLength: 255, example: 'shop repository', description: 'Free text shown in listings, to tell keys apart.'),
                 new OA\Property(property: 'host', type: 'string', nullable: true, maxLength: 260, example: 'git.example.com:2222', description: 'A git server other than github.com, gitlab.com or bitbucket.org, whose SSH host keys are pinned now.'),
-                new OA\Property(property: 'expires_in', type: 'integer', nullable: true, minimum: 60, description: 'Seconds until the vault entry expires and is deleted; omitted, never. A project already using the key keeps it.'),
+                new OA\Property(property: 'expires_in', type: 'integer', nullable: true, maximum: SecretMinter::MAX_EXPIRY_SECONDS, minimum: 60, description: 'Seconds until the vault entry expires and is deleted; omitted, never. A project already using the key keeps it.'),
             ],
         )),
         responses: [
