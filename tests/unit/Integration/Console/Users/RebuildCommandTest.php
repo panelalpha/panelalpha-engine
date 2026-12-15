@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\Process\Process;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingSystem;
 use Tests\TestCase;
@@ -348,7 +349,7 @@ class RebuildCommandTest extends TestCase
         $member = static fn (string $name): array => [[PHP_BINARY, base_path('artisan'), 'project:rebuild', "--project={$name}",
             '--webserver-switch', '--switch-member', '--wipe-vhosts-dir'], 2];
         $this->assertSame([$member('alice'), $member('bob'), $member('carol')], $this->started);
-        $dirs = array_values(array_filter($this->calls, static fn ($call): bool => is_string($call) && str_starts_with($call, 'rm -rf')));
+        $dirs = array_values(array_filter($this->calls, static fn ($call): bool => str_contains(self::commandLine($call), '/vhosts')));
         $this->assertCount(1, $dirs, 'the vhosts directory is wiped once, by the switch');
         $this->assertSame(1, count(array_keys($this->calls, 'host vhosts', true)), 'and the host rendered once');
         $this->assertSame('host vhosts', $this->calls[array_key_last($this->calls)]);
@@ -605,7 +606,44 @@ class RebuildCommandTest extends TestCase
         $this->assertSame(0, $this->rebuild(['--project' => 'bob', '--wipe-vhosts-dir' => true]));
 
         $dir = app(System::class)->engineDirPath().'/webserver-config/nginx-proxy/vhosts';
-        $this->assertSame(['bob wipe configs', 'bob rebuild', "rm -rf {$dir}/* {$dir}/.[!.]* {$dir}/..?*", 'host vhosts'], $this->calls);
+        $this->assertCount(4, $this->calls);
+        $this->assertSame(['bob wipe configs', 'bob rebuild'], array_slice($this->calls, 0, 2));
+        $this->assertStringContainsString($dir, self::commandLine($this->calls[2]));
+        $this->assertSame('host vhosts', $this->calls[3]);
+    }
+
+    /**
+     * The wipe that ends a switch ran before the render that ends it, and every site was without its vhost until the
+     * render wrote it again: a webserver reloaded in between (OpenLiteSpeed drops a vhost whose file is gone) answered
+     * 404 for those sites. A stored domain's vhost stays for the render to write in place; everything else goes.
+     */
+    public function test_the_wipe_keeps_each_stored_domains_vhost_for_the_render_to_write_again(): void
+    {
+        $this->assertSame(0, $this->rebuild(['--project' => 'bob', '--wipe-vhosts-dir' => true]));
+
+        $dir = app(System::class)->engineDirPath().'/webserver-config/nginx-proxy/vhosts';
+        $wipe = array_values(array_filter($this->calls, static fn ($call): bool => str_contains(self::commandLine($call), $dir)));
+        $this->assertCount(1, $wipe);
+
+        $vhosts = sys_get_temp_dir().'/pa-rebuild-vhosts-'.bin2hex(random_bytes(4));
+        mkdir($vhosts.'/leftover-dir', 0777, true);
+        foreach (['alice.example.test.conf', 'gone.example.test.conf', 'app-lite.conf', '.hidden', 'leftover-dir/file'] as $file) {
+            file_put_contents("{$vhosts}/{$file}", 'x');
+        }
+
+        $command = str_replace($dir, $vhosts, $wipe[0]);
+        $this->assertStringNotContainsString($dir, self::commandLine($command));
+
+        try {
+            $process = is_array($command) ? new Process(array_values($command)) : Process::fromShellCommandline($command);
+            $process->run();
+            $left = array_values(array_diff(scandir($vhosts) ?: [], ['.', '..']));
+        } finally {
+            exec('rm -rf '.escapeshellarg($vhosts));
+        }
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame(['alice.example.test.conf'], $left);
     }
 
     public function test_a_failed_wipe_of_the_directory_still_rebuilds_the_host_vhosts(): void
@@ -625,5 +663,11 @@ class RebuildCommandTest extends TestCase
 
         $this->assertSame(['alice rebuild', 'bob rebuild', 'host vhosts'], $this->calls);
         $this->assertStringContainsString('alice rebuild failed', $this->printed);
+    }
+
+    /** @param  string|array<int, string>  $call */
+    private static function commandLine(string|array $call): string
+    {
+        return is_array($call) ? implode(' ', $call) : $call;
     }
 }

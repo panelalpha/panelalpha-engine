@@ -930,7 +930,12 @@ class DomainController extends Controller
         });
 
         try {
-            $this->createOnHost($domain, $user, $params);
+            // A switch started after the check above would move the webserver links under this create, and its reload
+            // would fail. Switches start under this lock, so a check made here holds until the create is done.
+            VhostLock::run(function () use ($domain, $user, $params): void {
+                self::refuseWhileWebserverSwitches();
+                $this->createOnHost($domain, $user, $params);
+            });
         } catch (\Exception $e) {
             $domain->delete();
             throw $e;

@@ -17,6 +17,7 @@ use App\Jobs\DeleteBackup;
 use App\Jobs\RestoreBackup;
 use App\Lib\Backup\BackupUse;
 use App\Lib\Project\ClassicAppType;
+use App\Lib\Project\ProjectCreator;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\ProjectRestore;
 use App\Models\Backup as BackupRecord;
@@ -26,6 +27,7 @@ use App\Models\User;
 use App\OpenApi\ApiDefinitions;
 use App\System\Project\Backup\ItemFilter;
 use App\System\Projects;
+use App\System\Services\Webserver\PhpServer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use OpenApi\Attributes as OA;
@@ -91,7 +93,7 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Backup accepted', content: new OA\JsonContent(ref: '#/components/schemas/Backup')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: ApiDefinitions::BUSY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: ApiDefinitions::BUSY_RESPONSE.', or, for a PHP hosting project, the PHP webserver is being switched (problems[].code webserver_switching; nothing was queued, try again once it has ended)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -110,6 +112,11 @@ class BackupController extends Controller
         $container = $request->backupContainer()
             ?? throw ProblemException::one('container', 'container_not_found', 'Backup container not found');
         $container->assertWritable("no backup of '{$user->username}' was taken into it");
+        // A switch rebuilds every PHP hosting project in turn under its deploy lock, and a backup queued meanwhile
+        // fails on that lock once the switch reaches its project. A container project is not rebuilt by a switch.
+        if (PhpServer::servesUser($user)) {
+            ProjectCreator::refuseWhileWebserverSwitches();
+        }
 
         $backup = $this->startWhileIdle($user, function () use ($user, $container, $contents, $request): BackupRecord {
             $backup = BackupRecord::prepare($user, $container, 'api', $contents, $request->note());

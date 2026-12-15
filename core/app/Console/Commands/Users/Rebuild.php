@@ -8,6 +8,7 @@ use App\Exceptions\DeployAlreadyRunningException;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Domains\DomainPhpVersion;
+use App\Models\Domain;
 use App\Models\User;
 use App\Support\ProcessPool;
 use App\System;
@@ -434,17 +435,53 @@ class Rebuild extends ProjectFleetCommand
             return;
         }
         if ($this->option('wipe-vhosts-dir')) {
+            $kept = self::storedDomainVhostFiles();
             foreach ($this->webservers as $webserver) {
                 try {
                     $dir = $this->system->engineDirPath()."/webserver-config/{$webserver}/vhosts";
-                    // .[!.]* and ..?* match every dot entry but . and .., which rm refuses aloud.
-                    $this->system->exec("rm -rf {$dir}/* {$dir}/.[!.]* {$dir}/..?*");
+                    $this->system->exec(self::wipeCommand($dir, $kept));
                 } catch (\Exception) {
                 }
             }
         }
 
         $this->system->webserver()->rebuildDomains();
+    }
+
+    /**
+     * The vhost files of the stored domains stay for the render that ends the run, which writes each again in place.
+     * Removed before it, a site would have no vhost until the render reached it, and a webserver reloaded meanwhile
+     * (OpenLiteSpeed drops a vhost whose file is gone) would answer 404 for it. A vhost no domain renders any more is
+     * pruned by that render.
+     *
+     * @return list<string>
+     */
+    private static function storedDomainVhostFiles(): array
+    {
+        $files = [];
+        foreach (Domain::query()->pluck('domain') as $name) {
+            $files[] = "{$name}.conf";
+            $files[] = "{$name}.xml";
+        }
+
+        return $files;
+    }
+
+    /**
+     * Every entry of $dir, dot entries too, but the files named in $kept. An argv rather than a shell line: one line
+     * naming every domain of a large host would pass the kernel's limit on a single argument.
+     *
+     * @param  list<string>  $kept
+     * @return list<string>
+     */
+    private static function wipeCommand(string $dir, array $kept): array
+    {
+        $command = ['find', $dir, '-mindepth', '1', '-maxdepth', '1'];
+        foreach ($kept as $name) {
+            array_push($command, '!', '-name', $name);
+        }
+
+        return [...$command, '-exec', 'rm', '-rf', '{}', '+'];
     }
 
     protected function project(User $user): Project
