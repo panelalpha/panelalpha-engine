@@ -37,7 +37,8 @@ final class TaskReconciler
 
     public const STAGING_INTERRUPTED = 'The staging copy'.self::GONE.'Create the staging copy again.';
 
-    public const PUSH_INTERRUPTED = 'The push'.self::GONE.'Push again.';
+    public const PUSH_INTERRUPTED = 'The push'.self::GONE.'The target may already hold part of what was pushed: its files, '
+        .'its databases or both. Check the target site before you push again.';
 
     public const RESTORE_INTO_INTERRUPTED = 'The restore into this project'.self::GONE
         .'Delete this project, then restore the backup or template into a new one.';
@@ -238,6 +239,13 @@ final class TaskReconciler
         }
 
         $message = self::interruptedMessage($task);
+        if ($task->job_type === PushState::class) {
+            // A push may have changed its target before it was cut off; cancelled would read as nothing happened.
+            $task->markFailed($message);
+            self::failWhatTheJobWasWriting($task, $message);
+
+            return;
+        }
         self::retireWithoutVerdict($task, $message);
         self::recordOnTheCreatedProject($task, $message);
         self::failWhatTheJobWasWriting($task, $message);

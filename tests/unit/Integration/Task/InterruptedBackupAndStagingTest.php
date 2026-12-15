@@ -174,7 +174,7 @@ class InterruptedBackupAndStagingTest extends TestCase
 
         TaskReconciler::reconcile(isPending: self::gone());
 
-        $this->assertSame(Task::STATUS_CANCELLED, $task->refresh()->status);
+        $this->assertSame(Task::STATUS_FAILED, $task->refresh()->status);
         $target = User::findByUsername('stg1');
         $this->assertSame('failed', $target?->asyncStatus()['push'] ?? null);
         $this->assertSame(TaskReconciler::PUSH_INTERRUPTED, $target?->getDetails()['error'] ?? null);
