@@ -238,6 +238,45 @@ class ProjectOuterLifecycleTest extends TestCase
         $this->assertStringNotContainsString('# stale', (string) file_get_contents($composePath));
     }
 
+    /** The account cannot make the folder in its root-owned home, so without it the next install step is refused. */
+    public function test_rebuild_after_a_first_deploy_cut_before_its_domain_makes_the_missing_domain_root(): void
+    {
+        foreach ([false, true] as $running) {
+            $this->executed = [];
+            $system = $this->recordingSystem(template: 'default', running: $running);
+            $home = $this->homeRoot . '/bob';
+            mkdir($home, 0777, true);
+            $project = new Project($system, $this->phpHostingModel('bob', $this->domainRow('bob.example.test')));
+
+            $project->rebuildFromSource();
+
+            $domainDir = $home . '/bob.example.test';
+            $label = $running ? 'running' : 'stopped';
+            $this->assertDirectoryExists($domainDir . '/public_html', $label);
+            $this->assertContains(Privileged::scripts()->makeHomeEntry($domainDir, '0755', '1001:1001'), $this->executed, $label);
+            $this->assertContains(Privileged::accountFiles(1001, 1001)->makeDirectories($domainDir . '/public_html'), $this->executed, $label);
+            $this->removeTree($home);
+        }
+    }
+
+    public function test_rebuild_leaves_a_domain_root_that_is_there_as_it_is(): void
+    {
+        $system = $this->recordingSystem(template: 'default', running: true);
+        $publicHtml = $this->homeRoot . '/bob/bob.example.test/public_html';
+        mkdir($publicHtml, 0777, true);
+        file_put_contents($publicHtml . '/index.php', '<?php // the site');
+        $project = new Project($system, $this->phpHostingModel('bob', $this->domainRow('bob.example.test')));
+
+        $project->rebuildFromSource();
+
+        $this->assertSame('<?php // the site', file_get_contents($publicHtml . '/index.php'));
+        $homeEntries = array_filter(
+            $this->executed,
+            static fn (string|array $cmd): bool => is_array($cmd) && LocalRoot::action($cmd) === 'scripts.makeHomeEntry',
+        );
+        $this->assertSame([], array_values($homeEntries));
+    }
+
     public function test_recreate_outer_compose_leaves_a_running_dind_account_alone(): void
     {
         $system = $this->recordingSystem(template: 'dind', running: true);
@@ -286,12 +325,23 @@ class ProjectOuterLifecycleTest extends TestCase
         return $model;
     }
 
-    private function phpHostingModel(string $username): ModelsUser
+    private function domainRow(string $name): Domain
+    {
+        $domain = new Domain();
+        $domain->domain = $name;
+
+        return $domain;
+    }
+
+    private function phpHostingModel(string $username, Domain ...$domains): ModelsUser
     {
         $model = new class extends ModelsUser {
+            /** @var list<Domain> */
+            public array $rows = [];
+
             public function getDomains(): array
             {
-                return [];
+                return $this->rows;
             }
 
             /** The account's CLI php follows the main domain's version; there is no database to ask. */
@@ -305,6 +355,7 @@ class ProjectOuterLifecycleTest extends TestCase
                 return true;
             }
         };
+        $model->rows = array_values($domains);
         $model->username = $username;
         $model->setDetails([
             'template' => 'default',
@@ -588,6 +639,17 @@ class ProjectOuterLifecycleTest extends TestCase
                             mkdir(dirname($filePath), 0777, true);
                         }
                         file_put_contents($filePath, "# stub cloudflared\n");
+                    }
+
+                    public function makeDirFromTemplateAsAccount(
+                        System\Privileged\AccountFiles $account,
+                        string $dir,
+                        string $templateDir,
+                        array $templateVars,
+                    ): void {
+                        if (!is_dir($dir)) {
+                            mkdir($dir, 0777, true);
+                        }
                     }
 
                     public function makeDirFromTemplate(

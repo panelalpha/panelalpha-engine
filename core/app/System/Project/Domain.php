@@ -292,6 +292,15 @@ class Domain implements IssuableDomain
         }
     }
 
+    /** Only one missing, so a rebuild of every project costs one check per domain. */
+    public function createMissingDomainRootDir(): void
+    {
+        $home = $this->system()->projectHomeDirPath($this->project->username());
+        if (! $this->system()->filesystem()->isDir($home.$this->model->getDocumentRoot())) {
+            $this->createDomainRootDir();
+        }
+    }
+
     public function createDomainRootDir(): void
     {
         [$uid, $gid] = $this->userModel()->linuxIds();

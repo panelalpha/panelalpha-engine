@@ -853,9 +853,21 @@ class Project
             } else {
                 $this->recreateOuterCompose();
             }
+            $this->restoreMissingDomainRoots();
             $this->applyLimitsSavedDuringRebuild();
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * A first deploy cut before it published its domains (a host restart) leaves their rows without the folders, and the
+     * account cannot make one itself in its root-owned home: the rebuild that retries it makes them.
+     */
+    private function restoreMissingDomainRoots(): void
+    {
+        foreach ($this->model->getDomains() as $domain) {
+            $this->domain($domain)->createMissingDomainRootDir();
         }
     }
 
