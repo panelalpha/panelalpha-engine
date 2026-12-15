@@ -1290,6 +1290,14 @@ class Project
         }
     }
 
+    /** The `build:` images of this project's run file, built in its account ({@see CopiedImages::build()}). */
+    public function buildCopiedImages(): void
+    {
+        if ($this->runtime instanceof Dind && $this->hasUserApp()) {
+            (new CopiedImages($this->runtime))->build($this->runtime->userAppComposeFilePath());
+        }
+    }
+
     /**
      * The image this project's account has under the tag a copied Railpack run file at $path names, held aside before
      * {@see provideCopiedImages()} builds it again; null when there is none.

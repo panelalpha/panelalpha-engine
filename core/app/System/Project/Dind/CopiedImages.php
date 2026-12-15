@@ -3,9 +3,11 @@
 namespace App\System\Project\Dind;
 
 use App\Lib\Deploy\CacheManager\BuiltImage;
+use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\Platform\Strategies;
+use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
 
 /**
@@ -28,6 +30,39 @@ final class CopiedImages
             $this->preload($composePath);
             $this->refuseMissing($composePath);
         });
+    }
+
+    /**
+     * The run file's `build:` services built now, so a `compose create` or `up` after it finds their images: a copy builds
+     * them before it pauses its source, and again, from the cache, once the copied files are final.
+     */
+    public function build(string $composePath): void
+    {
+        $fs = $this->project->system()->filesystem();
+        if (! $fs->fileExists($composePath) || ! self::buildsAny($fs->fileGetContents($composePath))) {
+            return;
+        }
+        $cmd = Privileged::accountCompose($this->project->username(), (new Paths($this->project))->composeStackIn(dirname($composePath)))->build();
+        try {
+            $this->project->innerBuildGuard()->during(fn (): string => $this->project->shell()->execAsUser($cmd, [], 600));
+        } catch (\Throwable $e) {
+            throw new \RuntimeException('Failed to build the copied application: '.$e->getMessage(), 0, $e);
+        }
+    }
+
+    private static function buildsAny(string $compose): bool
+    {
+        $services = ComposeYaml::parse($compose)['services'] ?? null;
+        if (! is_array($services)) {
+            return false;
+        }
+        foreach ($services as $service) {
+            if (is_array($service) && isset($service['build'])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

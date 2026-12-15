@@ -256,6 +256,9 @@ class ProjectRebuild
      */
     public function assertIdle(User $user): void
     {
+        // A copy reading this project runs as its destination's task, which pendingTask() does not see.
+        Projects::assertNotBeingCopied($user);
+
         $backup = self::pendingBackupTask($user->username);
         if ($backup !== null) {
             throw ProjectBusyException::taskRunning($user->username, $backup);

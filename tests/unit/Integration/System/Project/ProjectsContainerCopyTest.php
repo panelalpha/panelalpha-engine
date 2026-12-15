@@ -64,16 +64,35 @@ class ProjectsContainerCopyTest extends TestCase
         $this->assertSame([
             'stg copyHomeDirFrom live while running',
             'stg provideCopiedImages',
+            'stg buildCopiedImages',
             'stg copyHomeDirFrom live',
             'stg repointCopiedRunFile live',
             'stg adoptCopiedEnvVars live',
             'stg repointCopiedAppFiles live',
+            'stg buildCopiedImages',
             'stg startUserApp',
         ], $this->steps);
         $this->assertSame(1, ContainerCopyProject::$proxyRuleSyncs);
         $stg = User::findByUsernameOrFail('stg');
         $this->assertSame(8000, $stg->getAppPort());
         $this->assertSame('active', $stg->status);
+    }
+
+    /**
+     * The source's app is stopped from the second home copy until the volumes are in: a `build:` image the copy's
+     * `compose create` built there kept the live site down for the whole build.
+     */
+    public function test_a_container_copy_builds_its_images_before_the_source_is_paused(): void
+    {
+        $this->stagingPair();
+
+        $this->projects()->copy('live', 'stg');
+
+        $paused = array_search('stg copyHomeDirFrom live', $this->steps, true);
+        $built = array_search('stg buildCopiedImages', $this->steps, true);
+        $this->assertIsInt($paused, implode(', ', $this->steps));
+        $this->assertIsInt($built, 'the copy built nothing before the pause: ' . implode(', ', $this->steps));
+        $this->assertLessThan($paused, $built);
     }
 
     /** Routing it to the app's port would answer 502: nothing in the copy listens there. */
@@ -415,6 +434,11 @@ final class ContainerCopyProject extends Project
     public function provideCopiedImages(?string $path = null): void
     {
         $this->steps[] = "{$this->name} provideCopiedImages";
+    }
+
+    public function buildCopiedImages(): void
+    {
+        $this->steps[] = "{$this->name} buildCopiedImages";
     }
 
     public function repointCopiedRunFile(User $source, ?string $path = null): void

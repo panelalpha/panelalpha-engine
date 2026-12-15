@@ -5,6 +5,7 @@ namespace App\System;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Exceptions\RollbackIncompleteException;
+use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
 use App\Jobs\FillProject;
 use App\Jobs\PushState;
@@ -2041,6 +2042,7 @@ class Projects
             $copy->destProject->repointCopiedRunFile($copy->source);
             $copy->destProject->adoptCopiedEnvVars($copy->source);
             $copy->destProject->repointCopiedAppFiles($copy->source);
+            $copy->destProject->buildCopiedImages();
         }
     }
 
@@ -2345,6 +2347,8 @@ class Projects
     {
         $destProject->copyHomeDirFrom($sourceProject, sourceRunning: true);
         $destProject->provideCopiedImages();
+        // The `compose create` in the pause would otherwise build them, with the source's site down meanwhile.
+        $destProject->buildCopiedImages();
     }
 
     /**
@@ -2404,16 +2408,16 @@ class Projects
         if (self::isPushing($user)) {
             throw ProjectBusyException::pushRunning($user->username);
         }
-        self::assertNotBeingCopied($user);
-
         app(ProjectRebuild::class)->assertIdle($user);
     }
 
     /**
-     * A staging copy, push or fill runs as its destination's task, so the project it reads from is found by the
-     * source (staging pair) or `from` (fill) its task names.
+     * A staging copy, push, fill or project copy runs as its destination's task, so the project it reads from is found
+     * by the source (staging pair) or `from` (fill, copy) its task names.
+     *
+     * @throws ProjectBusyException
      */
-    private static function assertNotBeingCopied(ModelsUser $user): void
+    public static function assertNotBeingCopied(ModelsUser $user): void
     {
         $copy = Task::query()
             ->where(static fn ($query) => $query
@@ -2421,7 +2425,7 @@ class Projects
                     ->whereIn('job_type', [CreateStaging::class, PushState::class])
                     ->where('details->source', $user->username))
                 ->orWhere(static fn ($fill) => $fill
-                    ->where('job_type', FillProject::class)
+                    ->whereIn('job_type', [FillProject::class, CopyProject::class])
                     ->where('details->from', $user->username)))
             ->whereNotIn('status', Task::TERMINAL_STATUSES)
             ->orderByDesc('id')
