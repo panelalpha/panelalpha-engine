@@ -92,11 +92,11 @@ resolve() {
         PANEL_URL="$4" DOMAIN="$5" PANELALPHA_HOST="$6" PANEL_ADMIN_HOST="$7"
         PANEL_ADMIN_PORT="${8:-}" PANEL_ADMIN_PORT_DEFAULT=8443
         DEPLOY_REPO='' DEPLOY_FULL_PRIVILEGES=0 PANEL_EDITION_PAID=0 PANEL_HOST=''
-        PANEL_DOMAIN='' PANEL_NO_ADMIN=0 DEPLOY_TARGET_LABEL='' PANEL_LICENSE_KEY="${PANEL_LICENSE_KEY:-}"
+        PANEL_DOMAIN='' PANEL_NO_ADMIN=0 DEPLOY_TARGET_LABEL='' PANEL_IMAGE_TAG_AUTO=0 PANEL_LICENSE_KEY="${PANEL_LICENSE_KEY:-}"
         if resolve_edition_source >"$W/said" 2>/dev/null; then
             cat "$W/said"
-            printf 'image=%s\ntag=%s\nlabel=%s\nfullpriv=%s\npanelurl=%s\ndomain=%s\npaneldomain=%s\nadmin=%s\nnoadmin=%s\nadminport=%s\n' \
-                "$DEPLOY_IMAGE" "$DEPLOY_IMAGE_TAG" "$DEPLOY_TARGET_LABEL" \
+            printf 'image=%s\ntag=%s\nlabel=%s\nauto=%s\nfullpriv=%s\npanelurl=%s\ndomain=%s\npaneldomain=%s\nadmin=%s\nnoadmin=%s\nadminport=%s\n' \
+                "$DEPLOY_IMAGE" "$DEPLOY_IMAGE_TAG" "$DEPLOY_TARGET_LABEL" "$PANEL_IMAGE_TAG_AUTO" \
                 "$DEPLOY_FULL_PRIVILEGES" "$PANEL_URL" "$DOMAIN" "$PANEL_DOMAIN" \
                 "$PANEL_ADMIN_HOST" "$PANEL_NO_ADMIN" "$PANEL_ADMIN_PORT"
         else
@@ -108,21 +108,21 @@ field() { sed -n "s/^$1=//p" <<<"$2"; }
 
 echo "latest_panel_release_tag:"
 : >"$W/curl"
-out=$(GHCR_TAGS='"develop","v2.0.0-beta","v2.0.0","v2.0.1-20261220","v2.0.1","v2.0.2-beta","e2e"' latest_panel_release_tag panelalpha/panel)
+out=$(GHCR_TAGS='"develop","v2.0.0-beta","v2.0.0","v2.0.1-20261220","v2.0.1","v2.0.2-beta","e2e"' latest_panel_release_tag panelalpha/single-server-community)
 check "the newest stable release wins over betas, dated and develop tags" "v2.0.1" "$out"
-check "it asks for an anonymous pull token of that repository" "1" "$(grep -c '^https://ghcr.io/token?scope=repository:panelalpha/panel:pull ' "$W/curl")"
-out=$(GHCR_TAGS='"v2.0.9","develop"|"v2.0.10","v2.1.0-beta"|"v1.9.0"' latest_panel_release_tag panelalpha/panel)
+check "it asks for an anonymous pull token of that repository" "1" "$(grep -c '^https://ghcr.io/token?scope=repository:panelalpha/single-server-community:pull ' "$W/curl")"
+out=$(GHCR_TAGS='"v2.0.9","develop"|"v2.0.10","v2.1.0-beta"|"v1.9.0"' latest_panel_release_tag panelalpha/single-server-community)
 check "it follows the pages and compares versions as numbers" "v2.0.10" "$out"
-out=$(GHCR_TAGS='"develop","v2.0.0-beta"' latest_panel_release_tag panelalpha/panel || echo failed)
+out=$(GHCR_TAGS='"develop","v2.0.0-beta"' latest_panel_release_tag panelalpha/single-server-community || echo failed)
 check "no stable release is a failed lookup" "failed" "$out"
-out=$(latest_panel_release_tag panelalpha/panel || echo failed)
+out=$(latest_panel_release_tag panelalpha/single-server-community || echo failed)
 check "an unreachable registry is a failed lookup" "failed" "$out"
 
 echo
 echo "resolve_edition_source:"
 check "the default panel tag is a release tag" "yes" "$([[ "$PANEL_IMAGE_TAG_DEFAULT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo yes)"
 out=$(resolve single-server-community '' '' p.test '' '' '')
-check "community releases come from the public panel image" "ghcr.io/panelalpha/panel" "$(field image "$out")"
+check "community releases come from its edition's image" "ghcr.io/panelalpha/single-server-community" "$(field image "$out")"
 check "default tag is the panel release" "$PANEL_IMAGE_TAG_DEFAULT" "$(field tag "$out")"
 check "image mode implies full privileges" "1" "$(field fullpriv "$out")"
 check "community gets no Admin Area host" "" "$(field admin "$out")"
@@ -133,9 +133,19 @@ check "a bare panel-url leaves the engine DOMAIN untouched" "" "$(field domain "
 
 : >"$W/curl"
 out=$(GHCR_TAGS='"develop","v2.0.0","v2.0.1"|"v2.0.2"' resolve single-server-community '' '' p.test '' '' '')
-check "community's default is the newest Community release" "ghcr.io/panelalpha/panel:v2.0.2" "$(field label "$out")"
-check "  looked up on the Community release image" "2" "$(grep -c '^https://ghcr.io/v2/panelalpha/panel/tags/list' "$W/curl")"
-check "  and says where the tag came from" "Panel image tag: v2.0.2 (the newest release of ghcr.io/panelalpha/panel)" "$(head -n 1 <<<"$out")"
+check "community's default is the newest Community release" "ghcr.io/panelalpha/single-server-community:v2.0.2" "$(field label "$out")"
+check "  looked up on the Community edition's image" "2" "$(grep -c '^https://ghcr.io/v2/panelalpha/single-server-community/tags/list' "$W/curl")"
+check "  never on the old Community image" "0" "$(grep -c 'panelalpha/panel[/:]' "$W/curl" || true)"
+check "  and says where the tag came from" "Panel image tag: v2.0.2 (the newest release of ghcr.io/panelalpha/single-server-community)" "$(head -n 1 <<<"$out")"
+check "  a tag read from GHCR" "1" "$(field auto "$out")"
+out=$(resolve single-server-community '' v2.0.1 p.test '' '' '')
+check "an explicit Community release tag keeps the edition's image" "ghcr.io/panelalpha/single-server-community:v2.0.1" "$(field label "$out")"
+out=$(resolve single-server-community '' '' p.test '' '' '')
+check "a failed Community lookup falls back to the installer's default" "ghcr.io/panelalpha/single-server-community:$PANEL_IMAGE_TAG_DEFAULT" "$(field label "$out")"
+check "  and names the edition's image" \
+    "Panel image tag: $PANEL_IMAGE_TAG_DEFAULT (this installer's default: the releases on ghcr.io/panelalpha/single-server-community could not be read)" \
+    "$(head -n 1 <<<"$out")"
+check "  a tag the installer fell back to" "2" "$(field auto "$out")"
 out=$(GHCR_TAGS='"develop","v2.0.3"' resolve single-server-pro '' '' p.test '' '' '')
 check "pro's default is its own newest release" "ghcr.io/panelalpha/single-server-pro:v2.0.3" "$(field label "$out")"
 out=$(resolve single-server-pro '' '' p.test '' '' '')
@@ -153,7 +163,7 @@ check "community develop keeps the development image" "ghcr.io/panelalpha/single
 out=$(resolve single-server-community '' e2e p.test '' '' '')
 check "community e2e keeps the development image" "ghcr.io/panelalpha/single-server-community:e2e" "$(field label "$out")"
 out=$(resolve single-server-community registry.example.test/pa/single-server-community v2.0.0 p.test '' '' '')
-check "an explicit --image wins over the Community release image" "registry.example.test/pa/single-server-community:v2.0.0" "$(field label "$out")"
+check "an explicit --image wins over the Community edition's image" "registry.example.test/pa/single-server-community:v2.0.0" "$(field label "$out")"
 
 out=$(resolve single-server-pro '' '' https://panel.example '' '' '')
 check "pro pulls its release by default" "ghcr.io/panelalpha/single-server-pro:$PANEL_IMAGE_TAG_DEFAULT" "$(field label "$out")"
@@ -214,7 +224,7 @@ check "no panel url leaves the engine DOMAIN empty" "" "$(field domain "$out")"
 check "no panel url does not suppress the admin host" "0" "$(field noadmin "$out")"
 
 out=$(resolve single-server-community '' '' '' '' '' '')
-check "community with no panel url is accepted too" "ghcr.io/panelalpha/panel" "$(field image "$out")"
+check "community with no panel url is accepted too" "ghcr.io/panelalpha/single-server-community" "$(field image "$out")"
 
 out=$(resolve not-an-edition '' '' http://p.test '' '' '')
 check "an unknown edition is refused" "exit:1" "$out"

@@ -241,7 +241,8 @@ UPDATE_NOTE=''
 DEPLOY_EDITION=''
 DEPLOY_IMAGE=''
 DEPLOY_IMAGE_TAG=''
-# 1 when the installer picked the tag itself: an update then never moves the panel to an older release.
+# 1 when the installer picked the tag itself (2 when GHCR could not be read and it took its default): an update then
+# never moves the panel to an older release.
 PANEL_IMAGE_TAG_AUTO=0
 # The self-project's account name. Fixed so a second run updates the one panel
 # rather than adding another.
@@ -358,8 +359,7 @@ Usage: bash installer.sh [options]
                            engine-hosted panel) instead of a --repo. One of
                            single-server-community, single-server-pro,
                            single-server-business, multi-server-business. Maps to
-                           ghcr.io/panelalpha/NAME (Community releases:
-                           ghcr.io/panelalpha/panel) unless --image overrides it.
+                           ghcr.io/panelalpha/NAME unless --image overrides it.
                            Implies --full-privileges. Paid editions also get the
                            Admin Area on https://<panel host>:8443.
       --allow-edition-change
@@ -811,7 +811,7 @@ is_ip_address() { # <host>
     esac
 }
 
-# Every tag of a public GHCR repository (panelalpha/panel), one per line. The
+# Every tag of a public GHCR repository (panelalpha/single-server-pro), one per line. The
 # registry pages the list and wants an anonymous token even for public images.
 ghcr_tags() { # <repository path>
     command -v curl >/dev/null 2>&1 || return 1
@@ -872,22 +872,18 @@ resolve_edition_source() {
     fi
     if [ -z "$DEPLOY_IMAGE_TAG" ] && [ -n "$DEPLOY_EDITION" ] && [ -z "$DEPLOY_IMAGE" ]; then
         local released=panelalpha/${DEPLOY_EDITION}
-        [ "$DEPLOY_EDITION" != single-server-community ] || released=panelalpha/panel
         PANEL_IMAGE_TAG_AUTO=1
         if DEPLOY_IMAGE_TAG=$(latest_panel_release_tag "$released"); then
             echo "Panel image tag: ${DEPLOY_IMAGE_TAG} (the newest release of ghcr.io/${released})"
         else
             DEPLOY_IMAGE_TAG="$PANEL_IMAGE_TAG_DEFAULT"
+            PANEL_IMAGE_TAG_AUTO=2
             echo "Panel image tag: ${DEPLOY_IMAGE_TAG} (this installer's default: the releases on ghcr.io/${released} could not be read)"
         fi
     fi
     [ -n "$DEPLOY_IMAGE_TAG" ] || DEPLOY_IMAGE_TAG="$PANEL_IMAGE_TAG_DEFAULT"
     if [ -n "$DEPLOY_EDITION" ] && [ -z "$DEPLOY_IMAGE" ]; then
         DEPLOY_IMAGE="ghcr.io/panelalpha/${DEPLOY_EDITION}"
-        # Community is released as ghcr.io/panelalpha/panel; single-server-community carries development builds only.
-        case "$DEPLOY_EDITION:$DEPLOY_IMAGE_TAG" in
-        single-server-community:v[0-9]*) DEPLOY_IMAGE='ghcr.io/panelalpha/panel' ;;
-        esac
     fi
     DEPLOY_TARGET_LABEL="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}"
     # The engine-hosted panel manages this engine: always its full-privileges self-project.
@@ -4198,7 +4194,7 @@ edition_of_image() { # <image reference>
     name="${ref##*/}"
     name="${name%%:*}"
     owner="${ref%/*}"
-    # The Community release image.
+    # Community's release image before it had its edition's name: panels installed from it are Community.
     [ "$name" = panel ] && [ "${owner##*/}" = panelalpha ] && name=single-server-community
     case "$name" in
     single-server-community | single-server-pro | single-server-business | multi-server-business) printf '%s' "$name" ;;
@@ -4246,9 +4242,11 @@ announce_edition_change() {
 }
 
 # An update whose tag the installer picked keeps the release the panel runs when that one is newer: a GHCR
-# lookup that failed falls back to this installer's default, which must not take a panel back.
+# lookup that failed falls back to this installer's default, which must not take a panel back. It keeps the running
+# image as well, and at the same release too when GHCR could not be read: only that copy is on this host. With GHCR
+# read, the same release is deployed from the edition's own image, so a panel on ghcr.io/panelalpha/panel moves.
 keep_newer_running_panel_release() {
-    [ "${PANEL_IMAGE_TAG_AUTO:-0}" = 1 ] || return 0
+    case "${PANEL_IMAGE_TAG_AUTO:-0}" in 1 | 2) : ;; *) return 0 ;; esac
     panel_project_exists || return 0
     local running tag
     running=$(panel_running_image_ref)
@@ -4257,7 +4255,10 @@ keep_newer_running_panel_release() {
     tag="${running##*/}"
     case "$tag" in *:*) tag="${tag#*:}" ;; *) return 0 ;; esac
     [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] || return 0
-    [ "$(release_order "${BASH_REMATCH[0]}" "$DEPLOY_IMAGE_TAG")" != newer ] || return 0
+    case "$(release_order "${BASH_REMATCH[0]}" "$DEPLOY_IMAGE_TAG")" in
+    newer) return 0 ;;
+    same) [ "$PANEL_IMAGE_TAG_AUTO" = 2 ] || [ "$tag" != "$DEPLOY_IMAGE_TAG" ] || return 0 ;;
+    esac
     [ "$running" != "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" ] || return 0
     echo "Panel image tag: keeping ${tag}, the release the panel runs (${DEPLOY_IMAGE_TAG} is not newer)"
     DEPLOY_IMAGE="${running%:*}"

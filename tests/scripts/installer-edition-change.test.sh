@@ -87,24 +87,39 @@ kept() {
     )
 }
 EXISTS=1
+SSC=ghcr.io/panelalpha/single-server-community
 check "a picked tag older than the running release keeps the running one" \
-    "ghcr.io/panelalpha/panel:v2.0.1 ghcr.io/panelalpha/panel:v2.0.1" \
-    "$(kept ghcr.io/panelalpha/panel v2.0.0 ghcr.io/panelalpha/panel:v2.0.1)"
+    "$SSC:v2.0.1 $SSC:v2.0.1" \
+    "$(kept $SSC v2.0.0 $SSC:v2.0.1)"
 check "  for a paid edition too" "ghcr.io/panelalpha/single-server-pro:v2.1.0" \
     "$(kept ghcr.io/panelalpha/single-server-pro v2.0.3 ghcr.io/panelalpha/single-server-pro:v2.1.0 | cut -d' ' -f1)"
-check "  versions compare as numbers (2.0.10 > 2.0.9)" "ghcr.io/panelalpha/panel:v2.0.10" \
-    "$(kept ghcr.io/panelalpha/panel v2.0.9 ghcr.io/panelalpha/panel:v2.0.10 | cut -d' ' -f1)"
-check "a newer picked tag is the update" "ghcr.io/panelalpha/panel:v2.0.2" \
-    "$(kept ghcr.io/panelalpha/panel v2.0.2 ghcr.io/panelalpha/panel:v2.0.1 | cut -d' ' -f1)"
-check "a development Community panel moves to the release" "ghcr.io/panelalpha/panel:v2.0.0" \
-    "$(kept ghcr.io/panelalpha/panel v2.0.0 ghcr.io/panelalpha/single-server-community:develop | cut -d' ' -f1)"
-check "an explicit --image-tag may go back" "ghcr.io/panelalpha/panel:v2.0.0" \
-    "$(kept ghcr.io/panelalpha/panel v2.0.0 ghcr.io/panelalpha/panel:v2.0.1 0 | cut -d' ' -f1)"
+check "  versions compare as numbers (2.0.10 > 2.0.9)" "$SSC:v2.0.10" \
+    "$(kept $SSC v2.0.9 $SSC:v2.0.10 | cut -d' ' -f1)"
+check "a newer picked tag is the update" "$SSC:v2.0.2" \
+    "$(kept $SSC v2.0.2 $SSC:v2.0.1 | cut -d' ' -f1)"
+check "a development Community panel moves to the release" "$SSC:v2.0.0" \
+    "$(kept $SSC v2.0.0 $SSC:develop | cut -d' ' -f1)"
+check "a panel on the old Community image moves to the edition's image at the same release" "$SSC:v2.0.0" \
+    "$(kept $SSC v2.0.0 ghcr.io/panelalpha/panel:v2.0.0 | cut -d' ' -f1)"
+check "  and at a newer one" "$SSC:v2.0.1" \
+    "$(kept $SSC v2.0.1 ghcr.io/panelalpha/panel:v2.0.0 | cut -d' ' -f1)"
+check "  but keeps the image it runs when that release is newer" "ghcr.io/panelalpha/panel:v2.0.1" \
+    "$(kept $SSC v2.0.0 ghcr.io/panelalpha/panel:v2.0.1 | cut -d' ' -f1)"
+check "  and at the same release when GHCR could not be read (only that copy is here)" "ghcr.io/panelalpha/panel:v2.0.0" \
+    "$(kept $SSC v2.0.0 ghcr.io/panelalpha/panel:v2.0.0 2 | cut -d' ' -f1)"
+check "a picked tag the installer fell back to never takes a panel back" "$SSC:v2.0.1" \
+    "$(kept $SSC v2.0.0 $SSC:v2.0.1 2 | cut -d' ' -f1)"
+check "a dated build of the picked release is kept" "$SSC:v2.0.1-20261220" \
+    "$(kept $SSC v2.0.1 $SSC:v2.0.1-20261220 | cut -d' ' -f1)"
+check "an explicit --image-tag may go back" "$SSC:v2.0.0" \
+    "$(kept $SSC v2.0.0 $SSC:v2.0.1 0 | cut -d' ' -f1)"
 check "another edition's release is not compared" "ghcr.io/panelalpha/single-server-pro:v2.0.0" \
+    "$(kept ghcr.io/panelalpha/single-server-pro v2.0.0 $SSC:v2.0.1 | cut -d' ' -f1)"
+check "  nor the old Community image's" "ghcr.io/panelalpha/single-server-pro:v2.0.0" \
     "$(kept ghcr.io/panelalpha/single-server-pro v2.0.0 ghcr.io/panelalpha/panel:v2.0.1 | cut -d' ' -f1)"
 EXISTS=0
-check "no panel yet, nothing to keep" "ghcr.io/panelalpha/panel:v2.0.0" \
-    "$(kept ghcr.io/panelalpha/panel v2.0.0 ghcr.io/panelalpha/panel:v2.0.1 | cut -d' ' -f1)"
+check "no panel yet, nothing to keep" "$SSC:v2.0.0" \
+    "$(kept $SSC v2.0.0 $SSC:v2.0.1 | cut -d' ' -f1)"
 EXISTS=1
 
 echo "installer.sh"
