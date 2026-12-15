@@ -16,7 +16,9 @@ INSTALLER="$SCRIPT_DIR/installer.sh"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in engine_install_unfinished engine_never_started define_variables deploy_warning_of report_deployed_project; do
+sed -n '/^ENGINE_UPDATING_FLAG=/p' "$INSTALLER" >"$W/funcs.sh"
+for fn in engine_install_unfinished engine_never_started engine_updating_flag_left define_variables deploy_warning_of \
+    report_deployed_project; do
     sed -n "/^${fn}() {/,/^}\$/p" "$INSTALLER" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -45,10 +47,27 @@ core_artisan() {
 export PAE_ARTISAN_PATH="$W/pae-artisan"
 touch "$PAE_ARTISAN_PATH" && chmod +x "$PAE_ARTISAN_PATH"
 
+# core's storage as an update left it: the maintenance flag is there only when a run died before leaving maintenance.
+FLAG_LEFT=0
+docker() {
+    [ "$*" = "compose -f $W/flagged/shared-hosting/docker-compose.yml exec -T core test -e storage/framework/engine-updating" ] ||
+        return 99
+    [ "$FLAG_LEFT" = 1 ]
+}
+PANELALPHA_DIR="$W/flagged"
 MIGRATE_OUT='  2026_01_01_000000_create_users_table ......... [1] Ran' MIGRATE_RC=0
 check "a finished install is finished" "" "$(engine_install_unfinished)"
 MIGRATE_OUT='  2026_12_01_000000_add_x ......... Pending' MIGRATE_RC=0
 check "pending migrations are named" "database migrations pending" "$(engine_install_unfinished)"
+FLAG_LEFT=1
+check "an update killed while the API answered 503 (its flag left in core's storage) is unfinished" \
+    "database migrations pending, an update stopped part way: the API answers 503" "$(engine_install_unfinished)"
+MIGRATE_OUT='  2026_01_01_000000_create_users_table ......... [1] Ran' MIGRATE_RC=0
+check "  with every migration run as well" "an update stopped part way: the API answers 503" "$(engine_install_unfinished)"
+FLAG_LEFT=0
+check "  and finished once the flag is gone" "" "$(engine_install_unfinished)"
+unset -f docker
+unset PANELALPHA_DIR
 MIGRATE_OUT='   ERROR  Migration table not found.' MIGRATE_RC=1
 rm -f "$PAE_ARTISAN_PATH"
 check "a database never migrated and no pae (the run killed after the engine came up)" "database not migrated, pae not installed" "$(engine_install_unfinished)"

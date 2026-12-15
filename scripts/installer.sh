@@ -238,6 +238,8 @@ IMPORT_1X_RESULT=''
 ENGINE_ROLLBACK_RESULT=''
 # Set when an update stays on the running version but moves to another commit of it, for the run's record.
 UPDATE_NOTE=''
+# Set by the download when the target commit is an ancestor of the running one.
+TARGET_BEHIND_RUNNING=0
 
 # --- edition image source (the engine-hosted PanelAlpha panel) ---------------
 # An alternative to --repo: instead of cloning and building a git tree, deploy a
@@ -1963,12 +1965,26 @@ download_engine_from_repository() {
     local tip_sha
     tip_sha=$(git -C "$INSTALL_DIR/src" rev-parse HEAD 2>/dev/null | tr -d '\r\n' || true)
     list_dropped_engine_files "$INSTALL_DIR/src" "$INSTALL_DIR/dropped-files"
+    TARGET_BEHIND_RUNNING=0
+    ! target_behind_running_commit "$INSTALL_DIR/src" || TARGET_BEHIND_RUNNING=1
     list_shipped_modsecurity_rules "$INSTALL_DIR/src" "$INSTALL_DIR/modsecurity-shipped"
     rm -rf "$INSTALL_DIR/src/.git"
     if [ -n "$tip_sha" ]; then
         printf '%s\n' "$tip_sha" >"$INSTALL_DIR/src/version"
     fi
     echo_info "Success! Package has been downloaded"
+}
+
+# True when the clone's commit is an ancestor of the running one: the release version alone cannot tell an older
+# commit of the running release from a newer one. Unknown (no running commit, not fetchable, diverged) is false.
+target_behind_running_commit() { # <clone>
+    local running
+    running=$(tr -d '\r\n' 2>/dev/null <"${PANELALPHA_DIR}/shared-hosting/version") || return 1
+    [[ $running =~ ^[0-9a-f]{40}$ ]] || return 1
+    [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" != "$running" ] || return 1
+    git -C "$1" cat-file -e "${running}^{commit}" 2>/dev/null ||
+        git -C "$1" fetch -q --filter=blob:none origin "$running" >/dev/null 2>&1 || return 1
+    git -C "$1" merge-base --is-ancestor HEAD "$running" 2>/dev/null
 }
 
 # The vendor tree a git clone lacks, without dev packages (bootstrap-from-source.sh installs those).
@@ -2816,6 +2832,11 @@ leave_engine_maintenance() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core rm -f "${ENGINE_UPDATING_FLAG}" >/dev/null 2>&1 ||
         echo_warning "Could not remove core's ${ENGINE_UPDATING_FLAG}; the API answers 503 until it is 30 minutes old"
     ENGINE_MAINTENANCE=0
+}
+
+engine_updating_flag_left() {
+    docker compose -f "${PANELALPHA_DIR:-/opt/panelalpha}/shared-hosting/docker-compose.yml" exec -T core \
+        test -e "${ENGINE_UPDATING_FLAG}" >/dev/null 2>&1
 }
 
 # A fresh install, and an update on a server with no store, gets a local store to back up into.
@@ -4846,6 +4867,12 @@ deploy_panel_image() {
             DEPLOY_ERROR="deploy of ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT} failed"
             echo_warning "Could not deploy ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT}"
             rm -f "$archive"
+            # The system project is hidden from the API, and a retry would take the empty shell for a panel that ran
+            # once (no first-boot setup): a first deploy that failed leaves nothing behind.
+            if [ "$creating" = 1 ]; then
+                core_artisan project:delete "$PANEL_PROJECT" --force >/dev/null 2>&1 ||
+                    echo_warning "Could not remove the empty self-project ${PANEL_PROJECT}; 'pae project:delete ${PANEL_PROJECT} --force' removes it"
+            fi
             return 0
         fi
         rm -f "$archive"
@@ -5386,7 +5413,9 @@ check_update_target() {
             stop_update 101 refused "Refusing to install ${target} (${PANELALPHA_ENGINE_VERSION}) over the running ${running}: it is an older release. Nothing was changed. Pass --allow-downgrade to install it anyway."
         ;;
     same)
-        if [ -z "$running_commit" ] || [ "$running_commit" != "$target_commit" ]; then
+        if [ "${TARGET_BEHIND_RUNNING:-0}" = 1 ] && [ "$ALLOW_DOWNGRADE" != 1 ]; then
+            stop_update 101 refused "Refusing to install ${target_commit} (${PANELALPHA_ENGINE_VERSION}) over the running ${running_commit}: it is an older commit of ${running}. Nothing was changed. Pass --allow-downgrade to install it anyway."
+        elif [ -z "$running_commit" ] || [ "$running_commit" != "$target_commit" ]; then
             UPDATE_NOTE="Updating within ${running}: ${running_commit:-unknown} → ${target_commit:-unknown} (${PANELALPHA_ENGINE_VERSION})"
             echo_info "$UPDATE_NOTE"
         elif [ "$REINSTALL" != 1 ] && [ "$UPDATE_ENGINE" != 1 ] && unfinished=$(engine_install_unfinished) && [ -n "$unfinished" ]; then
@@ -5618,6 +5647,8 @@ engine_install_unfinished() {
     fi
     if status=$(core_artisan migrate:status --no-ansi 2>&1); then
         printf '%s\n' "$status" | grep -q 'Pending' && why+=("database migrations pending")
+        # Only a run that died between entering and leaving maintenance leaves it (this run holds the lock).
+        engine_updating_flag_left && why+=("an update stopped part way: the API answers 503")
     elif printf '%s\n' "$status" | grep -qi 'migration table not found\|no such table\|table .* doesn.t exist'; then
         why+=("database not migrated")
     elif engine_never_started; then

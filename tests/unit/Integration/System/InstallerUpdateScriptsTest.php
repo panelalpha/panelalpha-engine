@@ -18,6 +18,9 @@ class InstallerUpdateScriptsTest extends TestCase
         yield 'an older core\'s tenant firewall loop stops before the copy' => ['installer-core-tenant-network.test.sh'];
         yield 'the broker rotates nothing on the new tree before the new broker' => ['installer-broker-rotation.test.sh'];
         yield 'no account port is left unbound by the tenant firewall' => ['installer-tenant-firewall.test.sh'];
+        yield 'an update killed in maintenance is finished by the next run' => ['installer-recovery.test.sh'];
+        yield 'an older commit of the running release needs --allow-downgrade' => ['installer-older-commit.test.sh'];
+        yield 'a failed first panel deploy leaves no self-project' => ['installer-panel-first-deploy.test.sh'];
     }
 
     #[DataProvider('scripts')]
