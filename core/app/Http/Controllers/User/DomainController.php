@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\User;
 
+use App\Exceptions\AliasUnavailableException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\WebserverConfigRejectedException;
 use App\Http\Controllers\Controller;
@@ -33,6 +34,7 @@ use App\Models\Domain;
 use App\Models\Ipv4NatMap;
 use App\Models\Setting;
 use App\Models\Task;
+use App\Models\Tunnel;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
 use App\Rules\DomainName;
@@ -363,7 +365,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain updated', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`), or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended), or an alias change waits too long for another domain change on this server (`create_in_progress`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`), or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended), or a domain create elsewhere on this engine holds the names lock past the wait while `aliases` change (`error_type` create_in_progress; nothing was written, try again)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, an alias already on this engine, a port or main domain refused, or Force HTTPS on a domain with SSL turned off (`ssl_disabled`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -440,7 +442,9 @@ class DomainController extends Controller
 
             return $redeploy;
         };
-        $redeploy = array_key_exists('aliases', $params) ? self::underNamesLock($write) : $write();
+        // New aliases are checked and stored under the lock a domain create checks and inserts under, so a create of
+        // the same name in another project cannot pass its check before they are saved.
+        $redeploy = array_key_exists('aliases', $params) ? self::holdNames($write) : $write();
 
         try {
             $domain->projectDomain()->rebuild();
@@ -791,24 +795,32 @@ class DomainController extends Controller
      */
     private function insertUnderNamesLock(User $user, array $params): Domain
     {
-        try {
-            return NewDomain::holdNames(
-                (int) config('limits.create_lock_wait_seconds', CreateLock::WAIT_SECONDS),
-                function () use ($user, $params): Domain {
-                    ProjectDeleter::assertNotDeleting($user);
-                    $this->refuseNameProblem($params['domain'], $params['aliases']);
-                    $this->refuseZoneProblem($user, $params['domain'], $params['aliases']);
-                    self::refuseWhileWebserverSwitches();
+        return self::holdNames(function () use ($user, $params): Domain {
+            ProjectDeleter::assertNotDeleting($user);
+            $this->refuseNameProblem($params['domain'], $params['aliases']);
+            $this->refuseZoneProblem($user, $params['domain'], $params['aliases']);
+            self::refuseWhileWebserverSwitches();
 
-                    /** @var Domain */
-                    return Domain::create([
-                        'user_id' => $user->id,
-                        'domain' => $params['domain'],
-                        'type' => $params['type'],
-                        'details' => NewDomain::details($params['domain'], ! empty($params['no_ssl']), $params['aliases'], self::parentOf($params)),
-                    ]);
-                },
-            );
+            /** @var Domain */
+            return Domain::create([
+                'user_id' => $user->id,
+                'domain' => $params['domain'],
+                'type' => $params['type'],
+                'details' => NewDomain::details($params['domain'], ! empty($params['no_ssl']), $params['aliases'], self::parentOf($params)),
+            ]);
+        });
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    private static function holdNames(callable $work): mixed
+    {
+        try {
+            return NewDomain::holdNames((int) config('limits.create_lock_wait_seconds', CreateLock::WAIT_SECONDS), $work);
         } catch (LockTimeoutException) {
             abort(new JsonResponse([
                 'message' => 'Another domain is being added on this server; try again.',
@@ -1064,8 +1076,9 @@ class DomainController extends Controller
                 throw self::redirectLoop($domain, $host, $through, [...$previousAliases, ...$tunnels]);
             }
             $through[] = $host;
-            $next = Domain::findByNameOrAlias($host);
-            if ($next === null || $next->is($domain)) {
+            // A tunnel hostname reaches the vhost of the domain it is attached to, and so its redirect.
+            $next = Domain::findByNameOrAlias($host) ?? Tunnel::findByHostname($host)?->domain;
+            if (! $next instanceof Domain || $next->is($domain)) {
                 return;
             }
             $url = $next->getRedirectUrl();
@@ -1214,29 +1227,13 @@ class DomainController extends Controller
             $domain->removeAliases();
             foreach ($params['aliases'] ?? [] as $alias) {
                 $this->assertAliasAvailable($domain, $alias);
-                $domain->addAlias($alias);
+                try {
+                    $domain->addAlias($alias);
+                } catch (AliasUnavailableException) {
+                    // A tunnel create does not take the names lock and can take the name after the check above.
+                    throw ValidationException::withMessages(['aliases' => "Domain alias {$alias} is not available"]);
+                }
             }
-        }
-    }
-
-    /**
-     * The domain set lock is per project, so an alias another project writes at the same moment would pass the same
-     * check: aliases are checked and saved under the engine-wide names lock a domain create holds.
-     *
-     * @template T
-     *
-     * @param  callable(): T  $work
-     * @return T
-     */
-    private static function underNamesLock(callable $work): mixed
-    {
-        try {
-            return NewDomain::holdNames((int) config('limits.create_lock_wait_seconds', CreateLock::WAIT_SECONDS), $work);
-        } catch (LockTimeoutException) {
-            abort(new JsonResponse([
-                'message' => 'Another domain is being added on this server; try again.',
-                'error_type' => 'create_in_progress',
-            ], 409));
         }
     }
 

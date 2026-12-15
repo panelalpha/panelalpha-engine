@@ -8,6 +8,7 @@ use App\Lib\Ssl\SslCheck;
 use App\Lib\Ssl\TlsHandshake;
 use App\Models\Domain;
 use App\Models\Setting;
+use App\Models\Tunnel;
 use App\Models\User;
 use App\System\Services\Webserver;
 use App\System\Services\Webserver\VhostLock;
@@ -281,6 +282,40 @@ class ProjectDomainHttpTest extends TestCase
         $this->putJson('/api/projects/alice/domains/shop.test', ['redirect_enabled' => true, 'redirect_url' => 'https://blog.test/'])
             ->assertUnprocessable()
             ->assertJsonPath('errors.redirect_url.0', 'shop.test redirects to blog.test, which redirects back to shop.test: every request would be redirected in a circle.');
+
+        $this->assertFalse((bool) Domain::query()->where('domain', 'shop.test')->firstOrFail()->redirectEnabled());
+    }
+
+    /** A tunnel hostname is served by the domain it is attached to, so a redirect through it can come back. */
+    public function test_a_redirect_loop_through_a_tunnel_hostname_is_refused(): void
+    {
+        $blog = $this->domain('blog.test', 'addon', ['redirect_enabled' => true, 'redirect_url' => 'https://shop.test/']);
+        $this->tunnel($blog, 'blogtun.panelalpha.test');
+
+        $this->putJson('/api/projects/alice/domains/shop.test', ['redirect_enabled' => true, 'redirect_url' => 'https://blogtun.panelalpha.test/'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.redirect_url.0', 'shop.test redirects to blogtun.panelalpha.test, which redirects back to shop.test: every request would be redirected in a circle.');
+
+        $shop = Domain::query()->where('domain', 'shop.test')->firstOrFail();
+        $shop->setDetails(['aliases' => ['www.shop.test']]);
+        $shop->save();
+        $blog->setRedirectUrl('https://www.shop.test/');
+        $blog->save();
+
+        $this->putJson('/api/projects/alice/domains/shop.test', ['redirect_enabled' => true, 'redirect_url' => 'https://blogtun.panelalpha.test/'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.redirect_url.0', 'shop.test redirects to blogtun.panelalpha.test, which redirects back to www.shop.test: every request would be redirected in a circle.');
+
+        $this->assertFalse((bool) Domain::query()->where('domain', 'shop.test')->firstOrFail()->redirectEnabled());
+    }
+
+    public function test_a_redirect_to_the_domains_own_tunnel_hostname_is_refused(): void
+    {
+        $this->tunnel(Domain::query()->where('domain', 'shop.test')->firstOrFail(), 'shoptun.panelalpha.test');
+
+        $this->putJson('/api/projects/alice/domains/shop.test', ['redirect_enabled' => true, 'redirect_url' => 'https://shoptun.panelalpha.test/'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.redirect_url.0', 'The domain cannot redirect to itself (shop.test or one of its aliases): every request would be redirected again.');
 
         $this->assertFalse((bool) Domain::query()->where('domain', 'shop.test')->firstOrFail()->redirectEnabled());
     }
@@ -733,6 +768,16 @@ class ProjectDomainHttpTest extends TestCase
             gmdate('Y-m-d H:i:s', $parsed['validFrom_time_t']).' UTC',
             gmdate('Y-m-d H:i:s', $parsed['validTo_time_t']).' UTC',
         ];
+    }
+
+    private function tunnel(Domain $domain, string $hostname): void
+    {
+        Tunnel::create([
+            'domain_id' => $domain->id,
+            'user_id' => $domain->user_id,
+            'provider' => Tunnel::PROVIDER_PANELALPHA,
+            'hostname' => $hostname,
+        ]);
     }
 
     /** @param array<string, mixed> $details */

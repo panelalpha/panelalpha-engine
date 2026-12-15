@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Exceptions\AliasUnavailableException;
 use App\Exceptions\NotFoundException;
 use App\System;
 use App\System\Services\Exim;
@@ -402,10 +403,11 @@ class Domain extends Model
         return $details['aliases'];
     }
 
+    /** @throws AliasUnavailableException */
     public function addAlias(string $domainName): void
     {
         if (! $this->isAliasAvailable($domainName)) {
-            throw new \Exception('Domain already exists');
+            throw new AliasUnavailableException('Domain already exists');
         }
 
         $details = $this->getDetails();

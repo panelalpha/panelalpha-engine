@@ -78,6 +78,21 @@ class TunnelLifetimeHttpTest extends TestCase
         ])->assertStatus(201)->assertJsonMissingPath('warnings');
     }
 
+    /** The domain has no HTTPS site, so the https address the proxy serves would answer with the host's default 404. */
+    public function test_a_tunnel_to_a_domain_with_ssl_turned_off_says_its_https_url_will_not_answer(): void
+    {
+        $this->shop->setDetails(['ssl_disabled' => true]);
+        $this->shop->save();
+        $this->fakeConnect();
+
+        $this->postJson('/api/projects/shop/domains/shop.panelalpha.online/tunnels', [
+            'hostname' => 'shop.panelalpha.online',
+        ])->assertStatus(201)
+            ->assertJsonPath('data.hostname', 'shop.panelalpha.online')
+            ->assertJsonPath('warnings', ['shop.panelalpha.online has SSL turned off, so this host serves it on port 80 only and '
+                .'https://shop.panelalpha.online/ will not answer with the site. Add the domain again with SSL to use the tunnel.']);
+    }
+
     public function test_a_default_tunnel_with_an_explicit_ttl_expires(): void
     {
         $this->fakeConnect();
