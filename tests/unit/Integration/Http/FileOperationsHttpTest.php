@@ -255,6 +255,7 @@ class FileOperationsHttpTest extends TestCase
 
     public function test_mv_moves_the_entry_and_a_refusal_is_a_400(): void
     {
+        $this->broker->answer('account.entryType', "file\n");
         $this->putJson('/api/projects/alice/files/mv', ['source_path' => '.htaccess', 'dest_path' => 'old/.htaccess'])->assertOk();
         $this->assertSame(
             [['1001', '1001', self::HOME . '/.htaccess', self::HOME . '/old/.htaccess']],

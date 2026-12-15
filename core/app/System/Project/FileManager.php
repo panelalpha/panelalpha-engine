@@ -182,6 +182,10 @@ class FileManager
         $path = $this->resolvePath($path);
         $this->assertInsideHome([$path]);
         $process = $this->runAsAccount($this->commands()->makeFolder($path, $parents));
+        $missing = $process->getExitCode() !== 0 && ! $parents ? $this->firstMissingFolder($path) : null;
+        if ($missing !== null) {
+            throw $this->missingFolder($path, 'created', $missing, 'Create it first, or send parents: true to create the missing folders too.');
+        }
         if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
             throw $this->unwritableFolderFor($path, 'created', $process->getOutput());
         }
@@ -276,7 +280,12 @@ class FileManager
         @chmod($source, 0644);
         $process = $this->runAsAccount($this->commands()->writeCopy($source, $target));
         if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
-            throw $this->unwritableFolder(dirname($target));
+            // The write creates missing folders, so one still missing is in a folder the account cannot write to.
+            $missing = $this->firstMissingFolder($target);
+            throw $missing === null
+                ? $this->unwritableFolder(dirname($target))
+                : $this->missingFolder($target, 'written', $missing, $this->homeRelativePath(dirname($missing))
+                    ." is not a folder the project's account can create it in.");
         }
         if ($process->getExitCode() === self::WRITE_ONTO_FOLDER_EXIT_CODE) {
             throw ProblemException::one($field, 'is_a_directory', $this->homeRelativePath($target).' is a folder, so no file was written there: choose another name.');
@@ -325,6 +334,34 @@ class FileManager
             $this->homeRelativePath($path)." cannot be {$change}: ".$this->homeRelativePath($dir)
                 ." is not a folder the project's account can write to.",
             ['folder' => $this->homeRelativePath($dir)],
+        );
+    }
+
+    /**
+     * The topmost folder above $path that is not there, or null when the folder $path goes into exists. Without it the
+     * refusal named the nearest folder that exists, often the home itself, which is not what is wrong.
+     */
+    private function firstMissingFolder(string $path): ?string
+    {
+        $home = rtrim($this->homeDirPath(), '/');
+        $missing = null;
+        for ($dir = dirname(rtrim($path, '/')); $dir !== $home && self::isAtOrBelow($dir, $home); $dir = dirname($dir)) {
+            if ($this->exists($dir)) {
+                break;
+            }
+            $missing = $dir;
+        }
+
+        return $missing;
+    }
+
+    private function missingFolder(string $path, string $change, string $missing, string $hint): ProblemException
+    {
+        return ProblemException::one(
+            'path',
+            'folder_missing',
+            $this->homeRelativePath($path)." cannot be {$change}: ".$this->homeRelativePath($missing)." does not exist. {$hint}",
+            ['folder' => $this->homeRelativePath($missing)],
         );
     }
 
@@ -633,7 +670,12 @@ class FileManager
     {
         $sourcePath = $this->resolvePath($sourcePath);
         $destPath = $this->resolvePath($destPath);
+        $this->refuseMoveIntoItself($sourcePath, $destPath);
         $this->assertInsideHome([$destPath], [$sourcePath]);
+        // mv's own refusal quotes the shell line; a dangling link is still an entry mv moves.
+        if ($this->entryType($sourcePath) === 'missing') {
+            throw ProblemException::one('source_path', 'not_found', 'No file or folder at '.$this->homeRelativePath($sourcePath).'.');
+        }
         $this->assertSucceeded($this->runAsAccount($this->commands()->moveEntry($sourcePath, $destPath)));
     }
 
@@ -644,6 +686,21 @@ class FileManager
         $this->refuseCopyIntoItself($sourcePath, $destPath);
         $this->assertInsideHome([$destPath], [$sourcePath]);
         $this->assertSucceeded($this->runAsAccount($this->commands()->copyEntry($sourcePath, $destPath)));
+    }
+
+    /** mv refuses a move onto itself or into a folder below itself only after it ran, with its shell line. */
+    private function refuseMoveIntoItself(string $sourcePath, string $destPath): void
+    {
+        $source = rtrim($sourcePath, '/');
+        if (! self::isAtOrBelow(rtrim($destPath, '/'), $source)) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'dest_path',
+            'destination_inside_source',
+            'Cannot move '.$this->homeRelativePath($source).' into itself: choose a destination outside it.',
+        );
     }
 
     /**

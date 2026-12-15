@@ -82,7 +82,7 @@ class WpUserUpdateTool extends ApiTool
             'user' => $schema->string()->description('WordPress user login or ID.')->required(),
             'email' => $schema->string(),
             'role' => $schema->string(),
-            'display_name' => $schema->string(),
+            'display_name' => $schema->string()->max(250),
             'first_name' => $schema->string(),
             'last_name' => $schema->string(),
             'password' => $schema->string()->min(8)->description('New password. Omitted: unchanged.'),

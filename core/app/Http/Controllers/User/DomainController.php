@@ -32,6 +32,7 @@ use App\Lib\Ssl\SslCheck;
 use App\Models\Domain;
 use App\Models\Ipv4NatMap;
 use App\Models\Setting;
+use App\Models\Task;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
 use App\Rules\DomainName;
@@ -361,7 +362,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain updated', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`), or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`), or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended), or an alias change waits too long for another domain change on this server (`create_in_progress`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, an alias already on this engine, a port or main domain refused, or Force HTTPS on a domain with SSL turned off (`ssl_disabled`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -427,14 +428,19 @@ class DomainController extends Controller
         }
 
         $previousAliases = $domain->getAliases();
-        $this->replaceAliases($domain, $params);
-        if (array_key_exists('aliases', $params) || array_key_exists('redirect_enabled', $params) || array_key_exists('redirect_url', $params)) {
-            $this->refuseRedirectLoop($domain, $previousAliases);
-        }
-        self::refuseWhileWebserverSwitches();
-        $redeploy = $address->apply($user, $domain, $params);
+        $write = function () use ($user, $domain, $params, $address, $previousAliases): ?Task {
+            $this->replaceAliases($domain, $params);
+            if (array_key_exists('aliases', $params) || array_key_exists('redirect_enabled', $params) || array_key_exists('redirect_url', $params)) {
+                $this->refuseRedirectLoop($domain, $previousAliases);
+            }
+            self::refuseWhileWebserverSwitches();
+            $redeploy = $address->apply($user, $domain, $params);
+            $domain->save();
 
-        $domain->save();
+            return $redeploy;
+        };
+        $redeploy = array_key_exists('aliases', $params) ? self::underNamesLock($write) : $write();
+
         try {
             $domain->projectDomain()->rebuild();
             $reloaded = app(System::class)->reloadWebserver();
@@ -1048,12 +1054,13 @@ class DomainController extends Controller
      */
     private function refuseRedirectLoop(Domain $domain, array $previousAliases): void
     {
-        $own = array_map('strtolower', [(string) $domain->domain, ...$domain->getAliases()]);
+        $tunnels = self::tunnelHostnames($domain);
+        $own = [...array_map('strtolower', [(string) $domain->domain, ...$domain->getAliases()]), ...$tunnels];
         $through = [];
         $url = $domain->getRedirectUrl();
         while ($url !== null && ($host = RedirectTarget::host($url)) !== null && ! in_array($host, $through, true)) {
             if (in_array($host, $own, true)) {
-                throw self::redirectLoop($domain, $host, $through, $previousAliases);
+                throw self::redirectLoop($domain, $host, $through, [...$previousAliases, ...$tunnels]);
             }
             $through[] = $host;
             $next = Domain::findByNameOrAlias($host);
@@ -1070,6 +1077,9 @@ class DomainController extends Controller
      */
     private static function redirectLoop(Domain $domain, string $host, array $through, array $previousAliases): ValidationException
     {
+        if ($through === [] && in_array($host, self::tunnelHostnames($domain), true)) {
+            return self::redirectToOwnTunnel($domain, $host);
+        }
         $added = ! in_array($host, array_map('strtolower', [(string) $domain->domain, ...$previousAliases]), true);
         if ($through === [] && $added) {
             return ValidationException::withMessages([
@@ -1161,11 +1171,33 @@ class DomainController extends Controller
     private function assertNotRedirectingToItself(Domain $domain, string $redirectUrl): void
     {
         $names = array_map('strtolower', [$domain->domain, ...$domain->getAliases()]);
-        if (in_array(RedirectTarget::host($redirectUrl), $names, true)) {
+        $host = RedirectTarget::host($redirectUrl);
+        if (in_array($host, $names, true)) {
             throw ValidationException::withMessages([
                 'redirect_url' => "The domain cannot redirect to itself ({$domain->domain} or one of its aliases): every request would be redirected again.",
             ]);
         }
+        if ($host !== null && in_array($host, self::tunnelHostnames($domain), true)) {
+            throw self::redirectToOwnTunnel($domain, $host);
+        }
+    }
+
+    /**
+     * A tunnel attached to the domain reaches the same vhost, so its redirect answers there too.
+     *
+     * @return list<string>
+     */
+    private static function tunnelHostnames(Domain $domain): array
+    {
+        /** @var list<string> */
+        return array_values(array_map('strtolower', $domain->tunnels()->getQuery()->pluck('hostname')->all()));
+    }
+
+    private static function redirectToOwnTunnel(Domain $domain, string $host): ValidationException
+    {
+        return ValidationException::withMessages([
+            'redirect_url' => "{$host} is a tunnel hostname of {$domain->domain} and reaches the same site, so every request would be redirected again.",
+        ]);
     }
 
     /**
@@ -1183,6 +1215,27 @@ class DomainController extends Controller
                 $this->assertAliasAvailable($domain, $alias);
                 $domain->addAlias($alias);
             }
+        }
+    }
+
+    /**
+     * The domain set lock is per project, so an alias another project writes at the same moment would pass the same
+     * check: aliases are checked and saved under the engine-wide names lock a domain create holds.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    private static function underNamesLock(callable $work): mixed
+    {
+        try {
+            return NewDomain::holdNames((int) config('limits.create_lock_wait_seconds', CreateLock::WAIT_SECONDS), $work);
+        } catch (LockTimeoutException) {
+            abort(new JsonResponse([
+                'message' => 'Another domain is being added on this server; try again.',
+                'error_type' => 'create_in_progress',
+            ], 409));
         }
     }
 

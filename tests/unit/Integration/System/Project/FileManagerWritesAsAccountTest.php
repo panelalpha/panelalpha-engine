@@ -335,9 +335,29 @@ class FileManagerWritesAsAccountTest extends TestCase
         $this->assertRefusedAsNotWritable('', '/', fn (FileManager $files) => $files->moveUploadedFile('/', $this->upload()));
     }
 
+    /** The folder that is missing is named, not the root-owned home above it that only refused to make it. */
     public function test_an_upload_into_a_missing_folder_below_one_the_account_cannot_write_to_is_refused_on_path(): void
     {
-        $this->assertRefusedAsNotWritable('', '/media/new', fn (FileManager $files) => $files->moveUploadedFile('media/new', $this->upload()));
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('root writes to a 0555 directory.');
+        }
+        chmod($this->homeDir, 0555);
+        try {
+            $this->files()->moveUploadedFile('media/new', $this->upload());
+            $this->fail('a file was written into a folder the account cannot create');
+        } catch (ProblemException $e) {
+            $this->assertSame(422, $e->status);
+            $this->assertSame('path', $e->problems[0]['field']);
+            $this->assertSame('folder_missing', $e->problems[0]['code']);
+            $this->assertSame('/media', $e->problems[0]['folder']);
+            $this->assertSame(
+                "/media/new/photo.jpg cannot be written: /media does not exist. / is not a folder the project's account can create it in.",
+                $e->problems[0]['message'],
+            );
+        } finally {
+            chmod($this->homeDir, 0755);
+        }
+        $this->assertDirectoryDoesNotExist($this->homeDir.'/media');
     }
 
     public function test_a_write_into_a_folder_the_account_cannot_write_to_is_refused_on_path(): void

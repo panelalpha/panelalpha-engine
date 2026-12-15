@@ -82,7 +82,7 @@ class WpUserCreateTool extends ApiTool
             'email' => $schema->string()->description('Example: jdoe@example.com.')->required(),
             'password' => $schema->string()->min(8)->required(),
             'role' => $schema->string()->description('Example: editor.'),
-            'display_name' => $schema->string(),
+            'display_name' => $schema->string()->max(250),
             'first_name' => $schema->string(),
             'last_name' => $schema->string(),
             'send_email' => $schema->boolean()->description('Email the new user their account details. Omitted: false.'),

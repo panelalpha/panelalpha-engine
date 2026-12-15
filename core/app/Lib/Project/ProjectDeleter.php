@@ -4,6 +4,7 @@ namespace App\Lib\Project;
 
 use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\DeployAlreadyRunningException;
+use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
@@ -19,6 +20,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\Support\JobBudget;
 use App\System;
+use App\System\Project\CrontabLock;
 use App\System\Projects;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
@@ -70,6 +72,7 @@ class ProjectDeleter
      * @return list<int> the ids of the backups kept
      *
      * @throws ProjectBusyException
+     * @throws ProblemException 409 `crontab_busy` when a change of the project's cron jobs does not finish in time
      * @throws BackupContainerReadOnlyException before anything is cancelled or torn down
      */
     public function delete(User $user, bool $keepBackups = false): array
@@ -82,6 +85,9 @@ class ProjectDeleter
         }
 
         try {
+            // A cron change that started before this delete writes into the account while it still exists; one after
+            // it is refused under the same lock, so none recreates the account's crontab once it is removed.
+            CrontabLock::hold($user->username, static fn (): null => null);
             MainDomainRename::assertNotRunning($user);
             $this->assertIdle($user);
             $user->project()->assertDeletable();

@@ -7,6 +7,7 @@ use App\Http\Requests\CronJobStoreRequest;
 use App\Http\Requests\CronJobUpdateRequest;
 use App\Http\Resources\CronJobCollection;
 use App\Http\Resources\CronJobResource;
+use App\Lib\Project\ProjectDeleter;
 use App\System\Project\Cron;
 use App\System\Project\CronRunner;
 use App\System\Project\CrontabLock;
@@ -61,7 +62,7 @@ class CronJobController extends Controller
         )),
         responses: [
             new OA\Response(response: 200, description: 'Cron job created', content: new OA\JsonContent(ref: '#/components/schemas/CronJob')),
-            new OA\Response(response: 409, description: 'The project has not been deployed yet (problems code `project_not_deployed`), or another change of its cron jobs is still being written (`crontab_busy`)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'The project has not been deployed yet (problems code `project_not_deployed`), another change of its cron jobs is still being written (`crontab_busy`), or the project is being deleted (`project_busy`)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error, or a body key the job does not have (`unknown_field`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -87,6 +88,7 @@ class CronJobController extends Controller
         $params = $request->validated();
 
         return CrontabLock::hold($user->username, function () use ($user, $params): CronJobResource {
+            ProjectDeleter::assertNotDeleting($user);
             $job = $user->project()->cron()->create($params);
             $user->project()->reloadCron();
 
@@ -119,7 +121,7 @@ class CronJobController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Cron job updated', content: new OA\JsonContent(ref: '#/components/schemas/CronJob')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Another change of the project\'s cron jobs is still being written: problems code `crontab_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'Another change of the project\'s cron jobs is still being written (problems code `crontab_busy`), or the project is being deleted (`project_busy`)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
         ],
     )]
     /**
@@ -145,6 +147,7 @@ class CronJobController extends Controller
         $params = $request->validated();
 
         return CrontabLock::hold($user->username, function () use ($user, $hash, $params): CronJobResource {
+            ProjectDeleter::assertNotDeleting($user);
             $cron = $user->project()->cron();
             $this->jobOr404($cron, $hash);
             $job = $cron->update($hash, $params);
@@ -169,7 +172,7 @@ class CronJobController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Cron job deleted', content: new OA\JsonContent(ref: '#/components/schemas/CronJob')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Another change of the project\'s cron jobs is still being written: problems code `crontab_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'Another change of the project\'s cron jobs is still being written (problems code `crontab_busy`), or the project is being deleted (`project_busy`)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
         ],
     )]
     /**
@@ -182,6 +185,7 @@ class CronJobController extends Controller
         $user = $this->projectOr404($username);
 
         return CrontabLock::hold($user->username, function () use ($user, $hash): CronJobResource {
+            ProjectDeleter::assertNotDeleting($user);
             $cron = $user->project()->cron();
             $this->jobOr404($cron, $hash);
             $job = $cron->delete($hash);

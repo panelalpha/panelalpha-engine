@@ -152,7 +152,7 @@ class FileController extends Controller
         )),
         responses: [
             new OA\Response(response: 200, description: 'Directory created', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
-            new OA\Response(response: 422, description: 'Invalid name; the project cannot write to the folder of path (problems[].code not_writable); or, without parents, the entry is already there (problems[].code already_exists)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Invalid name; the project cannot write to the folder of path (problems[].code not_writable); or, without parents, the entry is already there (problems[].code already_exists) or a folder above it is missing (problems[].code folder_missing, naming it in folder)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function mkdir(string $username, MkdirRequest $request, EngineSystem $system): JsonResponse
@@ -486,7 +486,7 @@ class FileController extends Controller
         )),
         responses: [
             new OA\Response(response: 200, description: 'Moved', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
-            new OA\Response(response: 422, description: 'The path resolves outside the project home: problems[].code outside_home', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The path resolves outside the project home (problems[].code outside_home), nothing is at source_path (not_found), or dest_path is source_path or inside it (destination_inside_source)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function mv(string $username, MvRequest $request): JsonResponse
@@ -881,7 +881,7 @@ class FileController extends Controller
                 new OA\Property(property: 'success', type: 'boolean', example: true),
                 new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when the stored .htaccess holds directives the webserver ignores.'),
             ])),
-            new OA\Response(response: 422, description: 'The project cannot write to the folder of path', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The project cannot write to the folder of path, or a folder of path is missing and cannot be created (problems[].code folder_missing, naming it in folder)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function putContents(string $username, PutContentsRequest $request): JsonResponse

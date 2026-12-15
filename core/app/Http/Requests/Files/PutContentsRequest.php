@@ -21,7 +21,8 @@ class PutContentsRequest extends FormRequest
     {
         return [
             'path' => 'string|required',
-            'contents' => 'string|required',
+            // An empty file is a file: "" is kept as sent, so only a missing or non-string value is refused.
+            'contents' => 'present|string',
         ];
     }
 }

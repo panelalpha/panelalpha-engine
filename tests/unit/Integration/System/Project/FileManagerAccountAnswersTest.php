@@ -205,6 +205,7 @@ class FileManagerAccountAnswersTest extends TestCase
 
     public function test_move_and_copy_run_as_the_account_with_both_paths(): void
     {
+        $this->answers['account.entryType'] = FakeProcess::ok("file\n");
         $this->files()->mv('/a.txt', '/b.txt');
         $this->files()->cp('/b.txt', '/c/../d.txt');
 
@@ -214,6 +215,7 @@ class FileManagerAccountAnswersTest extends TestCase
 
     public function test_a_failed_move_names_the_commands_error(): void
     {
+        $this->answers['account.entryType'] = FakeProcess::ok("file\n");
         $this->answers['account.moveEntry'] = FakeProcess::failed('mv: cannot move');
 
         $this->expectExceptionMessage('mv: cannot move (exit code 1)');

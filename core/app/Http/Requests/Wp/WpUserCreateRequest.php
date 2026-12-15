@@ -23,7 +23,8 @@ class WpUserCreateRequest extends FormRequest
             'password' => 'required|string|min:8',
             // A role WP-CLI gets as an argument: "administrator\0" reached it as administrator.
             'role' => ['sometimes', 'nullable', 'string', new WpCliArgument(WpCliArgument::SLUG)],
-            'display_name' => 'sometimes|nullable|string',
+            // WordPress keeps a display name in a 250-character column and answers a longer one with an unknown error.
+            'display_name' => 'sometimes|nullable|string|max:250',
             'first_name' => 'sometimes|nullable|string',
             'last_name' => 'sometimes|nullable|string',
             'send_email' => 'sometimes|boolean',

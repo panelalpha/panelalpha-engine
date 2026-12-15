@@ -104,6 +104,8 @@ class AppServiceProvider extends ServiceProvider
         // an empty one is still null, so `required` refuses it as before.
         TrimStrings::skipWhen(static fn (Request $request): bool => self::takesVerbatimFilePaths($request));
         ConvertEmptyStringsToNull::skipWhen(static fn (Request $request): bool => self::takesVerbatimWordPressInput($request));
+        // `contents: ""` writes an empty file; as null it was refused as not a string. An empty path is still refused.
+        ConvertEmptyStringsToNull::skipWhen(static fn (Request $request): bool => $request->is('api/projects/*/files/put-contents', 'api/users/*/files/put-contents'));
         // A WordPress user's role, login and e-mail are checked as sent: trimmed first, "administrator\0" passed the role
         // grammar as administrator and made one. Empty strings still turn into null, so an empty role is unset.
         TrimStrings::skipWhen(static fn (Request $request): bool => self::writesWordPressUser($request));

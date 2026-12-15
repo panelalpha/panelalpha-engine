@@ -112,4 +112,19 @@ class WpUserParameterHttpTest extends TestCase
         $this->postJson('/api/projects/wp867-missing/wp/users', $create + ['login' => 'admin', 'role' => ''])->assertStatus(404);
         $this->putJson('/api/projects/wp867-missing/wp/users/jdoe', ['role' => ''])->assertStatus(404);
     }
+
+    /** WordPress keeps a display name in a 250-character column and answered a longer one with "Unknown error". */
+    public function test_a_display_name_over_250_characters_is_a_422_on_its_field_on_create_and_update(): void
+    {
+        $create = ['login' => 'h', 'email' => 'h@example.test', 'password' => 'long-password'];
+        $this->postJson('/api/projects/wp867-missing/wp/users', $create + ['display_name' => str_repeat('d', 10000)])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.display_name.0', 'The display name must not be greater than 250 characters.');
+        $this->putJson('/api/projects/wp867-missing/wp/users/jdoe', ['display_name' => str_repeat('ż', 251)])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['display_name']);
+
+        $this->postJson('/api/projects/wp867-missing/wp/users', $create + ['display_name' => str_repeat('ż', 250)])->assertStatus(404);
+        $this->putJson('/api/projects/wp867-missing/wp/users/jdoe', ['display_name' => str_repeat('d', 250)])->assertStatus(404);
+    }
 }
