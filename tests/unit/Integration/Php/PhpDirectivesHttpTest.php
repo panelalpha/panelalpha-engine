@@ -196,6 +196,24 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertDirectoryDoesNotExist(dirname($this->userIni('a.example')));
     }
 
+    public function test_a_folder_named_user_ini_is_a_422_naming_it_and_is_left_in_place(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+        mkdir($path);
+        file_put_contents($path.'/keep.txt', 'mine');
+
+        $response = $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => '256M'],
+        ]);
+
+        $response->assertStatus(422);
+        $this->assertStringContainsString('folder named .user.ini', (string) $response->json('errors.settings.0'));
+        $this->assertSame('mine', file_get_contents($path.'/keep.txt'));
+    }
+
     public function test_unknown_domain_and_alias_are_not_found(): void
     {
         $this->account();

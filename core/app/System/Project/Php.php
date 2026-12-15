@@ -132,6 +132,9 @@ class Php
         if ($settings === []) {
             $this->removeDirectivesFile($system, $path);
         } else {
+            if ($system->directoryExists($path)) {
+                throw self::invalidSettings('The document root holds a folder named .user.ini, where the PHP settings file goes. Rename or remove that folder, then save again.');
+            }
             $contents = $this->encodedDirectives($settings);
             $stored = $this->storedDomainDirectives($system, $path);
             PhpDirectiveValues::refuseUnknownNames($settings, $stored, PhpDirectiveValues::namesOf($domain->getPhpVersion()));
