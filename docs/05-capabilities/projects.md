@@ -253,7 +253,7 @@ Over the API it is `PUT /system/panel-edition` with `{"edition": "single-server-
 The switch runs on the server in the background:
 
 1. The panel stops for a few seconds while its data (`/app/data`) is saved under `/opt/panelalpha/backups/panel-edition/<run_id>/`. The last 3 snapshots are kept.
-2. The installer deploys the edition as `installer.sh --edition <edition> --allow-edition-change` would, with the Admin Area on port 8443 for a paid edition. The new panel moves its data across on its first start.
+2. The installer deploys the edition as `installer.sh --edition <edition>` would, with the Admin Area on port 8443 for a paid edition. The new panel moves its data across on its first start.
 3. The panel must run the new image and answer `200` at its own address. If it does not, the switch puts the saved data back, deploys the previous image again and restores the Admin Area port settings: the result is `rolled_back`.
 
 `GET /system/panel-edition` (the `panel_edition_status` tool) says how the latest switch went: `queued`, `running`, `succeeded`, `failed` or `rolled_back`, `idle` when there has been none, with the images and the reason. It is read from `/opt/panelalpha/log/panel-edition/`, so it answers after the panel was replaced; `installer.log` there holds the installer's output. A paid edition without a licence opens on its licence screen.

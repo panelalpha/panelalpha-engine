@@ -1,9 +1,8 @@
 #!/bin/bash
 #
-# installer.sh refuses to deploy another edition over a panel that runs a paid one unless --allow-edition-change
-# says so: the Community installer run on a Pro box turned it into Community without a word, its Admin Area gone.
-# The same edition (an update) and Community to a paid edition (the upgrade path) go ahead, and so does an image
-# that is no edition's.
+# installer.sh deploys another edition over a running panel and says whether the panel is upgraded or downgraded:
+# the Community installer run on a Pro box used to turn it into Community without a word. The same edition (an
+# update) and an image that is no edition's say nothing.
 #
 #   bash tests/scripts/installer-edition-change.test.sh
 
@@ -13,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in edition_of_image panel_running_image_ref refuse_edition_change keep_newer_running_panel_release release_order; do
+for fn in edition_of_image edition_rank panel_running_image_ref announce_edition_change keep_newer_running_panel_release release_order; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -37,10 +36,13 @@ RUNNING=''
 EXISTS=1
 panel_project_exists() { [ "$EXISTS" = 1 ]; }
 docker() { printf '%s\n' "$*" >>"$W/docker"; [ -n "$RUNNING" ] && printf '%s\r\n' "$RUNNING"; return 0; }
+echo_warning() { printf '%s\n' "$1"; }
 
-verdict() { # <wanted image> <running image> [allow]
-    DEPLOY_IMAGE="$1" RUNNING="$2" ALLOW_EDITION_CHANGE="${3:-0}"
-    if refuse_edition_change 2>"$W/err"; then echo go; else echo refused; fi
+# Prints go when the run goes on, then what it said: <wanted image> <running image> [--allow-edition-change]
+said() {
+    DEPLOY_IMAGE="$1" RUNNING="$2"
+    if announce_edition_change >"$W/out" 2>&1; then echo go; else echo stopped; fi
+    cat "$W/out"
 }
 
 echo "edition_of_image"
@@ -51,23 +53,28 @@ check "  from a registry with a port" "single-server-business" "$(edition_of_ima
 check "an image that is no edition's" "" "$(edition_of_image ghcr.io/acme/panel:1.0)"
 check "the Community release image" "single-server-community" "$(edition_of_image ghcr.io/panelalpha/panel:v2.0.0)"
 
-echo "refuse_edition_change"
-check "Community over Pro is refused" "refused" "$(verdict ghcr.io/panelalpha/single-server-community ghcr.io/panelalpha/single-server-pro:v2.0.0)"
-verdict ghcr.io/panelalpha/single-server-community ghcr.io/panelalpha/single-server-pro:v2.0.0 >/dev/null
-check "  and says what would be lost" "1" "$(grep -c '^This host runs PanelAlpha single-server-pro. single-server-community has no Admin Area' "$W/err")"
-check "  and how to switch anyway" "1" "$(grep -c 'run this again with --allow-edition-change' "$W/err")"
-check "Multi Server Business over Pro is refused" "refused" "$(verdict ghcr.io/panelalpha/multi-server-business ghcr.io/panelalpha/single-server-pro:develop)"
-check "--allow-edition-change lets it through" "go" "$(verdict ghcr.io/panelalpha/single-server-community ghcr.io/panelalpha/single-server-pro:develop 1)"
-check "the same edition (an update) goes ahead" "go" "$(verdict ghcr.io/panelalpha/single-server-pro ghcr.io/panelalpha/single-server-pro:develop)"
-check "Community to Pro (the upgrade) goes ahead" "go" "$(verdict ghcr.io/panelalpha/single-server-pro ghcr.io/panelalpha/single-server-community:develop)"
-check "the Community release image over Pro is refused" "refused" "$(verdict ghcr.io/panelalpha/panel ghcr.io/panelalpha/single-server-pro:v2.0.0)"
-check "Pro over the Community release image goes ahead" "go" "$(verdict ghcr.io/panelalpha/single-server-pro ghcr.io/panelalpha/panel:v2.0.0)"
-check "an image of no edition is not judged" "go" "$(verdict ghcr.io/acme/panel ghcr.io/panelalpha/single-server-pro:develop)"
-check "a panel whose image cannot be read goes ahead" "go" "$(verdict ghcr.io/panelalpha/single-server-community '')"
-check "no image to deploy, nothing to judge" "go" "$(verdict '' ghcr.io/panelalpha/single-server-pro:develop)"
+echo "announce_edition_change"
+check "Community over Pro goes ahead as a downgrade" \
+    "go|This host runs PanelAlpha single-server-pro: the panel will be downgraded to single-server-community." \
+    "$(said ghcr.io/panelalpha/single-server-community ghcr.io/panelalpha/single-server-pro:v2.0.0 | head -2 | paste -sd'|')"
+check "  and says the Admin Area stops" "1" "$(said ghcr.io/panelalpha/single-server-community ghcr.io/panelalpha/single-server-pro:v2.0.0 | grep -c '^single-server-community has no Admin Area')"
+check "Multi Server Business over Pro is an upgrade" \
+    "go|This host runs PanelAlpha single-server-pro: the panel will be upgraded to multi-server-business." \
+    "$(said ghcr.io/panelalpha/multi-server-business ghcr.io/panelalpha/single-server-pro:develop | paste -sd'|')"
+check "Business over Pro is an upgrade" "1" "$(said ghcr.io/panelalpha/single-server-business ghcr.io/panelalpha/single-server-pro:v2.0.0 | grep -c 'upgraded to single-server-business')"
+check "Pro over Business is a downgrade" "1" "$(said ghcr.io/panelalpha/single-server-pro ghcr.io/panelalpha/single-server-business:v2.0.0 | grep -c 'downgraded to single-server-pro')"
+check "  without the Admin Area line" "0" "$(said ghcr.io/panelalpha/single-server-pro ghcr.io/panelalpha/single-server-business:v2.0.0 | grep -c 'no Admin Area' || true)"
+check "Community to Pro is an upgrade" "go|This host runs PanelAlpha single-server-community: the panel will be upgraded to single-server-pro." \
+    "$(said ghcr.io/panelalpha/single-server-pro ghcr.io/panelalpha/single-server-community:develop | paste -sd'|')"
+check "the Community release image over Pro is a downgrade" "1" "$(said ghcr.io/panelalpha/panel ghcr.io/panelalpha/single-server-pro:v2.0.0 | grep -c 'downgraded to single-server-community')"
+check "Pro over the Community release image is an upgrade" "1" "$(said ghcr.io/panelalpha/single-server-pro ghcr.io/panelalpha/panel:v2.0.0 | grep -c 'upgraded to single-server-pro')"
+check "the same edition (an update) says nothing" "go" "$(said ghcr.io/panelalpha/single-server-pro ghcr.io/panelalpha/single-server-pro:develop)"
+check "an image of no edition is not judged" "go" "$(said ghcr.io/acme/panel ghcr.io/panelalpha/single-server-pro:develop)"
+check "a panel whose image cannot be read goes ahead" "go" "$(said ghcr.io/panelalpha/single-server-community '')"
+check "no image to deploy, nothing to judge" "go" "$(said '' ghcr.io/panelalpha/single-server-pro:develop)"
 : >"$W/docker"
 EXISTS=0
-check "no panel yet, nothing to judge" "go" "$(verdict ghcr.io/panelalpha/single-server-community ghcr.io/panelalpha/single-server-pro:develop)"
+check "no panel yet, nothing to judge" "go" "$(said ghcr.io/panelalpha/single-server-community ghcr.io/panelalpha/single-server-pro:develop)"
 check "  and its Docker is not asked" "" "$(cat "$W/docker")"
 
 echo "keep_newer_running_panel_release"
@@ -101,9 +108,10 @@ check "no panel yet, nothing to keep" "ghcr.io/panelalpha/panel:v2.0.0" \
 EXISTS=1
 
 echo "installer.sh"
-check "refuses before it touches the engine" "1" "$(grep -A1 '^refuse_engine_v1_to_v2_upgrade$' "$SCRIPT_DIR/installer.sh" | grep -c '^refuse_edition_change ||')"
-check "keeps a newer running release before it touches the engine" "1" "$(grep -A4 '^refuse_edition_change ||' "$SCRIPT_DIR/installer.sh" | grep -c '^keep_newer_running_panel_release$')"
-check "takes the flag" "1" "$(grep -c '^    --allow-edition-change)$' "$SCRIPT_DIR/installer.sh")"
+check "announces before it touches the engine" "1" "$(grep -A1 '^refuse_engine_v1_to_v2_upgrade$' "$SCRIPT_DIR/installer.sh" | grep -c '^announce_edition_change$')"
+check "keeps a newer running release before it touches the engine" "1" "$(grep -A1 '^announce_edition_change$' "$SCRIPT_DIR/installer.sh" | grep -c '^keep_newer_running_panel_release$')"
+check "still takes the flag of older callers" "1" "$(grep -c '^    --allow-edition-change)$' "$SCRIPT_DIR/installer.sh")"
+check "nothing refuses an edition change any more" "0" "$(grep -c 'refuse_edition_change\|To switch anyway' "$SCRIPT_DIR/installer.sh" || true)"
 
 echo
 echo "$PASS passed, $FAIL failed"

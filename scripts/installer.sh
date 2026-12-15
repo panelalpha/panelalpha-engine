@@ -239,8 +239,6 @@ UPDATE_NOTE=''
 # full-privileges system project (the self-project). --edition names a published
 # edition; --image/--image-tag override the image reference it maps to.
 DEPLOY_EDITION=''
-# --allow-edition-change: deploy another edition over a paid panel (refuse_edition_change).
-ALLOW_EDITION_CHANGE=0
 DEPLOY_IMAGE=''
 DEPLOY_IMAGE_TAG=''
 # 1 when the installer picked the tag itself: an update then never moves the panel to an older release.
@@ -365,9 +363,9 @@ Usage: bash installer.sh [options]
                            Implies --full-privileges. Paid editions also get the
                            Admin Area on https://<panel host>:8443.
       --allow-edition-change
-                           deploy another edition over a panel that runs a paid
-                           one (refused otherwise: Pro to Community loses the
-                           Admin Area). Community to a paid edition needs no flag.
+                           accepted for older callers. Another edition over a
+                           running panel always goes ahead; the run says whether
+                           the panel is upgraded or downgraded.
       --image REF          image repository to deploy (overrides the edition's
                            default), e.g. ghcr.io/panelalpha/single-server-pro
       --image-tag TAG      image tag to deploy. Default with --edition: the newest
@@ -538,7 +536,7 @@ while true; do
         shift
         ;;
     --allow-edition-change)
-        ALLOW_EDITION_CHANGE=1
+        # Older callers pass it; an edition change always goes ahead (announce_edition_change).
         shift
         ;;
     --image)
@@ -4215,25 +4213,36 @@ panel_running_image_ref() {
         2>/dev/null | tr -d '\r' | tail -n 1 || true
 }
 
-# Another edition over a panel that runs a paid one is refused unless
-# --allow-edition-change says so: an edition entry swaps the image in place, so
-# the Community installer would silently downgrade a paid panel. Community to a
-# paid edition is the upgrade path; an image of no edition is not judged.
-refuse_edition_change() {
-    [ -n "$DEPLOY_IMAGE" ] && [ "${ALLOW_EDITION_CHANGE:-0}" != 1 ] || return 0
+# The order of the editions, for telling an upgrade from a downgrade.
+edition_rank() { # <edition>
+    case "$1" in
+    single-server-community) echo 0 ;;
+    single-server-pro) echo 1 ;;
+    single-server-business) echo 2 ;;
+    multi-server-business) echo 3 ;;
+    esac
+}
+
+# An edition entry swaps the panel image in place, so another edition over a running panel changes what the panel
+# offers. It goes ahead; the run says which way the panel moves so nobody is surprised. An image of no edition is
+# not judged.
+announce_edition_change() {
+    [ -n "$DEPLOY_IMAGE" ] || return 0
     panel_project_exists || return 0
     local wanted running
     wanted=$(edition_of_image "$DEPLOY_IMAGE")
     [ -n "$wanted" ] || return 0
     running=$(edition_of_image "$(panel_running_image_ref)")
-    [ -n "$running" ] && [ "$running" != "$wanted" ] && [ "$running" != single-server-community ] || return 0
-    if [ "$wanted" = single-server-community ]; then
-        echo "This host runs PanelAlpha ${running}. ${wanted} has no Admin Area: the Admin Area, its plans and limits would stop working (their data stays in the database until the paid edition is installed again)." >&2
+    [ -n "$running" ] && [ "$running" != "$wanted" ] || return 0
+    if [ "$(edition_rank "$wanted")" -gt "$(edition_rank "$running")" ]; then
+        echo_warning "This host runs PanelAlpha ${running}: the panel will be upgraded to ${wanted}."
     else
-        echo "This host runs PanelAlpha ${running}, not ${wanted}: deploying ${wanted} over it changes what the panel offers and the licence it needs." >&2
+        echo_warning "This host runs PanelAlpha ${running}: the panel will be downgraded to ${wanted}."
+        if [ "$wanted" = single-server-community ]; then
+            echo_warning "${wanted} has no Admin Area: the Admin Area, its plans and limits stop working. Their data stays in the database until a paid edition is installed again."
+        fi
     fi
-    echo "To update it, run the ${running} installer. To switch anyway, run this again with --allow-edition-change." >&2
-    return 1
+    return 0
 }
 
 # An update whose tag the installer picked keeps the release the panel runs when that one is newer: a GHCR
@@ -5576,10 +5585,7 @@ if [ "$ENGINE_OP" = update ]; then
 fi
 
 refuse_engine_v1_to_v2_upgrade
-refuse_edition_change || {
-    trap - EXIT
-    exit 1
-}
+announce_edition_change
 keep_newer_running_panel_release
 refuse_over_panel_1x
 # The single-server panel 1.x keeps its database in Engine 1.0's database-core, which the move freezes and sets
