@@ -39,6 +39,7 @@ use App\System\Project\Deployment\DeploymentWorkflow;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\FileManager;
 use App\System\Projects;
+use App\System\Services\Webserver\PhpServer;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
@@ -514,7 +515,7 @@ class ProjectRebuild
     {
         try {
             $this->project($user)->rebuildFromSource($logger, $zipPath, $mode);
-            $this->project($user)->system()->webserver()->rebuildDomains();
+            $this->routeSites($user);
             self::recordSucceeded($user);
         } catch (DeployCancelledException $e) {
             throw self::cancellation($logger, $e->getMessage());
@@ -522,6 +523,25 @@ class ProjectRebuild
             throw $e;
         } catch (\Exception $e) {
             throw self::rebuildFailure($e, $logger);
+        }
+    }
+
+    /**
+     * Every site's vhost, rendered after a deploy. A PHP webserver switch moves the host-state link to the new webserver
+     * before that webserver or any project is ready for it, so a host-wide render then sent every PHP site to an
+     * upstream that did not answer yet. While a switch runs, only a container project's own sites are routed (they never
+     * go through the PHP webserver); the switch itself routes every PHP site once its project is on the new stack.
+     */
+    private function routeSites(User $user): void
+    {
+        $webserver = $this->project($user)->system()->webserver();
+        if (! $webserver->isChangeWebserverScriptRunning()) {
+            $webserver->rebuildDomains();
+
+            return;
+        }
+        if (! PhpServer::servesUser($user)) {
+            $webserver->routeOnFront(...$user->getDomains());
         }
     }
 
@@ -536,7 +556,7 @@ class ProjectRebuild
         try {
             $zipPath = $this->archives()->materialise($user, $archive);
             $this->project($user)->deployment()->deployFromArchive($logger, $zipPath, $mode);
-            $this->project($user)->system()->webserver()->rebuildDomains();
+            $this->routeSites($user);
             self::recordSucceeded($user);
         } catch (DeployCancelledException $e) {
             $stage = $logger?->currentStage();

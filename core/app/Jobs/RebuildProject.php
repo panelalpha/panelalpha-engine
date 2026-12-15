@@ -19,6 +19,7 @@ use App\Lib\Upload\ArchiveSource;
 use App\Models\User;
 use App\Rules\RuleExpectation;
 use App\Support\JobBudget;
+use App\System;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -45,6 +46,11 @@ class RebuildProject implements ShouldQueue
     public int $tries = 1;
 
     public int $timeout = JobBudget::SECONDS;
+
+    /** How long a deploy waits for a PHP webserver switch that is running when it starts. */
+    private const WEBSERVER_SWITCH_WAIT_SECONDS = 900;
+
+    private const WEBSERVER_SWITCH_POLL_SECONDS = 5;
 
     /** The project's row; null on a job queued before it was recorded. */
     public ?int $userId = null;
@@ -135,6 +141,10 @@ class RebuildProject implements ShouldQueue
 
         try {
             $this->throwIfCancelled();
+            if ($this->waitForWebserverSwitch()) {
+                // The switch rebuilt the project meanwhile and saved what it wrote.
+                $user->refresh();
+            }
             $logger = $rebuild->openLog($user, $this->action);
             DeployRequest::recordTask($logger, $this->task());
 
@@ -150,6 +160,48 @@ class RebuildProject implements ShouldQueue
             $sink->flush();
             DeployLogger::stopStreaming();
         }
+    }
+
+    /**
+     * A PHP webserver switch moves the host-state link first and rebuilds every project after it. A deploy run beside it
+     * built for a webserver whose configuration was not written yet, and its host-wide render sent every PHP site to an
+     * upstream that did not answer yet. So a deploy queued just before a switch waits for it to end, before it takes the
+     * deploy lock the switch itself waits for, and then runs on the new webserver.
+     *
+     * @return bool whether it waited
+     *
+     * @throws ProblemException 409 webserver_switching when the switch outlasts the wait
+     */
+    private function waitForWebserverSwitch(): bool
+    {
+        $waited = 0;
+        while ($this->webserverSwitchRunning()) {
+            if ($waited === 0) {
+                $this->logTask('Waiting for the PHP webserver switch to finish before deploying.');
+            }
+            if ($waited >= self::WEBSERVER_SWITCH_WAIT_SECONDS) {
+                throw ProblemException::conflict(
+                    'webserver',
+                    'webserver_switching',
+                    "The PHP webserver was still being switched after {$waited} s; deploy again once the switch has finished.",
+                );
+            }
+            $this->throwIfCancelled();
+            $this->pauseForWebserverSwitch(self::WEBSERVER_SWITCH_POLL_SECONDS);
+            $waited += self::WEBSERVER_SWITCH_POLL_SECONDS;
+        }
+
+        return $waited > 0;
+    }
+
+    protected function webserverSwitchRunning(): bool
+    {
+        return app(System::class)->isChangeWebserverScriptRunning();
+    }
+
+    protected function pauseForWebserverSwitch(int $seconds): void
+    {
+        sleep($seconds);
     }
 
     /**

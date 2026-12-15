@@ -759,7 +759,7 @@ class UserController extends Controller
             )),
             new OA\Response(response: 400, description: 'Unsupported X-Deploy-Stream value'),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A deploy of this project is already queued or running. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'A deploy of this project is already queued or running, or the PHP webserver is being switched (problems[].code webserver_switching; nothing was queued, try again once it has ended). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 503, description: 'The project could not be locked to start the deploy, or, with X-Deploy-Stream: ndjson, its deploy log could not be opened to stream from'),
         ],
@@ -767,6 +767,7 @@ class UserController extends Controller
     public function rebuild(string $username, Request $request, ProjectRebuild $rebuild): JsonResponse|StreamedResponse
     {
         $user = $this->projectOr404($username);
+        ProjectCreator::refuseWhileWebserverSwitches();
 
         /** @var array{env_vars?: array<string, string>, zip_path?: string} $params */
         $params = $request->validate([
@@ -963,7 +964,7 @@ class UserController extends Controller
             )),
             new OA\Response(response: 400, description: 'Unsupported X-Deploy-Stream value'),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A deploy of this project is already queued or running. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'A deploy of this project is already queued or running, or the PHP webserver is being switched (problems[].code webserver_switching; nothing was queued, try again once it has ended). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 503, description: 'The project could not be locked to start the deploy, or, with X-Deploy-Stream: ndjson, its deploy log could not be opened to stream from'),
         ],
@@ -971,6 +972,7 @@ class UserController extends Controller
     public function deployArchive(string $username, Request $request, ProjectRebuild $rebuild): JsonResponse|StreamedResponse
     {
         $user = $this->projectOr404($username);
+        ProjectCreator::refuseWhileWebserverSwitches();
         ProjectRebuild::refuseArchiveOnClassicProject($user);
 
         /** @var array{zip_path: string, env_vars?: array<string, string>} $params */

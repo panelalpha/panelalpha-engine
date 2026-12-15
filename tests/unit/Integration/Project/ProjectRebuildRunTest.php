@@ -44,6 +44,7 @@ class ProjectRebuildRunTest extends TestCase
         parent::setUp();
         $this->bootInMemoryDatabase();
         $this->webserver = Mockery::mock(Webserver::class);
+        $this->webserver->allows('isChangeWebserverScriptRunning')->andReturnFalse();
         $system = Mockery::mock(System::class);
         $system->allows('webserver')->andReturn($this->webserver);
         $this->project = Mockery::mock(Project::class);
