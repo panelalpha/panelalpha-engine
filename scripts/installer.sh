@@ -172,6 +172,12 @@ DEPLOY_UPDATED=0
 # The image IDs the panel's container ran before and after an update of an edition image (deploy_panel_image).
 PANEL_IMAGE_BEFORE=''
 PANEL_IMAGE_AFTER=''
+# 1 once this run started deploying the panel (run_deploy_target), so the exit sends the panel's own
+# install/update event beside the engine's. PANEL_DEPLOY_OP: install or update, as deploy_panel_image found the
+# project; PANEL_FROM_IMAGE: the image reference the panel ran before an update.
+PANEL_DEPLOY_RAN=0
+PANEL_DEPLOY_OP=''
+PANEL_FROM_IMAGE=''
 # Short reason from a failed project:create (stderr/stdout), for logs + outro.
 DEPLOY_ERROR=''
 # Deployed, but the panel did not stay up (panel_health_problem): not "not deployed".
@@ -1123,9 +1129,108 @@ install_event_deploy_result() {
     fi
 }
 
+# The run installs or updates the panel: an --edition image, or --repo/--image as the full-privileges self-project.
+is_panel_deploy() {
+    [ -n "${DEPLOY_EDITION:-}" ] || { [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ -n "${DEPLOY_REPO:-}${DEPLOY_IMAGE:-}" ]; }
+}
+
+# The tag of an image reference ("ghcr.io/panelalpha/single-server-pro:v2.5.1" → v2.5.1); empty for a digest or none.
+image_ref_tag() { # <image ref>
+    local ref=$1
+    case "$ref" in *@* | '') return 0 ;; esac
+    ref=${ref##*/}
+    case "$ref" in *:*) printf '%s' "${ref#*:}" ;; esac
+}
+
+# The panel's own install/update event, beside the engine's: sent only when this run got as far as deploying the
+# panel (PANEL_DEPLOY_RAN). Its exit_code is the panel's: the installer's when that failed, 1 when only the panel
+# deploy failed. Monitoring routes panel.install / panel.update like engine.* (Discord installer logs) and sends no
+# engine installation email for software=panel.
+panel_install_event() { # <installer exit code> <started_at> <finished_at> <occurred_at> <repo> <ref>
+    [ "${PANEL_DEPLOY_RAN:-0}" = 1 ] && is_panel_deploy || return 0
+    local exit_code=$1 op panel_exit error to_version from_version panel_url deploy_result
+    if [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
+        op=update
+    elif [ -n "${PANEL_DEPLOY_OP:-}" ]; then
+        op=$PANEL_DEPLOY_OP
+    elif [ "${ENGINE_OP:-install}" = update ]; then
+        op=update
+    else
+        op=install
+    fi
+    panel_exit=0
+    error=''
+    if [ "$exit_code" != 0 ]; then
+        panel_exit=$exit_code
+        error=$(installer_error_message "$exit_code")
+    elif [ "${DEPLOY_FAILED:-0}" = 1 ]; then
+        panel_exit=1
+    fi
+    if [ "${DEPLOY_FAILED:-0}" = 1 ] && [ -n "${DEPLOY_ERROR:-}" ]; then
+        error=$(redact_repo_url "$DEPLOY_ERROR" | head -c 1000)
+    fi
+    to_version=''
+    [ -z "${DEPLOY_IMAGE:-}" ] || to_version=${DEPLOY_IMAGE_TAG:-}
+    from_version=$(image_ref_tag "${PANEL_FROM_IMAGE:-}")
+    panel_url=${PANEL_URL:-${DEPLOY_PROJECT_URL:-}}
+    # What became of the panel: failed, updated, deployed, or not_run when the installer stopped mid-deploy.
+    if [ "${DEPLOY_FAILED:-0}" = 1 ]; then
+        deploy_result=failed
+    elif [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
+        deploy_result=updated
+    elif [ -n "${DEPLOY_PROJECT_NAME:-}" ]; then
+        deploy_result=deployed
+    else
+        deploy_result=not_run
+    fi
+    [ "$deploy_result" != not_run ] || [ "$panel_exit" != 0 ] || panel_exit=1
+    jq -n \
+        --arg type "panel.${op}" \
+        --arg occurred_at "$4" \
+        --arg started_at "$2" \
+        --arg finished_at "$3" \
+        --arg exit_code "$panel_exit" \
+        --arg software_op "$op" \
+        --arg error "$error" \
+        --arg edition "${DEPLOY_EDITION:-}" \
+        --arg image "${DEPLOY_IMAGE:-}" \
+        --arg to_version "$to_version" \
+        --arg from_version "$from_version" \
+        --arg engine_version "${PANELALPHA_ENGINE_VERSION:-}" \
+        --arg panel_url "$panel_url" \
+        --arg deploy_result "$deploy_result" \
+        --arg repo "$5" \
+        --arg ref "$6" \
+        --arg warning "${DEPLOY_WARNING:-}" \
+        '{
+          type:$type,
+          occurred_at:$occurred_at,
+          payload:(
+            {
+              started_at:$started_at,
+              finished_at:$finished_at,
+              exit_code:$exit_code,
+              software:"panel",
+              software_op:$software_op,
+              error:$error,
+              engine_version:$engine_version
+            }
+            + (if $edition != "" then {edition:$edition} else {} end)
+            + (if $image != "" then {image:$image} else {} end)
+            + (if $to_version != "" then {to_version:$to_version, panel_version:$to_version} else {} end)
+            + (if $from_version != "" then {from_version:$from_version} else {} end)
+            + (if $panel_url != "" then {panel_url:$panel_url} else {} end)
+            + {deploy_result:$deploy_result}
+            + (if $repo != "" then {repo:$repo} else {} end)
+            + (if $ref != "" then {ref:$ref} else {} end)
+            + (if $warning != "" then {warning:$warning} else {} end)
+          )
+        }'
+}
+
 send_update_status() {
     local exit_code=${1:-0}
-    local finished_at started_at software_op email error_msg event_type ref repo software deploy_result
+    local finished_at started_at software_op email error_msg event_type ref repo software deploy_result occurred_at
     started_at=${STARTED_AT:-$(date +%s || echo 0)}
     finished_at=$(date +%s || echo 0)
     software_op="${ENGINE_OP:-install}"
@@ -1150,45 +1255,48 @@ send_update_status() {
     # The engine with the panel as its trusted project (--repo or an --edition image). Monitoring sends the engine
     # installation email only for software=engine; a panel install gets the server probe without it.
     software="engine"
-    if [ -n "${DEPLOY_EDITION:-}" ] || { [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ -n "${DEPLOY_REPO:-}${DEPLOY_IMAGE:-}" ]; }; then
-        software="single-server"
-    fi
+    ! is_panel_deploy || software="single-server"
     # What became of --repo: the engine's own exit code stays 0 when only the project failed.
     deploy_result=$(install_event_deploy_result)
+    occurred_at=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "")
     {
-        jq -n \
-            --arg type "$event_type" \
-            --arg occurred_at "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "")" \
-            --arg started_at "$started_at" \
-            --arg finished_at "$finished_at" \
-            --arg exit_code "$exit_code" \
-            --arg software "$software" \
-            --arg software_op "$software_op" \
-            --arg email "$email" \
-            --arg error "$error_msg" \
-            --arg to_version "${PANELALPHA_ENGINE_VERSION:-}" \
-            --arg ref "$ref" \
-            --arg repo "$repo" \
-            --arg deploy_result "$deploy_result" \
-            '{events:[{
-              type:$type,
-              occurred_at:$occurred_at,
-              payload:(
-                {
-                  started_at:$started_at,
-                  finished_at:$finished_at,
-                  exit_code:$exit_code,
-                  software:$software,
-                  software_op:$software_op,
-                  email:$email,
-                  error:$error,
-                  to_version:$to_version
-                }
-                + (if $ref != "" then {ref:$ref} else {} end)
-                + (if $repo != "" then {repo:$repo} else {} end)
-                + (if $deploy_result != "" then {deploy_result:$deploy_result} else {} end)
-              )
-            }]}' \
+        # One batch: the engine event, then the panel's when this run deployed it.
+        {
+            jq -n \
+                --arg type "$event_type" \
+                --arg occurred_at "$occurred_at" \
+                --arg started_at "$started_at" \
+                --arg finished_at "$finished_at" \
+                --arg exit_code "$exit_code" \
+                --arg software "$software" \
+                --arg software_op "$software_op" \
+                --arg email "$email" \
+                --arg error "$error_msg" \
+                --arg to_version "${PANELALPHA_ENGINE_VERSION:-}" \
+                --arg ref "$ref" \
+                --arg repo "$repo" \
+                --arg deploy_result "$deploy_result" \
+                '{
+                  type:$type,
+                  occurred_at:$occurred_at,
+                  payload:(
+                    {
+                      started_at:$started_at,
+                      finished_at:$finished_at,
+                      exit_code:$exit_code,
+                      software:$software,
+                      software_op:$software_op,
+                      email:$email,
+                      error:$error,
+                      to_version:$to_version
+                    }
+                    + (if $ref != "" then {ref:$ref} else {} end)
+                    + (if $repo != "" then {repo:$repo} else {} end)
+                    + (if $deploy_result != "" then {deploy_result:$deploy_result} else {} end)
+                  )
+                }'
+            panel_install_event "$exit_code" "$started_at" "$finished_at" "$occurred_at" "$repo" "$ref"
+        } | jq -s '{events:.}' \
         | curl -4 -sS -X POST "https://${MONITORING_HOST}/api/v1/events" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
@@ -3810,6 +3918,7 @@ have_deploy_target() {
 }
 
 run_deploy_target() {
+    ! is_panel_deploy || PANEL_DEPLOY_RAN=1
     if [ -n "$DEPLOY_IMAGE" ]; then
         deploy_panel_image
     else
@@ -4541,12 +4650,15 @@ deploy_panel_image() {
 
     local creating=0 pair
     if panel_project_exists; then
+        PANEL_DEPLOY_OP=update
         wake_panel_project
         PANEL_IMAGE_BEFORE=$(panel_running_image_id)
+        PANEL_FROM_IMAGE=$(panel_running_image_ref)
         refresh_panel_image
         panel_withdraw_generated_domain
     else
         creating=1
+        PANEL_DEPLOY_OP=install
         # The empty self-project shell. --domain only when the panel URL settled
         # one; with none the panel has no domain and answers on this host's
         # address. No env here: the image (and so its env) lands in the

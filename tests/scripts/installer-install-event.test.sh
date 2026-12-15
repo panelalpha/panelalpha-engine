@@ -1,6 +1,7 @@
 #!/bin/bash
 #
-# installer.sh's install event: `software` single-server for the panel, `deploy_result` for --repo.
+# installer.sh's install event: `software` single-server for the panel, `deploy_result` for --repo, and the panel's
+# own panel.install / panel.update event beside it once the run deployed the panel.
 #
 #   bash tests/scripts/installer-install-event.test.sh
 #
@@ -12,7 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in normalize_ref redact_repo_url installer_error_message installer_signal_name install_event_deploy_result send_update_status; do
+for fn in normalize_ref redact_repo_url installer_error_message installer_signal_name install_event_deploy_result is_panel_deploy image_ref_tag panel_install_event send_update_status; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -56,6 +57,14 @@ sent() {
 
 reset() {
     DEPLOY_REPO='' DEPLOY_EDITION='' DEPLOY_IMAGE='' DEPLOY_FULL_PRIVILEGES=0 DEPLOY_FAILED=0 DEPLOY_UPDATED=0 DEPLOY_PROJECT_NAME='' ENGINE_OP=install
+    DEPLOY_IMAGE_TAG='' DEPLOY_ERROR='' DEPLOY_WARNING='' DEPLOY_PROJECT_URL='' PANEL_URL='' PANELALPHA_ENGINE_VERSION=''
+    PANEL_DEPLOY_RAN=0 PANEL_DEPLOY_OP='' PANEL_FROM_IMAGE=''
+}
+
+# The panel event of the last run, as "<type> <exit_code> <deploy_result> <to>-<from>", or "none".
+panel_sent() {
+    jq -r '.events[1] // empty | "\(.type) \(.payload.exit_code) \(.payload.deploy_result) \(.payload.to_version // "")-\(.payload.from_version // "")"' \
+        "$W/event.json" | grep . || echo none
 }
 
 reset
@@ -98,6 +107,60 @@ check "a panel --image" "single-server - engine.install" "$(sent)"
 reset
 DEPLOY_FULL_PRIVILEGES=1
 check "--full-privileges without --repo is no panel" "engine - engine.install" "$(sent)"
+
+# --- the panel's own event --------------------------------------------------------------------------------------
+
+reset
+check "an engine alone sends one event" "1" "$(sent >/dev/null; jq '.events | length' "$W/event.json")"
+
+reset
+DEPLOY_EDITION='single-server-pro' DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-pro' DEPLOY_IMAGE_TAG='v2.5.1'
+DEPLOY_FULL_PRIVILEGES=1
+check "an edition install stopped before the panel: no panel event" "none" "$(sent 1 >/dev/null; panel_sent)"
+
+PANEL_DEPLOY_RAN=1 PANEL_DEPLOY_OP=install DEPLOY_PROJECT_NAME='panelalpha' PANEL_URL='https://203.0.113.7'
+PANELALPHA_ENGINE_VERSION='v2.5.1'
+check "a panel edition installed" "panel.install 0 deployed v2.5.1-" "$(sent >/dev/null; panel_sent)"
+check "the engine event stays first" "engine.install single-server" \
+    "$(jq -r '.events[0] | "\(.type) \(.payload.software)"' "$W/event.json")"
+check "the panel event's fields" "panel install single-server-pro https://203.0.113.7 v2.5.1 v2.5.1" \
+    "$(jq -r '.events[1].payload | "\(.software) \(.software_op) \(.edition) \(.panel_url) \(.panel_version) \(.engine_version)"' "$W/event.json")"
+check "the engine's e-mail is not repeated" "null" "$(jq -r '.events[1].payload.email' "$W/event.json")"
+
+PANEL_DEPLOY_OP=update DEPLOY_UPDATED=1 DEPLOY_IMAGE_TAG='v2.6.0' PANEL_FROM_IMAGE='ghcr.io/panelalpha/single-server-pro:v2.5.1'
+ENGINE_OP=update
+check "a panel edition updated" "panel.update 0 updated v2.6.0-v2.5.1" "$(sent >/dev/null; panel_sent)"
+
+PANEL_FROM_IMAGE='ghcr.io/panelalpha/single-server-pro@sha256:abc'
+check "a running image pinned by digest has no from_version" "panel.update 0 updated v2.6.0-" "$(sent >/dev/null; panel_sent)"
+
+reset
+DEPLOY_EDITION='single-server-pro' DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-pro' DEPLOY_IMAGE_TAG='v2.6.0'
+DEPLOY_FULL_PRIVILEGES=1 PANEL_DEPLOY_RAN=1 PANEL_DEPLOY_OP=update DEPLOY_FAILED=1 DEPLOY_PROJECT_NAME='panelalpha'
+DEPLOY_ERROR='deploy of ghcr.io/panelalpha/single-server-pro:v2.6.0 into panelalpha failed' ENGINE_OP=update
+check "a panel update that failed on an engine that updated" "panel.update 1 failed v2.6.0-" "$(sent 0 >/dev/null; panel_sent)"
+check "its reason" "deploy of ghcr.io/panelalpha/single-server-pro:v2.6.0 into panelalpha failed" \
+    "$(jq -r '.events[1].payload.error' "$W/event.json")"
+check "the engine event still reports the engine's exit" "0" "$(jq -r '.events[0].payload.exit_code' "$W/event.json")"
+
+reset
+DEPLOY_EDITION='single-server-pro' DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-pro' DEPLOY_FULL_PRIVILEGES=1
+PANEL_DEPLOY_RAN=1 PANEL_DEPLOY_OP=install
+check "an installer killed mid panel deploy" "panel.install 143 not_run -" "$(sent 143 >/dev/null; panel_sent)"
+
+reset
+DEPLOY_REPO='https://x-access-token:secret@github.com/panelalpha/panelalpha-single-server.git'
+DEPLOY_FULL_PRIVILEGES=1 PANEL_DEPLOY_RAN=1 DEPLOY_PROJECT_NAME='panelalphasingl'
+DEPLOY_PROJECT_URL='https://panel.example.test'
+check "a panel from --repo installed" "panel.install 0 deployed -" "$(sent >/dev/null; panel_sent)"
+check "its repository without the token" 'https://***@github.com/panelalpha/panelalpha-single-server.git' \
+    "$(jq -r '.events[1].payload.repo' "$W/event.json")"
+DEPLOY_UPDATED=1
+check "a panel from --repo run again" "panel.update 0 updated -" "$(sent >/dev/null; panel_sent)"
+
+reset
+DEPLOY_REPO='https://github.com/n8n-io/n8n' DEPLOY_PROJECT_NAME='n8n3163' PANEL_DEPLOY_RAN=1
+check "a project that is not the panel sends no panel event" "none" "$(sent >/dev/null; panel_sent)"
 
 echo
 echo "$PASS passed, $FAIL failed"

@@ -79,6 +79,15 @@ When the installer finishes an install or an update, it sends one short report t
 - with `--repo`: the branch or tag, the repository address with any user name or token in it replaced by `***`, and `deploy_result`, which is `deployed`, `updated`, `failed` or `not_run`
 - `software`, which is `engine`, or `single-server` when `--full-privileges` deployed the PanelAlpha panel
 
+When the run installed or updated the PanelAlpha panel (`--edition`, or `--repo`/`--image` with `--full-privileges`), a second report about the panel goes in the same request, so a panel install or update is reported on its own even when the engine part worked. It holds:
+
+- whether the panel was installed or updated, when the run started and ended, and the panel's own exit code: the installer's when it failed, `1` when only the panel's deploy failed
+- `deploy_result` (`deployed`, `updated`, `failed`, or `not_run` when the installer stopped during the panel's deploy) and, when it failed, the short reason the installer printed
+- the edition and image, the panel release it deployed and the one the panel ran before an update, and the engine version
+- the panel's address, and with `--repo` the same branch or tag and repository address as above
+
+It does not repeat your email. A run that stopped before it reached the panel sends only the engine report.
+
 **The repository address is not hashed here.** It is sent as you typed it, so the name of a private repository leaves your VPS in this one report. No source code is sent, and neither are the values of `--git-token`, `--password` or `--env-var`.
 
 ## An email for alerts
