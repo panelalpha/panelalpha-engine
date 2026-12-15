@@ -176,7 +176,7 @@ class DomainVhostCertificateTest extends TestCase
     }
 
     /**
-     * Just enough filesystem for `test -e`, openssl and cp.
+     * Just enough filesystem for `test -e`, openssl, cp and mv.
      */
     private function system(): System
     {
@@ -227,6 +227,11 @@ class DomainVhostCertificateTest extends TestCase
                     [$source, $target] = array_slice($cmd, -2);
                     if (file_exists($source)) {
                         $this->test->touchCert($target);
+                    }
+                } elseif (is_array($cmd) && ($cmd[0] ?? '') === 'mv') {
+                    [$source, $target] = array_slice($cmd, -2);
+                    if (file_exists($source)) {
+                        rename($source, $target);
                     }
                 } elseif (is_array($cmd) && ($cmd[0] ?? '') === 'mkdir') {
                     foreach (array_slice($cmd, (int) array_search('--', $cmd, true) + 1) as $dir) {

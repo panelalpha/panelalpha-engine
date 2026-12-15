@@ -47,7 +47,7 @@ class MysqlPrivilegesGrantTest extends TestCase
 
         $privileges->revokeAll('alice_u');
 
-        $this->assertSame(["REVOKE ALL ON *.* FROM `alice_u`@'%'", 'FLUSH PRIVILEGES'], $executed);
+        $this->assertSame(["REVOKE ALL PRIVILEGES, GRANT OPTION FROM `alice_u`@'%'", 'FLUSH PRIVILEGES'], $executed);
     }
 
     /**
