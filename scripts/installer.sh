@@ -1296,14 +1296,33 @@ send_update_status() {
                   )
                 }'
             panel_install_event "$exit_code" "$started_at" "$finished_at" "$occurred_at" "$repo" "$ref"
-        } | jq -s '{events:.}' \
-        | curl -4 -sS -X POST "https://${MONITORING_HOST}/api/v1/events" \
-            -H "Content-Type: application/json" \
-            -H "Accept: application/json" \
-            -H "User-Agent: PanelAlpha-Engine/installer" \
-            ${APP_UID:+-H} ${APP_UID:+"X-Engine-App-UID: ${APP_UID}"} \
-            -d @- >/dev/null 2>&1 || true
+        } | post_install_events
     } || true
+}
+
+# Reads the events as a JSON stream; nothing is sent when there are none.
+post_install_events() {
+    local batch
+    batch=$(jq -cs '{events:.}') || return 0
+    [ "$batch" != '{"events":[]}' ] || return 0
+    printf '%s' "$batch" \
+    | curl -4 -sS -X POST "https://${MONITORING_HOST}/api/v1/events" \
+        -H "Content-Type: application/json" \
+        -H "Accept: application/json" \
+        -H "User-Agent: PanelAlpha-Engine/installer" \
+        ${APP_UID:+-H} ${APP_UID:+"X-Engine-App-UID: ${APP_UID}"} \
+        -d @- >/dev/null 2>&1 || true
+}
+
+# A run that only deployed the panel on an engine already up to date: the panel event alone, no engine event.
+send_panel_status() {
+    local started_at finished_at occurred_at ref repo=''
+    started_at=${STARTED_AT:-$(date +%s || echo 0)}
+    finished_at=$(date +%s || echo 0)
+    occurred_at=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "")
+    ref=$(normalize_ref "${REF:-}")
+    [ -z "${DEPLOY_REPO:-}" ] || repo=$(redact_repo_url "$DEPLOY_REPO")
+    panel_install_event 0 "$started_at" "$finished_at" "$occurred_at" "$repo" "$ref" | post_install_events || true
 }
 
 # engine | deploy — TUI two-step chrome for --repo install/update.
@@ -5838,9 +5857,9 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
     import_1x_run
     update_progress 100 "Finishing"
     finish_installation
-    # Neither an install nor an update happened, so there is no install status
-    # to report; the trap would send one for a run that changed no engine.
+    # The engine was neither installed nor updated, so the trap's engine event would be wrong; the panel's still goes.
     trap - EXIT
+    send_panel_status
     say_what_is_not_working
     exit $((DEPLOY_FAILED | HUB_FAILED))
 fi

@@ -13,7 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in normalize_ref redact_repo_url installer_error_message installer_signal_name install_event_deploy_result is_panel_deploy image_ref_tag panel_install_event send_update_status; do
+for fn in normalize_ref redact_repo_url installer_error_message installer_signal_name install_event_deploy_result is_panel_deploy image_ref_tag panel_install_event send_update_status post_install_events send_panel_status; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -161,6 +161,27 @@ check "a panel from --repo run again" "panel.update 0 updated -" "$(sent >/dev/n
 reset
 DEPLOY_REPO='https://github.com/n8n-io/n8n' DEPLOY_PROJECT_NAME='n8n3163' PANEL_DEPLOY_RAN=1
 check "a project that is not the panel sends no panel event" "none" "$(sent >/dev/null; panel_sent)"
+
+# --- a run that only deployed the panel (the engine was already up to date) ---------------------------------------
+
+reset
+rm -f "$W/event.json"
+send_panel_status
+check "deploy-only without a panel deploy sends nothing" "no" "$([ -e "$W/event.json" ] && echo yes || echo no)"
+
+DEPLOY_EDITION='single-server-community' DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-community' DEPLOY_IMAGE_TAG='v2.0.0'
+DEPLOY_FULL_PRIVILEGES=1 PANEL_DEPLOY_RAN=1 DEPLOY_UPDATED=1 ENGINE_OP=update DEPLOY_PROJECT_NAME='panel'
+PANEL_FROM_IMAGE='ghcr.io/panelalpha/single-server-pro:v2.0.0'
+rm -f "$W/event.json"
+send_panel_status
+check "deploy-only sends the panel event alone" "1 panel.update 0 updated single-server-community" \
+    "$(jq -r '"\(.events | length) \(.events[0].type) \(.events[0].payload.exit_code) \(.events[0].payload.deploy_result) \(.events[0].payload.edition)"' "$W/event.json")"
+
+DEPLOY_FAILED=1 DEPLOY_ERROR='deploy of ghcr.io/panelalpha/single-server-community:v2.0.0 into panel failed'
+rm -f "$W/event.json"
+send_panel_status
+check "a failed deploy-only panel update" "panel.update 1 failed" \
+    "$(jq -r '.events[0] | "\(.type) \(.payload.exit_code) \(.payload.deploy_result)"' "$W/event.json")"
 
 echo
 echo "$PASS passed, $FAIL failed"
