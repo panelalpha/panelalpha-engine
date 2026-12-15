@@ -186,6 +186,55 @@ class DomainInOtherProjectZoneHttpTest extends TestCase
         $this->assertSame(['bob.test'], $this->namesOf($this->bob));
     }
 
+    /**
+     * An install with its own domain gives the panel project that name and makes it the engine's name too, which is the
+     * base new projects are named under: the panel holding it closed the zone to every name the engine itself offered.
+     */
+    public function test_names_under_the_engine_name_the_panel_holds_stay_open_and_the_name_itself_does_not(): void
+    {
+        $this->panelOnEngineName('panel-host.test');
+        $this->app->make(System::class)->shouldReceive('isUidExists')->andReturn(false);
+        $check = new ReflectionMethod(ProjectCreator::class, 'assertNameStillFree');
+
+        $this->assertNull(NewDomain::zoneProblem($this->bob, 'x.panel-host.test', ['y.panel-host.test']));
+        $newcomer = User::make(['username' => 'newcomer', 'domain' => 'newcomer.panel-host.test', 'details' => []]);
+        $check->invoke(null, $newcomer, 'newcomer.panel-host.test', 'name');
+
+        $this->postJson('/api/projects/bob/domains', ['domain' => 'panel-host.test', 'type' => 'addon'])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'domain');
+        $problem = null;
+        try {
+            $check->invoke(null, User::make(['username' => 'other', 'domain' => 'panel-host.test', 'details' => []]), 'panel-host.test', 'name');
+        } catch (ProblemException $e) {
+            $problem = $e->problems[0];
+        }
+        $this->assertSame('domain', $problem['field'] ?? null);
+        $this->assertSame(['bob.test'], $this->namesOf($this->bob));
+    }
+
+    /** Only the engine's own name opens: the panel's other names, and that name held by any other project, keep their zones. */
+    public function test_other_panel_names_and_the_engine_name_held_by_another_project_keep_their_zones(): void
+    {
+        $this->panelOnEngineName('panel-host.test');
+        $this->assertSame(NewDomain::IN_OTHER_PROJECT, NewDomain::zoneProblem($this->bob, 'x.www.panel-host.test', [])['code'] ?? null);
+
+        Setting::setRuntimeSettings(['cert_domain' => 'shop.test', 'default_ipv4' => TestNetwork::public(7)]);
+        $this->assertSame(NewDomain::IN_OTHER_PROJECT, NewDomain::zoneProblem($this->bob, 'x.shop.test', [])['code'] ?? null);
+        $this->assertSame(NewDomain::IN_OTHER_PROJECT, NewDomain::zoneProblem($this->bob, 'x.panel-host.test', [])['code'] ?? null);
+    }
+
+    /** The panel project holding $name, with its `www.` alias, as the engine's own name. */
+    private function panelOnEngineName(string $name): void
+    {
+        config(['env.APP_LITE_PROXY_ENABLED' => 1, 'env.APP_LITE_PROXY_CA_HOST' => 'panel']);
+        Setting::setRuntimeSettings(['cert_domain' => $name, 'default_ipv4' => TestNetwork::public(7)]);
+        $panel = $this->makeUser('panel', ['template' => 'panel'], $name);
+        $main = $this->makeMainDomain($panel, $name);
+        $main->setDetails(['aliases' => ['www.'.$name]]);
+        $main->save();
+    }
+
     /** @return list<string> */
     private function namesOf(User $user): array
     {

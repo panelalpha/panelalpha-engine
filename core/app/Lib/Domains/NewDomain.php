@@ -5,6 +5,7 @@ namespace App\Lib\Domains;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Models\Domain;
+use App\Models\Setting;
 use App\Models\User;
 use App\Rules\DomainName;
 use App\System\Services\Webserver\PanelHostNames;
@@ -180,7 +181,7 @@ final class NewDomain
                 }
                 $owners ??= self::sameOwner($user);
                 $parent = self::nearestHeldParent($name);
-                if ($parent !== null && ! in_array((int) $parent[0]->user_id, $owners, true)) {
+                if ($parent !== null && ! in_array((int) $parent[0]->user_id, $owners, true) && ! self::isPanelOnEngineName($parent)) {
                     return [
                         'field' => $field,
                         'code' => self::IN_OTHER_PROJECT,
@@ -223,6 +224,23 @@ final class NewDomain
         }
 
         return null;
+    }
+
+    /**
+     * Whether $parent is the engine's own name held by the panel project. The engine names new projects under that
+     * name, so the panel holding it as its address must not close the zone to them; the name itself stays the panel's.
+     *
+     * @param  array{0: Domain, 1: string}  $parent
+     */
+    private static function isPanelOnEngineName(array $parent): bool
+    {
+        $engineName = DomainPlan::engineName(['cert_domain' => Setting::get('cert_domain'), 'default_ipv4' => Setting::get('default_ipv4')]);
+        if ($engineName === null || $parent[1] !== $engineName) {
+            return false;
+        }
+        $owner = User::query()->find($parent[0]->user_id);
+
+        return $owner instanceof User && PanelHostNames::isPanel($owner);
     }
 
     /**
