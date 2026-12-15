@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ReportsProblems;
 use App\Http\Requests\Concerns\ResolvesVaultFields;
 use App\Models\SftpAccount;
@@ -13,6 +14,7 @@ use Illuminate\Validation\Validator;
 
 class SftpAccountStoreRequest extends FormRequest
 {
+    use RefusesUnknownFields;
     use ReportsProblems;
     use ResolvesVaultFields;
 
@@ -23,6 +25,7 @@ class SftpAccountStoreRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
+        $this->refuseUnknownFields();
         if (! $this->has('username') && $this->has('sftp_username')) {
             $this->merge(['username' => $this->input('sftp_username')]);
         }
@@ -37,6 +40,12 @@ class SftpAccountStoreRequest extends FormRequest
             'password' => 'string|nullable|min:8|max:255|not_regex:'.FtpAccountStoreRequest::CONTROL_CHARACTERS,
             'public_key' => ['string', 'nullable', 'max:4096', new SshPublicKey],
         ];
+    }
+
+    /** `sftp_username` is the name the MCP tool sends `username` under. */
+    protected function bodyFields(): array
+    {
+        return [...array_keys($this->rules()), 'sftp_username'];
     }
 
     /** The name once the project's prefix is on it; an unknown project is left to the controller's 404. */

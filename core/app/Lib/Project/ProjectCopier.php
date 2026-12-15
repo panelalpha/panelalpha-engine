@@ -2,8 +2,10 @@
 
 namespace App\Lib\Project;
 
+use App\Exceptions\DeployBusyException;
 use App\Exceptions\NotFoundException;
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\ProcessIdentity;
@@ -33,14 +35,17 @@ class ProjectCopier
      *
      * @return array{0: User, 1: list<string>} the copy, and what it could not carry over
      *
-     * @throws ValidationException|ProblemException
+     * @throws ValidationException|ProblemException|DeployBusyException|ProjectBusyException
      */
     public function cloneNow(User $source, ?string $name, ?string $domain, bool $copyDatabases): array
     {
-        $copy = $this->prepare($source, $name, $domain);
-        // The copy's task, as a queued copy has, so deletes, backups, rebuilds and deploys of either project are
-        // refused while the files are being copied.
-        $task = self::startCopyTask($source, $copy, $copyDatabases, 'clone');
+        [$copy, $task] = $this->whileSourceIdle($source, function () use ($source, $name, $domain, $copyDatabases): array {
+            $copy = $this->prepare($source, $name, $domain);
+
+            // The copy's task, as a queued copy has, so deletes, backups, rebuilds and deploys of either project are
+            // refused while the files are being copied.
+            return [$copy, self::startCopyTask($source, $copy, $copyDatabases, 'clone')];
+        });
         try {
             $copied = $this->copy($source, $copy, $copyDatabases);
         } catch (\Throwable $e) {
@@ -50,6 +55,26 @@ class ProjectCopier
         $task->markCompleted();
 
         return $copied;
+    }
+
+    /**
+     * $start under the source's queue lock, refused with 409 while a deploy, backup, restore, staging copy or push
+     * works on the source: a copy read beside it would carry a half-replaced home.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $start
+     * @return T
+     *
+     * @throws DeployBusyException|ProjectBusyException
+     */
+    private function whileSourceIdle(User $source, callable $start): mixed
+    {
+        return app(ProjectRebuild::class)->whileIdle($source, static function () use ($source, $start): mixed {
+            Projects::assertIdle($source->refresh());
+
+            return $start();
+        });
     }
 
     /**
@@ -94,9 +119,14 @@ class ProjectCopier
      * A create with a `project` source: the copy's name and domain are taken
      * before queueing, so the 202 can say them; the copying itself is the task's.
      *
-     * @throws ValidationException|ProblemException
+     * @throws ValidationException|ProblemException|DeployBusyException|ProjectBusyException
      */
     public function queue(User $source, ?string $name, ?string $domain, bool $copyDatabases): Task
+    {
+        return $this->whileSourceIdle($source, fn (): Task => $this->queueCopy($source, $name, $domain, $copyDatabases));
+    }
+
+    private function queueCopy(User $source, ?string $name, ?string $domain, bool $copyDatabases): Task
     {
         $copy = $this->prepare($source, $name, $domain);
         $copy->setDetails(['source' => ['type' => CreateShape::SOURCE_PROJECT, 'from' => $source->username]]);
