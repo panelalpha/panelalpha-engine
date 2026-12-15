@@ -74,12 +74,32 @@ class RestoreBackup implements ShouldQueue
     {
         $record = BackupRecord::query()->find($this->backupId);
         if ($record !== null && ! in_array($record->restoreStatus(), ['completed', 'failed'], true)) {
-            $this->recordFailure($record, $e?->getMessage() ?? 'Restore job failed');
+            $this->failUnfinished($record, $e?->getMessage() ?? 'Restore job failed');
         }
 
         $task = $this->task();
         if ($task !== null && ! $task->isTerminal()) {
             $this->markFailed($e ?? new RuntimeException('Restore job failed'));
+        }
+    }
+
+    /**
+     * A run that died with its worker (the task reconciler calls failed() for it) left what it had set aside and, on a
+     * container project, the app stopped: both are settled here, as the run's own rollback would have.
+     */
+    private function failUnfinished(BackupRecord $record, string $error): void
+    {
+        $user = User::query()->find($record->user_id);
+        if ($user === null) {
+            $this->recordFailure($record, $error);
+
+            return;
+        }
+
+        try {
+            $user->project()->backup($record)->failInterruptedRestore($error);
+        } catch (Throwable $settle) {
+            $this->recordFailure($record, $error.'; '.$settle->getMessage());
         }
     }
 

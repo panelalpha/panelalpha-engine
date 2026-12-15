@@ -253,6 +253,79 @@ class BackupRestoreDefaultPathTest extends TestCase
     }
 
     /**
+     * A core restart killed the restore with ~/project swapped and a volume half restored: what each set aside goes back,
+     * so the next restore finds no aside to refuse on, and the app the restore stopped is started again.
+     */
+    public function test_an_interrupted_container_restore_puts_back_what_it_set_aside_and_starts_the_app_again(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($user, $this->makeContainer(), $storage);
+        $backup->saveRestoreStatus('running');
+        $staging = $this->leftStaging($backup);
+
+        $restore = new BackupDouble($this->project($user, $this->recordingSystem()), $backup, $storage);
+        $restore->failInterruptedRestore('The restore stopped.');
+
+        $this->assertSame([
+            'rollbackVolume:proj_dbdata',
+            'rollbackAccountConfig',
+            'rollbackProject:project.pre-restore',
+            'composeStartIfLeftStopped',
+        ], $restore->calls);
+        $backup->refresh();
+        $this->assertSame('failed', $backup->restoreStatus());
+        $this->assertSame('The restore stopped.', $backup->error);
+        $this->assertDirectoryDoesNotExist($staging);
+    }
+
+    /** As a restore whose rollback fails, the app stays stopped while its live files may be in the aside. */
+    public function test_an_interrupted_container_restore_whose_files_cannot_go_back_leaves_the_app_stopped(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($user, $this->makeContainer(), $storage);
+        $backup->saveRestoreStatus('running');
+
+        $restore = new BackupDouble($this->project($user, $this->recordingSystem()), $backup, $storage, rollbackProjectThrows: true);
+        $restore->failInterruptedRestore('The restore stopped.');
+
+        $this->assertNotContains('composeStartIfLeftStopped', $restore->calls);
+        $backup->refresh();
+        $this->assertSame('failed', $backup->restoreStatus());
+        $this->assertStringStartsWith('The restore stopped.', (string) $backup->error);
+        $this->assertStringContainsString('rollback failed', (string) $backup->error);
+    }
+
+    public function test_an_interrupted_container_backup_starts_the_app_again_and_removes_its_staging_copy(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan');
+        $record->saveBackupStatus('running');
+        $staging = $this->leftStaging($record);
+
+        $backup = new BackupDouble($this->project($user, $this->recordingSystem()), $record, $storage);
+        $backup->failInterrupted('The backup stopped.');
+
+        $this->assertSame(['composeStartIfLeftStopped'], $backup->calls);
+        $this->assertSame('failed', $record->fresh()->backupStatus());
+        $this->assertDirectoryDoesNotExist($staging);
+    }
+
+    /** What a run's worker left in the staging directory when it died. */
+    private function leftStaging(BackupRecord $record): string
+    {
+        $staging = StagingDirectory::root().'/'.$record->username.'/'.$record->id;
+        if (! is_dir($staging)) {
+            mkdir($staging, 0700, true);
+        }
+        file_put_contents($staging.'/files.tar.gz', 'partial');
+
+        return $staging;
+    }
+
+    /**
      * @param  array<string, mixed>  $only
      */
     private function restore(User $user, BackupRecord $backup, FakeStorage $storage, array $only): BackupDouble

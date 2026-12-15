@@ -25,8 +25,8 @@ Files and directories on the engine's own paths and the host's, each walked with
 | `files.containerLogSizes` | `RootFiles::containerLogSizes` | command |  | `find /home/u/docker/containers -mindepth 2 -maxdepth 2 -type f -name '*-json.log*' -printf '%s\n'` |
 | `files.copy` | `RootFiles::copy` | command |  | `cp -- /var/lib/panelalpha/exchange/tmp_abc /opt/panelalpha/shared-hosting/users/u/php/8.3/fpm/pool.d/www.conf` |
 | `files.copyTree` | `RootFiles::copyTree` | command |  | `cp -a -T -- /home/u/.project-prev /home/u/project` |
-| `files.createArchive` | `RootFiles::createArchive` | command |  | `tar -C /home/u -czf /var/tmp/panelalpha-backup/u/1/home.tar.gz --exclude=./.incoming --exclude=./.pre-push -- .` |
-| `files.createArchiveAtPriority` | `RootFiles::createArchiveAtPriority` | command |  | `nice -n 10 ionice -c 3 tar -C /home/u -czf /var/tmp/panelalpha-backup/u/1/home.tar.gz --exclude=./.incoming --exclude=./.pre-push -- .` |
+| `files.createArchive` | `RootFiles::createArchive` | command |  | `tar --sparse -C /home/u -czf /var/tmp/panelalpha-backup/u/1/home.tar.gz --exclude=./.incoming --exclude=./.pre-push -- .` |
+| `files.createArchiveAtPriority` | `RootFiles::createArchiveAtPriority` | command |  | `nice -n 10 ionice -c 3 tar --sparse -C /home/u -czf /var/tmp/panelalpha-backup/u/1/home.tar.gz --exclude=./.incoming --exclude=./.pre-push -- .` |
 | `files.deleteFilesTwoLevelsDownOlderThan` | `RootFiles::deleteFilesTwoLevelsDownOlderThan` | command |  | `find /opt/panelalpha/shared-hosting/data/webserver/acme-challenges -mindepth 2 -maxdepth 2 -type f -mmin +60 -delete` |
 | `files.deviceNumbers` | `RootFiles::deviceNumbers` | command |  | `stat -c %d -- /home/.panelalpha-write-stage /home/u/project` |
 | `files.diskFree` | `RootFiles::diskFree` | command |  | `df -P -- /home` |

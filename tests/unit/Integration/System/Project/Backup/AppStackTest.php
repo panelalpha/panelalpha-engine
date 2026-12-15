@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Backup;
 
+use App\Models\User;
 use App\System;
 use App\System\Project;
 use App\System\Project\Backup\AppStack;
@@ -24,6 +25,11 @@ class AppStackTest extends TestCase
     /** @var list<array{Id: string}> */
     private array $running = [];
 
+    /** @var list<array{Id: string}> containers there but not running, which only `docker ps --all` lists */
+    private array $stopped = [];
+
+    private bool $stoppedOnRequest = false;
+
     private bool $listingFails = false;
 
     public function test_a_stack_without_a_recorded_strategy_is_started_again(): void
@@ -45,6 +51,54 @@ class AppStackTest extends TestCase
         $stack->start();
 
         $this->assertSame([['stop']], $this->composeCommands);
+    }
+
+    /**
+     * A core restart in the middle of a backup or a restore left the app's containers stopped: the next run stopped
+     * nothing, so it started nothing again, and a restore that completed left the app down.
+     */
+    public function test_a_stack_an_earlier_run_left_stopped_is_started_again(): void
+    {
+        $this->stopped = [['Id' => 'app1']];
+        $stack = new AppStack($this->project());
+
+        $stack->stop();
+        $stack->start();
+
+        $this->assertSame([['stop'], ['start']], $this->composeCommands);
+    }
+
+    public function test_a_stack_stopped_on_request_stays_stopped(): void
+    {
+        $this->stopped = [['Id' => 'app1']];
+        $this->stoppedOnRequest = true;
+        $stack = new AppStack($this->project());
+
+        $stack->stop();
+        $stack->start();
+        $stack->startIfLeftStopped();
+
+        $this->assertSame([['stop']], $this->composeCommands);
+    }
+
+    /** What a backup or a restore whose worker died stopped is started again when the task is retired. */
+    public function test_a_stack_left_stopped_is_started_without_a_stop_first(): void
+    {
+        $this->stopped = [['Id' => 'app1']];
+
+        (new AppStack($this->project()))->startIfLeftStopped();
+
+        $this->assertSame([['start']], $this->composeCommands);
+    }
+
+    public function test_a_running_stack_or_one_with_no_containers_is_not_started(): void
+    {
+        $this->running = [['Id' => 'app1']];
+        (new AppStack($this->project()))->startIfLeftStopped();
+        $this->running = [];
+        (new AppStack($this->project()))->startIfLeftStopped();
+
+        $this->assertSame([], $this->composeCommands);
     }
 
     public function test_a_daemon_that_cannot_list_the_stack_counts_as_running(): void
@@ -90,9 +144,13 @@ class AppStackTest extends TestCase
         $dind->method('shell')->willReturnCallback(static fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('app')->willReturn(null);
 
+        $user = $this->createStub(User::class);
+        $user->method('isAppStoppedByRequest')->willReturnCallback(fn (): bool => $this->stoppedOnRequest);
+
         $project = $this->createStub(Project::class);
         $project->method('runtime')->willReturn($dind);
         $project->method('username')->willReturn('alice');
+        $project->method('model')->willReturn($user);
 
         return $project;
     }
@@ -105,7 +163,7 @@ class AppStackTest extends TestCase
                 throw new \RuntimeException('Cannot connect to the Docker daemon');
             }
 
-            return (string) json_encode($this->running);
+            return (string) json_encode(in_array('all', $argv, true) ? [...$this->running, ...$this->stopped] : $this->running);
         }
 
         $compose = LocalRoot::composeCommand($argv);

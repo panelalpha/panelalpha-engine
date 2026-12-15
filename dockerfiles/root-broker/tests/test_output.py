@@ -133,6 +133,23 @@ class OutputTest(support.Serving):
         self.assertEqual(self.pa_root('files.extractArchive', archive, restore, '1').returncode, 0)
         self.assertTrue(os.path.isfile(os.path.join(restore, 'sub', 'b.txt')))
 
+    def test_an_archive_keeps_the_holes_of_a_sparse_file(self):
+        size = 64 * 1024 * 1024
+        sparse = os.path.join(self.home, 'project', 'sparse.bin')
+        with open(sparse, 'wb') as handle:
+            handle.truncate(size)
+        if os.stat(sparse).st_blocks * 512 >= size // 2:
+            self.skipTest('this filesystem keeps no holes')
+        archive = self.path('backup', 'u', '1', 'files.tar.gz')
+        self.directory('backup', 'u/1')
+        result = self.pa_root('files.createArchive', self.home, archive, 'project')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        restore = self.directory('homes', 'my u/.restore-1')
+        self.assertEqual(self.pa_root('files.extractArchive', archive, restore, '1').returncode, 0)
+        restored = os.stat(os.path.join(restore, 'sparse.bin'))
+        self.assertEqual(restored.st_size, size)
+        self.assertLess(restored.st_blocks * 512, size // 2)
+
     def test_an_archive_holds_nothing_from_outside_the_directory_it_archives(self):
         secret = self.make('engine', 'secret', b'root only')
         os.symlink(os.path.dirname(secret), os.path.join(self.home, 'out'))

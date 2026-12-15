@@ -17,6 +17,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\System;
 use App\System\Project;
+use App\System\Project\Backup\StagingDirectory;
 use App\System\Projects;
 use Mockery;
 use Tests\Support\InMemoryDatabase;
@@ -112,6 +113,27 @@ class InterruptedBackupAndStagingTest extends TestCase
         $this->assertSame('failed', $backup->backupStatus());
         $this->assertSame(TaskReconciler::BACKUP_INTERRUPTED, $backup->error);
         $this->assertSame(0, BackupItem::query()->where('backup_id', $backup->id)->count());
+    }
+
+    /** The staging copy a core restart left in the core container stayed there until the container was recreated. */
+    public function test_a_backup_or_restore_whose_worker_died_leaves_no_staging_copy(): void
+    {
+        $user = $this->makeUser('wp6', ['template' => 'default']);
+        foreach ([CreateBackup::class => 'backup', RestoreBackup::class => 'restore'] as $job => $operation) {
+            $backup = $this->backup($user, $operation);
+            $staging = StagingDirectory::root().'/wp6/'.$backup->id;
+            if (! is_dir($staging)) {
+                mkdir($staging, 0700, true);
+            }
+            file_put_contents($staging.'/home.tar.gz', 'partial');
+            $task = $this->runningTask($job, $user->username, ['backup_id' => $backup->id, 'action' => $operation]);
+            $backup->recordTask($operation, $task);
+
+            TaskReconciler::reconcile(isPending: self::gone());
+
+            $this->assertSame('failed', $operation === 'backup' ? $backup->refresh()->backupStatus() : $backup->refresh()->restoreStatus(), $job);
+            $this->assertDirectoryDoesNotExist($staging, $job);
+        }
     }
 
     public function test_a_finished_backup_is_left_as_it_is(): void

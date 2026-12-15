@@ -5,7 +5,10 @@ namespace App\System\Project\Backup;
 use App\System\Project as UserProject;
 use App\System\Project\Dind\ContainerOperations;
 
-/** The account's inner compose stack; a start resumes only what a stop stopped. */
+/**
+ * The account's inner compose stack; a start resumes what a stop stopped, and a stack found stopped that nobody asked
+ * to stop, as a backup or a restore whose worker died leaves it.
+ */
 class AppStack
 {
     private bool $stoppedServices = false;
@@ -16,7 +19,8 @@ class AppStack
 
     public function stop(): void
     {
-        $this->stoppedServices = $this->containers()->composeStop() || $this->stoppedServices;
+        $containers = $this->containers();
+        $this->stoppedServices = $containers->composeStop() || $this->stoppedServices || $this->leftStopped($containers);
     }
 
     public function start(): void
@@ -39,6 +43,20 @@ class AppStack
     {
         $this->containers()->composeStart();
         $this->stoppedServices = false;
+    }
+
+    /** Run when the task of a backup or a restore whose worker died is retired, so its app does not stay down. */
+    public function startIfLeftStopped(): void
+    {
+        $containers = $this->containers();
+        if ($this->leftStopped($containers)) {
+            $containers->composeStart();
+        }
+    }
+
+    private function leftStopped(ContainerOperations $containers): bool
+    {
+        return ! $this->project->model()->isAppStoppedByRequest() && $containers->hasStoppedServices();
     }
 
     private function containers(): ContainerOperations

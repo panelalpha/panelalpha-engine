@@ -194,7 +194,7 @@ ACTIONS = {
     ),
     'createArchive': Action(
         (path(EXISTING, HOMES), path(CREATE, ('backup',)), plain(values.archive_entry), every(values.archive_pattern)),
-        lambda d, archive, entry, patterns: ['tar', '-C', d, '-czf', archive, *excludes(patterns), '--', entry],
+        lambda d, archive, entry, patterns: ['tar', '--sparse', '-C', d, '-czf', archive, *excludes(patterns), '--', entry],
         use_cwd=False,
     ),
     'createArchiveAtPriority': Action(
@@ -203,7 +203,7 @@ ACTIONS = {
             plain(values.archive_entry), every(values.archive_pattern),
         ),
         lambda d, archive, nice, io, entry, patterns: [
-            *at_priority(nice, io), 'tar', '-C', d, '-czf', archive, *excludes(patterns), '--', entry,
+            *at_priority(nice, io), 'tar', '--sparse', '-C', d, '-czf', archive, *excludes(patterns), '--', entry,
         ],
         use_cwd=False,
     ),

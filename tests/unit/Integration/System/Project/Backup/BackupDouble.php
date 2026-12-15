@@ -167,6 +167,11 @@ final class BackupDouble extends Backup
         }
     }
 
+    public function composeStartIfLeftStopped(): void
+    {
+        $this->calls[] = 'composeStartIfLeftStopped';
+    }
+
     /** @return list<array{name: string, docker_name: string}> */
     public function namedVolumes(): array
     {
@@ -400,6 +405,11 @@ final class BackupDouble extends Backup
             {
                 $this->double->composeStart();
                 $this->stopped = false;
+            }
+
+            public function startIfLeftStopped(): void
+            {
+                $this->double->composeStartIfLeftStopped();
             }
         };
     }

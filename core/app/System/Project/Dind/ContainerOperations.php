@@ -100,6 +100,18 @@ final class ContainerOperations
         );
     }
 
+    /** A daemon that cannot say has none: `compose start` with no container to start fails. */
+    public function hasStoppedServices(): bool
+    {
+        try {
+            $daemon = $this->project->accountDaemon();
+
+            return array_diff($daemon->stackContainerIds(stopped: true), $daemon->stackContainerIds()) !== [];
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     /** A daemon that cannot say counts as running: a start that finds nothing costs less than an app left down. */
     private function runsAnyService(): bool
     {

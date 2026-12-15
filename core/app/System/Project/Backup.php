@@ -172,6 +172,7 @@ class Backup
     /**
      * A backup whose worker died, by a restart or a kill, never reached the failure handling of {@see run()}: what it
      * had uploaded is removed and the row failed as run() fails one, so a failed backup keeps no objects and no size.
+     * Its staging copy goes and a container project's app is started again, as run() would have done.
      * While another process holds the account's lock, as a backup still running would, only the row is failed.
      */
     public function failInterrupted(string $error): void
@@ -185,6 +186,9 @@ class Backup
         }
         $this->startAppLeftStopped();
 
+        if ($this->record->backupStatus() === 'running') {
+            $error .= $this->settleDeadRun(restore: false);
+        }
         try {
             $container = $this->requireContainer();
             $storage = $this->resolveStorage($container);
@@ -201,6 +205,84 @@ class Backup
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * A restore whose worker died never reached the rollback of {@see restore()}. A container project's ~/project,
+     * ~/.panelalpha and volumes get back what the run set aside, so the next restore finds no aside to refuse on, and
+     * the app is started again; databases keep what the run had loaded, as a classic project's do. While another
+     * process holds the account's lock, as a restore still running would, only the row is failed.
+     */
+    public function failInterruptedRestore(string $error): void
+    {
+        try {
+            $lock = DeployLock::acquireFor($this->project->username(), DeployLock::HOLDER_RESTORE);
+        } catch (DeployAlreadyRunningException) {
+            $this->record->saveRestoreStatus('failed', $error);
+
+            return;
+        }
+
+        try {
+            if ($this->record->restoreStatus() === 'running') {
+                $error .= $this->settleDeadRun(restore: true);
+            }
+        } finally {
+            $lock->release();
+        }
+        $this->record->saveRestoreStatus('failed', $error);
+    }
+
+    /**
+     * Removes a dead run's staging copy and starts the app it stopped; for a restore, first puts back what it set aside,
+     * and leaves the app stopped when that fails, as a restore whose rollback fails does.
+     *
+     * @return string what could not be done, to add to the run's error; empty when everything was
+     */
+    private function settleDeadRun(bool $restore): string
+    {
+        $staging = $this->staging();
+        try {
+            $staging->clean($staging->path($this->project->username(), $this->record->id));
+        } catch (Throwable $e) {
+            Log::warning('The staging copy of an interrupted backup or restore could not be removed', [
+                'backup_id' => $this->record->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+        if (! $this->project->runsInDind()) {
+            return '';
+        }
+
+        if ($restore) {
+            try {
+                $this->putBackWhatTheRestoreSetAside();
+            } catch (Throwable $e) {
+                return '; what the restore set aside could not all be put back, so the app stays stopped: '.$e->getMessage();
+            }
+        }
+        try {
+            $this->stack()->startIfLeftStopped();
+        } catch (Throwable $e) {
+            return '; the app could not be started again: '.$e->getMessage();
+        }
+
+        return '';
+    }
+
+    /** In the order a failed restore rolls back; each step is a no-op when the run never set that item aside. */
+    private function putBackWhatTheRestoreSetAside(): void
+    {
+        $this->record->loadMissing('items');
+        $content = $this->content();
+        foreach ($this->record->items as $item) {
+            $volume = (string) ($item->details['docker_name'] ?? '');
+            if (($item->details['type'] ?? null) === 'volume' && $volume !== '') {
+                $content->volumes->rollback($volume);
+            }
+        }
+        $content->config->rollBack();
+        $content->files->rollback(BackupRestore::PROJECT_PRE_RESTORE);
     }
 
     private function recordFailed(string $error): void
