@@ -63,7 +63,8 @@ final class AccountMemory
     }
 
     /**
-     * The compose file with the account capped at $mb, and its container name.
+     * The compose file with the account capped at $mb, and its container name. A process cap takes effect on the next
+     * start of the container.
      *
      * @return array{0: string, 1: ?string}
      */
@@ -76,7 +77,6 @@ final class AccountMemory
         $compose['services'][$service]['mem_limit'] = $mb.'M';
         $compose['services'][$service]['memswap_limit'] = $mb.'M';
         if ($service === 'php') {
-            // Docker takes it when the container is next created; the running one keeps the cap it started with.
             $compose['services'][$service]['pids_limit'] = ContainerLimits::pidsLimit($mb);
         }
 

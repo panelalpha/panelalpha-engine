@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\DeployHook;
 
+use App\Lib\DeployHook\DeployHookActions;
 use App\Lib\DeployHook\DeployHooks;
 use App\Models\DeployHook;
 use App\Models\HookDelivery;
@@ -177,7 +178,7 @@ class ManageDeployHookEndpointTest extends DeployHookTestCase
     {
         $user = $this->user('main');
         $hook = $this->hook($user, self::SECRET);
-        $running = Cache::lock('deploy-hook-rotate:' . $user->id, 60);
+        $running = Cache::lock(DeployHookActions::rotateLockKey($user), 60);
         $this->assertTrue($running->get());
 
         try {

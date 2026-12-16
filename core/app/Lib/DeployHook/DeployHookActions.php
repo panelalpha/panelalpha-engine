@@ -143,10 +143,7 @@ class DeployHookActions
         }
     }
 
-    /**
-     * Held until the provider has the new secret too: a rotation that starts once the row is swapped would otherwise
-     * be answered as well, and the provider could end up on whichever secret it was given last.
-     */
+    /** Held until the provider has the new secret, so two rotations never both answer. */
     public static function rotateLockKey(User $user): string
     {
         return 'deploy-hook-rotate:'.$user->id;

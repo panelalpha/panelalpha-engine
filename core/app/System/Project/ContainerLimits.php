@@ -37,12 +37,7 @@ final class ContainerLimits
         ];
     }
 
-    /**
-     * A PHP hosting account's process cap. Half a process per MB of its memory limit runs out before its memory does
-     * (a shell holds well under 1 MB), so a fork bomb stops at this cap instead of filling the memory and having the
-     * OOM killer take php-fpm and the webserver in a loop that only a rebuild ends. Without it the account gets
-     * systemd's per-container default, which grows with the host's RAM.
-     */
+    /** Half a process per MB of memory, so a fork bomb stops at the cap before the OOM killer takes php-fpm. */
     public static function pidsLimit(int $memoryMb): int
     {
         return max(self::PIDS_MIN, min(self::PIDS_MAX, intdiv($memoryMb, 2)));
