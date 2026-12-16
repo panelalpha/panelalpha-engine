@@ -16,6 +16,13 @@ class ArchiveSafety
 
     private const NAME_TOO_LONG_MESSAGE = 'Archive contains a file or folder name longer than 255 bytes, which cannot be stored; shorten it and create the archive again.';
 
+    /** The longest path, its folders included, the kernel opens (PATH_MAX less its NUL), in bytes. */
+    private const MAX_PATH_BYTES = 4095;
+
+    /** Public: {@see UploadedArchive} refuses with it what zipinfo will not even list, a zip member's path of 4096 bytes or more. */
+    public const PATH_TOO_LONG_MESSAGE = 'Archive contains a file whose path, its folders included, is longer than 4095 bytes, which cannot be stored; '
+        .'use shorter or fewer nested folder names and create the archive again.';
+
     private const NAME_UNZIP_RENAMES = '/[\x00-\x1f\x7f\xff]|\^[@-_]|;\d*\z/';
 
     private const UNZIP_RENAMES_MESSAGE = 'Archive contains a file name unzip would rename on extraction, such as one with a control character, byte 0xff or a trailing ";1".';
@@ -572,6 +579,9 @@ class ArchiveSafety
             if (strlen($part) > self::MAX_NAME_BYTES) {
                 throw new \InvalidArgumentException(self::NAME_TOO_LONG_MESSAGE);
             }
+        }
+        if (strlen($path) > self::MAX_PATH_BYTES) {
+            throw new \InvalidArgumentException(self::PATH_TOO_LONG_MESSAGE);
         }
     }
 }

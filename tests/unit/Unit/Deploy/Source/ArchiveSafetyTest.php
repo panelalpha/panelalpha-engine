@@ -353,6 +353,18 @@ class ArchiveSafetyTest extends TestCase
         ArchiveSafety::assertSafeNames(['d/'.str_repeat('x', 300).'.txt']);
     }
 
+    /** Every name fits, but the whole path is past what the kernel opens: tar would fail it member by member at extraction. */
+    public function test_a_member_path_longer_than_the_kernel_opens_is_refused(): void
+    {
+        $path = static fn (int $bytes): string => substr(implode('/', array_fill(0, 30, str_repeat('d', 200))), 0, $bytes - 4).'.txt';
+        ArchiveSafety::assertSafeNames([$path(4095)]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(ArchiveSafety::PATH_TOO_LONG_MESSAGE);
+
+        ArchiveSafety::assertSafeNames([$path(4096)]);
+    }
+
     /** `tar --quoting-style=escape -tvzf` of `ok.txt` and a hard link `hard` made to `../../../etc/passwd` (GNU tar 1.35 lists it stripped). */
     private const TAR_HARD_LINK_OUT = "hrw-r--r-- 0/0               0 1970-01-01 00:00 hard link to etc/passwd\n"
         . "-rw-r--r-- 0/0               2 1970-01-01 00:00 ok.txt\n";

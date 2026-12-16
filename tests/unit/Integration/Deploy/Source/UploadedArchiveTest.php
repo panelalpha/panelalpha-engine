@@ -479,6 +479,34 @@ class UploadedArchiveTest extends TestCase
         }
     }
 
+    /**
+     * A valid zip whose member path is 4096 bytes or more: zipinfo warns `filename too long--truncating` and exits 1, which
+     * was refused as "empty, damaged or not a .zip archive". It is refused as a path too long; 4095 bytes still lists.
+     */
+    public function test_a_zip_member_path_zipinfo_will_not_list_is_refused_as_too_long_not_as_damaged(): void
+    {
+        $path = static fn (int $bytes): string => substr(implode('/', array_fill(0, 30, str_repeat('d', 200))), 0, $bytes - 4).'.txt';
+        foreach (['fits.zip' => 4095, 'long.zip' => 4096] as $name => $bytes) {
+            $zip = new \ZipArchive();
+            $zip->open($this->home . '/' . $name, \ZipArchive::CREATE);
+            $zip->addFromString('index.html', '<h1>hello</h1>');
+            $zip->addFromString($path($bytes), 'x');
+            $zip->close();
+        }
+
+        $fits = UploadedArchive::inHome('fits.zip', $this->home, self::locate(...));
+        $this->assertCount(2, $fits->assertSafeContents($fits->path, self::listAsTheEngineDoes(...)));
+
+        $long = UploadedArchive::inHome('long.zip', $this->home, self::locate(...));
+        try {
+            $long->assertSafeContents($long->path, self::listAsTheEngineDoes(...));
+            $this->fail('A zip member path zipinfo would not list was accepted.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame(ArchiveSafety::PATH_TOO_LONG_MESSAGE, $e->getMessage());
+            $this->assertNotSame('archive-unreadable', DeployFailureExplainer::match($e->getMessage())['rule'] ?? null);
+        }
+    }
+
     /** As the broker relays it: zipinfo's answer is all the failed listing says. */
     public function test_an_empty_zip_the_broker_listed_is_refused_as_empty(): void
     {

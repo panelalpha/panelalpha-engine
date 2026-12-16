@@ -27,6 +27,9 @@ final class UploadedArchive
     /** What zipinfo answers, exiting 1, for a zip whose central directory lists no member. */
     private const ZIPINFO_EMPTY = 'Empty zipfile.';
 
+    /** What zipinfo warns, exiting 1, for a member whose path is 4096 bytes or more: a valid zip no Linux path can hold. */
+    private const ZIPINFO_PATH_TOO_LONG = 'filename too long--truncating';
+
     private function __construct(
         /** The archive's resolved absolute path, inside the account home. */
         public readonly string $path,
@@ -159,7 +162,8 @@ final class UploadedArchive
      * A listing that fails names the archive rather than its staged copy. The tool refusing the file, as it does an empty
      * upload, a corrupt zip or another format under a .zip name, is the archive's fault and refused like every other
      * check here, so the deploy answers 422 on zip_path with nothing replaced; a timeout or a Docker fault stays ours.
-     * zipinfo refuses to list a zip of no member at all (`Empty zipfile.`), which is refused as empty.
+     * zipinfo refuses to list a zip of no member at all (`Empty zipfile.`), which is refused as empty, and a member path
+     * of 4096 bytes or more (`filename too long--truncating`), which is refused as too long rather than as damaged.
      *
      * @param  list<string>  $argv
      * @param  callable(list<string>): string  $run
@@ -178,9 +182,24 @@ final class UploadedArchive
             if ($this->isZip && in_array(self::ZIPINFO_EMPTY, $said, true)) {
                 throw $this->emptyArchive();
             }
+            if ($this->isZip && self::warnedPathTooLong($said)) {
+                throw new InvalidArgumentException(ArchiveSafety::PATH_TOO_LONG_MESSAGE, 0, $e);
+            }
 
             throw new InvalidArgumentException($this->unreadable($said), 0, $e);
         }
+    }
+
+    /** @param  list<string>  $said */
+    private static function warnedPathTooLong(array $said): bool
+    {
+        foreach ($said as $line) {
+            if (str_contains($line, self::ZIPINFO_PATH_TOO_LONG)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param  list<string>  $said  what the listing tool printed, the archive named by its own name */
