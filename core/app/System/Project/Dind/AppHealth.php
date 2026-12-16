@@ -435,7 +435,7 @@ class AppHealth
         }
         $restarts = $this->restartCountsIfSignalled($raw);
 
-        return self::restartLoopCounting($raw, $restarts)
+        return self::restartLoopCounting($raw, $restarts, $this->appServices())
             ?? (self::nothingAt($results) ? self::stoppedFrom($raw, $this->oneShotServices(), $restarts) : null);
     }
 
@@ -606,12 +606,6 @@ class AppHealth
     }
 
     /**
-     * The decision over `docker compose ps --format json --all` output (one JSON object per line), apart from fetching
-     * it so it tests without a container: the difference between a worker and a crash loop is already in that output.
-     *
-     * @return array<string, mixed>|null
-     */
-    /**
      * The `serving` word once the container check has spoken: a stopped app is `stopped`, and one whose container keeps
      * exiting is `restarting` when nothing answered, the word the endpoint documents for it, rather than `unknown`.
      *
@@ -630,33 +624,53 @@ class AppHealth
         return $serving;
     }
 
-    public static function restartLoopFrom(string $composePsJson): ?array
+    /**
+     * The decision over `docker compose ps --format json --all` output (one JSON object per line), apart from fetching
+     * it so it tests without a container: the difference between a worker and a crash loop is already in that output.
+     *
+     * @param  list<string>|null  $appServices  as {@see restartLoopCounting()} takes them
+     * @return array<string, mixed>|null
+     */
+    public static function restartLoopFrom(string $composePsJson, ?array $appServices = null): ?array
     {
-        return self::restartLoopCounting($composePsJson, []);
+        return self::restartLoopCounting($composePsJson, [], $appServices);
     }
 
     /**
      * The same, with restart counts by container name to tell `docker stop`
-     * from a crash ({@see isCrashing()}).
+     * from a crash ({@see isCrashing()}). With none of the app's services crashing, the crashing one is a backing one.
      *
      * @param  array<string, int>  $restarts
+     * @param  list<string>|null  $appServices  null when they cannot be told: then every crashing service is the app
      * @return array<string, mixed>|null
      */
-    public static function restartLoopCounting(string $composePsJson, array $restarts): ?array
+    public static function restartLoopCounting(string $composePsJson, array $restarts, ?array $appServices = null): ?array
     {
         $restarting = [];
+        $services = [];
+        $appLoops = $appServices === null;
         foreach (preg_split('/\R/', trim($composePsJson)) ?: [] as $line) {
             $row = json_decode(trim($line), true);
             if (! is_array($row) || ! self::isCrashing($row, $restarts)) {
                 continue;
             }
-            $name = self::stringOrNull($row['Service'] ?? null) ?? self::stringOrNull($row['Name'] ?? null);
+            $service = self::stringOrNull($row['Service'] ?? null);
+            $name = $service ?? self::stringOrNull($row['Name'] ?? null);
             $status = self::stringOrNull($row['Status'] ?? null);
             $restarting[] = trim(($name ?? 'a service').($status === null ? '' : " ({$status})"));
+            $services[] = $name ?? 'a service';
+            $appLoops = $appLoops || $service === null || in_array($service, $appServices ?? [], true);
         }
 
         if ($restarting === []) {
             return null;
+        }
+        if (! $appLoops) {
+            return self::backingServiceLoopCheck(
+                $restarting,
+                $services,
+                ' Nothing answered on any published port; the application may be waiting for '.implode(', ', $services).'.'
+            );
         }
 
         return [
@@ -1743,17 +1757,7 @@ SH;
     private static function restartLoopCheckFor(array $looping, array $services, bool $appLoops): array
     {
         if (! $appLoops) {
-            return [
-                'id' => self::CHECK_RESTART_LOOPING,
-                'group' => 'runtime',
-                'status' => CheckResult::STATUS_FAIL,
-                'severity' => HealthCheck::SEVERITY_ERROR,
-                'title' => 'A backing service is restarting: '.implode(', ', $looping).'.',
-                'detail' => 'The application itself is not restarting, but what it needs from '
-                    .implode(', ', $services).' may not be there.',
-                'fix' => 'Read the container output of '.implode(', ', $services).'; the reason it exits is there.',
-                'evidence' => ['restarting' => $looping],
-            ];
+            return self::backingServiceLoopCheck($looping, $services);
         }
 
         return [
@@ -1766,6 +1770,28 @@ SH;
                 .'. It may answer between restarts, but it does not stay up.',
             'fix' => 'Read the container output; the reason it exits is there.'
                 .' A process that exits 0 is restarted too, e.g. a command ending in a shell with no TTY.',
+            'evidence' => ['restarting' => $looping],
+        ];
+    }
+
+    /**
+     * The restart-loop check for a service that is not the application, from either snapshot's wording.
+     *
+     * @param  list<string>  $looping  each service with what Docker says about it
+     * @param  list<string>  $services  the bare service names
+     * @return array<string, mixed>
+     */
+    private static function backingServiceLoopCheck(array $looping, array $services, string $more = ''): array
+    {
+        return [
+            'id' => self::CHECK_RESTART_LOOPING,
+            'group' => 'runtime',
+            'status' => CheckResult::STATUS_FAIL,
+            'severity' => HealthCheck::SEVERITY_ERROR,
+            'title' => 'A backing service is restarting: '.implode(', ', $looping).'.',
+            'detail' => 'The application itself is not restarting, but what it needs from '
+                .implode(', ', $services).' may not be there.'.$more,
+            'fix' => 'Read the container output of '.implode(', ', $services).'; the reason it exits is there.',
             'evidence' => ['restarting' => $looping],
         ];
     }

@@ -167,41 +167,71 @@ class RestartLoopCheckTest extends TestCase
         $this->assertStringContainsString('a service', $check['detail']);
     }
 
-    /**
-     * "The application is restarting" is about the application only: a one-shot `migrate` that exited 1 is a failed job,
-     * and a datastore has its own check.
-     */
-    public function test_a_failed_one_shot_job_is_not_the_application_crash_looping(): void
+    /** A looping helper beside the app is named as a backing service, and the check still fails. */
+    public function test_a_helper_crashing_beside_the_app_is_named_as_a_backing_service(): void
     {
-        $rows = '{"Service":"migrate","State":"exited","ExitCode":1,"Status":"Exited (1) 2 minutes ago"}';
+        $rows = <<<'JSON'
+            {"Name":"jawanndenn-app-1","Service":"app","State":"running","Status":"Up 40 seconds","ExitCode":0}
+            {"Name":"jawanndenn-postgres-1","Service":"postgres","State":"restarting","Status":"Restarting (1) 5 seconds ago","ExitCode":1}
+            JSON;
 
-        if ((new \ReflectionMethod(AppHealth::class, 'restartLoopFrom'))->getNumberOfParameters() > 1) {
-            $this->assertNotNull(
-                AppHealth::restartLoopFrom($rows),
-                'without roles there is nothing to tell a job from the app'
-            );
-            $this->assertNull(AppHealth::restartLoopFrom($rows, ['migrate' => 'job']));
+        $check = AppHealth::restartLoopFrom($rows, ['app']);
 
-            return;
-        }
-
-        // System AppHealth has no compose-role filter yet: any non-zero exit counts.
-        $this->assertNotNull(AppHealth::restartLoopFrom($rows));
+        $this->assertNotNull($check, 'a looping helper still fails the check');
+        $this->assertSame(AppHealth::CHECK_RESTART_LOOPING, $check['id']);
+        $this->assertSame(CheckResult::STATUS_FAIL, $check['status']);
+        $this->assertSame(HealthCheck::SEVERITY_ERROR, $check['severity']);
+        $this->assertSame('A backing service is restarting: postgres (Restarting (1) 5 seconds ago).', $check['title']);
+        $this->assertSame(
+            'The application itself is not restarting, but what it needs from postgres may not be there.'
+            . ' Nothing answered on any published port; the application may be waiting for postgres.',
+            $check['detail']
+        );
+        $this->assertSame('Read the container output of postgres; the reason it exits is there.', $check['fix']);
+        $this->assertSame(['restarting' => ['postgres (Restarting (1) 5 seconds ago)']], $check['evidence']);
     }
 
-    /** The application itself is still reported, roles or not. */
+    /** The internal fixture: a one-shot `crash` exits 3 next to an `app` that is up. */
+    public function test_a_failed_one_shot_job_is_not_the_application_crash_looping(): void
+    {
+        $rows = <<<'JSON'
+            {"Name":"fixture-app-1","Service":"app","State":"running","Status":"Up 1 minute","ExitCode":0}
+            {"Name":"fixture-crash-1","Service":"crash","State":"exited","Status":"Exited (3) 50 seconds ago","ExitCode":3}
+            JSON;
+
+        $this->assertStringStartsWith(
+            'The application is restarting',
+            AppHealth::restartLoopFrom($rows)['title'],
+            'without the app\'s services there is nothing to tell a job from the app'
+        );
+
+        $check = AppHealth::restartLoopFrom($rows, ['app']);
+        $this->assertNotNull($check, 'a failed job is still a failed check');
+        $this->assertSame('A backing service is restarting: crash (Exited (3) 50 seconds ago).', $check['title']);
+        $this->assertStringNotContainsString('The application is restarting', $check['title'] . ' ' . $check['detail']);
+    }
+
+    /** The application itself is still reported as the application, helpers beside it or not. */
     public function test_the_application_restarting_is_still_reported(): void
     {
-        $rows = '{"Service":"app","State":"restarting","ExitCode":1,"Status":"Restarting (1) 4 seconds ago"}';
+        $rows = <<<'JSON'
+            {"Service":"app","State":"restarting","ExitCode":1,"Status":"Restarting (1) 4 seconds ago"}
+            {"Service":"db","State":"restarting","ExitCode":1,"Status":"Restarting (1) 2 seconds ago"}
+            JSON;
 
-        $method = new \ReflectionMethod(AppHealth::class, 'restartLoopFrom');
-        if ($method->getNumberOfParameters() > 1) {
-            $this->assertNotNull(AppHealth::restartLoopFrom($rows, ['migrate' => 'job', 'db' => 'datastore']));
+        $check = AppHealth::restartLoopFrom($rows, ['app']);
 
-            return;
-        }
+        $this->assertNotNull($check);
+        $this->assertSame('The application is restarting, not running.', $check['title']);
+        $this->assertStringContainsString('app (Restarting (1) 4 seconds ago)', $check['detail']);
+    }
 
-        $this->assertNotNull(AppHealth::restartLoopFrom($rows));
+    /** A row without a service name cannot be told from the app, so it is not called a backing service. */
+    public function test_a_row_without_a_service_name_is_not_called_a_backing_service(): void
+    {
+        $check = AppHealth::restartLoopFrom('{"State":"restarting","Status":"Restarting (1) 3 seconds ago"}', ['app']);
+
+        $this->assertSame('The application is restarting, not running.', $check['title']);
     }
 
     /** A job is recognised from the compose file, not from a marker. */
