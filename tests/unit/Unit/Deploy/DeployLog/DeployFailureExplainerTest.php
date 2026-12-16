@@ -4714,8 +4714,6 @@ OUT;
             'traversal' => ['Archive contains a path outside the project directory.'],
             'absolute path' => ['Archive contains an absolute path.'],
             'invalid path' => ['Archive contains an invalid path.'],
-            'special file' => ['Archive contains a special file, which cannot be hosted.'],
-            'a name unzip would rename' => ['Archive contains a file name unzip would rename on extraction, such as one with a control character, byte 0xff or a trailing ";1".'],
         ];
     }
 
@@ -4724,7 +4722,10 @@ OUT;
      * the rule above (a Unix-made zip with `a\b\index.html` arrived as its own problem group on 2.5.0). Their advice
      * is not "leave out a path": the archive needs packing again, or less in it. Too many entries and a link out of
      * the project do start "Archive contains", but "create it again from inside the folder" fixes neither: the first
-     * needs fewer files, the second that one link removed (problem group 091018382eb4292a, 2.5.1).
+     * needs fewer files, the second that one link removed (problem group 091018382eb4292a, 2.5.1). Nor does it fix a
+     * special file, which sits inside the project folder, a hard link to a later or missing member, or a name too long
+     * to store; the last two reached Monitoring unexplained, as the rule did not know their sentences. A name unzip
+     * would rename (a control character, byte 0xff, a trailing ";1") is inside the folder too: it needs renaming.
      */
     #[DataProvider('archiveRefusalsWithOwnAdvice')]
     public function test_explains_an_archive_refusal_that_needs_another_archive(string $message, string $advice): void
@@ -4764,6 +4765,22 @@ OUT;
             'symlink out of the archive' => [
                 'Archive contains a symbolic link, which could redirect extraction outside the project directory.',
                 'Remove that link from the archive, or replace it with a copy of the file or folder it points to.',
+            ],
+            'special file' => [
+                'Archive contains a special file, which cannot be hosted.',
+                'remove the pipe, socket or device file from the project folder',
+            ],
+            'hard link to a member not stored before it' => [
+                'Archive contains a hard link to a file that is not stored before it in the archive, which cannot be hosted.',
+                'so each hard link is stored as an ordinary copy of its file: as a .zip, or with `tar --hard-dereference`.',
+            ],
+            'name longer than NAME_MAX' => [
+                'Archive contains a file or folder name longer than 255 bytes, which cannot be stored; shorten it and create the archive again.',
+                'such a name reaches the limit with fewer characters.',
+            ],
+            'a name unzip would rename' => [
+                'Archive contains a file name unzip would rename on extraction, such as one with a control character, byte 0xff or a trailing ";1".',
+                'Rename that file or folder in the project so its name has only printable characters',
             ],
         ];
     }

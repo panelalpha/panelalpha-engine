@@ -945,8 +945,10 @@ class DeployFailureExplainer
         return [
             'archive-refused' => [
                 '/^(?:Deploy failed: )?(Archive (?:(?<link>contains a symbolic link)|(?<count>contains too many entries)'
-                    .'|(?<contains>contains (?:a path outside the project directory|an absolute path|an invalid path'
-                    .'|a special file|a file name unzip would rename))|(?<repack>uses backslashes in file names'
+                    .'|(?<special>contains a special file)|(?<hardlink>contains a hard link to a file that is not stored)'
+                    .'|(?<long>contains a file or folder name longer than)|(?<renamed>contains a file name unzip would rename)'
+                    .'|(?<contains>contains (?:a path outside the project directory|an absolute path|an invalid path))'
+                    .'|(?<repack>uses backslashes in file names'
                     .'|lists a member whose type or size cannot be read)|(?<size>unpacks to more than))[^\n]*)/m',
                 static fn (array $m): string => "The archive was refused before anything was unpacked: {$m[1]} ".match (true) {
                     ($m['link'] ?? '') !== '' => 'Remove that link from the archive, or replace it with a copy of the '
@@ -956,6 +958,16 @@ class DeployFailureExplainer
                             .'builds itself (node_modules, vendor, build output) and caches, then upload the smaller archive.',
                         number_format(ArchiveSafety::MAX_ENTRIES)
                     ),
+                    ($m['special'] ?? '') !== '' => 'Only files, folders and links can be hosted: remove the pipe, socket or '
+                        .'device file from the project folder (`find . ! -type f ! -type d ! -type l` lists them), then pack '
+                        .'it again.',
+                    ($m['hardlink'] ?? '') !== '' => 'Pack the project folder again so each hard link is stored as an '
+                        .'ordinary copy of its file: as a .zip, or with `tar --hard-dereference`.',
+                    ($m['long'] ?? '') !== '' => 'A letter with an accent or from a non-Latin script takes two to four '
+                        .'bytes, so such a name reaches the limit with fewer characters.',
+                    ($m['renamed'] ?? '') !== '' => 'Rename that file or folder in the project so its name has only printable '
+                        .'characters and is valid UTF-8, with no `;` and a number at its end, then pack it again. '
+                        .'`LC_ALL=C find . -name \'*[[:cntrl:]]*\' -o -name \'*;[0-9]*\'` lists most of them.',
                     ($m['contains'] ?? '') !== '' => "An archive carries only the project's own files: no absolute "
                         .'paths, no `..` segments, no special files, and no link pointing outside it. Create it again '
                         .'from inside the folder the site should serve, not from a parent of it.',
