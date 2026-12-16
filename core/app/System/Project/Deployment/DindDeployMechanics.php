@@ -204,11 +204,12 @@ final class DindDeployMechanics implements DeployMechanics
     /**
      * Stops an app whose containers bind-mount ~/project, which the wipe replaces with a new inode,
      * unless the checkout can be moved aside; $copyBack when the deploy builds on the files already there.
+     * Nothing runs in an account container that is stopped or removed, so nothing is stopped there.
      */
     private function stopApplicationBeforeWipe(bool $copyBack = false): void
     {
         $app = $this->dind->app();
-        if ($app === null) {
+        if ($app === null || ! $this->aggregate()->isRunning()) {
             return;
         }
 
@@ -219,9 +220,8 @@ final class DindDeployMechanics implements DeployMechanics
         $mounts = $read['mounts'] ?? null;
         $this->logger()?->info('Stopped the app first: '.($mounts === null ? 'its mounts could not be read' : implode(', ', $mounts)));
 
-        $wasRunning = $this->aggregate()->isRunning();
         $result = $app->projectAction('down');
-        if ($result['exit_code'] !== 0 && $wasRunning) {
+        if ($result['exit_code'] !== 0) {
             $this->warnAppNotStopped($result);
         }
     }

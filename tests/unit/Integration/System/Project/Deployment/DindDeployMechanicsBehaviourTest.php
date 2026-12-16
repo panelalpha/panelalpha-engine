@@ -285,25 +285,30 @@ class DindDeployMechanicsBehaviourTest extends TestCase
         $this->assertSame(['isRunning', 'prepareLinuxIsolation', 'recreateOuterCompose'], $calls->list);
     }
 
-    public function test_a_stopped_app_that_fails_to_stop_again_is_not_warned_about(): void
+    /**
+     * A stopped or removed account container runs no app: nothing is stopped in it (a `down` there is refused with
+     * "the project's container is not running", which failed the rebuild), and the rebuild goes on to start it again.
+     */
+    public function test_an_account_that_is_not_running_has_no_app_to_stop_before_the_wipe(): void
     {
         Log::spy();
-        [$project] = $this->recordingProject(running: false);
-        $host = $this->host(['account-docker.listContainers' => FakeProcess::failed('daemon down')]);
+        [$project, $calls] = $this->recordingProject(running: false);
+        $host = $this->host(['account-docker.listContainers' => FakeProcess::failed('container is not running')]);
         $app = Mockery::mock(AbstractApplication::class);
-        $app->shouldReceive('projectAction')->with('down')->once()->andReturn(['exit_code' => 1, 'stdout' => 'gone', 'stderr' => '']);
+        $app->shouldNotReceive('projectAction');
         $dind = $this->dind($this->user(['template' => 'dind']), $project, $host);
         $dind->shouldReceive('app')->andReturn($app);
 
         (new DindDeployMechanics($dind))->syncHostingForSourceRebuild(null);
 
         Log::shouldNotHaveReceived('warning');
+        $this->assertSame(['isRunning', 'prepareLinuxIsolation', 'recreateOuterCompose'], $calls->list);
     }
 
     public function test_an_app_that_mounts_nothing_and_runs_nothing_keeps_serving(): void
     {
         $this->startLog();
-        [$project] = $this->recordingProject();
+        [$project] = $this->recordingProject(running: true);
         $app = Mockery::mock(AbstractApplication::class);
         $app->shouldNotReceive('projectAction');
         $dind = $this->dind($this->user(['template' => 'dind']), $project, $this->host(['account-docker.listContainers' => FakeProcess::ok('[]')]));
@@ -317,7 +322,7 @@ class DindDeployMechanicsBehaviourTest extends TestCase
     public function test_a_running_app_reading_its_checkout_through_a_bind_keeps_serving_from_the_tree_moved_aside(): void
     {
         $this->startLog();
-        [$project] = $this->recordingProject();
+        [$project] = $this->recordingProject(running: true);
         $host = $this->runningApp(binds: true);
         $app = Mockery::mock(AbstractApplication::class);
         $app->shouldNotReceive('projectAction');
@@ -335,7 +340,7 @@ class DindDeployMechanicsBehaviourTest extends TestCase
     public function test_a_running_app_that_mounts_nothing_has_its_checkout_moved_aside_too(): void
     {
         $this->startLog();
-        [$project] = $this->recordingProject();
+        [$project] = $this->recordingProject(running: true);
         $host = $this->runningApp(binds: false);
         $app = Mockery::mock(AbstractApplication::class);
         $app->shouldNotReceive('projectAction');

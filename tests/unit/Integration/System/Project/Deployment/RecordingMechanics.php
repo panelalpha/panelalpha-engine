@@ -21,6 +21,9 @@ final class RecordingMechanics implements DeployMechanics
     public bool $dindWithoutGit = false;
     public bool $removedAccount = false;
     public bool $hasGit = false;
+
+    /** Whether the account container runs: an archive deploy starts one that does not first. */
+    public bool $applicationRunning = false;
     public ?string $envHint = null;
 
     /** @var list<\App\Lib\Findings\Finding> */
@@ -84,7 +87,7 @@ final class RecordingMechanics implements DeployMechanics
 
     public function isApplicationEnvironmentRunning(): bool
     {
-        return false;
+        return $this->applicationRunning;
     }
 
     public function recordRunningVersion(): void

@@ -289,6 +289,7 @@ class RebuildProjectJobTest extends TestCase
     {
         $user = $this->dindUser();
         $mechanics = new RecordingMechanics($user, new Domain());
+        $mechanics->applicationRunning = true;
         $mechanics->ingestArchiveException = new \InvalidArgumentException('Archive contains a symbolic link, which could redirect extraction outside the project directory.');
 
         $task = $this->archiveDeployOn($user, $mechanics);
