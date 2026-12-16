@@ -97,7 +97,11 @@ final class GeneratedCompose
         $appService = self::withReplacedServiceAliases($appService, $decision);
         $appService = self::withReplacedServiceSecrets($appService, $decision);
         if (is_array($appService['depends_on'] ?? null) && array_is_list($appService['depends_on'])) {
-            $appService['depends_on'] = self::dependsOn($appService['depends_on'], $sidecars);
+            $appService['depends_on'] = self::dependsOn(
+                $appService['depends_on'],
+                $sidecars,
+                ComposeValues::stringList($decision['started_waits'] ?? null)
+            );
         }
 
         return $appService;
@@ -358,21 +362,25 @@ final class GeneratedCompose
 
     /**
      * The long form, so the app waits for a sidecar that can say it is ready: the short form only waits for the container
-     * to start, and an app that migrates on boot then races its own database.
+     * to start, and an app that migrates on boot then races its own database. A sidecar the project's own app service
+     * explicitly waited for only to start ($startedOnly, see {@see RuntimeSidecars}) keeps that wait: its health check
+     * was never a gate in the project's setup, and may be one its image cannot even run.
      *
      * @param  list<mixed>  $names
      * @param  array<string, array<string, mixed>>  $sidecars
+     * @param  list<string>  $startedOnly
      * @return array<string, array{condition: string}>
      */
-    private static function dependsOn(array $names, array $sidecars): array
+    private static function dependsOn(array $names, array $sidecars, array $startedOnly = []): array
     {
         $depends = [];
         foreach ($names as $name) {
             if (! is_string($name) || $name === '') {
                 continue;
             }
+            $healthy = self::hasHealthcheck($sidecars[$name] ?? []) && ! in_array($name, $startedOnly, true);
             $depends[$name] = [
-                'condition' => self::hasHealthcheck($sidecars[$name] ?? []) ? 'service_healthy' : 'service_started',
+                'condition' => $healthy ? 'service_healthy' : 'service_started',
             ];
         }
 

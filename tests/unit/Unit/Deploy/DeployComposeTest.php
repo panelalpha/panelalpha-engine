@@ -282,6 +282,35 @@ class DeployComposeTest extends TestCase
         );
     }
 
+    /**
+     * A sidecar the project's own app waited for only to start keeps that wait, even with a health check: Ciiceronee's
+     * ollama probes with curl, which its image lacks, and the app never started.
+     */
+    public function test_a_started_only_wait_from_the_project_is_kept(): void
+    {
+        $parsed = Yaml::parse(DeployCompose::framework(
+            [
+                'runtime' => 'php',
+                'sidecars' => [
+                    'postgres' => ['image' => 'postgres:16', 'healthcheck' => ['test' => ['CMD-SHELL', 'pg_isready']]],
+                    'ollama' => ['image' => 'ollama/ollama', 'healthcheck' => ['test' => ['CMD', 'curl', '-f', 'http://localhost:11434/api/tags']]],
+                ],
+                'depends_on' => ['postgres', 'ollama'],
+                'started_waits' => ['ollama'],
+            ],
+            8000
+        ));
+
+        $this->assertSame(
+            [
+                'postgres' => ['condition' => 'service_healthy'],
+                'ollama' => ['condition' => 'service_started'],
+            ],
+            $parsed['services']['app']['depends_on']
+        );
+        $this->assertSame(['CMD', 'curl', '-f', 'http://localhost:11434/api/tags'], $parsed['services']['ollama']['healthcheck']['test']);
+    }
+
     public function test_railpack_compose_runs_image_without_bind_mount(): void
     {
         $parsed = Yaml::parse(DeployCompose::railpack('panelalpha-alice-app:latest', 3000));

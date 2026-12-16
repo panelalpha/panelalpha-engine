@@ -16,7 +16,7 @@ use Symfony\Component\Yaml\Yaml;
  * The services a project's own compose file contributes to a deploy (its runtime datastores, and the env
  * pointing the app at them), without workstation services, host ports or networks; hardened and pinned.
  *
- * @phpstan-type SidecarExtract array{services: array<string, array<string, mixed>>, volumes: array<string, mixed>, env: array<string, string>, app_env: array<string, string>, app_mounts: list<string>, build_image: ?string, app_aliases: list<string>, dropped_mounts?: list<string>, replaced_mounts?: list<string>, published_secrets: array<string, list<string>>, dropped_proxies?: list<string>, dropped_test_services?: list<string>, dropped_test_matrix?: array{engines: int, databases: list<string>, services: list<string>}|null, hardening_removed?: list<string>, secrets?: array<string, mixed>, configs?: array<string, mixed>, app_secrets?: list<mixed>}
+ * @phpstan-type SidecarExtract array{services: array<string, array<string, mixed>>, volumes: array<string, mixed>, env: array<string, string>, app_env: array<string, string>, app_mounts: list<string>, build_image: ?string, app_aliases: list<string>, started_waits?: list<string>, dropped_mounts?: list<string>, replaced_mounts?: list<string>, published_secrets: array<string, list<string>>, dropped_proxies?: list<string>, dropped_test_services?: list<string>, dropped_test_matrix?: array{engines: int, databases: list<string>, services: list<string>}|null, hardening_removed?: list<string>, secrets?: array<string, mixed>, configs?: array<string, mixed>, app_secrets?: list<mixed>}
  */
 final class RuntimeSidecars
 {
@@ -123,6 +123,14 @@ final class RuntimeSidecars
      * @var list<string>
      */
     private array $appAliases = [];
+
+    /**
+     * The `depends_on` conditions the services the build replaces wrote for each service they wait on, so
+     * {@see startedWaits()} can tell an explicit `service_started` from a wait the engine should make healthy.
+     *
+     * @var array<string, list<string>>
+     */
+    private array $replacedWaits = [];
 
     /**
      * @param  array<string, mixed>  $services  the file's `services:` block
@@ -359,6 +367,7 @@ final class RuntimeSidecars
             $this->noteVariantEnv($name, $service);
         }
         if ($this->isReplacedByOurBuild($name, $service)) {
+            $this->noteReplacedWaits($service);
             $this->appSecrets = ComposeFileReferences::merged($this->appSecrets, ComposeFileReferences::listed($service, 'secrets'));
             $containerName = $service['container_name'] ?? null;
             $this->appServiceNames = ServiceAliases::normalised(array_merge(
@@ -367,6 +376,54 @@ final class RuntimeSidecars
             ));
         }
         $this->drop($name, $service);
+    }
+
+    /**
+     * The long-form `depends_on` conditions of a service the build replaces. The short form says nothing about
+     * health, so it is not recorded: the engine's own rule decides those waits.
+     *
+     * @param  array<string, mixed>  $service
+     */
+    private function noteReplacedWaits(array $service): void
+    {
+        $depends = $service['depends_on'] ?? null;
+        if (! is_array($depends) || array_is_list($depends)) {
+            return;
+        }
+        foreach ($depends as $target => $spec) {
+            if (! is_string($target) || $target === '') {
+                continue;
+            }
+            $condition = is_array($spec) && is_string($spec['condition'] ?? null) ? $spec['condition'] : 'service_started';
+            $this->replacedWaits[strtolower($target)][] = $condition;
+        }
+    }
+
+    /**
+     * Kept services the replaced app explicitly waited for only to start (`condition: service_started`), so the
+     * generated app waits for them the same way instead of for their health check: Ciiceronee's `ollama` probes
+     * with curl, which the ollama image does not have, and its API waits `service_started` because of it. An SQL
+     * database is left out: an app that migrates on boot races it (Servas), whatever its own file said.
+     *
+     * @param  array<string, array<string, mixed>>  $services  the kept services, as assembled
+     * @return list<string>
+     */
+    private function startedWaits(array $services): array
+    {
+        $names = [];
+        foreach ($services as $name => $service) {
+            $name = (string) $name;
+            $conditions = $this->replacedWaits[strtolower($name)] ?? [];
+            if ($conditions === [] || array_unique($conditions) !== ['service_started']) {
+                continue;
+            }
+            if ($this->isSqlDatabase($name, $service)) {
+                continue;
+            }
+            $names[] = $name;
+        }
+
+        return $names;
     }
 
     /**
@@ -968,6 +1025,7 @@ final class RuntimeSidecars
             'app_env' => $this->appEnv,
             'app_mounts' => $this->appMounts,
             'app_aliases' => $this->appAliases,
+            'started_waits' => $this->startedWaits($services),
             'dropped_mounts' => $this->ofKeptServices($this->droppedMounts),
             'published_secrets' => $this->publishedSecretsNotIn($env),
             'replaced_mounts' => $this->ofKeptServices($this->replacedMounts),

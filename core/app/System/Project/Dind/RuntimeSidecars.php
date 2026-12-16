@@ -484,11 +484,13 @@ class RuntimeSidecars
      *   services: array<string, array<string, mixed>>,
      *   volumes: array<string, mixed>,
      *   env: array<string, string>,
+     *   started_waits?: list<string>,
      * } $sidecars
      * @return array<string, mixed>
      */
     public function mergeRuntimeSidecars(array $decision, array $sidecars): array
     {
+        $startedWaits = $sidecars['started_waits'] ?? [];
         $sidecars = $this->withoutAppService($sidecars);
         $sidecars['services'] = $this->withMovedImages($sidecars['services']);
         if (is_string($sidecars['build_image'] ?? null) && $sidecars['build_image'] !== '') {
@@ -512,6 +514,9 @@ class RuntimeSidecars
         $decision['volumes'] = array_merge($sidecars['volumes'], $decision['volumes'] ?? []);
         $decision = self::withSidecarEnv($decision, $sidecars);
         $decision['depends_on'] = array_keys($sidecars['services']);
+        if ($startedWaits !== []) {
+            $decision['started_waits'] = $startedWaits;
+        }
 
         return $decision;
     }

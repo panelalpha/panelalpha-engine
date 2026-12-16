@@ -1463,4 +1463,102 @@ YAML, true, null, 'foodcoops/foodsoft');
 
         $this->assertSame('redis-server --maxmemory ${REDIS_MAXMEMORY}', $result['services']['redis']['command']);
     }
+
+    /**
+     * Ciiceronee's shape: the API waits for postgres to be healthy and for ollama only to start. Ollama's health check
+     * runs curl, which the ollama image does not have, so it never passes; the project never waited for it.
+     */
+    private const OLLAMA_STARTED_ONLY = <<<'YAML'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        environment:
+          POSTGRES_PASSWORD: secret
+        healthcheck:
+          test: ["CMD-SHELL", "pg_isready -U postgres"]
+      redis:
+        image: redis:7-alpine
+        healthcheck:
+          test: ["CMD", "redis-cli", "ping"]
+      ollama:
+        image: ollama/ollama:latest
+        healthcheck:
+          test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      api:
+        build: .
+        depends_on:
+          postgres:
+            condition: service_healthy
+          redis:
+            condition: service_healthy
+          ollama:
+            condition: service_started
+    YAML;
+
+    public function test_a_sidecar_the_replaced_app_waited_for_only_to_start_is_noted(): void
+    {
+        $result = RuntimeSidecars::fromYaml(self::OLLAMA_STARTED_ONLY, false, null, 'github.com/ciiceronee/ciiceronee');
+
+        $this->assertArrayHasKey('ollama', $result['services']);
+        $this->assertSame(['ollama'], $result['started_waits']);
+    }
+
+    public function test_the_short_form_says_nothing_about_health(): void
+    {
+        $yaml = str_replace(
+            "    depends_on:\n      postgres:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n      ollama:\n        condition: service_started",
+            "    depends_on:\n      - postgres\n      - redis\n      - ollama",
+            self::OLLAMA_STARTED_ONLY
+        );
+        $this->assertStringNotContainsString('condition:', $yaml);
+        $result = RuntimeSidecars::fromYaml($yaml, false, null, 'github.com/ciiceronee/ciiceronee');
+
+        $this->assertSame([], $result['started_waits']);
+    }
+
+    /** An app that migrates on boot races its database, so an SQL engine is waited for healthy whatever the file says. */
+    public function test_an_sql_database_waited_for_only_to_start_is_not_noted(): void
+    {
+        $yaml = str_replace(
+            "postgres:\n        condition: service_healthy",
+            "postgres:\n        condition: service_started",
+            self::OLLAMA_STARTED_ONLY
+        );
+        $this->assertStringContainsString("postgres:\n        condition: service_started", $yaml);
+        $result = RuntimeSidecars::fromYaml($yaml, false, null, 'github.com/ciiceronee/ciiceronee');
+
+        $this->assertSame(['ollama'], $result['started_waits']);
+    }
+
+    /** A second service the build stands in for that waits for the sidecar to be healthy wins. */
+    public function test_another_replaced_service_waiting_healthy_wins(): void
+    {
+        $yaml = self::OLLAMA_STARTED_ONLY.<<<'YAML'
+
+      worker:
+        build: .
+        command: celery worker
+        depends_on:
+          ollama:
+            condition: service_healthy
+    YAML;
+        $result = RuntimeSidecars::fromYaml($yaml, false, null, 'github.com/ciiceronee/ciiceronee');
+
+        $this->assertSame([], $result['started_waits']);
+    }
+
+    public function test_the_merge_hands_the_started_waits_to_the_decision(): void
+    {
+        $merger = new DindRuntimeSidecars($this->dindForMerger());
+        $decision = $merger->mergeRuntimeSidecars(['env' => []], [
+            'services' => ['ollama' => ['image' => 'ollama/ollama:latest']],
+            'volumes' => [],
+            'env' => [],
+            'app_env' => [],
+            'started_waits' => ['ollama'],
+        ]);
+
+        $this->assertSame(['ollama'], $decision['depends_on']);
+        $this->assertSame(['ollama'], $decision['started_waits']);
+    }
 }
