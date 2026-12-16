@@ -51,11 +51,15 @@ class DeployReport
     /** The health signal for a stack nothing is running: no container, a container that exited, a probe that gave up. */
     private const HEALTH_STOPPED = 'health-'.CheckRunner::SERVING_STOPPED;
 
+    /** The health signal for an app whose container keeps exiting, whatever makes it exit. */
+    private const HEALTH_RESTARTING = 'health-'.CheckRunner::SERVING_RESTARTING;
+
     /**
      * The verdicts that say only that nothing is serving, not why: a stack Docker holds no container of, a container
-     * that exited, and a probe that could not run are one word each. Their fingerprint comes from the failing check.
+     * that exited, a container that keeps exiting, and a probe that could not run are one word each. Their fingerprint
+     * comes from the failing check.
      */
-    private const VERDICTS_WITHOUT_A_CAUSE = [self::HEALTH_UNKNOWN, self::HEALTH_STOPPED];
+    private const VERDICTS_WITHOUT_A_CAUSE = [self::HEALTH_UNKNOWN, self::HEALTH_STOPPED, self::HEALTH_RESTARTING];
 
     /**
      * Outcomes worth sending: successes give the denominator the failures need. `cancelled` stays out: the customer
@@ -511,6 +515,10 @@ class DeployReport
      *
      * `health-stopped` is the same kind of word: no container, an exited container and a probe that could not run all
      * end at it. On a stackless account the rule and the stack are the whole monitoring group, so the check says which.
+     *
+     * `health-restarting` is the crash loop under its own name: a module that cannot be found, a library with no server
+     * that exits 0 and a start script calling a missing binary all keep the container restarting. Signed by the word
+     * alone, every one of them in a strategy was the one Monitoring problem marked fixed for the first app it held.
      *
      * The other verdicts name their cause already and keep their fingerprints.
      *

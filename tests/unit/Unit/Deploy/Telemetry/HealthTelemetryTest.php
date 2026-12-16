@@ -251,7 +251,8 @@ class HealthTelemetryTest extends TestCase
     }
 
     /**
-     * A Node deploy that answered nowhere (`unknown`) or whose stack nothing runs (`stopped`), failing one check.
+     * A Node deploy that answered nowhere (`unknown`), whose container keeps exiting (`restarting`) or whose stack
+     * nothing runs (`stopped`), failing one check.
      *
      * @return array<string, mixed>
      */
@@ -443,6 +444,52 @@ class HealthTelemetryTest extends TestCase
         $this->assertSame('health-stopped app-no-container', $noContainer['failure']['signature']);
         $this->assertSame('health-stopped app-stopped exits-with-error', $exited['failure']['signature']);
         $this->assertNotSame($noContainer['fingerprint'], $exited['fingerprint']);
+    }
+
+    /**
+     * `health-restarting` is the crash loop under its own name, and as bare a word as `health-unknown`: a missing
+     * module (ERR_MODULE_NOT_FOUND), an app that exits 0 and a start script calling a missing binary all end at it.
+     * Signed by the word alone, every Node app in a crash loop was one Monitoring problem, marked fixed in 2.1.0 for
+     * the first repository it held and "regressed" with the next unrelated one.
+     */
+    public function test_a_crash_loop_is_signed_by_the_check_and_how_the_app_exits(): void
+    {
+        $loop = 'The application is restarting, not running. Docker reports app (Restarting (%d) 29 seconds ago).';
+        $clean = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, sprintf($loop, 0), 'shop', 'restarting');
+        $crash = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, sprintf($loop, 1), 'shop', 'restarting');
+        $missing = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, sprintf($loop, 127), 'shop', 'restarting');
+
+        $this->assertSame('health-restarting', $clean['failure']['rule']);
+        $this->assertSame('health-restarting app-restart-looping exits-cleanly', $clean['failure']['signature']);
+        $this->assertSame('health-restarting app-restart-looping exits-with-error', $crash['failure']['signature']);
+        $this->assertSame('health-restarting app-restart-looping command-not-runnable', $missing['failure']['signature']);
+        $this->assertCount(3, array_unique(array_map(static fn (array $r): string => $r['fingerprint'], [$clean, $crash, $missing])));
+
+        // The same exit on another app, another service name and another delay is the same problem.
+        $other = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, 'Docker reports web (Restarting (1) 3 seconds ago).', 'blog', 'restarting');
+        $this->assertSame($crash['fingerprint'], $other['fingerprint']);
+    }
+
+    public function test_a_crash_loop_with_no_failing_check_keeps_the_bare_signal(): void
+    {
+        $report = DeployReport::build([
+            'id' => '01J000000000000000000000',
+            'occurred_at' => 1757000000,
+            'outcome' => DeployReport::OUTCOME_PARTIAL,
+            'tier' => DeployReport::TIER_METADATA,
+            'install_id' => 'install-1',
+            'username' => 'shop',
+            'latest' => [],
+            'details' => [
+                AppHealth::DETAIL_CHECKED => true,
+                AppHealth::DETAIL_HEALTHY => false,
+                AppHealth::DETAIL_SERVING => 'restarting',
+            ],
+            'error' => '',
+            'signal' => 'health-restarting',
+        ]);
+
+        $this->assertSame('health-restarting', $report['failure']['signature']);
     }
 
     /**
