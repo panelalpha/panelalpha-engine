@@ -17,7 +17,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # installer.sh installs an engine when sourced, so cut out the functions.
 sed -n '/^ENGINE_HOST_STATE=(/,/^)$/p' "$SCRIPT_DIR/installer.sh" >"$TMP/funcs.sh"
-for fn in engine_host_state remove_unstarted_containers check_engine_stack start_engine_stack restart_kept_broker \
+for fn in engine_host_state remove_unstarted_containers engine_service_last_log check_engine_stack start_engine_stack restart_kept_broker \
     restart_services_mounting_changed_files; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
@@ -88,6 +88,10 @@ docker() {
         *.Config.Labels*) awk -v i="$id" '$2 == i { print $1 }' "$TMP/state" ;;
         *) awk -v i="$id" '$2 == i { print $3, $4 }' "$TMP/state" ;;
         esac
+        ;;
+    logs)
+        id="${!#}"
+        [ ! -f "$TMP/logs/$id" ] || cat "$TMP/logs/$id"
         ;;
     rm)
         id="${!#}"
@@ -168,6 +172,19 @@ check "an enabled service with no container fails" "error:These engine services 
 stack "core c1 running 1" "sites-http c2 restarting 1"
 out=$(check_engine_stack)
 check "a restarting service gets time to come up" "0" "$?"
+
+# A service that stays down is named with the last line it logged, so the report says why.
+stack "core c1 running 1" "sites-http c2 restarting 1" "mail c3 exited 1"
+mkdir -p "$TMP/logs"
+printf '%s\n' '2026/12/16 06:00:01 [notice] 1#1: using the "epoll" event method' \
+    '2026/12/16 06:00:01 [emerg] 1#1: bind() to 0.0.0.0:80 failed (98: Address already in use)' '' >"$TMP/logs/c2"
+printf 'line one\r\nmail: fatal: no hostname\r\n' >"$TMP/logs/c3"
+saved_sleep=$(declare -f sleep); sleep() { :; }
+out=$(check_engine_stack)
+eval "$saved_sleep"
+check "a service that stays down fails with its last log line" \
+    "error:These engine services are not running: sites-http(restarting: 2026/12/16 06:00:01 [emerg] 1#1: bind() to 0.0.0.0:80 failed (98: Address already in use)) mail(exited: mail: fatal: no hostname)" "$out"
+rm -rf "$TMP/logs"
 
 stack "core c1 running 1" "cache-registry c2 created 0" "metrics c3 running 0" "mail c4 exited 1" "sites-db c5 running 1"
 out=$(remove_unstarted_containers)

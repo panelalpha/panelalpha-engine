@@ -3043,6 +3043,16 @@ remove_unstarted_containers() {
 # not say so (see above). Waits a minute for a restarting one. Services named as
 # arguments are left out: sites-backend, the shared PHP webserver, starts only
 # once its configuration is rendered (start_php_server), after the first check.
+# ": <the container's last log line>" for a service that is not running (nginx's
+# "bind() to 0.0.0.0:80 failed (98: Address already in use)", a config error),
+# so the report says why; empty when it logged nothing.
+engine_service_last_log() { # container id
+    local line
+    [ -n "$1" ] || return 0
+    line=$(docker logs --tail 20 "$1" 2>&1 | tr -d '\r' | grep -v '^[[:space:]]*$' | tail -n1 | cut -c1-200 || true)
+    [ -z "$line" ] || printf ': %s' "$line"
+}
+
 check_engine_stack() { # [service to leave out]...
     local compose=/opt/panelalpha/shared-hosting/docker-compose.yml
     local waited=0 services svc id state down skip
@@ -3061,7 +3071,7 @@ check_engine_stack() { # [service to leave out]...
             '') down="${down} ${svc}(missing)" ;;
             'running 0') down="${down} ${svc}(no network)" ;;
             running\ *) ;;
-            *) down="${down} ${svc}(${state% *})" ;;
+            *) down="${down} ${svc}(${state% *}$(engine_service_last_log "$id"))" ;;
             esac
         done
         [ -z "$down" ] && return 0
