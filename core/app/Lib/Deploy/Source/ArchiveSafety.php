@@ -19,7 +19,7 @@ class ArchiveSafety
     /** The longest path, its folders included, the kernel opens (PATH_MAX less its NUL), in bytes. */
     private const MAX_PATH_BYTES = 4095;
 
-    /** Public: {@see UploadedArchive} refuses with it what zipinfo will not even list, a zip member's path of 4096 bytes or more. */
+    /** Also {@see UploadedArchive}'s refusal of a zip member path zipinfo will not list. */
     public const PATH_TOO_LONG_MESSAGE = 'Archive contains a file whose path, its folders included, is longer than 4095 bytes, which cannot be stored; '
         .'use shorter or fewer nested folder names and create the archive again.';
 

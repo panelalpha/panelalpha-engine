@@ -16,8 +16,6 @@ use App\Support\DockerHubLogin;
 use App\System\Privileged;
 use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind\SysboxDaemons;
-use App\System\Project\Git\FastForwardPull;
-use App\System\Project\Git\WorkTree;
 
 /**
  * Turns a failed build's BuildKit output into one sentence naming the cause, or null when nothing matched. Rule slugs are
@@ -982,11 +980,7 @@ class DeployFailureExplainer
     }
 
     /**
-     * A pull or branch change the engine refused on the checkout's own state, before it changed anything
-     * ({@see FastForwardPull}, {@see WorkTree::assertCleanWorkTree()}): a remote whose history was rewritten (a force
-     * push), commits the remote does not have, or local edits in the way. The served version stays as it was, and every
-     * retry with the same strategy is refused the same way until the checkout or the strategy changes. Early, because
-     * the sentence is the engine's own, and anchored to the start of a line so no build output can claim it.
+     * The engine's own refusal of a pull or branch change, anchored to a line start so no build output can claim it.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
@@ -1855,9 +1849,7 @@ class DeployFailureExplainer
             ],
 
             // A build script that reads what the project's own frontend build wrote instead of running it. Node in the
-            // image does not help: the script expects the output to exist. Not every project says "Missing" or
-            // "frontend": ds-free-api panics on `web/dist/index.html` and names `bun run build` in Chinese, so a built
-            // `dist/index.html` and a `run build` step on the same line count too.
+            // image does not help: the script expects the output to exist.
             'rust-build-script-frontend-not-built' => [
                 '/failed to run custom build command[\s\S]*?(?:Missing \S*frontend\/\S*(?:index\.html|out\b)'
                     .'|\S*\bdist\/index\.html\b[^\n]*?\b(?:bun|npm|pnpm|yarn)(?: --prefix \S+)? run build\b'
@@ -2059,10 +2051,6 @@ class DeployFailureExplainer
                     : "The application's container could not start: its entrypoint ({$m[1]}) was not "
                         .'found in the image, or is not executable (chmod +x). The full output is in the deploy log.',
             ],
-            // Docker refusing to create a container whose image starts nothing: no CMD or ENTRYPOINT in the built stage or
-            // its base. A Dockerfile ending in `FROM scratch` that only collects binaries for `docker build --output`
-            // (docker/compose, dapr/dapr, junobuild/juno) builds fine and fails here; the compose file the engine writes
-            // for a repository Dockerfile sets no `command:`, so the image is all there is.
             'container-command-missing' => [
                 '/Error response from daemon: no command specified/i',
                 static fn (): string => "The image built from the repository's Dockerfile has no start command: neither the "

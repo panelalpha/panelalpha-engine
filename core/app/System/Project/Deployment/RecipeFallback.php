@@ -65,11 +65,7 @@ final class RecipeFallback
         'repo-ref-not-commit',
     ];
 
-    /**
-     * Failures of what the project pins, which every recipe and package manager installs from the same lockfile and
-     * builds with the project's own build script, so each attempt repeats them: Vite+ refusing the vite-plus-core
-     * the project aliases vite to fails `vp build` under any recipe that runs it.
-     */
+    /** Failures of what the project's lockfile pins, which every recipe installs and so repeats. */
     private const PINNED_BY_PROJECT_RULES = [
         'vite-plus-core-mismatch',
     ];

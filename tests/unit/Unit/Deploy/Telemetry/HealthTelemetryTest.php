@@ -465,7 +465,6 @@ class HealthTelemetryTest extends TestCase
         $this->assertSame('health-restarting app-restart-looping command-not-runnable', $missing['failure']['signature']);
         $this->assertCount(3, array_unique(array_map(static fn (array $r): string => $r['fingerprint'], [$clean, $crash, $missing])));
 
-        // The same exit on another app, another service name and another delay is the same problem.
         $other = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, 'Docker reports web (Restarting (1) 3 seconds ago).', 'blog', 'restarting');
         $this->assertSame($crash['fingerprint'], $other['fingerprint']);
     }

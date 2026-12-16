@@ -516,9 +516,7 @@ class DeployReport
      * `health-stopped` is the same kind of word: no container, an exited container and a probe that could not run all
      * end at it. On a stackless account the rule and the stack are the whole monitoring group, so the check says which.
      *
-     * `health-restarting` is the crash loop under its own name: a module that cannot be found, a library with no server
-     * that exits 0 and a start script calling a missing binary all keep the container restarting. Signed by the word
-     * alone, every one of them in a strategy was the one Monitoring problem marked fixed for the first app it held.
+     * `health-restarting` is the same: a missing module, a library that exits 0 and a missing binary all end at it.
      *
      * The other verdicts name their cause already and keep their fingerprints.
      *
