@@ -38,7 +38,7 @@ services:
       SSL: 'true'
       FORCE_SSL: 'true'
       HUSKY: '0'
-      CI: '1'
+      CI: 'true'
       PA_DEPLOY_PHASE: install
       PA_INSTANCE_SECRET: '0000000000000000000000000000000000000000000000000000000000000000'
     logging:
@@ -68,7 +68,7 @@ services:
             "HOSTNAME": "0.0.0.0",
             "PORT": "3000",
             "HUSKY": "0",
-            "CI": "1",
+            "CI": "true",
             "PA_DEPLOY_PHASE": "install"
         },
         "static_index": null,
@@ -142,7 +142,7 @@ services:
       SSL: 'true'
       FORCE_SSL: 'true'
       HUSKY: '0'
-      CI: '1'
+      CI: 'true'
       PA_DEPLOY_PHASE: install
       PA_INSTANCE_SECRET: '0000000000000000000000000000000000000000000000000000000000000000'
     logging:

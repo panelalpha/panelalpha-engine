@@ -73,7 +73,7 @@ class HostCompileRunTest extends TestCase
             ['exec', Privileged::files()->handTreeToAccount($dir, 1001, 1001, false)],
             ['runProcess', [
                 'node-build', $dir, 'node:22-bookworm-slim', 'HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund', 'npm run build',
-                '{"HOST":"'.TestNetwork::ANY.'","HOSTNAME":"'.TestNetwork::ANY.'","PORT":"8080","HUSKY":"0","CI":"1"}', 'isolated', 'node', '',
+                '{"HOST":"'.TestNetwork::ANY.'","HOSTNAME":"'.TestNetwork::ANY.'","PORT":"8080","HUSKY":"0","CI":"true"}', 'isolated', 'node', '',
             ]],
             ['exec', Privileged::files()->changeOwnerRecursively('1001:1001', $dir . '/dist')],
         ], $system->calls);
@@ -154,7 +154,7 @@ class HostCompileRunTest extends TestCase
             ['exec', Privileged::files()->handTreeToAccount($dir, 1001, 1001, false)],
             ['runProcess', [
                 'node-build', $dir, 'node:22-bookworm-slim', 'HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund', '',
-                '{"HOST":"'.TestNetwork::ANY.'","HOSTNAME":"'.TestNetwork::ANY.'","PORT":"3000","HUSKY":"0","CI":"1"}', 'shared', 'node', '',
+                '{"HOST":"'.TestNetwork::ANY.'","HOSTNAME":"'.TestNetwork::ANY.'","PORT":"3000","HUSKY":"0","CI":"true"}', 'shared', 'node', '',
             ]],
             ['exec', Privileged::files()->changeOwnerRecursively('1001:1001', $dir . '/node_modules')],
         ], $system->calls);

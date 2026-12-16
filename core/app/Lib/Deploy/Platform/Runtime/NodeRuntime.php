@@ -1522,7 +1522,7 @@ final class NodeRuntime implements Runtime
             'HOSTNAME' => '0.0.0.0',
             'PORT' => (string) $port,
             'HUSKY' => '0',
-            'CI' => '1',
+            'CI' => 'true',
         ];
         if (! empty($partial['env']) && is_array($partial['env'])) {
             $env = array_merge($env, $partial['env']);

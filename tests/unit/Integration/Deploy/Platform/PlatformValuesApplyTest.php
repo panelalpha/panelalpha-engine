@@ -230,7 +230,7 @@ class PlatformValuesApplyTest extends TestCase
                 'HOSTNAME' => TestNetwork::ANY,
                 'PORT' => '3000',
                 'HUSKY' => '0',
-                'CI' => '1',
+                'CI' => 'true',
             ],
         ], $this->outcome('standaloneNextWorkspace'));
     }
@@ -270,7 +270,7 @@ class PlatformValuesApplyTest extends TestCase
                 'HOSTNAME' => TestNetwork::ANY,
                 'PORT' => '3000',
                 'HUSKY' => '0',
-                'CI' => '1',
+                'CI' => 'true',
             ],
         ], $this->outcome('nextUnderAppRoot'));
     }

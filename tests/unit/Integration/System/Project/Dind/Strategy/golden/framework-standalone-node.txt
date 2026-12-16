@@ -38,7 +38,7 @@ services:
       SSL: 'true'
       FORCE_SSL: 'true'
       HUSKY: '0'
-      CI: '1'
+      CI: 'true'
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: '3000'
       PA_DEPLOY_PHASE: install
@@ -231,7 +231,7 @@ if (entry.rel.startsWith('.output/')) {
             "HOSTNAME": "0.0.0.0",
             "PORT": "3000",
             "HUSKY": "0",
-            "CI": "1",
+            "CI": "true",
             "NITRO_HOST": "0.0.0.0",
             "NITRO_PORT": "3000",
             "PA_DEPLOY_PHASE": "install"
@@ -308,7 +308,7 @@ services:
       SSL: 'true'
       FORCE_SSL: 'true'
       HUSKY: '0'
-      CI: '1'
+      CI: 'true'
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: '3000'
       PA_DEPLOY_PHASE: install
