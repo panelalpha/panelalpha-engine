@@ -19,6 +19,7 @@ use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind\AppPortAlignment;
 use App\System\Project\Dind as DindProject;
+use App\System\Services\Webserver;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
@@ -433,6 +434,10 @@ final class ZeroDowntimeRedeploy
     /** @return string|array{stdout: string, stderr: string, exit_code: int, copy_kept: true, serving: string} */
     private function moveTraffic(GenerationState $state, string $nextProject, int $port): string|array
     {
+        $unroutable = self::whyNoRouteMoves($this->project->system()->webserver());
+        if ($unroutable !== null) {
+            return $this->inPlace($unroutable);
+        }
         $this->switched = self::switchMap($this->routes, $this->routedPort, $this->servedPort);
         $switch = new RouteSwitch($this->project->system(), $this->project->username());
         try {
@@ -1090,6 +1095,10 @@ final class ZeroDowntimeRedeploy
         if ($webserver !== RouteSwitch::WEBSERVER) {
             return "the {$webserver} webserver is not one the engine switches between ports";
         }
+        $unroutable = self::whyNoRouteMoves($facade);
+        if ($unroutable !== null) {
+            return $unroutable;
+        }
         $switch = new RouteSwitch($project->system(), $project->username());
         $ports = array_values(array_unique([...array_keys($next->ports), $served]));
         $tunnelled = RouteSwitch::tunnelledDomain($switch->httpRulesTo($ports));
@@ -1103,6 +1112,17 @@ final class ZeroDowntimeRedeploy
         }
 
         return null;
+    }
+
+    /** Why the nginx-proxy holding the rules cannot be reloaded now, or null when the routes can move. */
+    private static function whyNoRouteMoves(Webserver $webserver): ?string
+    {
+        if ($webserver->isChangeWebserverScriptRunning()) {
+            return 'a webserver change is under way and replaces the webserver\'s containers, so no route can be moved now';
+        }
+        $down = $webserver->routingProxyDown();
+
+        return $down === null ? null : "the webserver's {$down} service is not running, so no route can be moved now; the site's rules stay on the app's own port";
     }
 
     /** Null once $port serves a page within $seconds, else what it said last. */

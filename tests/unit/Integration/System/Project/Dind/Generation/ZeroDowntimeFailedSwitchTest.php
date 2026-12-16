@@ -45,6 +45,17 @@ class ZeroDowntimeFailedSwitchTest extends TestCase
     /** Every reload throws, so the switch and its undo both fail. */
     private bool $reloadFails = false;
 
+    /** The webserver service {@see Webserver::routingProxyDown()} names, once $downAfter of its calls have answered. */
+    private ?string $proxyDown = null;
+
+    private int $downAfter = 0;
+
+    private int $proxyChecks = 0;
+
+    private bool $changeRunning = false;
+
+    private int $reloads = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -122,6 +133,53 @@ class ZeroDowntimeFailedSwitchTest extends TestCase
         $this->assertNotEmpty($next['rules'], 'the rule ids left on the copy port are recorded');
     }
 
+    public function test_a_webserver_change_under_way_replaces_in_place_before_a_copy_starts(): void
+    {
+        $this->changeRunning = true;
+
+        $this->assertNull(ZeroDowntimeRedeploy::plan($this->project()));
+
+        $this->assertContains('[info] Replacing the running app in place, not beside it: a webserver change is under way and replaces the webserver\'s containers, so no route can be moved now', $this->lines());
+        $this->assertNotRan('project-next');
+        $this->assertSame(0, $this->reloads);
+    }
+
+    public function test_an_internal_proxy_that_is_down_replaces_in_place_before_a_copy_starts(): void
+    {
+        $this->proxyDown = 'sites-proxy';
+
+        $this->assertNull(ZeroDowntimeRedeploy::plan($this->project()));
+
+        $this->assertContains('[info] Replacing the running app in place, not beside it: the webserver\'s sites-proxy service is not running, so no route can be moved now; the site\'s rules stay on the app\'s own port', $this->lines());
+        $this->assertNotRan('project-next');
+    }
+
+    /** sites-proxy gone once the copy answers: the redeploy finishes in place instead of failing the switch and its undo. */
+    public function test_a_proxy_gone_once_the_copy_answers_replaces_in_place_and_leaves_the_rules(): void
+    {
+        $this->proxyDown = 'sites-proxy';
+        $this->downAfter = 1;
+        $this->reloadFails = true;
+
+        $swap = ZeroDowntimeRedeploy::plan($this->project());
+        $this->assertInstanceOf(ZeroDowntimeRedeploy::class, $swap);
+
+        $this->assertSame(ZeroDowntimeRedeploy::IN_PLACE, $swap->begin());
+        $this->assertSame(0, $this->reloads, 'no reload of a webserver that is not running');
+        $this->assertSame([3000], ProxyRule::query()->pluck('upstream_port')->map(static fn ($p): int => (int) $p)->all());
+        $this->assertNull((new GenerationState($this->username))->get(GenerationState::NEXT), 'the copy is discarded, nothing is left for the sweep');
+        $this->assertContains('[warn] Replacing the running app in place after all: the webserver\'s sites-proxy service is not running, so no route can be moved now; the site\'s rules stay on the app\'s own port', $this->lines());
+    }
+
+    /** @return list<string> the deploy log, as "[level] message" */
+    private function lines(): array
+    {
+        return array_map(
+            static fn (array $line): string => "[{$line['level']}] {$line['msg']}",
+            DeployLogger::forDeploy($this->username, $this->logger->getDeployId())->tail(500)
+        );
+    }
+
     /** @return array<int, int> */
     private function servedCopyRoute(): array
     {
@@ -132,7 +190,10 @@ class ZeroDowntimeFailedSwitchTest extends TestCase
     {
         $webserver = $this->createStub(Webserver::class);
         $webserver->method('getCurrentWebserver')->willReturn(RouteSwitch::WEBSERVER);
+        $webserver->method('isChangeWebserverScriptRunning')->willReturnCallback(fn (): bool => $this->changeRunning);
+        $webserver->method('routingProxyDown')->willReturnCallback(fn (): ?string => $this->proxyChecks++ >= $this->downAfter ? $this->proxyDown : null);
         $failingReload = function (): void {
+            $this->reloads++;
             if ($this->reloadFails) {
                 throw new \RuntimeException('nginx: [emerg] could not be reloaded');
             }

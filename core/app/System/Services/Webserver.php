@@ -74,6 +74,16 @@ class Webserver implements WebserverInterface
         return ! $this->edgeMode() || $this->system->isComposeServiceRunning(ProxyServer::INTERNAL_SERVICE);
     }
 
+    /** The service a route reload needs that is not running (`sites-http`, or `sites-proxy` behind an edge server). */
+    public function routingProxyDown(): ?string
+    {
+        if (! $this->isRunning()) {
+            return 'sites-http';
+        }
+
+        return $this->isInternalProxyRunning() ? null : ProxyServer::INTERNAL_SERVICE;
+    }
+
     /**
      * Whether the webserver on 80/443 is a customer's own edge server rather than nginx-proxy. The host state says so,
      * and both of its links must: `docker-compose.yml-proxy-internal` includes nginx-proxy, which only happens while it
