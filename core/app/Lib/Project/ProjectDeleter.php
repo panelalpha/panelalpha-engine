@@ -87,9 +87,7 @@ class ProjectDeleter
         }
 
         try {
-            // A cron change that started before this delete writes into the account while it still exists; one after
-            // it is refused under the same lock, so none recreates the account's crontab once it is removed.
-            CrontabLock::hold($user->username, static fn (): null => null);
+            self::waitForCronChangeInFlight($user);
             MainDomainRename::assertNotRunning($user);
             $this->assertIdle($user);
             $user->project()->assertDeletable();
@@ -106,6 +104,12 @@ class ProjectDeleter
         } finally {
             $lock->release();
         }
+    }
+
+    /** A cron change started before the delete lock lands now; one after it is refused, so none recreates the crontab. */
+    private static function waitForCronChangeInFlight(User $user): void
+    {
+        CrontabLock::hold($user->username, static fn (): null => null);
     }
 
     /**

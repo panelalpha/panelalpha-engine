@@ -22,7 +22,6 @@ final class TunnelReachability
                 .'from the internet, so the URL will not answer. Set default_ipv4 to a public address of this host, or use a '
                 .'Cloudflare tunnel, which this host dials out to.';
         }
-        // A Cloudflare tunnel falls back to port 80 for such a domain; the proxy asks port 443, where it has no site.
         $domain = $tunnel->domain;
         if ($domain instanceof Domain && ! $domain->sslEnabled()) {
             $warnings[] = "{$domain->domain} has SSL turned off, so this host serves it on port 80 only and "

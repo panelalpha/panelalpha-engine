@@ -112,11 +112,7 @@ class BackupController extends Controller
         $container = $request->backupContainer()
             ?? throw ProblemException::one('container', 'container_not_found', 'Backup container not found');
         $container->assertWritable("no backup of '{$user->username}' was taken into it");
-        // A switch rebuilds every PHP hosting project in turn under its deploy lock, and a backup queued meanwhile
-        // fails on that lock once the switch reaches its project. A container project is not rebuilt by a switch.
-        if (PhpServer::servesUser($user)) {
-            ProjectCreator::refuseWhileWebserverSwitches();
-        }
+        self::refuseWhileSwitchRebuilds($user);
 
         $backup = $this->startWhileIdle($user, function () use ($user, $container, $contents, $request): BackupRecord {
             $backup = BackupRecord::prepare($user, $container, 'api', $contents, $request->note());
@@ -709,5 +705,13 @@ class BackupController extends Controller
         $backup->loadMissing(['container', 'items']);
 
         return $backup;
+    }
+
+    /** A switch rebuilds each PHP hosting project under its deploy lock, which a backup queued meanwhile then fails on. */
+    private static function refuseWhileSwitchRebuilds(User $user): void
+    {
+        if (PhpServer::servesUser($user)) {
+            ProjectCreator::refuseWhileWebserverSwitches();
+        }
     }
 }

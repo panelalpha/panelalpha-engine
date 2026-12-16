@@ -124,6 +124,8 @@ final class Themes
     }
 
     /**
+     * WP-CLI only warns, on stderr, when the theme is already the active one.
+     *
      * @param  array{exit_code: int, stdout: string, stderr: string}  $result
      * @return array{theme: string, message: string}
      */
@@ -131,7 +133,6 @@ final class Themes
     {
         $message = trim($result['stdout']);
 
-        // WP-CLI only warns, on stderr, when the theme is already the active one.
         return $this->mutationBody($slug, $message !== '' ? $message : "Theme '{$slug}' is already active.");
     }
 

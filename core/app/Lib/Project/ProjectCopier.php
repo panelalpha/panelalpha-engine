@@ -42,8 +42,6 @@ class ProjectCopier
         [$copy, $task] = $this->whileSourceIdle($source, function () use ($source, $name, $domain, $copyDatabases): array {
             $copy = $this->prepare($source, $name, $domain);
 
-            // The copy's task, as a queued copy has, so deletes, backups, rebuilds and deploys of either project are
-            // refused while the files are being copied.
             return [$copy, self::startCopyTask($source, $copy, $copyDatabases, 'clone')];
         });
         try {

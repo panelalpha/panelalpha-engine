@@ -449,10 +449,7 @@ class Rebuild extends ProjectFleetCommand
     }
 
     /**
-     * The vhost files of the stored domains stay for the render that ends the run, which writes each again in place.
-     * Removed before it, a site would have no vhost until the render reached it, and a webserver reloaded meanwhile
-     * (OpenLiteSpeed drops a vhost whose file is gone) would answer 404 for it. A vhost no domain renders any more is
-     * pruned by that render.
+     * Kept for the render that ends the run: a webserver reloaded before it reached a site would drop its vhost and 404.
      *
      * @return list<string>
      */
@@ -468,8 +465,7 @@ class Rebuild extends ProjectFleetCommand
     }
 
     /**
-     * Every entry of $dir, dot entries too, but the files named in $kept. An argv rather than a shell line: one line
-     * naming every domain of a large host would pass the kernel's limit on a single argument.
+     * An argv, as one shell line naming every domain of a large host would pass the kernel's argument limit.
      *
      * @param  list<string>  $kept
      * @return list<string>

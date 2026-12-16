@@ -269,9 +269,8 @@ class GitRepository extends WorkTree
     }
 
     /**
-     * The submodules of $paths (null: every one) whose URL names a host the engine refuses for a repository, or an
-     * http(s) host that does not answer within {@see self::SUBMODULE_CONNECT_SECONDS}, with the reason. A relative URL
-     * is on the remote's own host, which the clone just reached. Nested submodules are fetched by git itself.
+     * The submodules of $paths (null: every one) whose URL host is refused or does not answer, with the reason; a
+     * relative URL is on the remote's own host, which the clone just reached, and git fetches nested ones itself.
      *
      * @param  ?list<string>  $paths
      * @return array<string, string> path => reason
@@ -352,13 +351,23 @@ class GitRepository extends WorkTree
         }
         $unanswered = [];
         foreach (explode("\n", trim($out)) as $line) {
-            // curl's 28 is a timeout; no connect time means it never got as far as a connection.
-            if (preg_match('/^(\d+) 28 ([0-9.,]+)$/', trim($line), $m) === 1 && (float) strtr($m[2], ',', '.') === 0.0 && isset($urls[(int) $m[1]])) {
-                $unanswered[] = (int) $m[1];
+            $index = self::indexNeverConnected($line);
+            if ($index !== null && isset($urls[$index])) {
+                $unanswered[] = $index;
             }
         }
 
         return $unanswered;
+    }
+
+    /** curl's 28 is a timeout, and no connect time means it never got as far as a connection. */
+    private static function indexNeverConnected(string $line): ?int
+    {
+        if (preg_match('/^(\d+) 28 ([0-9.,]+)$/', trim($line), $m) === 1 && (float) strtr($m[2], ',', '.') === 0.0) {
+            return (int) $m[1];
+        }
+
+        return null;
     }
 
     /**

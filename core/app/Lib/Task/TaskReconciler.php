@@ -254,14 +254,19 @@ final class TaskReconciler
 
         $message = $settled === 'rolled_back' ? self::PUSH_ROLLED_BACK : self::interruptedMessage($task);
         if ($task->job_type === PushState::class && $settled !== 'rolled_back') {
-            // A push may have changed its target before it was cut off; cancelled would read as nothing happened.
-            $task->markFailed($message);
-            self::failWhatTheJobWasWriting($task, $message);
+            self::failCutOffPush($task, $message);
 
             return;
         }
         self::retireWithoutVerdict($task, $message);
         self::recordOnTheCreatedProject($task, $message);
+        self::failWhatTheJobWasWriting($task, $message);
+    }
+
+    /** A push may have changed its target before it was cut off; cancelled would read as nothing happened. */
+    private static function failCutOffPush(Task $task, string $message): void
+    {
+        $task->markFailed($message);
         self::failWhatTheJobWasWriting($task, $message);
     }
 

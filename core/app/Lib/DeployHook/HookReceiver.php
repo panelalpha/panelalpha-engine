@@ -151,9 +151,8 @@ class HookReceiver
     }
 
     /**
-     * This hook's deliveries still on the queue, whose job has not started a deploy yet, are superseded by $delivery:
-     * every one force-pulls the branch's head, so only the last of a burst needs to deploy. One whose deploy has started
-     * holds the account's lock, and $delivery was coalesced behind it instead.
+     * Every delivery force-pulls the branch's head, so only the last of a burst that has not started a deploy yet needs
+     * to; one whose deploy started holds the account's lock, and $delivery was coalesced behind it.
      */
     private function supersedeQueuedBefore(DeployHook $hook, HookDelivery $delivery): void
     {

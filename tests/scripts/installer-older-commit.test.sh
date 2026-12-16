@@ -1,9 +1,7 @@
 #!/bin/bash
 #
-# installer.sh against an older commit of the running release: the release version is the same, so only the history
-# tells it apart from a newer one. The download reads it from the clone (fetching the running commit when the
-# target's branch does not hold it), and the update refuses such a target unless --allow-downgrade, as it refuses an
-# older release. A newer commit, a diverged one (a rewritten branch) and one that cannot be read still update.
+# installer.sh refuses an older commit of the running release unless --allow-downgrade; a newer, diverged or
+# unreadable one still updates.
 #
 #   bash tests/scripts/installer-older-commit.test.sh
 
@@ -53,8 +51,7 @@ git config --global user.name t
 git config --global init.defaultBranch main
 git config --global advice.detachedHead false
 
-# The engine's repository: a release tag, the release branch two commits past it, and a rewritten branch that shares
-# no history with either.
+# A release tag, the release branch two commits past it, and a rewritten branch sharing no history with either.
 REPO="$W/repo"
 git init -q "$REPO"
 commit() { printf '%s\n' "$1" >"$REPO/f" && git -C "$REPO" add f && git -C "$REPO" commit -qm "$1" && git -C "$REPO" rev-parse HEAD; }

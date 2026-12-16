@@ -1975,8 +1975,7 @@ download_engine_from_repository() {
     echo_info "Success! Package has been downloaded"
 }
 
-# True when the clone's commit is an ancestor of the running one: the release version alone cannot tell an older
-# commit of the running release from a newer one. Unknown (no running commit, not fetchable, diverged) is false.
+# True when the clone's commit is an ancestor of the running one; unknown or diverged is false.
 target_behind_running_commit() { # <clone>
     local running
     running=$(tr -d '\r\n' 2>/dev/null <"${PANELALPHA_DIR}/shared-hosting/version") || return 1
@@ -3540,7 +3539,7 @@ EOF
     # pash-tenants, where every account reaches it.
     bash /opt/panelalpha/shared-hosting/scripts/restrict-sites-db-root.sh /opt/panelalpha/shared-hosting/docker-compose.yml ||
         echo_warning "The sites database's root may still sign in from the accounts' network; the update retries it"
-    # MySQL users made before the per-user connection cap get it, so one site cannot take every connection of sites-db.
+    # one site must not take every sites-db connection
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan mysql:users:cap-connections ||
         echo_warning "Some MySQL users may still open connections without limit; 'pae mysql:users:cap-connections' retries"
     # PHP errors reach a project's own file only once its ini and pool carry the
@@ -4870,8 +4869,7 @@ deploy_panel_image() {
             DEPLOY_ERROR="deploy of ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT} failed"
             echo_warning "Could not deploy ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT}"
             rm -f "$archive"
-            # The system project is hidden from the API, and a retry would take the empty shell for a panel that ran
-            # once (no first-boot setup): a first deploy that failed leaves nothing behind.
+            # a retry would take the hidden empty self-project for a panel that ran once
             if [ "$creating" = 1 ]; then
                 core_artisan project:delete "$PANEL_PROJECT" --force >/dev/null 2>&1 ||
                     echo_warning "Could not remove the empty self-project ${PANEL_PROJECT}; 'pae project:delete ${PANEL_PROJECT} --force' removes it"
@@ -5650,7 +5648,7 @@ engine_install_unfinished() {
     fi
     if status=$(core_artisan migrate:status --no-ansi 2>&1); then
         printf '%s\n' "$status" | grep -q 'Pending' && why+=("database migrations pending")
-        # Only a run that died between entering and leaving maintenance leaves it (this run holds the lock).
+        # left only by a run that died in maintenance; this run holds the lock
         engine_updating_flag_left && why+=("an update stopped part way: the API answers 503")
     elif printf '%s\n' "$status" | grep -qi 'migration table not found\|no such table\|table .* doesn.t exist'; then
         why+=("database not migrated")

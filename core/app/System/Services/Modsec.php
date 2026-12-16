@@ -235,9 +235,9 @@ class Modsec
             ->block(self::RULESETS_LOCK_SECONDS, fn () => $this->switchRuleset($name, $enabled));
     }
 
+    /** Flushes the settings first: the request may have read them before it waited for the lock. */
     private function switchRuleset(string $name, bool $enabled): void
     {
-        // The request may have read the settings before it waited for the lock.
         Setting::flushCache();
         $previous = Setting::getModsecConfig()['enabled_rulesets'];
         if (in_array($name, $previous, true) === $enabled) {

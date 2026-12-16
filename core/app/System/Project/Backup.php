@@ -208,10 +208,8 @@ class Backup
     }
 
     /**
-     * A restore whose worker died never reached the rollback of {@see restore()}. A container project's ~/project,
-     * ~/.panelalpha and volumes get back what the run set aside, so the next restore finds no aside to refuse on, and
-     * the app is started again; databases keep what the run had loaded, as a classic project's do. While another
-     * process holds the account's lock, as a restore still running would, only the row is failed.
+     * Does the rollback a dead worker never reached ({@see restore()}), databases excepted, so the next restore finds no
+     * aside to refuse on; while another process holds the account's lock, as a running restore would, only the row fails.
      */
     public function failInterruptedRestore(string $error): void
     {
@@ -234,9 +232,8 @@ class Backup
     }
 
     /**
-     * Stops the volume archive containers a dead run left running, removes its staging copy and the volume archive copies
-     * in the account's home, and starts the app it stopped; for a restore, first puts back what it set aside, and leaves
-     * the app stopped when that fails, as a restore whose rollback fails does.
+     * Stops a dead run's archive containers, removes its staging and archive copies and starts the app it stopped; a
+     * restore first puts back what it set aside, and leaves the app stopped when that fails.
      *
      * @return string what could not be done, to add to the run's error; empty when everything was
      */

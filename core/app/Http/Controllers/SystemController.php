@@ -906,11 +906,7 @@ class SystemController extends Controller
         return new JsonResponse(['data' => $system->getLatestChangeWebserverInfo()]);
     }
 
-    /**
-     * A domain create checks for a running switch under the vhost lock and holds it while it writes its vhosts and
-     * reloads. Started under that lock too, a switch begins either after such a create has finished or before it
-     * checks, and the create is refused instead of reloading a webserver the switch has just moved away from.
-     */
+    /** A domain create checks for a switch under the vhost lock, so no switch starts between its check and its reload. */
     private static function startUnderVhostLock(callable $start): void
     {
         VhostLock::run($start);

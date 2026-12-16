@@ -67,12 +67,20 @@ class DatabaseRenamer
         $this->mysql->databases()->createDatabase($to);
         $tables = $this->mysql->databases()->tables($from);
         if ($tables !== []) {
-            // Unbounded, a move behind another connection's lock waited as long as the lock lasted and landed whenever
-            // it was released; bounded, it fails having moved nothing and the rename is undone.
-            $this->mysql->databases()->waitingForLocksAtMost(Databases::CLIENT_LOCK_WAIT_SECONDS)->renameTables($from, $to, $tables);
+            $this->moveTablesWithinLockWait($from, $to, $tables);
         }
 
         return $tables;
+    }
+
+    /**
+     * Bounded, a move behind another connection's lock fails having moved nothing and the rename is undone.
+     *
+     * @param  list<string>  $tables
+     */
+    private function moveTablesWithinLockWait(string $from, string $to, array $tables): void
+    {
+        $this->mysql->databases()->waitingForLocksAtMost(Databases::CLIENT_LOCK_WAIT_SECONDS)->renameTables($from, $to, $tables);
     }
 
     /**

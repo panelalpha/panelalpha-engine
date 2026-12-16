@@ -708,9 +708,8 @@ class Projects
     }
 
     /**
-     * From the database copy until the rewrite puts the target's addresses back, its WordPress would serve pages that
-     * name the source's host: it answers WordPress's maintenance 503 instead. A WordPress already in maintenance is
-     * left as it is.
+     * Until the rewrite puts the target's addresses back, its WordPress would serve pages naming the source's host, so it
+     * answers WordPress's maintenance 503; one already in maintenance is left as it is.
      *
      * @return bool whether this push put it there
      */
@@ -869,9 +868,8 @@ class Projects
     }
 
     /**
-     * A push whose process died is settled from its journal: one that had put the pushed files and databases in place
-     * is finished, one that had not yet swapped the files in gets the target's databases back from its dumps. Anything
-     * else is left as it stopped, for its leftovers to refuse the next push.
+     * Finishes a dead push that had its files and databases in place, or restores the target's databases of one that had
+     * not swapped its files in yet; anything else is left for its leftovers to refuse the next push.
      *
      * @return 'completed'|'rolled_back'|null
      */
@@ -2347,7 +2345,6 @@ class Projects
     {
         $destProject->copyHomeDirFrom($sourceProject, sourceRunning: true);
         $destProject->provideCopiedImages();
-        // The `compose create` in the pause would otherwise build them, with the source's site down meanwhile.
         $destProject->buildCopiedImages();
     }
 

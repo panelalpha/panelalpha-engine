@@ -734,11 +734,9 @@ class Webserver implements WebserverInterface
         // The exit code is written by the run's own shell as it ends: killed, or stopped by a restart of the host, it
         // never is, and the run would read as in progress for good.
         if ($info['exit_code'] === null && $info['pid'] !== null && ! $this->isChangeWebserverScriptRunning()) {
-            // The shell writes the exit code before its process ends: a run that ended since the first read has one now,
-            // and is finished, not interrupted.
-            $exitCode = $fs->cat($exitCodeFile);
-            if (is_numeric($exitCode)) {
-                $info['exit_code'] = (int) $exitCode;
+            $exitCodeWrittenSinceFirstRead = $fs->cat($exitCodeFile);
+            if (is_numeric($exitCodeWrittenSinceFirstRead)) {
+                $info['exit_code'] = (int) $exitCodeWrittenSinceFirstRead;
                 $info['finished_at'] = $fs->mtime($exitCodeFile);
             } else {
                 $info['interrupted'] = true;

@@ -1,8 +1,6 @@
 #!/bin/bash
 #
-# installer.sh --edition/--image on an engine with no panel yet: when the first deploy of the image fails (an image
-# that cannot be pulled), the self-project the run created for it is deleted again. Left behind, it is a system
-# project the API cannot list or delete, and the retry would take it for a panel that ran once. A panel that was
+# installer.sh --edition/--image deletes the self-project it created when that first deploy fails; a panel that was
 # already there, or one deployed but not running, is never deleted.
 #
 #   bash tests/scripts/installer-panel-first-deploy.test.sh

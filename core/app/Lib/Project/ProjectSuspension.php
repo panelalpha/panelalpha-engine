@@ -12,9 +12,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * What a suspend or an unsuspend changes beyond the saved status: the phpMyAdmin session, FTP and SFTP, cron, the
- * MySQL users, the vhosts and a container project's app. The status is saved first with {@see self::PENDING} beside it, and the
- * marker goes once all of this ran, so a process that died in between is found and finished by {@see reapplyInterrupted()}.
+ * What a suspend or unsuspend changes beyond the saved status; {@see self::PENDING} stays beside the status until all
+ * of it ran, so {@see reapplyInterrupted()} finishes a process that died in between.
  */
 class ProjectSuspension
 {
@@ -118,10 +117,8 @@ class ProjectSuspension
     }
 
     /**
-     * FTP and SFTP sign in past the web server, so a suspended project still read and wrote its files over them. Its
-     * FTP logins are turned off and its SFTP logins left out of the sftp service, with their open sessions ended; on
-     * unsuspend they come back. Best-effort, as the SSO rotation: a host without the ftp or sftp profile still
-     * suspends, and a failure is only logged.
+     * FTP and SFTP sign in past the web server, so their logins are off and their sessions ended while suspended.
+     * Best-effort: a host without the ftp or sftp profile still suspends, and a failure is only logged.
      */
     private function applyFileLoginSuspension(User $user): void
     {
@@ -141,9 +138,8 @@ class ProjectSuspension
     }
 
     /**
-     * cron runs the account's jobs past the web server too, so a suspended project kept running every one of them. Its
-     * crontab keeps them as comments while it is suspended ({@see Cron}), and unsuspend writes them
-     * back. Best-effort, as the file logins: a failure is only logged.
+     * cron runs the account's jobs past the web server, so the crontab keeps them as comments while suspended
+     * ({@see Cron}). Best-effort: a failure is only logged.
      */
     private function applyCronSuspension(User $user): void
     {
@@ -158,11 +154,7 @@ class ProjectSuspension
         }
     }
 
-    /**
-     * The project's MySQL users sign in to the database server directly, so a suspended project still read and wrote
-     * its databases with them. They are locked, their open sessions ended, and unlocked on unsuspend. Best-effort, as
-     * the cron jobs: a failure is only logged.
-     */
+    /** MySQL users sign in past the web server, so they are locked while suspended. Best-effort: a failure is only logged. */
     private function applyMysqlSuspension(User $user): void
     {
         try {
@@ -173,10 +165,8 @@ class ProjectSuspension
     }
 
     /**
-     * A container project's app kept running behind the suspended page: its scheduled jobs ran and it held its CPU and
-     * memory. Its containers are stopped, kept with their volumes, and started on unsuspend, unless a stop asked for
-     * before keeps them down. A busy project is refused up front ({@see assertAppCanFollow()}); a failure after that is
-     * only logged, as the cron jobs: the front already refuses the site.
+     * A container app would keep running behind the suspended page, so it is stopped, and started on unsuspend unless a
+     * stop was requested. A busy project is refused up front ({@see assertAppCanFollow()}); a later failure is only logged.
      */
     private function applyAppSuspension(User $user): void
     {

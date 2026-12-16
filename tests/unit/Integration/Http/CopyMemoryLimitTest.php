@@ -90,7 +90,6 @@ class CopyMemoryLimitTest extends TestCase
 
         $this->postJson('/api/projects', ['name' => 'shopcopy', 'source' => ['type' => 'project', 'from' => 'shopsrc']])
             ->assertStatus(202);
-        // A staging copy is refused while a copy still reads the source.
         Task::query()->where('job_type', CopyProject::class)->update(['status' => Task::STATUS_COMPLETED]);
         $this->postJson('/api/projects/shopsrc/staging', ['new_username' => 'shopstage', 'domain' => 'staging.shop.example.test'])
             ->assertStatus(202);

@@ -31,8 +31,7 @@ server {
         return 404;
     }
     location ^~ /phpmyadmin {
-        # Resolved per request: a name in proxy_pass is resolved when nginx loads, and where it cannot be (a PHP
-        # webserver tried on its own network first) nginx would not start at all.
+        # resolved per request, so an unresolvable name cannot stop nginx from loading
         resolver 127.0.0.54 valid=30s;
         set $pmahost phpmyadmin-users.shared-hosting.palocal;
         proxy_set_header X-Real-IP $remote_addr;

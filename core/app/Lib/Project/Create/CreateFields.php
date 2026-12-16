@@ -84,12 +84,17 @@ final class CreateFields
     {
         $flat = (string) ($problem['field'] ?? '');
         $problem['field'] = $typed($flat);
-        // A hint like "omit `git_branch`" would name a field the typed body refuses.
         if ($flat !== '' && $problem['field'] !== $flat && is_string($problem['message'] ?? null)) {
-            $problem['message'] = str_replace('`'.$flat.'`', '`'.$problem['field'].'`', $problem['message']);
+            $problem['message'] = self::namingTypedField($problem['message'], $flat, $problem['field']);
         }
 
         return $problem;
+    }
+
+    /** A hint like "omit `git_branch`" would otherwise name a field the typed body refuses. */
+    private static function namingTypedField(string $message, string $flat, string $typed): string
+    {
+        return str_replace('`'.$flat.'`', '`'.$typed.'`', $message);
     }
 
     /**

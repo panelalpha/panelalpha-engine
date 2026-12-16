@@ -46,7 +46,6 @@ class CloneStagingAddressTest extends TestCase
 
         $this->assertSame('clone.shop.example.test', User::findByUsername('shopclone')?->domain);
         Queue::assertPushed(CopyProject::class);
-        // A staging copy is refused while a copy still reads the source.
         Task::query()->where('job_type', CopyProject::class)->update(['status' => Task::STATUS_COMPLETED]);
 
         $this->postJson('/api/projects/shoplive/staging', [

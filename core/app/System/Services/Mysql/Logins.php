@@ -6,9 +6,8 @@ use App\Models\User;
 use App\System\Services\Mysql;
 
 /**
- * Whether a project's MySQL users may sign in: not while the project is suspended. They connect to the database server
- * directly, past the web server and the API, so a suspended project's users kept reading and writing its databases.
- * Locking keeps their passwords and grants, so after the unsuspend the site and the app sign in as before.
+ * A suspended project's MySQL users are locked, as they connect past the web server and the API; locking keeps their
+ * passwords and grants, so after the unsuspend the site and the app sign in as before.
  */
 final class Logins
 {

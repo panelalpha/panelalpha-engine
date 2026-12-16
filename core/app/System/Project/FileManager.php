@@ -280,7 +280,6 @@ class FileManager
         @chmod($source, 0644);
         $process = $this->runAsAccount($this->commands()->writeCopy($source, $target));
         if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
-            // The write creates missing folders, so one still missing is in a folder the account cannot write to.
             $missing = $this->firstMissingFolder($target);
             throw $missing === null
                 ? $this->unwritableFolder(dirname($target))
@@ -672,11 +671,16 @@ class FileManager
         $destPath = $this->resolvePath($destPath);
         $this->refuseMoveIntoItself($sourcePath, $destPath);
         $this->assertInsideHome([$destPath], [$sourcePath]);
-        // mv's own refusal quotes the shell line; a dangling link is still an entry mv moves.
+        $this->refuseMissingMoveSource($sourcePath);
+        $this->assertSucceeded($this->runAsAccount($this->commands()->moveEntry($sourcePath, $destPath)));
+    }
+
+    /** mv's own refusal quotes the shell line; a dangling link is still an entry mv moves. */
+    private function refuseMissingMoveSource(string $sourcePath): void
+    {
         if ($this->entryType($sourcePath) === 'missing') {
             throw ProblemException::one('source_path', 'not_found', 'No file or folder at '.$this->homeRelativePath($sourcePath).'.');
         }
-        $this->assertSucceeded($this->runAsAccount($this->commands()->moveEntry($sourcePath, $destPath)));
     }
 
     public function cp(string $sourcePath, string $destPath): void

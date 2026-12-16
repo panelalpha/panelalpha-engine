@@ -256,7 +256,6 @@ class ProjectRebuild
      */
     public function assertIdle(User $user): void
     {
-        // A copy reading this project runs as its destination's task, which pendingTask() does not see.
         Projects::assertNotBeingCopied($user);
 
         $backup = self::pendingBackupTask($user->username);
@@ -530,10 +529,8 @@ class ProjectRebuild
     }
 
     /**
-     * Every site's vhost, rendered after a deploy. A PHP webserver switch moves the host-state link to the new webserver
-     * before that webserver or any project is ready for it, so a host-wide render then sent every PHP site to an
-     * upstream that did not answer yet. While a switch runs, only a container project's own sites are routed (they never
-     * go through the PHP webserver); the switch itself routes every PHP site once its project is on the new stack.
+     * While a PHP webserver switch runs, a host-wide render would point PHP sites at a webserver not ready yet, so only
+     * a container project's own sites are routed; the switch routes every PHP site itself.
      */
     private function routeSites(User $user): void
     {

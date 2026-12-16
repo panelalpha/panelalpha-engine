@@ -592,8 +592,7 @@ class DeployLogger
      */
     private function underCancelLock(callable $run): mixed
     {
-        // No directory, no deploy to cancel or switch; a cancel must not create one.
-        $handle = is_dir($this->paths->directory()) ? LogStorage::open($this->paths->cancelLock(), 'c') : false;
+        $handle = $this->openCancelLockOfExistingDeploy();
         if ($handle === false) {
             return $run();
         }
@@ -605,6 +604,16 @@ class DeployLogger
             flock($handle, LOCK_UN);
             fclose($handle);
         }
+    }
+
+    /**
+     * No directory means no deploy to cancel or switch, and a cancel must not create one.
+     *
+     * @return resource|false
+     */
+    private function openCancelLockOfExistingDeploy()
+    {
+        return is_dir($this->paths->directory()) ? LogStorage::open($this->paths->cancelLock(), 'c') : false;
     }
 
     /**

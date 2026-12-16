@@ -217,10 +217,8 @@ SH);
     }
 
     /**
-     * The tar containers a backup or a restore whose worker died left running: they outlive the worker and would go on
-     * changing a volume and the scratch after its rollback. Each is given $graceSeconds to end, since one stopped while
-     * it moves a volume's entries aside leaves the ones it had not moved to be discarded by the rollback; what still
-     * runs then is removed.
+     * Removes the tar containers a dead worker left changing a volume, after $graceSeconds to end: one stopped while it
+     * moves a volume's entries aside leaves the rest to be discarded by the rollback.
      */
     public function stopLeftRuns(int $graceSeconds): void
     {

@@ -104,8 +104,7 @@ class AppServiceProvider extends ServiceProvider
         // an empty one is still null, so `required` refuses it as before.
         TrimStrings::skipWhen(static fn (Request $request): bool => self::takesVerbatimFilePaths($request));
         ConvertEmptyStringsToNull::skipWhen(static fn (Request $request): bool => self::takesVerbatimWordPressInput($request));
-        // `contents: ""` writes an empty file; as null it was refused as not a string. An empty path is still refused.
-        ConvertEmptyStringsToNull::skipWhen(static fn (Request $request): bool => $request->is('api/projects/*/files/put-contents', 'api/users/*/files/put-contents'));
+        ConvertEmptyStringsToNull::skipWhen(static fn (Request $request): bool => self::writesFileContents($request));
         // A WordPress user's role, login and e-mail are checked as sent: trimmed first, "administrator\0" passed the role
         // grammar as administrator and made one. Empty strings still turn into null, so an empty role is unset.
         TrimStrings::skipWhen(static fn (Request $request): bool => self::writesWordPressUser($request));
@@ -151,6 +150,12 @@ class AppServiceProvider extends ServiceProvider
     private static function takesVerbatimFilePaths(Request $request): bool
     {
         return $request->is('api/projects/*/files/*', 'api/users/*/files/*');
+    }
+
+    /** `contents: ""` writes an empty file, so it must stay a string; an empty path is still refused. */
+    private static function writesFileContents(Request $request): bool
+    {
+        return $request->is('api/projects/*/files/put-contents', 'api/users/*/files/put-contents');
     }
 
     /** Creating or updating a WordPress user (`wp/users`, `wp/users/{user}` and below), under both prefixes. */

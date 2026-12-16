@@ -445,13 +445,13 @@ final class ShellOperations
         ];
     }
 
+    /** `|| exit`, not `cd x && a; b`: b would still run, in the home directory, when cd fails. */
     public static function composeShellCommand(string $command, ?string $cwd = null): string
     {
         if ($cwd === null || $cwd === '') {
             return $command;
         }
 
-        // Not `cd x && a; b`: b would still run, in the home directory, when cd fails.
         return 'cd -- '.escapeshellarg($cwd).' || exit; '.$command;
     }
 

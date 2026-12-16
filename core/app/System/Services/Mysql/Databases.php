@@ -24,9 +24,8 @@ class Databases
     ) {}
 
     /**
-     * A drop or table rename that waits at most $seconds for a table another connection holds, then fails with
-     * {@see MysqlDatabaseInUseException} having changed nothing. The server's own wait is a day, so a caller that had
-     * given up long before saw the database dropped once the lock was released.
+     * Waits at most $seconds for a table another connection holds, then fails with {@see MysqlDatabaseInUseException}
+     * having changed nothing: the server's own wait is a day, long after the caller gave up.
      */
     public function waitingForLocksAtMost(int $seconds): static
     {

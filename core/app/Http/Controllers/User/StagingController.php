@@ -242,8 +242,6 @@ class StagingController extends Controller
         try {
             Projects::assertPushIdle($from, $to);
             // Checked again and started under both projects' locks: of two pushes sent at once only one is queued.
-            // One transaction with the job row (the queue is on the database): a request cut off before the job is
-            // queued leaves no task and no running push that nothing would ever run or retire.
             $task = app(ProjectRebuild::class)->whileBothIdle($from, $to, fn (): Task => DB::transaction(function () use ($from, $to, $files, $databases, $tables): Task {
                 Projects::assertPushIdle($from->refresh(), $to->refresh());
 

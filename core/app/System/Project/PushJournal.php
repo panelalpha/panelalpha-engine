@@ -3,9 +3,8 @@
 namespace App\System\Project;
 
 /**
- * What a running push into a classic home needs once its process is gone: its rollback state before the copy has
- * replaced the target's site, and the target's own addresses after it has. A push that ends removes it, so one left
- * behind is a push that stopped without finishing or rolling back.
+ * What a push into a classic home needs once its process is gone: rollback state, then the target's addresses once its
+ * site is replaced. A push that ends removes it, so one left behind stopped without finishing or rolling back.
  */
 final class PushJournal
 {

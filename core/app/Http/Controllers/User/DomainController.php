@@ -442,8 +442,6 @@ class DomainController extends Controller
 
             return $redeploy;
         };
-        // New aliases are checked and stored under the lock a domain create checks and inserts under, so a create of
-        // the same name in another project cannot pass its check before they are saved.
         $redeploy = array_key_exists('aliases', $params) ? self::holdNames($write) : $write();
 
         try {
@@ -812,6 +810,8 @@ class DomainController extends Controller
     }
 
     /**
+     * Under the lock a domain create checks and inserts under, so no other project takes a name checked here.
+     *
      * @template T
      *
      * @param  callable(): T  $work
@@ -930,18 +930,26 @@ class DomainController extends Controller
         });
 
         try {
-            // A switch started after the check above would move the webserver links under this create, and its reload
-            // would fail. Switches start under this lock, so a check made here holds until the create is done.
-            VhostLock::run(function () use ($domain, $user, $params): void {
-                self::refuseWhileWebserverSwitches();
-                $this->createOnHost($domain, $user, $params);
-            });
+            $this->createOnHostUnlessSwitching($domain, $user, $params);
         } catch (\Exception $e) {
             $domain->delete();
             throw $e;
         }
 
         return $domain;
+    }
+
+    /**
+     * Switches start under the vhost lock, so a check made under it holds until the create has reloaded.
+     *
+     * @param  array{domain: string, type: string, parent_domain?: ?string}  $params
+     */
+    private function createOnHostUnlessSwitching(Domain $domain, User $user, array $params): void
+    {
+        VhostLock::run(function () use ($domain, $user, $params): void {
+            self::refuseWhileWebserverSwitches();
+            $this->createOnHost($domain, $user, $params);
+        });
     }
 
     /**
@@ -1081,8 +1089,7 @@ class DomainController extends Controller
                 throw self::redirectLoop($domain, $host, $through, [...$previousAliases, ...$tunnels]);
             }
             $through[] = $host;
-            // A tunnel hostname reaches the vhost of the domain it is attached to, and so its redirect.
-            $next = Domain::findByNameOrAlias($host) ?? Tunnel::findByHostname($host)?->domain;
+            $next = self::domainServing($host);
             if (! $next instanceof Domain || $next->is($domain)) {
                 return;
             }
@@ -1201,6 +1208,14 @@ class DomainController extends Controller
         }
     }
 
+    /** A tunnel hostname reaches the vhost of the domain it is attached to, and so its redirect. */
+    private static function domainServing(string $host): ?Domain
+    {
+        $domain = Domain::findByNameOrAlias($host) ?? Tunnel::findByHostname($host)?->domain;
+
+        return $domain instanceof Domain ? $domain : null;
+    }
+
     /**
      * A tunnel attached to the domain reaches the same vhost, so its redirect answers there too.
      *
@@ -1235,7 +1250,6 @@ class DomainController extends Controller
                 try {
                     $domain->addAlias($alias);
                 } catch (AliasUnavailableException) {
-                    // A tunnel create does not take the names lock and can take the name after the check above.
                     throw ValidationException::withMessages(['aliases' => "Domain alias {$alias} is not available"]);
                 }
             }

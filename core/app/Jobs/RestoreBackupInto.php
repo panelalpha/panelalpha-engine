@@ -98,7 +98,6 @@ class RestoreBackupInto implements ShouldQueue
             return;
         }
 
-        // Not only the restore flag: a project left `pending` would read as one still being created.
         app(ProjectRestore::class)->markFailed($target, $e?->getMessage() ?? 'Restore job failed');
     }
 }

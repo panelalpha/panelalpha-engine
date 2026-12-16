@@ -716,7 +716,6 @@ class ComposeHardenTest extends TestCase
         // Nobody needs these; backend-api is named by nothing either.
         $this->assertArrayNotHasKey('restart', $services['wpcli']);
         $this->assertArrayNotHasKey('restart', $services['backend-api']);
-        // Waited on to finish: still a one-shot, and the author's policies win (`always` as `unless-stopped`).
         $this->assertSame('no', $services['migrate']['restart']);
         $this->assertSame('on-failure', $services['worker']['restart']);
         $this->assertSame('unless-stopped', $services['khoj']['restart']);

@@ -15,13 +15,14 @@ class PutContentsRequest extends FormRequest
     }
 
     /**
+     * An empty file is a file: only a missing or non-string `contents` is refused.
+     *
      * @return array<string, string>
      */
     public function rules()
     {
         return [
             'path' => 'string|required',
-            // An empty file is a file: "" is kept as sent, so only a missing or non-string value is refused.
             'contents' => 'present|string',
         ];
     }

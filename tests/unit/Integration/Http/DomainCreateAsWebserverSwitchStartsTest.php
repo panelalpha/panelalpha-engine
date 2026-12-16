@@ -43,7 +43,6 @@ class DomainCreateAsWebserverSwitchStartsTest extends TestCase
     {
         $alice = $this->makeUser('alice', ['template' => 'dind', 'UID' => 1001, 'GID' => 1001], 'shop.test');
         $this->makeMainDomain($alice, 'shop.test');
-        // The switch starts once the create has passed its first check and stored its row.
         $this->app->instance(System::class, new class () extends System {
             public function isChangeWebserverScriptRunning(): bool
             {

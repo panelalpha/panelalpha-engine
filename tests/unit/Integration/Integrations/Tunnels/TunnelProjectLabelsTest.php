@@ -79,7 +79,6 @@ class TunnelProjectLabelsTest extends TestCase
         $this->tunnel('last-shop.panelalpha.online');
 
         $this->assertRefused('one-more-shop', 'This project already has '.TunnelManager::MAX_SIBLING_LABELS.' sibling');
-        // Its own name and an allocated preview are not siblings.
         TunnelManager::assertCreatable($this->user, $this->domain, 'shop-example-test.panelalpha.online', Tunnel::PROVIDER_PANELALPHA);
         TunnelManager::assertCreatable($this->user, $this->domain, 'preview-wxyz9876.panelalpha.online', Tunnel::PROVIDER_PANELALPHA);
     }
