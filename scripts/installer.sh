@@ -1814,10 +1814,7 @@ rollback_migration() { # <exit code>
     echo_warning "$ENGINE_ROLLBACK"
 }
 
-# apt-get, waiting up to five minutes for the dpkg lock. A failure is reported
-# as the apt-get step and apt's first error line (a mirror it cannot reach, a
-# source with no Release file, an interrupted dpkg), not only as the function
-# it ran in. The exit status is apt-get's own.
+# apt-get with the dpkg lock wait; a failure sets INSTALLER_ERROR to its step and apt's first error line.
 apt_get() {
     local out status
     local -a st
@@ -1832,8 +1829,7 @@ apt_get() {
     return "$status"
 }
 
-# "apt-get <step> failed (exit N): <apt's first E: line>"; the step is the first
-# word that is not an option.
+# "apt-get <step> failed (exit N): <apt's first E: line>", the step being the first non-option argument.
 apt_get_failure() { # status output_file apt-get-args...
     local status="$1" out="$2" step='' arg reason=''
     shift 2
@@ -3039,13 +3035,7 @@ remove_unstarted_containers() {
     done
 }
 
-# Every enabled service must run attached to a network; `up -d` exiting 0 does
-# not say so (see above). Waits a minute for a restarting one. Services named as
-# arguments are left out: sites-backend, the shared PHP webserver, starts only
-# once its configuration is rendered (start_php_server), after the first check.
-# ": <the container's last log line>" for a service that is not running (nginx's
-# "bind() to 0.0.0.0:80 failed (98: Address already in use)", a config error),
-# so the report says why; empty when it logged nothing.
+# ": <the container's last log line>", so a report of a service that is down says why.
 engine_service_last_log() { # container id
     local line
     [ -n "$1" ] || return 0
@@ -3053,6 +3043,10 @@ engine_service_last_log() { # container id
     [ -z "$line" ] || printf ': %s' "$line"
 }
 
+# Every enabled service must run attached to a network; `up -d` exiting 0 does
+# not say so (see above). Waits a minute for a restarting one. Services named as
+# arguments are left out: sites-backend, the shared PHP webserver, starts only
+# once its configuration is rendered (start_php_server), after the first check.
 check_engine_stack() { # [service to leave out]...
     local compose=/opt/panelalpha/shared-hosting/docker-compose.yml
     local waited=0 services svc id state down skip
