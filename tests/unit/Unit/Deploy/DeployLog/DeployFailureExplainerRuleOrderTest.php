@@ -63,6 +63,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'rust-build-script-frontend-not-built',
             'rust-build-script-failed',
             'rust-link-system-library',
+            'rust-manifest-target-missing',
             'rust-compile-failed',
             'registry-rate-limited',
             'layer-digest-mismatch',

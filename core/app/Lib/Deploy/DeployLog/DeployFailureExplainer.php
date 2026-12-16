@@ -1888,6 +1888,20 @@ class DeployFailureExplainer
                         .'feature that needs it. The full output is in the deploy log.',
             ],
 
+            // A `[[bench]]`, `[[bin]]`, `[[example]]` or `[[test]]` entry whose source file the repository does not have:
+            // cargo refuses to read Cargo.toml before building anything (draftscope, draftspiral: a bench declared with no file).
+            'rust-manifest-target-missing' => [
+                '/^error: Cargo\.toml: can\'t find `([^`]+)` (bench|bin|example|test) at `([^`]+)`(?: or `([^`]+)`)?/m',
+                static function (array $m): string {
+                    $paths = ($m[4] ?? '') !== '' ? "`{$m[3]}` nor `{$m[4]}`" : "`{$m[3]}`";
+
+                    return "The project's Cargo.toml declares a `{$m[1]}` {$m[2]} target, but the repository has no {$paths}: "
+                        .'cargo cannot read the manifest, so nothing is built. Add that file, point the entry at the real one '
+                        ."with `{$m[2]}.path`, or remove the `[[{$m[2]}]]` entry from Cargo.toml, then deploy again. A "
+                        .'Dockerfile deploy that runs cargo fails the same way. The full output is in the deploy log.';
+                },
+            ],
+
             'rust-compile-failed' => [
                 '/error: could not compile `([^`]+)`/',
                 static fn (array $m): string => "The project's Rust code does not compile: `{$m[1]}`. The full output is in the "

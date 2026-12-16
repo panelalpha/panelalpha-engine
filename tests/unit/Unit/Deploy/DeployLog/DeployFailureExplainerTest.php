@@ -4769,6 +4769,41 @@ OUT;
     }
 
     /**
+     * github.com/programmerbnd/DraftScope and DraftSpiral: Cargo.toml declares `[[bench]] name = "benchmarks"` with
+     * no benches file, so cargo refuses the manifest before building anything.
+     */
+    public function test_a_declared_cargo_target_the_repository_lacks_names_the_entry_and_the_file(): void
+    {
+        $output = <<<'OUT'
+error: Cargo.toml: can't find `benchmarks` bench at `benches/benchmarks.rs` or `benches/benchmarks/main.rs`. Please specify bench.path if you want to use a non-default path.
+error: could not parse `draftscope` (manifest) due to 1 previous error
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-manifest-target-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('declares a `benchmarks` bench target', $match['message']);
+        $this->assertStringContainsString('no `benches/benchmarks.rs` nor `benches/benchmarks/main.rs`', $match['message']);
+        $this->assertStringContainsString('`bench.path`', $match['message']);
+        $this->assertStringContainsString('remove the `[[bench]]` entry', $match['message']);
+    }
+
+    public function test_a_cargo_target_with_an_explicit_path_outside_the_defaults_is_named(): void
+    {
+        $output = <<<'OUT'
+error: Cargo.toml: can't find `draftscope` bin at `src/bin/draftscope.rs`. Please specify bin.path if you want to use a non-default path.
+error: could not parse `draftscope` (manifest) due to 1 previous error
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-manifest-target-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('`draftscope` bin target', $match['message']);
+        $this->assertStringContainsString('no `src/bin/draftscope.rs`:', $match['message']);
+        $this->assertStringContainsString('`[[bin]]` entry', $match['message']);
+    }
+
+    /**
      * Every sentence {@see ArchiveSafety} refuses an archive with, as the deploy's own error carries it
      * (measured on a fresh 2.5.0 install: "Error: Archive contains a path outside the project directory.").
      * Without a rule each of them reached Monitoring as an unexplained error, one problem group per sentence.
