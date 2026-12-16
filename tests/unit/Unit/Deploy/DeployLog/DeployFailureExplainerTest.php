@@ -675,6 +675,50 @@ OUT;
         $this->assertStringContainsString('runs cargo only', $match['message']);
     }
 
+    /**
+     * ds-free-api: `rust_embed` embeds `web/dist`, and the build script panics when `index.html` is not
+     * there, naming `bun run build`. It says neither "Missing" nor "frontend", and in Chinese.
+     */
+    public function test_a_build_script_that_wants_a_built_dist_names_the_frontend_build(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `ds-free-api v0.5.1 (/app)`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/ds-free-api-1/build-script-build` (exit status: 101)
+        --- stdout
+        cargo:rerun-if-changed=web/dist
+        cargo:rerun-if-changed=web/dist/index.html
+        --- stderr
+        thread 'main' (9187) panicked at build.rs:32:9:
+        web/dist/index.html 缺失：rust_embed 会静默嵌入空资源，编译产物将不含管理面板。请先执行 `cd web && bun run build`（或 `just serve`，它会先构建前端）。
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-frontend-not-built', $match['rule'] ?? null);
+        $this->assertStringContainsString('runs cargo only', $match['message']);
+    }
+
+    /**
+     * mind-expander runs npm itself; when the build then still has no `dist/index.html` the npm output is the
+     * cause, not a frontend step that never ran.
+     */
+    public function test_a_build_script_whose_own_npm_build_left_no_dist_keeps_the_quoted_panic(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `mind-expander v0.1.8 (/app)`
+        --- stderr
+        mind-expander: building viewer (npm run build)...
+        thread 'main' (812) panicked at build.rs:75:9:
+        viewer build finished but /app/viewer/dist/index.html is missing — check the npm output above
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString('check the npm output above', $match['message']);
+    }
+
     /** The pre-1.73 panic form, from a registry dependency. */
     public function test_an_old_style_build_script_panic_is_quoted(): void
     {

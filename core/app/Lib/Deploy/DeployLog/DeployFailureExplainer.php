@@ -1855,9 +1855,12 @@ class DeployFailureExplainer
             ],
 
             // A build script that reads what the project's own frontend build wrote instead of running it. Node in the
-            // image does not help: the script expects the output to exist.
+            // image does not help: the script expects the output to exist. Not every project says "Missing" or
+            // "frontend": ds-free-api panics on `web/dist/index.html` and names `bun run build` in Chinese, so a built
+            // `dist/index.html` and a `run build` step on the same line count too.
             'rust-build-script-frontend-not-built' => [
                 '/failed to run custom build command[\s\S]*?(?:Missing \S*frontend\/\S*(?:index\.html|out\b)'
+                    .'|\S*\bdist\/index\.html\b[^\n]*?\b(?:bun|npm|pnpm|yarn)(?: --prefix \S+)? run build\b'
                     .'|frontend (?:dependency|dependencies) \S+ (?:is|are) missing'
                     .'|(?:npm|pnpm|yarn) (?:--prefix \S+ )?(?:ci|install) before (?:invoking Cargo|building) \S+)/i',
                 static fn (): string => "The project's Rust build script needs its own frontend build to have run "
