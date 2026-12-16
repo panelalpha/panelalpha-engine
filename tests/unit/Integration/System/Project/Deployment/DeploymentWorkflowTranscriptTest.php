@@ -109,9 +109,11 @@ class DeploymentWorkflowTranscriptTest extends TestCase
             'source ingest fails' => ['source', ['fail' => ['ingestForWipeRebuild' => $boom]], self::expected('source ingest fails')],
             'source ingest cancelled' => ['source', ['fail' => ['ingestForWipeRebuild' => $cancel]], self::expected('source ingest cancelled')],
             'source serving warning' => ['source', ['serving' => ['The application did not answer its health check.']], self::expected('source serving warning')],
-            'archive succeeds without logger' => ['archive', ['noLogger' => true], self::expected('archive succeeds without logger')],
-            'archive refused' => ['archive', ['fail' => ['ingestArchive' => new \InvalidArgumentException('Not a zip archive')]], self::expected('archive refused')],
-            'archive start fails with hint' => ['archive', ['start' => $failed, 'envHint' => self::HINT], self::expected('archive start fails with hint')],
+            'archive succeeds without logger' => ['archive', ['noLogger' => true, 'running' => true], self::expected('archive succeeds without logger')],
+            'archive refused' => ['archive', ['running' => true, 'fail' => ['ingestArchive' => new \InvalidArgumentException('Not a zip archive')]], self::expected('archive refused')],
+            'archive start fails with hint' => ['archive', ['running' => true, 'start' => $failed, 'envHint' => self::HINT], self::expected('archive start fails with hint')],
+            'archive starts a stopped account' => ['archive', [], self::expected('archive starts a stopped account')],
+            'archive account does not start' => ['archive', ['fail' => ['syncHostingForCheckoutRebuild' => new \RuntimeException('Error response from daemon: mkdir /home/alice/docker/tmp: no space left on device')]], self::expected('archive account does not start')],
         ];
     }
 

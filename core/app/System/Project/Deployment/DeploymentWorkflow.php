@@ -535,6 +535,7 @@ final class DeploymentWorkflow
         $succeeded = false;
         try {
             $mechanics->recordRunningVersion();
+            $this->startStoppedAccountForArchive($mechanics, $deployLogger);
             $deployLogger?->stage(DeployLogger::STAGE_CLONING);
             $mechanics->ingestArchive($zipPath, $mode);
 
@@ -557,6 +558,18 @@ final class DeploymentWorkflow
         } finally {
             $mechanics->settleRedeploy($succeeded);
         }
+    }
+
+    /** A stopped or removed `dind` account container is set up again and started, as a checkout redeploy does. */
+    private function startStoppedAccountForArchive(DeployMechanics $mechanics, ?DeployLogger $deployLogger): void
+    {
+        if ($mechanics->user()->getTemplate() !== 'dind' || $mechanics->isApplicationEnvironmentRunning()) {
+            return;
+        }
+
+        $deployLogger?->stage(DeployLogger::STAGE_PREPARING);
+        $deployLogger?->info('The account container is not running; starting it before the archive is deployed');
+        $mechanics->syncHostingForCheckoutRebuild(false);
     }
 
     /**

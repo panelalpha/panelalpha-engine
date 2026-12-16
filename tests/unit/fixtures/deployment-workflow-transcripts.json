@@ -1151,6 +1151,7 @@
     "archive succeeds without logger": {
         "calls": [
             "mechanics->recordRunningVersion()",
+            "mechanics->isApplicationEnvironmentRunning()",
             "mechanics->ingestArchive(/tmp/upload.zip)",
             "mechanics->startApplication()",
             "mechanics->servingWarnings()",
@@ -1162,6 +1163,7 @@
     "archive refused": {
         "calls": [
             "mechanics->recordRunningVersion()",
+            "mechanics->isApplicationEnvironmentRunning()",
             "logger->stage(cloning)",
             "mechanics->ingestArchive(/tmp/upload.zip)",
             "logger->finishFailed(archive_refused, 'Not a zip archive')",
@@ -1182,6 +1184,7 @@
     "archive start fails with hint": {
         "calls": [
             "mechanics->recordRunningVersion()",
+            "mechanics->isApplicationEnvironmentRunning()",
             "logger->stage(cloning)",
             "mechanics->ingestArchive(/tmp/upload.zip)",
             "logger->stage(running)",
@@ -1213,6 +1216,48 @@
         },
         "details": {
             "error": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. If the image's repository page is gone as well, the publisher has withdrawn it: no tag of it can be pulled and the service needs an equivalent image. | Deploy failed with custom environment variables.",
+            "deployment_status": "failed"
+        }
+    },
+    "archive starts a stopped account": {
+        "calls": [
+            "mechanics->recordRunningVersion()",
+            "mechanics->isApplicationEnvironmentRunning()",
+            "logger->stage(preparing)",
+            "logger->info(The account container is not running; starting it before the archive is deployed)",
+            "mechanics->syncHostingForCheckoutRebuild(false)",
+            "logger->stage(cloning)",
+            "mechanics->ingestArchive(/tmp/upload.zip)",
+            "logger->stage(running)",
+            "mechanics->startApplication()",
+            "logger->throwIfCancelled()",
+            "mechanics->servingWarnings()",
+            "logger->finish(success, NULL)",
+            "mechanics->settleRedeploy(true)"
+        ],
+        "thrown": null,
+        "details": []
+    },
+    "archive account does not start": {
+        "calls": [
+            "mechanics->recordRunningVersion()",
+            "mechanics->isApplicationEnvironmentRunning()",
+            "logger->stage(preparing)",
+            "logger->info(The account container is not running; starting it before the archive is deployed)",
+            "mechanics->syncHostingForCheckoutRebuild(false)",
+            "logger->recordFailureOutput(Error response from daemon: mkdir /home/alice/docker/tmp: no space left on device)",
+            "logger->finishFailed(disk-full, 'The build ran out of disk space because the server\\'s disk is full. Free disk space on the server and deploy again.')",
+            "Log::warning(Failed to persist deploy failure state for alice: …)",
+            "mechanics->settleRedeploy(false)"
+        ],
+        "thrown": {
+            "class": "RuntimeException",
+            "message": "Error response from daemon: mkdir /home/alice/docker/tmp: no space left on device",
+            "code": 0,
+            "problems": null
+        },
+        "details": {
+            "error": "The build ran out of disk space because the server's disk is full. Free disk space on the server and deploy again.",
             "deployment_status": "failed"
         }
     }

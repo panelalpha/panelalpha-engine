@@ -940,6 +940,60 @@ class DeploymentWorkflowTest extends TestCase
     }
 
     /**
+     * The archive is unpacked and built in the account's container: a stopped (or removed) `dind` account is set up
+     * again and started first, as a rebuild starts it, and a running one is left as it is. Without the start the deploy
+     * failed at every docker step on "container <account> is not running" (Monitoring problem group de114920aafb904c).
+     */
+    public function test_an_archive_deploy_starts_a_stopped_dind_account_first(): void
+    {
+        $cases = [
+            'stopped' => [false, [false], [DeployLogger::STAGE_PREPARING, DeployLogger::STAGE_CLONING, DeployLogger::STAGE_RUNNING]],
+            'running' => [true, [], [DeployLogger::STAGE_CLONING, DeployLogger::STAGE_RUNNING]],
+        ];
+        foreach ($cases as $case => [$running, $syncs, $stages]) {
+            $mechanics = new RecordingDeployMechanics($this->dindModel(['deploy_strategy' => 'compose']), $this->mainDomain());
+            $mechanics->applicationRunning = $running;
+            $logged = [];
+            $logger = $this->silentDeployLogger();
+            $logger->method('stage')->willReturnCallback(function (string $stage) use (&$logged): void {
+                $logged[] = $stage;
+            });
+
+            (new DeploymentWorkflow(new StubDindProject($mechanics->user()), $mechanics))->deployFromArchive($logger, '/project/app.zip');
+
+            $this->assertSame($syncs, $mechanics->checkoutSyncs, $case);
+            $this->assertSame($stages, $logged, $case);
+            $this->assertSame('/project/app.zip', $mechanics->archiveZipPath, $case);
+            $this->assertTrue($mechanics->startedApplication, $case);
+        }
+    }
+
+    /** An account that does not start fails the archive deploy with its own error, before the archive is touched. */
+    public function test_an_archive_deploy_whose_account_does_not_start_fails_with_that_error(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'compose']);
+        $mechanics = new RecordingDeployMechanics($model, $this->mainDomain());
+        $mechanics->checkoutSyncException = new \RuntimeException('Error response from daemon: mkdir /home/alice/docker/tmp: no space left on device');
+        $finished = [];
+        $logger = $this->silentDeployLogger();
+        $logger->method('finishFailed')->willReturnCallback(function (Finding $failure) use (&$finished): void {
+            $finished[] = $failure->code;
+        });
+
+        try {
+            (new DeploymentWorkflow(new StubDindProject($model), $mechanics))->deployFromArchive($logger, '/project/app.zip');
+            $this->fail('A failed account start was swallowed.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('no space left on device', $e->getMessage());
+        }
+
+        $this->assertSame(['disk-full'], $finished);
+        $this->assertNull($mechanics->archiveZipPath, 'the archive is not unpacked into an account that did not start');
+        $this->assertFalse($mechanics->startedApplication);
+        $this->assertSame([false], $mechanics->settledAsSucceeded);
+    }
+
+    /**
      * Every way a deploy serves ends with the serving housekeeping (the build cache trim), not only a create or a
      * checkout redeploy.
      */
