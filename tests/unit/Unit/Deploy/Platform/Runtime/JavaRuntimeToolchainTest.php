@@ -17,9 +17,9 @@ class JavaRuntimeToolchainTest extends TestCase
 
     public function test_a_gradle_toolchain_the_catalogue_does_not_list_gets_the_gradle_image(): void
     {
-        $this->assertNotContains('8-gradle', JavaRuntime::toolchains());
+        $this->assertNotContains('9-gradle', JavaRuntime::toolchains());
 
-        $this->assertSame(JavaRuntime::GRADLE_IMAGE, JavaRuntime::imageTag('8-gradle'));
+        $this->assertSame(JavaRuntime::GRADLE_IMAGE, JavaRuntime::imageTag('9-gradle'));
     }
 
     /**
@@ -31,6 +31,14 @@ class JavaRuntimeToolchainTest extends TestCase
         $this->assertContains('11-gradle', JavaRuntime::toolchains());
 
         $this->assertSame('gradle:8-jdk11', JavaRuntime::imageTag('11-gradle'));
+    }
+
+    /** A wrapper older than Gradle 6.0 (OpenBoxes' 4.10.3, Apache Gobblin's 5.6.4) is a Java 8 build. */
+    public function test_a_wrapper_older_than_gradle_6_has_a_jdk_8_image(): void
+    {
+        $this->assertContains('8-gradle', JavaRuntime::toolchains());
+
+        $this->assertSame('gradle:8-jdk8', JavaRuntime::imageTag('8-gradle'));
     }
 
     public function test_the_supported_versions_are_the_toolchains(): void

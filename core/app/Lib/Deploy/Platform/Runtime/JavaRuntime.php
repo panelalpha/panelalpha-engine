@@ -33,11 +33,19 @@ final class JavaRuntime implements Runtime
     public const DEFAULT_JDK = 21;
 
     /**
-     * Gradle releases that first run on a JDK; an older wrapper cannot start on it at all.
+     * The JDK a wrapper gets, by the Gradle release it starts at. From 6.0 up, the first Gradle that runs on that
+     * JDK; an older wrapper cannot start on it at all, or its Groovy breaks there: on 17, Gradle 5.6's Groovy 2.5
+     * cannot initialise `vmplugin.v7.Java7` (Apache Gobblin), Gradle 4.10's Groovy 2.4 loses protected fields
+     * such as `FilterOutputStream.out` (OpenBoxes' gradle-git-properties). Gradle 5.x runs on 11, but a build of
+     * that age is a Java 8 build and may lean on JDK 8 itself: Gobblin's scripts read
+     * `ToolProvider.getSystemToolClassLoader()`, null from 9 on. A declared newer release still raises it.
      *
      * @var array<int, string>
      */
-    private const GRADLE_RUNS_ON = [25 => '9.1', 21 => '8.5', 17 => '7.3'];
+    private const GRADLE_RUNS_ON = [25 => '9.1', 21 => '8.5', 17 => '7.3', 11 => '6.0', 8 => '0'];
+
+    /** The JDK a wrapper older than 8.5 builds on when the project declares a release newer than its own JDK. */
+    private const OLD_WRAPPER_JDK = 17;
 
     /**
      * Where a Gradle build declares its Java: the root script, one or two levels of subprojects, shared scripts
@@ -233,8 +241,10 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * The JDK a Gradle build needs: a toolchain matched exactly, as Gradle does; then `sourceCompatibility`;
-     * then the newest JDK the wrapper's Gradle runs on, when older than the default.
+     * The JDK a Gradle build needs: a toolchain matched exactly, as Gradle does; else the newest JDK the
+     * wrapper's Gradle runs on (the default without a wrapper), raised when `sourceCompatibility` declares a
+     * release that JDK's javac cannot compile: to that release past the default, to at most 17 for a wrapper
+     * held below 17.
      *
      * @return array{0: int, 1: string} JDK, and what said so ('' for nothing)
      */
@@ -248,12 +258,19 @@ final class JavaRuntime implements Runtime
             return $toolchain;
         }
 
+        $wrapper = self::wrapperJdk($projectDir);
         $compatibility = self::sourceCompatibilityJdk($scripts);
-        if ($compatibility !== null) {
+        if ($compatibility === null || $compatibility[0] <= $wrapper[0]) {
+            return $wrapper;
+        }
+        if ($compatibility[0] > self::DEFAULT_JDK) {
             return $compatibility;
         }
 
-        return self::wrapperJdk($projectDir);
+        // Newer than the old wrapper's JDK compiles: at most 17, where every wrapper older than 8.5 used to build.
+        return $wrapper[0] < self::OLD_WRAPPER_JDK
+            ? ($compatibility[0] <= self::OLD_WRAPPER_JDK ? $compatibility : [self::OLD_WRAPPER_JDK, $wrapper[1]])
+            : $wrapper;
     }
 
     private static function gradleScripts(string $projectDir): string
@@ -384,9 +401,8 @@ final class JavaRuntime implements Runtime
             $releases = array_filter(array_map([self::class, 'release'], str_replace('_', '.', $m[1])));
             if ($releases !== []) {
                 $jdk = max($releases);
-                if ($jdk > self::DEFAULT_JDK) {
-                    return [$jdk, 'sourceCompatibility '.$jdk];
-                }
+
+                return [$jdk, 'sourceCompatibility '.$jdk];
             }
         }
 

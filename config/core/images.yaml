@@ -434,8 +434,14 @@ runtimes:
           from: "maven:3.9-eclipse-temurin-17"
         "25-maven":
           from: "maven:3.9-eclipse-temurin-25"
+        # A wrapper older than Gradle 6.0 is a Java 8 build: OpenBoxes' 4.10.3 loses protected fields on
+        # 17 (Groovy 2.4), Apache Gobblin's 5.6.4 fails to start its Groovy on 17 and reads a JDK 8-only
+        # API on 11. The image's own Gradle 8 still runs on 8; the wrapper replaces it.
+        "8-gradle":
+          from: "gradle:8-jdk8"
         # A Gradle toolchain is matched exactly, so an 11 needs a JDK 11 image even though javac 17 could
-        # compile its sources (FitNesse's `languageVersion.set(11)`). Gradle 8 still runs on 11.
+        # compile its sources (FitNesse's `languageVersion.set(11)`). Gradle 8 still runs on 11, and so does
+        # a wrapper from 6.0 to 7.2, which breaks on 17.
         "11-gradle":
           from: "gradle:8-jdk11"
         "17-gradle":
@@ -461,10 +467,12 @@ runtimes:
         why: "Java builds under Maven"
       - version: "25-maven"
         why: "Maven projects compiling for Java 22+"
+      - version: "8-gradle"
+        why: "Gradle wrapper older than 6.0: a Java 8 build"
       - version: "11-gradle"
-        why: "Gradle toolchain 11, which only a JDK 11 satisfies"
+        why: "Gradle toolchain 11, or a wrapper from 6.0 to before 7.3"
       - version: "17-gradle"
-        why: "Gradle toolchain 17, or a wrapper older than Gradle 8.5"
+        why: "Gradle toolchain 17, or a wrapper from 7.3 to before 8.5"
       - version: "21-gradle"
         why: "Java builds under Gradle"
       - version: "25-gradle"

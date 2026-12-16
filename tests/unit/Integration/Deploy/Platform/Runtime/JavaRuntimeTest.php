@@ -266,7 +266,7 @@ class JavaRuntimeTest extends TestCase
         $this->assertSame('17-maven', JavaRuntime::toolchainIn('maven', 17, 18));
         $this->assertSame('8-maven', JavaRuntime::toolchainIn('maven', 8, 21));
         $this->assertSame('17-maven', JavaRuntime::toolchainIn('maven', 0, 21, newest: true));
-        $this->assertSame('11-gradle', JavaRuntime::toolchainIn('gradle', 0, 21));
+        $this->assertSame('8-gradle', JavaRuntime::toolchainIn('gradle', 0, 21));
         $this->assertNull(JavaRuntime::toolchainIn('maven', 22, 25));
     }
 
@@ -300,10 +300,14 @@ class JavaRuntimeTest extends TestCase
 
     /**
      * scm-manager's wrapper is Gradle 7.6.4, which cannot start on JDK 21 at
-     * all; 8.5 is the first that can.
+     * all; 8.5 is the first that can. OpenBoxes' 4.10.3 and Apache Gobblin's
+     * 5.6.4 start on 17 but their Groovy breaks there; both are Java 8 builds.
      */
     public function test_an_old_gradle_wrapper_gets_a_jdk_it_can_run_on(): void
     {
+        $this->assertSame('8-gradle', $this->resolveIn($this->gradleProject('4.10.3'))->version);
+        $this->assertSame('8-gradle', $this->resolveIn($this->gradleProject('5.6.4'))->version);
+        $this->assertSame('11-gradle', $this->resolveIn($this->gradleProject('6.9.4'))->version);
         $this->assertSame('17-gradle', $this->resolveIn($this->gradleProject('7.6.4'))->version);
         $this->assertSame('21-gradle', $this->resolveIn($this->gradleProject('8.14.3'))->version);
         $this->assertSame('21-gradle', $this->resolveIn($this->gradleProject('9.7.0'))->version);
