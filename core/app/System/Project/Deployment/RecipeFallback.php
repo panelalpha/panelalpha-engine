@@ -65,6 +65,15 @@ final class RecipeFallback
         'repo-ref-not-commit',
     ];
 
+    /**
+     * Failures of what the project pins, which every recipe and package manager installs from the same lockfile and
+     * builds with the project's own build script, so each attempt repeats them: Vite+ refusing the vite-plus-core
+     * the project aliases vite to fails `vp build` under any recipe that runs it.
+     */
+    private const PINNED_BY_PROJECT_RULES = [
+        'vite-plus-core-mismatch',
+    ];
+
     /** @var list<string>|null */
     private ?array $candidates = null;
 
@@ -126,8 +135,8 @@ final class RecipeFallback
     }
 
     /**
-     * Not from a failure of the host, a build that left out the file its start command runs, nor a new version that
-     * ran and failed while a version kept serving.
+     * Not from a failure of the host, a failure of what the project pins, a build that left out the file its start
+     * command runs, nor a new version that ran and failed while a version kept serving.
      */
     private function fallsBack(RecipeAttempt $attempt): bool
     {
@@ -140,7 +149,8 @@ final class RecipeFallback
         }
         $rule = DeployFailureExplainer::match($attempt->output())['rule'] ?? null;
 
-        return ! in_array($rule, self::INFRASTRUCTURE_RULES, true);
+        return ! in_array($rule, self::INFRASTRUCTURE_RULES, true)
+            && ! in_array($rule, self::PINNED_BY_PROJECT_RULES, true);
     }
 
     /**

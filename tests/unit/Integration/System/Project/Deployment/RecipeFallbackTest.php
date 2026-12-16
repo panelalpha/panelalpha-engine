@@ -188,6 +188,21 @@ class RecipeFallbackTest extends TestCase
         $this->assertSame(0, $this->prepared);
     }
 
+    /** koel: vite-plus bumped to 1.5.1, its vite alias left at vite-plus-core 1.3.0; laravel, vitepress and vite all ran `vp build`. */
+    public function test_a_failure_of_what_the_project_pins_is_not_retried_on_another_recipe(): void
+    {
+        $this->expectCleanup()->expects($this->never())->method('abortRunningDeploy');
+        $mismatch = 'error: Failed to resolve vite command: GenericFailure, Expected @voidzero-dev/vite-plus-core@1.5.1, '
+            . 'but found @voidzero-dev/vite-plus-core@1.3.0 at /app/node_modules/.pnpm/@voidzero-dev+vite-plus-core@1.3.0/'
+            . 'node_modules/@voidzero-dev/vite-plus-core/package.json. Run `vp migrate` to align the Vite alias, then run `vp install`.';
+
+        $result = $this->fallback()->start($this->starts([$this->failed($mismatch), $this->ok()]), $this->prepare());
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertSame([null], $this->started);
+        $this->assertSame(0, $this->prepared);
+    }
+
     public function test_a_build_without_the_file_its_start_runs_is_not_retried_on_another_recipe(): void
     {
         $missing = 'Build finished but dist/main.js is missing, which the start command (npm start) runs with node';
