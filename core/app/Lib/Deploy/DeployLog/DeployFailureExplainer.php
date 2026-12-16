@@ -16,6 +16,8 @@ use App\Support\DockerHubLogin;
 use App\System\Privileged;
 use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind\SysboxDaemons;
+use App\System\Project\Git\FastForwardPull;
+use App\System\Project\Git\WorkTree;
 
 /**
  * Turns a failed build's BuildKit output into one sentence naming the cause, or null when nothing matched. Rule slugs are
@@ -968,12 +970,47 @@ class DeployFailureExplainer
     }
 
     /**
+     * A pull or branch change the engine refused on the checkout's own state, before it changed anything
+     * ({@see FastForwardPull}, {@see WorkTree::assertCleanWorkTree()}): a remote whose history was rewritten (a force
+     * push), commits the remote does not have, or local edits in the way. The served version stays as it was, and every
+     * retry with the same strategy is refused the same way until the checkout or the strategy changes. Early, because
+     * the sentence is the engine's own, and anchored to the start of a line so no build output can claim it.
+     *
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
+     */
+    private static function checkoutRules(): array
+    {
+        return [
+            'checkout-refused' => [
+                '/^(?:Deploy failed: )?(?:Could not change the checkout: )?(?:Cannot fast-forward: (?:the local branch and '
+                    .'(?<ref>\\S+) have diverged|(?<overwrite>the pull would overwrite local changes))'
+                    .'|(?<dirty>Working tree is dirty: local changes))/m',
+                static fn (array $m): string => match (true) {
+                    ($m['dirty'] ?? '') !== '' => 'A branch change was refused and the previous version keeps being '
+                        .'served: files are changed on the server (the error names them). Commit and push them, or '
+                        .'remove them, then change the branch again.',
+                    ($m['overwrite'] ?? '') !== '' => 'A pull was refused and the previous version keeps being served: '
+                        .'files changed on the server (the error names them) are also changed by the incoming commits. '
+                        .'Commit and push the server\'s changes, or remove them, and pull again, or pull with the '
+                        .'`force` strategy to replace them with the remote version.',
+                    default => "A pull was refused and the previous version keeps being served: the server's checkout "
+                        ."and {$m['ref']} have diverged, after a force push or rebase on the git host, or commits made "
+                        .'on the server and never pushed. A fast-forward pull is refused the same way every time. Pull '
+                        .'with the `force` strategy to take the remote branch and drop what only the server has, or '
+                        ."with `push_first` to merge the server's commits and push them back.",
+                },
+            ],
+        ];
+    }
+
+    /**
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function rules(): array
     {
         return [
             ...self::archiveRules(),
+            ...self::checkoutRules(),
             ...self::engineMarkerRules(),
             ...self::sysboxRules(),
             ...self::toolchainRules(),

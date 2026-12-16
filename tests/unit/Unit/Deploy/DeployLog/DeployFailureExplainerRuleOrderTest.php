@@ -15,6 +15,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
     {
         $this->assertSame([
             'archive-refused',
+            'checkout-refused',
             'host-namespaces-unavailable',
             'disk-limit-reached',
             'build-stalled',

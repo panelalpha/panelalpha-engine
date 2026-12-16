@@ -4793,6 +4793,67 @@ OUT;
         $this->assertNotSame('archive-refused', DeployFailureExplainer::match($quoted)['rule'] ?? null);
     }
 
+    /**
+     * A pull with the `ff` strategy after the branch was force-pushed, as the deploy's own error carries it
+     * (Monitoring problem group 1e9ee6c43b4f43af, Engine 2.5.0): without a rule it reached Monitoring unexplained,
+     * though the engine refused on purpose and nothing changed.
+     */
+    public function test_explains_a_pull_refused_on_diverged_history(): void
+    {
+        $error = 'Could not change the checkout: Cannot fast-forward: the local branch and origin/main have diverged '
+            .'(the remote history was rewritten, or this checkout has commits the remote does not). Nothing was changed. '
+            .'Use strategy `force` to reset to the remote, or `push_first` to merge and push.';
+
+        foreach ([$error, 'Deploy failed: '.$error] as $output) {
+            $match = DeployFailureExplainer::match($output);
+
+            $this->assertSame('checkout-refused', $match['rule'] ?? null);
+            $this->assertStringContainsString("the server's checkout and origin/main have diverged, after a force push or rebase", $match['message']);
+            $this->assertLessThanOrEqual(600, strlen($match['message']), 'telemetry cuts a message at 600 bytes');
+            $this->assertStringContainsString('`force` strategy', $match['message']);
+            $this->assertStringContainsString('`push_first`', $match['message']);
+        }
+    }
+
+    /** The other refusals of the same checkout change: local edits the pull or the branch change would overwrite. */
+    #[DataProvider('checkoutRefusalsOverLocalChanges')]
+    public function test_explains_a_checkout_change_refused_over_local_changes(string $error, string $advice): void
+    {
+        $match = DeployFailureExplainer::match('Deploy failed: Could not change the checkout: '.$error);
+
+        $this->assertSame('checkout-refused', $match['rule'] ?? null);
+        $this->assertStringContainsString($advice, $match['message']);
+        $this->assertStringNotContainsString('force push', $match['message']);
+        $this->assertStringNotContainsString('index.html', $match['message']);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function checkoutRefusalsOverLocalChanges(): array
+    {
+        return [
+            'pull over local changes' => [
+                'Cannot fast-forward: the pull would overwrite local changes at: index.html, css/site.css. Nothing was changed. '
+                    .'Commit, stash or remove them, or use strategy `force`.',
+                'are also changed by the incoming commits. Commit and push the server\'s changes',
+            ],
+            'branch change over a dirty tree' => [
+                'Working tree is dirty: local changes at index.html. Nothing was changed. Commit and push them, or remove '
+                    .'them, before changing the branch.',
+                'then change the branch again.',
+            ],
+        ];
+    }
+
+    /** Only the engine's own sentence at the start of a line is this refusal; a build that prints git's wording is not. */
+    public function test_a_build_output_line_quoting_a_checkout_refusal_is_not_one(): void
+    {
+        $output = "#7 0.912 Cannot fast-forward: the local branch and origin/main have diverged
+"
+            .'failed to solve: process "/bin/sh -c git pull --ff-only" did not complete successfully: exit code: 1';
+
+        $this->assertNotSame('checkout-refused', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
     public function test_a_withdrawn_repository_says_no_tag_of_it_can_be_pulled(): void
     {
         $output = <<<'OUT'
