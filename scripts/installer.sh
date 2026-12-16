@@ -1814,6 +1814,36 @@ rollback_migration() { # <exit code>
     echo_warning "$ENGINE_ROLLBACK"
 }
 
+# apt-get, waiting up to five minutes for the dpkg lock. A failure is reported
+# as the apt-get step and apt's first error line (a mirror it cannot reach, a
+# source with no Release file, an interrupted dpkg), not only as the function
+# it ran in. The exit status is apt-get's own.
+apt_get() {
+    local out status
+    local -a st
+    out=$(mktemp 2>/dev/null) || out=''
+    { apt-get -o DPkg::Lock::Timeout=300 "$@" 2>&1 | tee "${out:-/dev/null}"; st=("${PIPESTATUS[@]}"); } || true
+    status=${st[0]:-1}
+    if [ "$status" -ne 0 ]; then
+        INSTALLER_ERROR="$(apt_get_failure "$status" "$out" "$@")"
+        echo -e ">>> $red_color${INSTALLER_ERROR}$default_color"
+    fi
+    [ -z "$out" ] || rm -f "$out"
+    return "$status"
+}
+
+# "apt-get <step> failed (exit N): <apt's first E: line>"; the step is the first
+# word that is not an option.
+apt_get_failure() { # status output_file apt-get-args...
+    local status="$1" out="$2" step='' arg reason=''
+    shift 2
+    for arg in "$@"; do
+        case "$arg" in -*) ;; *) step="$arg"; break ;; esac
+    done
+    [ -z "$out" ] || reason=$(grep -m1 '^E: ' "$out" 2>/dev/null | cut -c1-300)
+    printf 'apt-get %s failed (exit %s)%s' "${step:-command}" "$status" "${reason:+: ${reason}}"
+}
+
 ensure_packages() {
     local pkg install_packages=()
     for pkg in "$@"; do
@@ -1822,7 +1852,7 @@ ensure_packages() {
         fi
     done
     if (( ${#install_packages[@]} )); then
-        apt-get -o DPkg::Lock::Timeout=300 install -y "${install_packages[@]}"
+        apt_get install -y "${install_packages[@]}"
     fi
 }
 
@@ -1850,14 +1880,14 @@ before_install() {
     check_root
     echo_info "Updating repositories"
 
-    apt-get -o DPkg::Lock::Timeout=300 update -y
+    apt_get update -y
     if [ "$ENGINE_OP" != update ] && [ "$UPGRADE" = 1 ]; then
-        apt-get -o DPkg::Lock::Timeout=300 upgrade -y
-        apt-get -o DPkg::Lock::Timeout=300 autoremove -y
+        apt_get upgrade -y
+        apt_get autoremove -y
     elif [ "$UPGRADE" = 0 ]; then
         echo_warning "Skipping apt-get upgrade (--no-upgrade)"
     fi
-    apt-get -o DPkg::Lock::Timeout=300 update --fix-missing -y
+    apt_get update --fix-missing -y
     ensure_packages jq unzip lsb-release apt-transport-https ca-certificates curl ipcalc quota at
     # nft binds each port of the accounts' network to its container.
     # The package's own nftables.service ships disabled and must stay so: its
@@ -1931,7 +1961,7 @@ install_docker_engine() {
         echo_info "Docker is already installed."
         return 0
     fi
-    apt-get -o DPkg::Lock::Timeout=300 update -y
+    apt_get update -y
     ensure_packages ca-certificates curl gnupg
     mkdir -m 0755 -p /etc/apt/keyrings
     curl --proto '=https' --http1.1 -fsSL https://download.docker.com/linux/$SYSTEM/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg --yes
@@ -1939,7 +1969,7 @@ install_docker_engine() {
         "deb [arch="$(dpkg --print-architecture)" signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/$SYSTEM \
     "$(. /etc/os-release && echo "$VERSION_CODENAME")" stable" |
         tee /etc/apt/sources.list.d/docker.list >/dev/null
-    apt-get -o DPkg::Lock::Timeout=300 update -y
+    apt_get update -y
     ensure_packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 }
 
@@ -1952,7 +1982,7 @@ download_engine_from_repository() {
     mkdir -p "$INSTALL_DIR"
     rm -rf "$INSTALL_DIR/src"
 
-    command -v git >/dev/null 2>&1 || apt-get -o DPkg::Lock::Timeout=300 install git -y
+    command -v git >/dev/null 2>&1 || apt_get install git -y
 
     export GIT_TERMINAL_PROMPT=0
     # The whole history, without old file contents: list_dropped_engine_files reads it.
