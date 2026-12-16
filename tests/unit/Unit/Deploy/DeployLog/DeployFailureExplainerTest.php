@@ -2489,6 +2489,44 @@ OUT;
         );
     }
 
+    /**
+     * ihpdc/xingchenbaohuo-pdc: `FROM ${NODE_IMAGE}` defaults to DaoCloud's public Docker Hub cache, which answered too late
+     * from this server. A registry that timed out is no private network's, so it gets the mirror advice, not that one.
+     */
+    public function test_a_registry_that_timed_out_points_at_a_slow_mirror_not_a_private_network(): void
+    {
+        $output = <<<'OUT'
+Starting application (docker compose build, then up -d)
+Image project-app Building
+#1 reading from stdin 498B done
+#2 DONE 0.1s
+#3 ERROR: failed to do request: Head "https://docker.m.daocloud.io/v2/library/node/manifests/20-alpine": net/http: TLS handshake timeout
+------
+> [internal] load metadata for docker.m.daocloud.io/library/node:20-alpine:
+------
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:7
+--------------------
+5 |     # 构建时传 --build-arg NODE_IMAGE=node:20-alpine 即可。
+6 |     ARG NODE_IMAGE=docker.m.daocloud.io/library/node:20-alpine
+7 | >>> FROM ${NODE_IMAGE}
+8 |
+9 |     # 时区：装 tzdata 并设 TZ，保证日志/定时任务（领取时间、重启计划）按北京时间走
+--------------------
+failed to solve: docker.m.daocloud.io/library/node:20-alpine: failed to resolve source metadata for docker.m.daocloud.io/library/node:20-alpine: failed to do request: Head "https://docker.m.daocloud.io/v2/library/node/manifests/20-alpine": net/http: TLS handshake timeout
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertSame(
+            'The base image docker.m.daocloud.io/library/node:20-alpine could not be downloaded: its registry could not be '
+                .'reached in time, as it did not answer this server before the connection timed out. A registry mirror run '
+                .'for another region can be slow or blocked from here, so name the upstream image instead, or deploy again.',
+            $match['message'] ?? null
+        );
+    }
+
     public function test_a_real_entrypoint_failure_after_buildkit_git_warning_is_still_named(): void
     {
         $output = self::BUILDKIT_GIT_WARNING . "\n"

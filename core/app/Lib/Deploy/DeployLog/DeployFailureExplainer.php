@@ -776,6 +776,16 @@ class DeployFailureExplainer
     }
 
     /**
+     * A registry that was reached but did not answer in time, as a slow or throttled mirror does, not one that refused the
+     * connection or whose name did not resolve; a timed-out DNS lookup is the resolver's failure, not the registry's.
+     */
+    private static function registryTimedOut(string $line): bool
+    {
+        return preg_match('/TLS handshake timeout|i\/o timeout|deadline exceeded/i', $line) === 1
+            && preg_match('/\blookup \S+/i', $line) !== 1;
+    }
+
+    /**
      * Which kind of failure a registry error line reports, in the daemon's own words. A tag published only as a Docker
      * manifest v2 schema 1 exists and is reachable, but Docker refuses that format, so it is told apart before the rest.
      */
@@ -822,8 +832,12 @@ class DeployFailureExplainer
             'private' => "{$image} could not be downloaded: its registry refused access, so it is private or needs "
                 .'credentials this server does not have.',
             'mirror-failed' => self::mirrorFailure($image, $line),
-            'unreachable' => "{$image} could not be downloaded: its registry could not be reached from this server. "
-                .'A registry that only exists on the project\'s own network or CI cannot be used here.',
+            'unreachable' => self::registryTimedOut($line)
+                ? "{$image} could not be downloaded: its registry could not be reached in time, as it did not answer "
+                    .'this server before the connection timed out. A registry mirror run for another region can be slow '
+                    .'or blocked from here, so name the upstream image instead, or deploy again.'
+                : "{$image} could not be downloaded: its registry could not be reached from this server. "
+                    .'A registry that only exists on the project\'s own network or CI cannot be used here.',
             default => "{$image} could not be downloaded — it may not exist, may be private, or its registry may be "
                 .'unreachable from here.',
         };
