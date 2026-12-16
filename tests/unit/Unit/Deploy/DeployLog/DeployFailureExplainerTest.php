@@ -2507,6 +2507,38 @@ OUT;
         $this->assertStringContainsString('chmod +x', $match['message'] ?? '');
     }
 
+    /**
+     * The end of `docker compose up -d` for a Dockerfile whose last stage is `FROM scratch` with no CMD or ENTRYPOINT
+     * (kelseyhightower/nocode, docker/compose, dapr/dapr): the image builds, and Docker refuses to create the container.
+     *
+     * @return array<string, array{0: string}>
+     */
+    public static function imagesWithoutAStartCommand(): array
+    {
+        $built = "#3 exporting to image\n#3 exporting layers done\n#3 naming to docker.io/library/project-app:latest done\n"
+            . "#4 resolving provenance for metadata file\n Image project-app Built\n Network project_default Creating\n"
+            . " Network project_default Created\n Container project-app-1 Creating\n";
+
+        return [
+            'compose 2.3x' => [$built . " Container project-app-1 Error response from daemon: no command specified\n"
+                . "Error response from daemon: no command specified\n"],
+            'older compose' => [$built . " service:app:1 Error response from daemon: no command specified\n"
+                . "Error response from daemon: no command specified\n"],
+        ];
+    }
+
+    #[DataProvider('imagesWithoutAStartCommand')]
+    public function test_an_image_without_a_start_command_is_named(string $output): void
+    {
+        $region = trim(FailureOutput::select($output));
+        $match = ($region !== '' ? DeployFailureExplainer::match($region, $output) : null) ?? DeployFailureExplainer::match($output);
+
+        $this->assertSame('container-command-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('sets CMD or ENTRYPOINT', $match['message'] ?? '');
+        $this->assertStringContainsString('Add a CMD (or ENTRYPOINT)', $match['message'] ?? '');
+        $this->assertFalse(DeployFailureExplainer::imageBuildFailed($output), 'the image was built; the start failed');
+    }
+
     public function test_a_permission_denied_that_names_no_file_is_not_an_entrypoint(): void
     {
         $match = DeployFailureExplainer::match('exec user process caused: permission denied');

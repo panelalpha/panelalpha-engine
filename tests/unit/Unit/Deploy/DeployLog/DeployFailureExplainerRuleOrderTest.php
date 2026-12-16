@@ -72,6 +72,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'compose-build-outside-project',
             'bind-file-missing',
             'container-entrypoint-missing',
+            'container-command-missing',
             'container-entrypoint-not-executable',
             'container-start-failed',
             'stage-mount-refused',

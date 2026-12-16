@@ -2056,6 +2056,18 @@ class DeployFailureExplainer
                     : "The application's container could not start: its entrypoint ({$m[1]}) was not "
                         .'found in the image, or is not executable (chmod +x). The full output is in the deploy log.',
             ],
+            // Docker refusing to create a container whose image starts nothing: no CMD or ENTRYPOINT in the built stage or
+            // its base. A Dockerfile ending in `FROM scratch` that only collects binaries for `docker build --output`
+            // (docker/compose, dapr/dapr, junobuild/juno) builds fine and fails here; the compose file the engine writes
+            // for a repository Dockerfile sets no `command:`, so the image is all there is.
+            'container-command-missing' => [
+                '/Error response from daemon: no command specified/i',
+                static fn (): string => "The image built from the repository's Dockerfile has no start command: neither the "
+                        .'stage it builds nor its base image sets CMD or ENTRYPOINT, so Docker has nothing to run. A Dockerfile '
+                        .'that ends in `FROM scratch` usually only packages files or binaries for `docker build --output` and is '
+                        .'not a service. Add a CMD (or ENTRYPOINT) that starts the application\'s web server on its port, then '
+                        .'deploy again.',
+            ],
             'container-entrypoint-not-executable' => [
                 '/exec:?\s*"?([^"\s:]+)"?:\s*permission denied/i',
                 static fn (array $m): string => "The application's container could not start: its entrypoint ({$m[1]}) is not "
