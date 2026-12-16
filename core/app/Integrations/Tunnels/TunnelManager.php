@@ -11,9 +11,11 @@ use App\Models\Domain;
 use App\Models\Tunnel;
 use App\Models\User;
 use App\System;
+use App\System\Project\PhpHosting\WordPress\Migration\PreviewTunnel;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Shared tunnel entry point: guards + dispatch to Cloudflare or PanelAlpha Online.
@@ -146,6 +148,34 @@ class TunnelManager
                 .' names. Delete one before adding another.'
             );
         }
+    }
+
+    /**
+     * Over the API a hostname must be the domain's own label or a sibling ending in `-<label>`: labels are first come,
+     * first served. A hostname that is not one label is left to the provider check.
+     *
+     * @throws ValidationException
+     */
+    public static function refuseForeignLabel(Domain $domain, string $hostname, string $provider): void
+    {
+        if ($hostname === '' || strtolower(trim($provider)) !== Tunnel::PROVIDER_PANELALPHA) {
+            return;
+        }
+        $label = PanelAlphaConnect::pathFromHostname($hostname);
+        if ($label === null) {
+            return;
+        }
+        $name = strtolower((string) $domain->domain);
+        $own = PanelAlphaConnect::pathFromHostname($name) ?? PreviewTunnel::label($name);
+        if ($own === '' || $label === $own || (strlen($label) > strlen($own) + 1 && str_ends_with($label, '-'.$own))) {
+            return;
+        }
+
+        $parent = PanelAlphaConnect::PARENT_DOMAIN;
+        throw ValidationException::withMessages([
+            'hostname' => "{$label}.{$parent} is not a name of {$domain->domain}: use {$own}.{$parent} or a sibling of it "
+                ."such as api-{$own}.{$parent}, or omit hostname to get a preview name.",
+        ]);
     }
 
     private static function isPreviewLabel(string $label): bool

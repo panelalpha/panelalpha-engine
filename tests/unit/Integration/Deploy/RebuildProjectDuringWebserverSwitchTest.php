@@ -6,17 +6,14 @@ use App\Jobs\RebuildProject;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
+use App\Lib\Deploy\WebserverSwitchWait;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\Task;
 use App\Models\User;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
-/**
- * A rebuild accepted in the second a PHP webserver switch started ran beside it: it copied the new webserver's
- * configuration before the switch had written it (`cp: cannot stat '.../missing/httpd_config.conf'`) and the task was
- * lost. The job waits for the switch before it opens the deploy log, and only then deploys, on the new webserver.
- */
+/** A rebuild queued as a PHP webserver switch starts waits for it before it opens the deploy log. */
 class RebuildProjectDuringWebserverSwitchTest extends TestCase
 {
     use InMemoryDatabase;
@@ -92,19 +89,17 @@ class RebuildProjectDuringWebserverSwitchTest extends TestCase
         $this->assertSame(['open-log', 'run'], array_values(array_diff($this->events, ['switch-over'])));
     }
 
-    /** A job that sees the switch running for its first $switchChecks looks, and records each look and pause. */
+    /** A job whose wait sees the switch running for its first $switchChecks looks, and records each look and pause. */
     private function job(string $username, int $switchChecks): RebuildProject
     {
         $events = &$this->events;
-
-        return new class ($username, $switchChecks, $events) extends RebuildProject {
+        $this->app->instance(WebserverSwitchWait::class, new class ($switchChecks, $events) extends WebserverSwitchWait {
             /** @param list<string> $events */
-            public function __construct(string $username, private int $switchChecks, private array &$events)
+            public function __construct(private int $switchChecks, private array &$events)
             {
-                parent::__construct($username);
             }
 
-            protected function webserverSwitchRunning(): bool
+            protected function switchRunning(): bool
             {
                 if ($this->switchChecks > 0) {
                     $this->switchChecks--;
@@ -117,11 +112,13 @@ class RebuildProjectDuringWebserverSwitchTest extends TestCase
                 return false;
             }
 
-            protected function pauseForWebserverSwitch(int $seconds): void
+            protected function pause(int $seconds): void
             {
                 $this->events[] = 'pause';
             }
-        };
+        });
+
+        return new RebuildProject($username);
     }
 
     private function runJob(RebuildProject $job, User $user): Task
@@ -134,7 +131,6 @@ class RebuildProjectDuringWebserverSwitchTest extends TestCase
         try {
             $this->app->call([$job, 'handle']);
         } catch (\Throwable) {
-            // runTask() has recorded it on the task, which is what is asserted.
         }
 
         return $task->refresh();

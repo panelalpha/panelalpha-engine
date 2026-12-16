@@ -4,6 +4,8 @@ namespace App\Lib\Project;
 
 use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\DeployAlreadyRunningException;
+use App\Exceptions\DeployBusyException;
+use App\Exceptions\NotFoundException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
@@ -115,6 +117,46 @@ class ProjectDeleter
     {
         if (DeployLock::heldBy($user->username) === DeployLock::HOLDER_DELETE || ! User::query()->whereKey($user->getKey())->exists()) {
             throw ProjectBusyException::deleting($user->username);
+        }
+    }
+
+    /**
+     * Runs a container action of the project under its queue lock; one a delete refuses or undercuts fails as the delete
+     * leaves the project.
+     *
+     * @param  callable(): array{stdout: string, stderr: string, exit_code: int}  $action
+     * @return array{stdout: string, stderr: string, exit_code: int}
+     *
+     * @throws ProjectBusyException while the project is being deleted
+     * @throws NotFoundException once it is gone
+     */
+    public static function containerAction(User $user, callable $action): array
+    {
+        $username = (string) $user->username;
+        try {
+            $result = app(ProjectRebuild::class)->whileIdle($user, $action);
+        } catch (DeployBusyException|ProblemException $e) {
+            self::assertNotLostToDelete($username);
+            throw $e;
+        }
+        if ($result['exit_code'] !== 0) {
+            self::assertNotLostToDelete($username);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @throws ProjectBusyException
+     * @throws NotFoundException
+     */
+    private static function assertNotLostToDelete(string $username): void
+    {
+        if (DeployLock::heldBy($username) === DeployLock::HOLDER_DELETE) {
+            throw ProjectBusyException::deleting($username);
+        }
+        if (! User::query()->where('username', $username)->exists()) {
+            throw new NotFoundException('Project not found', User::class);
         }
     }
 

@@ -16,7 +16,6 @@ use App\Lib\Domains\TunnelReachability;
 use App\Models\Domain;
 use App\Models\Tunnel;
 use App\Models\User;
-use App\System\Project\PhpHosting\WordPress\Migration\PreviewTunnel;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -187,9 +186,7 @@ class TunnelController extends Controller
         $hostname = trim((string) ($validated['hostname'] ?? ''));
         $ttlMinutes = isset($validated['ttl_minutes']) ? (int) $validated['ttl_minutes'] : null;
         $expiresAt = $this->expiresAt($purpose, $ttlMinutes);
-        if ($hostname !== '' && strtolower(trim($provider)) === Tunnel::PROVIDER_PANELALPHA) {
-            self::refuseForeignLabel($domainModel, $hostname);
-        }
+        TunnelManager::refuseForeignLabel($domainModel, $hostname, $provider);
 
         try {
             $tunnel = $hostname === ''
@@ -207,32 +204,6 @@ class TunnelController extends Controller
         $resource = new TunnelResource($tunnel);
 
         return ($warnings === [] ? $resource : $resource->additional(['warnings' => $warnings]))->response()->setStatusCode(201);
-    }
-
-    /**
-     * Labels are first come, first served, so a project naming another one's label would take its address: only the
-     * domain's own label and siblings of it (`api-<label>`) are accepted. A domain outside panelalpha.online is
-     * written as one label, dots as dashes. A hostname that is not one label is left to the provider check.
-     *
-     * @throws ValidationException
-     */
-    private static function refuseForeignLabel(Domain $domain, string $hostname): void
-    {
-        $label = PanelAlphaConnect::pathFromHostname($hostname);
-        if ($label === null) {
-            return;
-        }
-        $name = strtolower((string) $domain->domain);
-        $own = PanelAlphaConnect::pathFromHostname($name) ?? PreviewTunnel::label($name);
-        if ($own === '' || $label === $own || (strlen($label) > strlen($own) + 1 && str_ends_with($label, '-'.$own))) {
-            return;
-        }
-
-        $parent = PanelAlphaConnect::PARENT_DOMAIN;
-        throw ValidationException::withMessages([
-            'hostname' => "{$label}.{$parent} is not a name of {$domain->domain}: use {$own}.{$parent} or a sibling of it "
-                ."such as api-{$own}.{$parent}, or omit hostname to get a preview name.",
-        ]);
     }
 
     /**

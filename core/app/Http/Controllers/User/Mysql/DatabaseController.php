@@ -15,6 +15,7 @@ use App\Http\Resources\TaskResource;
 use App\Jobs\RenameMysqlDatabase;
 use App\Lib\Limits\CreateLock;
 use App\Lib\Limits\ResourceLimit;
+use App\Lib\Project\MysqlDatabaseDeletion;
 use App\Lib\Project\ProjectIdle;
 use App\Models\MysqlDatabase;
 use App\Models\Task;
@@ -25,8 +26,6 @@ use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Projects;
 use App\System\Services\Mysql\DatabaseExporter;
 use App\System\Services\Mysql\DatabaseImporter;
-use App\System\Services\Mysql\Databases;
-use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -281,21 +280,11 @@ class DatabaseController extends Controller
         // 200 and the job then failed on "Unknown database" after it had been reported started.
         $this->assertIdle($user);
 
-        $mysql = app(System::class)->mysql();
-        // A drop left waiting on a lock outlived the caller's timeout, which then reported a failure, and ran once the
-        // lock was released.
         try {
-            $mysql->databases()->waitingForLocksAtMost(Databases::CLIENT_LOCK_WAIT_SECONDS)->deleteDatabase($db->database);
+            app(MysqlDatabaseDeletion::class)->delete($user, $db);
         } catch (MysqlDatabaseInUseException $e) {
             abort(new JsonResponse(['message' => $e->getMessage(), 'code' => MysqlDatabaseInUseException::CODE], 409));
         }
-        foreach ($user->mysqlUsers as $dbuser) {
-            $mysql->privileges()->revokeAllOnDatabase($dbuser->user, $db->database);
-        }
-        // The phpMyAdmin account holds every database of the project, and MySQL would apply a grant left here again to
-        // a database created later under the same name.
-        $mysql->privileges()->revokeAllOnDatabase(SsoAccount::nameFor($user), $db->database);
-        $db->delete();
 
         return new MysqlDatabaseResource($db);
     }
