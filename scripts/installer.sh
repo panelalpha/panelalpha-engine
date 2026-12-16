@@ -6107,8 +6107,8 @@ else
     echo_info "Installing PanelAlpha engine"
 fi
 install_panelalpha_engine
-rm -f "$(engine_stopped_for_panel_1x)"
 leave_engine_maintenance
+rm -f "$(engine_stopped_for_panel_1x)"
 discard_engine_snapshot
 refresh_saved_installer
 
