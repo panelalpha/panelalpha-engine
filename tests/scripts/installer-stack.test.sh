@@ -12,6 +12,7 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts" && pwd)"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/test-network.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -177,13 +178,13 @@ check "a restarting service gets time to come up" "0" "$?"
 stack "core c1 running 1" "sites-http c2 restarting 1" "mail c3 exited 1"
 mkdir -p "$TMP/logs"
 printf '%s\n' '2026/12/16 06:00:01 [notice] 1#1: using the "epoll" event method' \
-    '2026/12/16 06:00:01 [emerg] 1#1: bind() to 0.0.0.0:80 failed (98: Address already in use)' '' >"$TMP/logs/c2"
+    "2026/12/16 06:00:01 [emerg] 1#1: bind() to $TN_ANY:80 failed (98: Address already in use)" '' >"$TMP/logs/c2"
 printf 'line one\r\nmail: fatal: no hostname\r\n' >"$TMP/logs/c3"
 saved_sleep=$(declare -f sleep); sleep() { :; }
 out=$(check_engine_stack)
 eval "$saved_sleep"
 check "a service that stays down fails with its last log line" \
-    "error:These engine services are not running: sites-http(restarting: 2026/12/16 06:00:01 [emerg] 1#1: bind() to 0.0.0.0:80 failed (98: Address already in use)) mail(exited: mail: fatal: no hostname)" "$out"
+    "error:These engine services are not running: sites-http(restarting: 2026/12/16 06:00:01 [emerg] 1#1: bind() to $TN_ANY:80 failed (98: Address already in use)) mail(exited: mail: fatal: no hostname)" "$out"
 rm -rf "$TMP/logs"
 
 stack "core c1 running 1" "cache-registry c2 created 0" "metrics c3 running 0" "mail c4 exited 1" "sites-db c5 running 1"
