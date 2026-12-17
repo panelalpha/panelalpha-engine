@@ -11,7 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in download_engine_from_repository target_behind_running_commit record_run normalize_version \
+for fn in download_engine_from_repository engine_tree_on_host target_behind_running_commit record_run normalize_version \
     version_from_system_php release_order stop_update check_update_target; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done

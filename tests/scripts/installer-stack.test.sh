@@ -18,7 +18,7 @@ trap 'rm -rf "$TMP"' EXIT
 # installer.sh installs an engine when sourced, so cut out the functions.
 sed -n '/^ENGINE_HOST_STATE=(/,/^)$/p' "$SCRIPT_DIR/installer.sh" >"$TMP/funcs.sh"
 for fn in engine_host_state remove_unstarted_containers engine_service_last_log check_engine_stack start_engine_stack restart_kept_broker \
-    restart_services_mounting_changed_files; do
+    restart_services_mounting_changed_files without_deferred_services; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null

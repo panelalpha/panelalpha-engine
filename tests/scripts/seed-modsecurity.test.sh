@@ -193,9 +193,9 @@ check "and hands them to the bootstrap" "1" \
     "$(grep -c '^    BOOTSTRAP_ARGS+=(--modsecurity-shipped "$REMOTE_SHIPPED")$' "$SCRIPT_DIR/tools/deploy-from-source.sh")"
 
 check "the installer seeds through the same script, with the versions it listed" "1|1" \
-    "$(grep -c 'scripts/seed-modsecurity.sh /opt/panelalpha/shared-hosting "$INSTALL_DIR/modsecurity-shipped"$' "$SCRIPT_DIR/installer.sh")|$(grep -c '^    list_shipped_modsecurity_rules "$INSTALL_DIR/src" "$INSTALL_DIR/modsecurity-shipped"$' "$SCRIPT_DIR/installer.sh")"
+    "$(grep -c 'scripts/seed-modsecurity.sh /opt/panelalpha/shared-hosting "$INSTALL_DIR/modsecurity-shipped"$' "$SCRIPT_DIR/installer.sh")|$(grep -c '^ *list_shipped_modsecurity_rules "$INSTALL_DIR/src" "$INSTALL_DIR/modsecurity-shipped"$' "$SCRIPT_DIR/installer.sh")"
 check "while the clone still has its history" "list_shipped_modsecurity_rules|rm" \
-    "$(sed -n '/^download_engine_from_repository() {/,/^}/p' "$SCRIPT_DIR/installer.sh" | grep -oE '^    (list_shipped_modsecurity_rules|rm -rf "\$INSTALL_DIR/src/\.git")' | cut -d' ' -f5 | tr '\n' '|' | sed 's/|$//')"
+    "$(sed -n '/^download_engine_from_repository() {/,/^}/p' "$SCRIPT_DIR/installer.sh" | grep -oE '^ *(list_shipped_modsecurity_rules|rm -rf "\$INSTALL_DIR/src/\.git")' | tr -s ' ' | cut -d' ' -f2 | tr '\n' '|' | sed 's/|$//')"
 check "no seeding path copies the rulesets by itself" "" "$(grep -l 'templates/config/modsecurity/\.' "$SCRIPT_DIR/installer.sh" "$SCRIPT_DIR/bootstrap-from-source.sh")"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

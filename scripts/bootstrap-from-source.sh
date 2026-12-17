@@ -19,32 +19,6 @@
 set -euo pipefail
 
 ENGINE_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-COMPOSER_IMAGE='ghcr.io/panelalpha/engine-composer:v2.3.1-20261119'
-
-# The composer image, built from dockerfiles/Dockerfile-composer when no tag is
-# published or the published one's PHP is older than core's composer.json asks
-# for: `composer install` would then abort and leave no vendor/ at all.
-resolve_composer_image() {
-    local want image_php
-    want=$(sed -n 's/.*"php"[[:space:]]*:[[:space:]]*"[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$1/composer.json" | head -1)
-
-    docker image inspect "$COMPOSER_IMAGE" >/dev/null 2>&1 || docker pull "$COMPOSER_IMAGE" || true
-
-    if [ -n "$want" ] && docker image inspect "$COMPOSER_IMAGE" >/dev/null 2>&1; then
-        image_php=$(docker run --rm "$COMPOSER_IMAGE" php -r 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;' 2>/dev/null || echo 0)
-        if [ "$(lowest_version "$want" "$image_php")" != "$want" ]; then
-            echo ">>> $COMPOSER_IMAGE ships PHP ${image_php}, core requires >= ${want} -- building from dockerfiles/Dockerfile-composer" >&2
-            COMPOSER_IMAGE='panelalpha/engine-composer:local'
-            docker build --tag "$COMPOSER_IMAGE" - <"$2/dockerfiles/Dockerfile-composer"
-            return
-        fi
-    fi
-
-    docker image inspect "$COMPOSER_IMAGE" >/dev/null 2>&1 ||
-        docker build --tag "$COMPOSER_IMAGE" - <"$2/dockerfiles/Dockerfile-composer"
-}
-
-lowest_version() { printf '%s\n%s\n' "$1" "$2" | sort -V | head -1; }
 
 PUBLIC_IP=''
 CERT_DOMAIN=''
@@ -358,11 +332,15 @@ composer_needed() {
         [ "$(cat "$COMPOSER_LOCK_STAMP" 2>/dev/null)" != "$(sha256sum core/composer.lock | cut -d' ' -f1)" ]
 }
 
+# In the core image ensure_engine_images made current, as installer.sh runs it.
 install_composer_dependencies() {
+    local image
     composer_needed || return 0
     step "Installing composer dependencies"
-    resolve_composer_image "${ENGINE_DIR}/core" "${ENGINE_DIR}"
-    docker run --rm -v "${ENGINE_DIR}/core:/app" -w /app "$COMPOSER_IMAGE" composer install
+    eval "$(grep '^COMPOSER_BIN_IMAGE=' scripts/installer.sh)"
+    source <(sed -n '/^composer_in_core_image() {/,/^}$/p' scripts/installer.sh)
+    image=$(engine_built_images docker compose | awk -F'\t' '$1 == "core" { print $2 }')
+    composer_in_core_image "$image" "${ENGINE_DIR}/core" install
     sha256sum core/composer.lock | cut -d' ' -f1 >"$COMPOSER_LOCK_STAMP"
 }
 
@@ -715,9 +693,9 @@ create_storage_tree
 seed_config_files
 generate_self_signed_cert
 prepare_networks
-install_composer_dependencies
 free_dns_proxy_port
 ensure_engine_images
+install_composer_dependencies
 install_sysbox
 harden_host
 configure_account_isolation

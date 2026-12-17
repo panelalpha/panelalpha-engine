@@ -115,14 +115,15 @@ le_setting_set() {
 }
 
 # The certbot container binds :80 itself for the HTTP-01 challenge; sites-http
-# is host-networked and holds that port while it runs. Bringing the profile
-# service back is `up -d`, which re-enables its profile (see architecture.md).
+# is host-networked and holds that port while it runs. Only sites-http is
+# brought back: a whole-stack `up -d` would also pull and start, in the
+# foreground, the optional services a first install leaves to the background.
 le_release_port_80() {
     docker compose -f "$LE_COMPOSE_FILE" down sites-http >/dev/null 2>&1 || true
 }
 
 le_restore_stack() {
-    docker compose -f "$LE_COMPOSE_FILE" up -d >/dev/null 2>&1 || true
+    docker compose -f "$LE_COMPOSE_FILE" up -d sites-http >/dev/null 2>&1 || true
 }
 
 # certbot [args...] inside the official image, with the host's account and

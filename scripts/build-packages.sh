@@ -48,13 +48,11 @@ else
     rm -rf "$core_dir/vendor.bak"
     mv "$core_dir/vendor" "$core_dir/vendor.bak"
   fi
-  IMAGE="ghcr.io/panelalpha/engine-composer:v2.3.1-20261119"
-  # try pull, fallback to build
-  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    if ! docker pull "$IMAGE"; then
-      docker build --tag "$IMAGE" - <"$engine_dir/dockerfiles/Dockerfile-composer"
-    fi
-  fi
-  docker run -v "$core_dir:/app" -w /app --rm "$IMAGE" composer install
+  # composer runs in the engine's core image, as installer.sh runs it
+  core_image=$(sed -n '/^  core:$/,/^  [a-z]/s/^ *image: *//p' "$engine_dir/docker-compose.yml" | head -n1)
+  docker image inspect "$core_image" >/dev/null 2>&1 || docker pull "$core_image"
+  eval "$(grep '^COMPOSER_BIN_IMAGE=' "$engine_dir/scripts/installer.sh")"
+  source <(sed -n '/^composer_in_core_image() {/,/^}$/p' "$engine_dir/scripts/installer.sh")
+  composer_in_core_image "$core_image" "$core_dir" install
   echo "API package built"
 fi

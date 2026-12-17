@@ -15,7 +15,7 @@ trap 'rm -rf "$W"' EXIT
 # installer.sh installs an engine when sourced, so cut out what the update's
 # download and unzip steps run.
 sed -n '/^ENGINE_HOST_STATE=(/,/^)$/p' "$SCRIPT_DIR/installer.sh" >"$W/funcs.sh"
-for fn in download_engine_from_repository engine_host_state folders_at_shipped_files list_dropped_engine_files list_shipped_modsecurity_rules \
+for fn in download_engine_from_repository engine_tree_on_host engine_host_state folders_at_shipped_files list_dropped_engine_files list_shipped_modsecurity_rules \
     running_bind_sources place_mounted_engine_files remove_dropped_engine_files refuse_folders_at_shipped_files remove_empty_folders_at_shipped_files replace_links_shipped_as_files \
     replace_running_updaters unzip_panelalpha_engine hold_engine_version put_held_engine_version; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
@@ -304,6 +304,27 @@ check "a shallow clone is reported" "warn:Could not read the engine's history; f
 check "and lists nothing" "no" "$(there "$W/list")"
 check "so nothing is removed" "" "$(remove_dropped_engine_files "$W/list" "$ROOT")"
 check "a first install has nothing to remove" "" "$(list_dropped_engine_files "$W/blobless" "$W/list" && remove_dropped_engine_files "$W/list" "$W/none")"
+
+# A first install: no engine tree yet, so the history is not walked and nothing is listed to drop or reseed.
+FRESH="$W/fresh/opt/panelalpha"
+mkdir -p "$FRESH"
+out=$(
+    PANELALPHA_DIR="$FRESH" INSTALL_DIR="$FRESH/tmp/engine"
+    list_dropped_engine_files() { echo walked >>"$W/fresh/walks"; }
+    list_shipped_modsecurity_rules() { echo walked >>"$W/fresh/walks"; }
+    download_engine_from_repository && wc -c <"$INSTALL_DIR/dropped-files" && wc -c <"$INSTALL_DIR/modsecurity-shipped"
+)
+check "a first install does not walk the history" "no" "$(there "$W/fresh/walks")"
+check "  and leaves empty lists for the steps that read them" "0 0" "$(tail -n2 <<<"$out" | tr '\n' ' ' | sed 's/ $//')"
+check "  and has the commit it installs" "$TIP" "$(cat "$FRESH/tmp/engine/src/version")"
+mkdir -p "$FRESH/shared-hosting" && touch "$FRESH/shared-hosting/docker-compose.yml"
+out=$(
+    PANELALPHA_DIR="$FRESH" INSTALL_DIR="$FRESH/tmp/engine"
+    list_dropped_engine_files() { echo walked >>"$W/fresh/walks"; }
+    list_shipped_modsecurity_rules() { echo walked >>"$W/fresh/walks"; }
+    download_engine_from_repository
+)
+check "an engine tree on the host is an update, which walks it" "2" "$(wc -l <"$W/fresh/walks" | tr -d ' ')"
 
 for p in .env .env-core version crt/server.key core/.env core/storage/logs/x.log config/sftp/entrypoint.sh docker-compose.override.yml \
     config/tenant-api-access \

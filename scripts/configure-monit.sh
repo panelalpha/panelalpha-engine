@@ -15,7 +15,7 @@ had_monit=0
 dpkg -s monit >/dev/null 2>&1 && had_monit=1
 
 # install monit
-apt-get update
+[ "${PANELALPHA_APT_UPDATED:-0}" = 1 ] || apt-get update
 apt-get install -y monit
 if [ "$had_monit" = 0 ]; then
     mkdir -p "$(dirname "$installed_marker")"

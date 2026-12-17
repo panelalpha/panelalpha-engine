@@ -13,7 +13,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
     engine_published_sources engine_retag_built_from ensure_engine_image ensure_engine_image_now engine_image_id \
-    engine_image_wants_pull engine_image_keep_or_build ensure_engine_images_at_once prepare_engine_images engine_image_present prepare_kept_webserver_images remove_stale_engine_image_tags; do
+    engine_image_wants_pull engine_image_keep_or_build ensure_engine_images_at_once prepare_engine_images engine_image_present prepare_kept_webserver_images remove_stale_engine_image_tags \
+    without_deferred_services; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null

@@ -61,7 +61,7 @@ ensure_time_namespaces_disabled() {
 
     if ! command -v jq >/dev/null 2>&1; then
         log_info "Installing 'jq' for JSON manipulation..."
-        apt-get update -qq
+        [ "${PANELALPHA_APT_UPDATED:-0}" = 1 ] || apt-get update -qq
         if ! apt-get install -y jq; then
             log_error "Failed to install 'jq' package"
         fi
@@ -190,7 +190,7 @@ version_lt() {
 ensure_fuse3() {
     if ! dpkg -l fuse3 2>/dev/null | grep -q '^ii'; then
         log_warn "fuse3 is missing - installing fuse3..."
-        apt-get update -qq
+        [ "${PANELALPHA_APT_UPDATED:-0}" = 1 ] || apt-get update -qq
         if ! apt-get install -y fuse3; then
             log_error "Failed to install fuse3 package"
         fi

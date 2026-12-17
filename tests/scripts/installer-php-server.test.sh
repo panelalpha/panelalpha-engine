@@ -15,7 +15,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 for fn in front_webserver internal_proxy_server move_front_to_nginx_proxy record_front_move restore_moved_front ensure_php_server_link \
-    requested_php_server shared_php_server start_engine_stack check_engine_stack seed_litespeed_config; do
+    requested_php_server shared_php_server start_engine_stack check_engine_stack seed_litespeed_config without_deferred_services; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null

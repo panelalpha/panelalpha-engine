@@ -153,6 +153,8 @@ check "served key is a real file, mode 600" "[ ! -L '$(crt server.key)' ] && [ \
 check "cert_domain setting records the name" "[ \"\$(cat '$FAKE_SETTINGS_DIR/cert_domain')\" = $DIRECT_NAME ]"
 check "webserver stopped for the challenge and stack restored" \
     "grep -q 'down sites-http' '$FAKE_DOCKER_LOG' && grep -q 'up -d' '$FAKE_DOCKER_LOG'"
+check "only sites-http comes back, so no service the install left to the background is pulled here" \
+    "grep -q 'up -d sites-http\$' '$FAKE_DOCKER_LOG' && ! grep -q 'up -d\$' '$FAKE_DOCKER_LOG'"
 check "certbot answers the challenge on the host network, not a published port" \
     "grep -q -- 'run .*--network host .*certbot/certbot certonly' '$FAKE_DOCKER_LOG' && ! grep -q -- '-p 80:80' '$FAKE_DOCKER_LOG'"
 check "core's nginx reloaded so it loads the new pair" "grep -q 'exec -T core nginx -s reload' '$FAKE_DOCKER_LOG'"

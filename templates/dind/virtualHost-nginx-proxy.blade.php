@@ -171,6 +171,9 @@ server {
         # open session, so suspension did not cut database access.
         return 503;
 @else
+        # resolved per request: phpMyAdmin may not run yet, and a name nginx cannot resolve stops it loading
+        resolver 127.0.0.54 valid=30s;
+        set $pmahost phpmyadmin-users.shared-hosting.palocal;
         proxy_set_header X-Real-IP $remote_addr;
 @if (!empty($cookie_isolation_phpmyadmin))
         {!! $cookie_isolation_phpmyadmin !!}
@@ -185,7 +188,7 @@ server {
         if ($pmapass) {
             rewrite ^([^.]*[^/])$ $1/ permanent;
             rewrite ^/phpmyadmin(.*) /$1 break;
-            proxy_pass http://phpmyadmin-users.shared-hosting.palocal;
+            proxy_pass http://$pmahost;
         }
 @endif
     }
@@ -401,6 +404,9 @@ server {
             # through phpMyAdmin.
             return 503;
 @else
+            # resolved per request: phpMyAdmin may not run yet, and a name nginx cannot resolve stops it loading
+            resolver 127.0.0.54 valid=30s;
+            set $pmahost phpmyadmin-users.shared-hosting.palocal;
             proxy_set_header X-Real-IP $remote_addr;
 @if (!empty($cookie_isolation_phpmyadmin))
             {!! $cookie_isolation_phpmyadmin !!}
@@ -415,7 +421,7 @@ server {
             if ($pmapass) {
                 rewrite ^([^.]*[^/])$ $1/ permanent;
                 rewrite ^/phpmyadmin(.*) /$1 break;
-                proxy_pass http://phpmyadmin-users.shared-hosting.palocal;
+                proxy_pass http://$pmahost;
             }
 @endif
         }

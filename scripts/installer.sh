@@ -70,8 +70,19 @@ if [ "${PANELALPHA_ENGINE_REPO+x}" = x ]; then
 else
     ENGINE_REPO='https://github.com/panelalpha/engine.git'
 fi
-# A repository clone carries no vendor directory; composer install fills it.
-COMPOSER_IMAGE='ghcr.io/panelalpha/engine-composer:v2.3.1-20261119'
+# A repository clone carries no vendor directory; composer install fills it, run by the core image's PHP. Composer
+# itself is the one file (the phar) of this image.
+COMPOSER_BIN_IMAGE='composer/composer:2.9-bin'
+# The composer images earlier releases ran composer in; an update removes them.
+RETIRED_COMPOSER_IMAGES=('ghcr.io/panelalpha/engine-composer:v2.3.1-20261119' 'panelalpha/engine-composer:local')
+# The engine's core image, as prepare_engine_images made it current.
+ENGINE_CORE_IMAGE=''
+# Services the API, MCP and a first deploy do not need. A first install leaves them to start-optional-services.sh,
+# which pulls and starts them in the background once the install has finished; an update brings them up to date with
+# the rest.
+OPTIONAL_SERVICES=(mail metrics ftp sftp sites-phpmyadmin lighthouse)
+# The optional services this run leaves to the background, or none.
+DEFERRED_SERVICES=()
 # The panel release an --edition install falls back to when GHCR cannot say which release is the newest.
 PANEL_IMAGE_TAG_DEFAULT='v2.0.0'
 # Single files under the engine tree that this update replaced while a running container
@@ -80,29 +91,25 @@ PANEL_IMAGE_TAG_DEFAULT='v2.0.0'
 # file newer than the container).
 ENGINE_MOUNTED_FILES_REPLACED=()
 
-# Tagged with the engine version; an unpublished tag is built from
-# Dockerfile-composer. A pulled image is kept only when its PHP satisfies
-# core/composer.json, or `composer install` would leave no vendor/ at all.
-resolve_composer_image() {
-    local want image_php
-    want=$(sed -n 's/.*"php"[[:space:]]*:[[:space:]]*"[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$1/composer.json" | head -1)
-
-    docker image inspect "$COMPOSER_IMAGE" >/dev/null 2>&1 || docker pull "$COMPOSER_IMAGE" || true
-
-    if [ -n "$want" ] && docker image inspect "$COMPOSER_IMAGE" >/dev/null 2>&1; then
-        image_php=$(docker run --rm "$COMPOSER_IMAGE" php -r 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;' 2>/dev/null || echo 0)
-        # sort -V puts the lower version first; if that is not $want the image is older.
-        if [ "$(printf '%s\n%s\n' "$want" "$image_php" | sort -V | head -1)" != "$want" ]; then
-            echo ">>> $COMPOSER_IMAGE ships PHP ${image_php}, core requires >= ${want} -- building from dockerfiles/Dockerfile-composer" >&2
-            COMPOSER_IMAGE='panelalpha/engine-composer:local'
-            docker build --tag "$COMPOSER_IMAGE" - <"$2/dockerfiles/Dockerfile-composer"
-            return
-        fi
+# composer <args> on a core tree, in the engine's core image: the PHP and the extensions core runs on, so composer's
+# platform check is the real one, and no composer image of its own is pulled.
+composer_in_core_image() { # <core image> <core dir> <composer args...>
+    local image="$1" core="$2" bin id='' status=0
+    shift 2
+    bin=$(mktemp -d) || return 1
+    if { docker image inspect "$COMPOSER_BIN_IMAGE" >/dev/null 2>&1 || docker pull -q "$COMPOSER_BIN_IMAGE" >/dev/null; } &&
+        id=$(docker create "$COMPOSER_BIN_IMAGE" /composer) && docker cp "$id:/composer" "$bin/composer" >/dev/null 2>&1; then
+        docker run --rm -e COMPOSER_ALLOW_SUPERUSER=1 -v "$core:/app" -v "$bin/composer:/usr/local/bin/composer:ro" \
+            -w /app --entrypoint php "$image" /usr/local/bin/composer "$@" || status=$?
+    else
+        echo ">>> Could not take composer out of ${COMPOSER_BIN_IMAGE}" >&2
+        status=1
     fi
-
-    docker image inspect "$COMPOSER_IMAGE" >/dev/null 2>&1 ||
-        docker build --tag "$COMPOSER_IMAGE" - <"$2/dockerfiles/Dockerfile-composer"
+    [ -z "$id" ] || docker rm -f "$id" >/dev/null 2>&1
+    rm -rf "$bin"
+    return "$status"
 }
+
 DEBUG_MODE=0
 NO_LOCAL_IP=0
 NO_DISK_SPACE_CHECK=0
@@ -1030,7 +1037,19 @@ fi
 # Plain message for monitoring / failure email when echo_error exits.
 INSTALLER_ERROR=""
 
-echo_info() { echo -e ">>> $green_color$1$default_color"; }
+# When each step started, as "<seconds since the epoch><tab><step>" lines in the run's record (steps), so the time a
+# stage took is read from the record after the run.
+record_step() { # <step>
+    local dir=${RUN_DIR:-${SHELL_RUN_DIR:-}} now=${EPOCHREALTIME:-}
+    [ -n "$1" ] && [ -n "$dir" ] && [ -d "$dir" ] || return 0
+    [ -n "$now" ] || now=$(date +%s)
+    printf '%s\t%s\n' "${now/,/.}" "$1" >>"$dir/steps" 2>/dev/null || true
+}
+
+echo_info() {
+    record_step "$1"
+    echo -e ">>> $green_color$1$default_color"
+}
 echo_warning() { echo -e ">>> $yellow_color$1$default_color"; }
 echo_error() {
     echo -e ">>> $red_color$1$default_color"
@@ -1840,6 +1859,18 @@ apt_get_failure() { # status output_file apt-get-args...
     printf 'apt-get %s failed (exit %s)%s' "${step:-command}" "$status" "${reason:+: ${reason}}"
 }
 
+# The run's one `apt-get update`: the scripts it runs skip theirs once it has (PANELALPHA_APT_UPDATED).
+apt_update() {
+    [ "${PANELALPHA_APT_UPDATED:-0}" = 1 ] && return 0
+    apt_get update -y || return
+    export PANELALPHA_APT_UPDATED=1
+}
+
+# A source this run added, read alone: the others were read by apt_update.
+apt_update_source() { # <sources.list.d file>
+    apt_get update -y -o Dir::Etc::sourcelist="$1" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
+}
+
 ensure_packages() {
     local pkg install_packages=()
     for pkg in "$@"; do
@@ -1876,14 +1907,13 @@ before_install() {
     check_root
     echo_info "Updating repositories"
 
-    apt_get update -y
+    apt_update
     if [ "$ENGINE_OP" != update ] && [ "$UPGRADE" = 1 ]; then
         apt_get upgrade -y
         apt_get autoremove -y
     elif [ "$UPGRADE" = 0 ]; then
         echo_warning "Skipping apt-get upgrade (--no-upgrade)"
     fi
-    apt_get update --fix-missing -y
     ensure_packages jq unzip lsb-release apt-transport-https ca-certificates curl ipcalc quota at
     # nft binds each port of the accounts' network to its container.
     # The package's own nftables.service ships disabled and must stay so: its
@@ -1957,7 +1987,7 @@ install_docker_engine() {
         echo_info "Docker is already installed."
         return 0
     fi
-    apt_get update -y
+    apt_update
     ensure_packages ca-certificates curl gnupg
     mkdir -m 0755 -p /etc/apt/keyrings
     curl --proto '=https' --http1.1 -fsSL https://download.docker.com/linux/$SYSTEM/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg --yes
@@ -1965,7 +1995,7 @@ install_docker_engine() {
         "deb [arch="$(dpkg --print-architecture)" signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/$SYSTEM \
     "$(. /etc/os-release && echo "$VERSION_CODENAME")" stable" |
         tee /etc/apt/sources.list.d/docker.list >/dev/null
-    apt_get update -y
+    apt_update_source sources.list.d/docker.list
     ensure_packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 }
 
@@ -1982,7 +2012,9 @@ download_engine_from_repository() {
 
     export GIT_TERMINAL_PROMPT=0
     # The whole history, without old file contents: list_dropped_engine_files reads it.
-    if ! git clone --filter=blob:none --single-branch --branch "$PANELALPHA_ENGINE_VERSION" \
+    if take_handed_engine_clone "$INSTALL_DIR/src"; then
+        echo_info "Using the clone the downloader made (${PANELALPHA_ENGINE_CLONE})"
+    elif ! git clone --filter=blob:none --single-branch --branch "$PANELALPHA_ENGINE_VERSION" \
         "$ENGINE_REPO" "$INSTALL_DIR/src" >/dev/null 2>&1; then
         echo_error "Could not clone ${safe} (ref ${PANELALPHA_ENGINE_VERSION})"
     fi
@@ -1990,15 +2022,44 @@ download_engine_from_repository() {
     # file; git installs must recreate it before .git is removed).
     local tip_sha
     tip_sha=$(git -C "$INSTALL_DIR/src" rev-parse HEAD 2>/dev/null | tr -d '\r\n' || true)
-    list_dropped_engine_files "$INSTALL_DIR/src" "$INSTALL_DIR/dropped-files"
     TARGET_BEHIND_RUNNING=0
-    ! target_behind_running_commit "$INSTALL_DIR/src" || TARGET_BEHIND_RUNNING=1
-    list_shipped_modsecurity_rules "$INSTALL_DIR/src" "$INSTALL_DIR/modsecurity-shipped"
+    if engine_tree_on_host; then
+        list_dropped_engine_files "$INSTALL_DIR/src" "$INSTALL_DIR/dropped-files"
+        ! target_behind_running_commit "$INSTALL_DIR/src" || TARGET_BEHIND_RUNNING=1
+        list_shipped_modsecurity_rules "$INSTALL_DIR/src" "$INSTALL_DIR/modsecurity-shipped"
+    else
+        : >"$INSTALL_DIR/dropped-files"
+        : >"$INSTALL_DIR/modsecurity-shipped"
+    fi
     rm -rf "$INSTALL_DIR/src/.git"
     if [ -n "$tip_sha" ]; then
         printf '%s\n' "$tip_sha" >"$INSTALL_DIR/src/version"
     fi
     echo_info "Success! Package has been downloaded"
+}
+
+# The clone the downloader (panelalpha-installer.sh) made to read this installer from, PANELALPHA_ENGINE_CLONE, moved
+# into place instead of cloning the engine a second time. Taken only when it is what this run would clone: the same
+# repository and ref, its whole history, the whole tree checked out and unchanged, and readable by
+# everyone (a downloader run under umask 077 makes it readable by root alone, which core cannot serve).
+take_handed_engine_clone() { # <where the clone goes>
+    local dir=${PANELALPHA_ENGINE_CLONE:-} ref=$PANELALPHA_ENGINE_VERSION target
+    [ -n "$dir" ] && [ -d "$dir/.git" ] || return 1
+    [ "$(git -C "$dir" remote get-url origin 2>/dev/null)" = "$ENGINE_REPO" ] || return 1
+    [ "$(git -C "$dir" rev-parse --is-shallow-repository 2>/dev/null)" = false ] || return 1
+    [ "$(git -C "$dir" config --bool core.sparseCheckout 2>/dev/null)" != true ] || return 1
+    target=$(git -C "$dir" rev-parse -q --verify "refs/remotes/origin/${ref}^{commit}" 2>/dev/null ||
+        git -C "$dir" rev-parse -q --verify "refs/tags/${ref}^{commit}" 2>/dev/null) || return 1
+    [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$target" ] || return 1
+    [ -z "$(git -C "$dir" status --porcelain 2>/dev/null)" ] || return 1
+    [ -z "$(find "$dir" -path "$dir/.git" -prune -o ! -perm -o=r -print -quit 2>/dev/null)" ] || return 1
+    mkdir -p "$(dirname "$1")" && rm -rf "$1" && mv "$dir" "$1"
+}
+
+# An engine tree is on this host, so the history tells what an earlier release left and whether this one is older.
+# A first install has none: nothing to drop, no ruleset to bring up to date, nothing running to compare with.
+engine_tree_on_host() {
+    [ -n "$(ls -A "${PANELALPHA_DIR}/shared-hosting" 2>/dev/null)" ]
 }
 
 # True when the clone's commit is an ancestor of the running one; unknown or diverged is false.
@@ -2014,9 +2075,22 @@ target_behind_running_commit() { # <clone>
 
 # The vendor tree a git clone lacks, without dev packages (bootstrap-from-source.sh installs those).
 install_composer_dependencies() {
-    resolve_composer_image "$PANELALPHA_DIR/shared-hosting/core" "$PANELALPHA_DIR/shared-hosting"
-    docker run --rm -v "$PANELALPHA_DIR/shared-hosting/core:/app" -w /app \
-        "$COMPOSER_IMAGE" composer install --no-interaction --no-progress --no-dev --optimize-autoloader
+    [ -n "$ENGINE_CORE_IMAGE" ] || echo_error "The engine's core image is not known, so composer cannot run"
+    composer_in_core_image "$ENGINE_CORE_IMAGE" "$PANELALPHA_DIR/shared-hosting/core" \
+        install --no-interaction --no-progress --no-dev --optimize-autoloader ||
+        echo_error "composer install failed; core has no vendor tree"
+    remove_retired_composer_images
+}
+
+# The composer images earlier releases ran composer in, 800 MB each, once no container uses them.
+remove_retired_composer_images() {
+    local image
+    for image in "${RETIRED_COMPOSER_IMAGES[@]}"; do
+        docker image inspect "$image" >/dev/null 2>&1 || continue
+        [ -z "$(docker ps -aq --filter "ancestor=${image}" 2>/dev/null)" ] || continue
+        docker rmi "$image" >/dev/null 2>&1 && echo_info "Removed ${image}, which composer no longer runs in"
+    done
+    return 0
 }
 
 download_panelalpha_engine() {
@@ -3050,7 +3124,7 @@ engine_service_last_log() { # container id
 check_engine_stack() { # [service to leave out]...
     local compose=/opt/panelalpha/shared-hosting/docker-compose.yml
     local waited=0 services svc id state down skip
-    services=$(docker compose -f "$compose" config --services)
+    services=$(without_deferred_services "$(docker compose -f "$compose" config --services)")
     for skip in "$@"; do
         services=$(grep -vx -- "$skip" <<<"$services" || true)
     done
@@ -3082,7 +3156,7 @@ start_engine_stack() {
     broker=$(docker compose -f "$compose" ps -q root-broker 2>/dev/null)
     services=$(docker compose -f "$compose" config --services)
     # sites-backend, the shared PHP server, starts in render_webserver_config, once its configuration is rendered.
-    mapfile -t others < <(grep -vx -e sites-http -e sites-backend <<<"$services")
+    mapfile -t others < <(without_deferred_services "$services" | grep -vx -e sites-http -e sites-backend)
     docker compose -f "$compose" up -d --remove-orphans "${others[@]}"
     if grep -qx sites-http <<<"$services"; then
         docker compose -f "$compose" up -d sites-http
@@ -3299,6 +3373,36 @@ ensure_engine_images_at_once() { # <engine_built_images lines> <compose command.
     done
 }
 
+# A first install, with nothing an earlier engine set up that they may serve, leaves the optional services to the
+# background. Moving Engine 1.0's accounts in needs their FTP and SFTP logins at once, so that run does not.
+defer_optional_services() {
+    DEFERRED_SERVICES=()
+    [ "${ENGINE_OP:-}" = install ] && [ "${MIGRATE_V1:-0}" != 1 ] && ! engine_tree_on_host || return 0
+    DEFERRED_SERVICES=("${OPTIONAL_SERVICES[@]}")
+}
+
+# Lines of services, or of engine_built_images, less the services this run defers.
+without_deferred_services() { # <lines, the service first>
+    local line service
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        service=${line%%$'\t'*}
+        [[ " ${DEFERRED_SERVICES[*]} " == *" $service "* ]] || printf '%s\n' "$line"
+    done <<<"$1"
+}
+
+# The service is left to start-optional-services.sh, which does its setup once it runs.
+service_deferred() { # <service>
+    [[ " ${DEFERRED_SERVICES[*]:-} " == *" $1 "* ]]
+}
+
+# The deferred services, pulled and started in the background once the run is done.
+start_deferred_services() {
+    [ "${#DEFERRED_SERVICES[@]}" -gt 0 ] || return 0
+    bash /opt/panelalpha/shared-hosting/scripts/start-optional-services.sh "${DEFERRED_SERVICES[@]}" ||
+        echo_warning "Could not start ${DEFERRED_SERVICES[*]} in the background; 'bash /opt/panelalpha/shared-hosting/scripts/start-optional-services.sh --foreground' starts them"
+}
+
 # Before the copy: every image the release builds counts only when its label holds this release's source hash. A fresh
 # install reads the .env it is about to start from.
 prepare_engine_images() { # [host state dir: the links the images are prepared for; default the engine's own]
@@ -3336,6 +3440,8 @@ prepare_engine_images() { # [host state dir: the links the images are prepared f
     bash "$src/scripts/refresh-webserver-image.sh" "$src" >/dev/null 2>&1 || true
     images=$(engine_built_images "${compose[@]}") ||
         echo_error "Could not read the engine images from the new docker-compose.yml"
+    ENGINE_CORE_IMAGE=$(awk -F'\t' '$1 == "core" { print $2 }' <<<"$images")
+    images=$(without_deferred_services "$images")
     ensure_engine_images_at_once "$images" "${compose[@]}" || case $? in
     2) echo_error "Could not read the ${ENGINE_IMAGE_FAILED} image's sources from the new release" ;;
     *) echo_error "Could not build the ${ENGINE_IMAGE_FAILED} image; the engine was not changed" ;;
@@ -3592,7 +3698,8 @@ EOF
     # Exim listens on docker0's gateway, which differs per host (bip, or a
     # 172.17 clash), and on pash-tenants' gateway, the PA_SMTP_HOST container
     # projects get, and relays for pash-tenants; all are read from Docker.
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:exim:rebuild --networks || true
+    service_deferred mail ||
+        docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:exim:rebuild --networks || true
     # Stored NAT maps for docker0 and the engine's bridges go, whether or not NAT is rebuilt.
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:nat:prune || true
     if [ "$ENABLE_NAT" = 1 ]; then
@@ -3740,6 +3847,7 @@ render_webserver_config() {
     local before listen_before rendered=1
     before=$(webserver_config_state) || before=''
     listen_before=$(webserver_listen_state) || listen_before=''
+    seed_php_server_config
     if ! docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:webserver:render --reload; then
         echo_warning "Could not rebuild the webserver configuration"
         rendered=0
@@ -3759,6 +3867,16 @@ render_webserver_config() {
         || echo_warning "Could not restart the webserver"
 }
 
+# The render writes into the shared (Open)LiteSpeed's own configuration, so a first one is copied from its image
+# before it, or the render fails and the server starts on the image's default, which does not listen on 8098.
+seed_php_server_config() {
+    local dir=${PANELALPHA_DIR:-/opt/panelalpha}/shared-hosting server
+    server=$(shared_php_server "$dir")
+    [ -n "$server" ] || return 0
+    seed_litespeed_config "$dir" "$server" ||
+        echo_warning "Could not copy the default ${server} configuration from its image"
+}
+
 # The shared PHP server behind nginx-proxy, started once its configuration is rendered (127.0.0.1:8098 only), so a
 # configuration left from a front on 80/443 never competes with nginx-proxy. A running one already took the
 # render's reload. Nothing to start when Apache runs in each account container.
@@ -3766,8 +3884,6 @@ start_php_server() {
     local dir=/opt/panelalpha/shared-hosting server waited=0
     server=$(shared_php_server "$dir")
     [ -n "$server" ] || return 0
-    seed_litespeed_config "$dir" "$server" ||
-        echo_warning "Could not copy the default ${server} configuration from its image"
     if ! docker compose -f "$dir/docker-compose.yml" up -d sites-backend; then
         echo_warning "Could not start the PHP webserver behind nginx-proxy (sites-backend)"
         return 0
@@ -3820,7 +3936,8 @@ post_install_config() {
     # The name exim sends as comes from default_ipv4 or the certificate name, neither of which a fresh install had when
     # install_panelalpha_engine rebuilt exim: without this its own-sender router stays empty until the first update, and
     # every bounce to that name is frozen in the queue instead of dropped.
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:exim:rebuild --networks ||
+    service_deferred mail ||
+        docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:exim:rebuild --networks ||
         echo_warning "Could not rebuild the mail config for this server's sending name; 'pae system:exim:rebuild --networks' retries"
     bash /opt/panelalpha/shared-hosting/scripts/pae-command.sh register || echo_warning "Could not install the pae command"
     if [ -n "$INSTALL_EMAIL" ]; then
@@ -5746,6 +5863,18 @@ say_what_is_not_working() {
     return 0
 }
 
+report_deferred_services() {
+    [ -n "${DEFERRED_SERVICES[*]:-}" ] || return 0
+    echo_info "Starting in the background: ${DEFERRED_SERVICES[*]} (log: /opt/panelalpha/log/optional-services/latest)"
+}
+
+# How long the run took, and where the start of each step is kept.
+report_run_time() {
+    local dir=${RUN_DIR:-${SHELL_RUN_DIR:-}}
+    [ -n "$dir" ] && [ -f "$dir/steps" ] || return 0
+    echo_info "Took $((SECONDS / 60))m $((SECONDS % 60))s; when each step started: ${dir}/steps"
+}
+
 finish_installation() {
     # Stdout: verbose for --no-tui / logs / legacy sed fallback.
     # $RUN_DIR/outro: mockup-shaped ANSI body for the TUI ready screen only
@@ -5841,6 +5970,8 @@ finish_installation() {
         echo_info "     To request a Let's Encrypt one later: pae ssl:engine-cert:request [--domain panel.example.com]"
     fi
     echo_info "Docs: https://www.panelalpha.com/documentation"
+    report_deferred_services
+    report_run_time
     echo_info ""
 
     if [ "$ENGINE_OP" = update ]; then
@@ -6098,6 +6229,7 @@ echo_info "Download PanelAlpha engine package"
 download_panelalpha_engine
 warn_old_host_git
 check_update_target
+defer_optional_services
 start_quota_module_prefetch
 
 update_progress 30 "Preparing PanelAlpha engine images"
@@ -6181,6 +6313,7 @@ fi
 # success only for a stack that is still up.
 check_engine_stack
 commit_engine_version
+start_deferred_services
 
 update_progress 100 "Finishing installation"
 finish_installation

@@ -3,6 +3,7 @@
 namespace Tests\Integration\System;
 
 use Illuminate\Support\Facades\Blade;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -51,7 +52,7 @@ class SuspendedVhostPhpMyAdminTest extends TestCase
 
     private function render(string $template, bool $suspended): string
     {
-        $path = dirname(base_path()) . '/templates/' . $template;
+        $path = dirname(base_path()).'/templates/'.$template;
 
         return Blade::render((string) file_get_contents($path), $this->vars($suspended));
     }
@@ -101,7 +102,19 @@ class SuspendedVhostPhpMyAdminTest extends TestCase
             $this->assertNotEmpty($blocks, "{$template} rendered no phpMyAdmin block");
             foreach ($blocks as $i => $block) {
                 $this->assertStringNotContainsString('return 503;', $block, "{$template} block {$i} refuses an active project");
-                $this->assertStringContainsString('proxy_pass http://phpmyadmin-users.shared-hosting.palocal;', $block);
+                $this->assertStringContainsString('set $pmahost phpmyadmin-users.shared-hosting.palocal;', $block);
+                $this->assertStringContainsString('proxy_pass http://$pmahost;', $block);
+            }
+        }
+    }
+
+    /** nginx resolves a name written into proxy_pass when it loads, so a vhost naming phpMyAdmin there is refused until phpMyAdmin runs. */
+    public function test_phpmyadmin_is_resolved_per_request_so_nginx_loads_without_it(): void
+    {
+        foreach (self::TEMPLATES as $template) {
+            foreach ($this->phpMyAdminBlocks($this->render($template, false)) as $i => $block) {
+                $this->assertStringContainsString('resolver '.TestNetwork::ENGINE_DNS_PROXY, $block, "{$template} block {$i} has no resolver for phpMyAdmin");
+                $this->assertStringNotContainsString('proxy_pass http://phpmyadmin-users', $block, "{$template} block {$i} resolves phpMyAdmin when nginx loads");
             }
         }
     }

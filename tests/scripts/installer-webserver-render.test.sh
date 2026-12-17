@@ -15,7 +15,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in webserver_config_state webserver_listen_state webserver_running render_webserver_config shared_php_server start_php_server; do
+for fn in webserver_config_state webserver_listen_state webserver_running render_webserver_config shared_php_server \
+    seed_php_server_config seed_litespeed_config start_php_server; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -52,6 +53,10 @@ docker() {
         ;;
     *" ps --services --filter status=running"*) cat "$TMP/running" ;;
     *" restart sites-http"*) echo restart >>"$TMP/calls" ;;
+    *" run --rm --no-deps --entrypoint sh sites-backend "*)
+        echo seed >>"$TMP/calls"
+        echo "listener Default { address ${TN_LOOPBACK}:8098 }" >"$HOST/webserver-config/openlitespeed/httpd_config.conf"
+        ;;
     *) return 1 ;;
     esac
 }
@@ -184,6 +189,24 @@ host litespeed update
 renders 'echo "admin" >litespeed-admin/htpasswd'
 out=$(render_webserver_config)
 check "litespeed: its admin console's files do not count" "rebuild" "$(calls)"
+
+# A first shared OpenLiteSpeed: the render writes into its own configuration, so that is copied from its image first.
+host nginx-proxy install
+printf 'services:\n  sites-backend:\n    labels:\n      - com.panelalpha.php-server=openlitespeed\n' >"$HOST/docker-compose.yml-php-server"
+rm -rf "$HOST/webserver-config/openlitespeed"
+out=$(render_webserver_config)
+check "a first shared OpenLiteSpeed is seeded before the render" "seed rebuild restart" "$(calls)"
+check "  with no warning" "" "$(grep '^warning:' <<<"$out")"
+
+host nginx-proxy update
+printf 'services:\n  sites-backend:\n    labels:\n      - com.panelalpha.php-server=openlitespeed\n' >"$HOST/docker-compose.yml-php-server"
+out=$(render_webserver_config)
+check "one that has its configuration is not seeded again" "rebuild" "$(calls)"
+
+host nginx-proxy install
+printf 'services:\n  sites-backend:\n    labels:\n      - com.panelalpha.php-server=apache\n' >"$HOST/docker-compose.yml-php-server"
+out=$(render_webserver_config)
+check "a shared Apache has nothing to seed" "rebuild restart" "$(calls)"
 
 echo
 echo "$PASS passed, $FAIL failed"

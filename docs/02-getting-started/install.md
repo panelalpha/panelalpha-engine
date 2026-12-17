@@ -108,6 +108,8 @@ If your assistant refuses to connect and mentions a certificate, see [If connect
 
 The installer keeps downloading commonly-used software in the background so your first deploy is fast. You can start using the engine straight away.
 
+A first install also leaves mail, FTP and SFTP logins, phpMyAdmin, server metrics and Lighthouse reports to the background: they start a few minutes after the installer finishes, and the installer's last lines say where their log is (`/opt/panelalpha/log/optional-services/latest`). Until then, creating an FTP account or a Lighthouse report answers with an error, and the metrics are empty. If one has not started, `bash /opt/panelalpha/shared-hosting/scripts/start-optional-services.sh --foreground` starts it and says why it could not. An update brings these up to date with the rest.
+
 The installer also creates a local backup store and makes it the default, so a backup that names no store goes there: [Backups](../05-capabilities/backups.md#first-somewhere-to-put-them).
 
 Telemetry is on: anonymous reports about deploys and later health checks leave your VPS unless you turn it off. Those reports include the public names of your sites. [What is collected](what-is-collected.md) · [How to turn it off](how-to-turn-it-off.md).

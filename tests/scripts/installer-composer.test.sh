@@ -1,9 +1,12 @@
 #!/bin/bash
 #
-# installer.sh's composer step: a production install or update gets core's
-# runtime packages only, with an optimised autoloader.
+# installer.sh's composer step: a production install or update gets core's runtime packages only, with an optimised
+# autoloader, run by the engine's core image (its PHP and extensions) with composer taken out of the small bin image,
+# so no composer image of its own is pulled. The composer images earlier releases used are removed.
 #
 #   bash tests/scripts/installer-composer.test.sh
+#
+# Needs bash and coreutils; no root, no docker.
 
 set -uo pipefail
 
@@ -11,7 +14,11 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-sed -n "/^install_composer_dependencies() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >"$W/funcs.sh"
+: >"$W/funcs.sh"
+for fn in composer_in_core_image install_composer_dependencies remove_retired_composer_images; do
+    sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
+done
+eval "$(grep -E '^(COMPOSER_BIN_IMAGE|RETIRED_COMPOSER_IMAGES)=' "$SCRIPT_DIR/installer.sh")"
 # shellcheck source=/dev/null
 source "$W/funcs.sh"
 
@@ -28,17 +35,91 @@ check() {
     fi
 }
 
+echo_info() { echo "info:$1"; }
+echo_error() {
+    echo "error:$1"
+    exit 101
+}
+
+# Stub state in $W: which images the host has (images), what the run fails at (fails), every call (calls).
+docker() {
+    printf '%s\n' "$*" >>"$W/calls"
+    case "$1" in
+    image) grep -qxF -- "${*: -1}" "$W/images" ;;
+    pull) [ "$(cat "$W/fails" 2>/dev/null)" != pull ] && echo "${*: -1}" >>"$W/images" ;;
+    create) echo c0ffee ;;
+    cp)
+        [ "$(cat "$W/fails" 2>/dev/null)" != cp ] || return 1
+        echo '<?php // composer' >"${*: -1}"
+        ;;
+    run)
+        local arg
+        for arg in "$@"; do
+            case "$arg" in *:/usr/local/bin/composer:ro) cp "${arg%%:*}" "$W/mounted-composer" ;; esac
+        done
+        [ "$(cat "$W/fails" 2>/dev/null)" != run ]
+        ;;
+    ps) [ "$(cat "$W/fails" 2>/dev/null)" != in-use ] || echo 1234 ;;
+    rm | rmi) ;;
+    esac
+}
+
+fresh() {
+    : >"$W/calls"
+    : >"$W/images"
+    rm -f "$W/fails" "$W/mounted-composer"
+}
+
 PANELALPHA_DIR=/opt/panelalpha
-resolve_composer_image() { COMPOSER_IMAGE=composer:2; }
-docker() { printf '%s\n' "$*" >"$W/docker.args"; }
+ENGINE_CORE_IMAGE=ghcr.io/panelalpha/engine-core:v9.9.9
 
-install_composer_dependencies
-args=$(cat "$W/docker.args")
-has() { [[ " $args " == *" $1 "* ]] && echo yes || echo no; }
-
-check "composer install runs in the composer image" yes "$(has "composer:2 composer install")"
+fresh
+out=$(install_composer_dependencies)
+run=$(grep '^run ' "$W/calls")
+has() { [[ " $run " == *" $1 "* ]] && echo yes || echo no; }
+check "composer runs in the engine's core image, by its PHP" yes "$(has "--entrypoint php ghcr.io/panelalpha/engine-core:v9.9.9 /usr/local/bin/composer install")"
+check "on core's tree" yes "$(has "-v /opt/panelalpha/shared-hosting/core:/app")"
 check "it leaves the dev packages out" yes "$(has --no-dev)"
 check "it optimises the autoloader" yes "$(has --optimize-autoloader)"
+check "composer is the bin image's one file" "<?php // composer" "$(cat "$W/mounted-composer")"
+check "the bin image is pulled when the host lacks it" 1 "$(grep -c "^pull -q composer/composer:2.9-bin$" "$W/calls")"
+check "no other composer image is pulled" 0 "$(grep -c 'pull.*engine-composer' "$W/calls")"
+check "the container it was copied from is removed" 1 "$(grep -c '^rm -f c0ffee$' "$W/calls")"
+
+fresh
+echo composer/composer:2.9-bin >"$W/images"
+install_composer_dependencies >/dev/null
+check "a host that has the bin image does not pull it" 0 "$(grep -c '^pull' "$W/calls")"
+
+fresh
+printf '%s\n' "${RETIRED_COMPOSER_IMAGES[@]}" >"$W/images"
+out=$(install_composer_dependencies)
+check "the composer images earlier releases used are removed" 2 "$(grep -c '^rmi ' "$W/calls")"
+check "  and it says so" 2 "$(grep -c "^info:Removed .*, which composer no longer runs in$" <<<"$out")"
+
+fresh
+printf '%s\n' "${RETIRED_COMPOSER_IMAGES[@]}" >"$W/images"
+echo in-use >"$W/fails"
+install_composer_dependencies >/dev/null
+check "one a container still uses stays" 0 "$(grep -c '^rmi ' "$W/calls")"
+
+for step in pull cp run; do
+    fresh
+    echo "$step" >"$W/fails"
+    out=$(install_composer_dependencies)
+    check "a failed $step stops the install with the reason" "error:composer install failed; core has no vendor tree" "$(tail -n1 <<<"$out")"
+done
+
+fresh
+out=$(ENGINE_CORE_IMAGE='' install_composer_dependencies)
+check "with no core image known it stops before running anything" "error:The engine's core image is not known, so composer cannot run|0" \
+    "$(tail -n1 <<<"$out")|$(grep -c '^run ' "$W/calls")"
+
+check "the core image is the one prepare_engine_images made current" 1 \
+    "$(sed -n '/^prepare_engine_images() {/,/^}$/p' "$SCRIPT_DIR/installer.sh" | grep -cF '$1 == "core" { print $2 }')"
+main=$(sed -n '/^resolve_engine_version$/,$p' "$SCRIPT_DIR/installer.sh")
+check "which runs before composer" "prepare_engine_images install_composer_dependencies" \
+    "$(grep -oxE ' *(prepare_engine_images|install_composer_dependencies)' <<<"$main" | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
 
 echo
 echo "$PASS passed, $FAIL failed"
