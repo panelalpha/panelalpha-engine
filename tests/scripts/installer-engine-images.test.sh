@@ -14,7 +14,7 @@ trap 'rm -rf "$TMP"' EXIT
 for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
     engine_published_sources engine_retag_built_from ensure_engine_image ensure_engine_image_now engine_image_id \
     engine_image_wants_pull engine_image_keep_or_build ensure_engine_images_at_once prepare_engine_images engine_image_present prepare_kept_webserver_images remove_stale_engine_image_tags \
-    without_deferred_services; do
+    without_deferred_services engine_stock_images pull_stock_images; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -101,7 +101,12 @@ docker() {
         [ -f "$TMP/slow" ] && sleep 1
         [ -f "$TMP/registry/${!#}" ] && cat "$TMP/registry/${!#}"
         ;;
+    pull) echo "stock-pull ${!#}" >>"$TMP/calls" ;;
     image)
+        if [ "$#" = 3 ] && [ "$2" = inspect ]; then
+            [ -f "$TMP/local/$3" ]
+            return
+        fi
         if [ "$2 $3 $4" = 'inspect --format {{.Id}}' ]; then
             [ -f "$TMP/local/${!#}" ] && printf 'sha256:%s' "$(cat "$TMP/local/${!#}")"
             return
@@ -406,6 +411,19 @@ check "and both build from dockerfiles/" "2" \
     "$(grep -B1 -E '^ +dockerfile: Dockerfile-(core|root-broker)$' "$REPO_DIR/docker-compose.yml" | grep -c 'context: ./dockerfiles$')"
 check "the update's up recreates a container whose image changed" "0" \
     "$(grep -c 'up -d.*--no-recreate' "$SCRIPT_DIR/installer.sh")"
+
+host
+all_local
+out=$(prepare_engine_images)
+check "a published image the stack runs but does not build is pulled in the same step, when the host lacks it" \
+    "0|stock-pull x" "$?|$(grep '^stock-pull' "$TMP/calls")"
+host
+all_local
+printf x >"$TMP/local/x"
+out=$(prepare_engine_images)
+check "  and left alone when the host has it, so an update changes nothing there" "0|" "$?|$(grep '^stock-pull' "$TMP/calls")"
+check "  the engine's own images are not among them" "sites-dns-plain	x" \
+    "$(host; touch "$SRC/docker-compose.yml-webserver"; engine_stock_images docker compose; rm "$SRC/docker-compose.yml-webserver")"
 
 check "an install prepares images first as an update does, so each carries its sources label" \
     "$(printf '%s\n' 'update_progress 30 "Preparing PanelAlpha engine images"' 'echo_info "Preparing PanelAlpha engine images"' 'prepare_engine_images' 'if [ "$ENGINE_OP" = update ]; then' '    pause_core_background' '    stop_core_tenant_network' '    pause_broker_rotation' '    enter_engine_maintenance' 'fi')" \

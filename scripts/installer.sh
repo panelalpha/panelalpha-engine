@@ -2862,8 +2862,10 @@ harden_host() {
         return
     fi
 
+    echo_info "Applying the kernel and monit settings"
     bash /opt/panelalpha/shared-hosting/scripts/configure-sysctl.sh
     bash /opt/panelalpha/shared-hosting/scripts/configure-monit.sh
+    echo_info "Setting up the firewall"
     bash /opt/panelalpha/shared-hosting/scripts/firewall.sh --install ||
         echo_warning "Could not set up the firewall; the firewall: lines above say what protects this host now"
     restart_docker_without_its_chains
@@ -2949,6 +2951,7 @@ ensure_default_backup_store() {
 # the same store. A failed download fails neither an install nor an update: the engine keeps the recipes it has (the
 # ones it ships, on a new install) and the daily job tries again.
 update_recipes() {
+    echo_info "Updating the app recipes"
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
         php artisan recipes:update ||
         echo_warning "Could not download the app recipes; the engine uses the ones it has and retries daily ('pae recipes:update' now)"
@@ -3052,6 +3055,7 @@ configure_quota() {
         echo_warning "Skipping filesystem quota (--no-quota): project disk limits will not be enforced"
         return
     fi
+    echo_info "Turning on filesystem quota"
     mkdir -p "${QUOTA_WANTED_FILE%/*}" && touch "$QUOTA_WANTED_FILE"
     wait_quota_module_prefetch
     # Ubuntu's cloud kernels keep quota_v2 in linux-modules-extra, which cloud images leave out.
@@ -3405,8 +3409,28 @@ start_deferred_services() {
 
 # Before the copy: every image the release builds counts only when its label holds this release's source hash. A fresh
 # install reads the .env it is about to start from.
+# The services the stack runs from a published image it does not build (the registries, PostgreSQL), as
+# "<service>\t<image>" lines. `up` pulled them one after another while the stack started.
+engine_stock_images() { # <compose command...>
+    "$@" config --format json 2>/dev/null |
+        jq -r '.services | to_entries[] | select(.value.build == null and .value.image != null) | "\(.key)\t\(.value.image)"'
+}
+
+# Each image the host lacks, pulled at once beside the engine's own images. One the host has is left as it is, so an
+# update changes nothing here; a pull that fails is left to `up`, which tries again.
+pull_stock_images() { # <engine_stock_images lines>
+    local image
+    while IFS= read -r image; do
+        [ -n "$image" ] || continue
+        docker image inspect "$image" >/dev/null 2>&1 && continue
+        docker pull -q "$image" >/dev/null 2>&1 &
+    done < <(cut -f2 <<<"$1" | sort -u)
+    wait
+}
+
 prepare_engine_images() { # [host state dir: the links the images are prepared for; default the engine's own]
     local src="$INSTALL_DIR/src" host="${1:-$PANELALPHA_DIR/shared-hosting}" images webserver php_server front internal
+    local stock_pull
     local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml") env="$host/.env"
     [ -f "$env" ] || env="$src/.env.example"
     [ -f "$env" ] && compose+=(--env-file "$env")
@@ -3442,10 +3466,13 @@ prepare_engine_images() { # [host state dir: the links the images are prepared f
         echo_error "Could not read the engine images from the new docker-compose.yml"
     ENGINE_CORE_IMAGE=$(awk -F'\t' '$1 == "core" { print $2 }' <<<"$images")
     images=$(without_deferred_services "$images")
+    pull_stock_images "$(without_deferred_services "$(engine_stock_images "${compose[@]}")")" &
+    stock_pull=$!
     ensure_engine_images_at_once "$images" "${compose[@]}" || case $? in
     2) echo_error "Could not read the ${ENGINE_IMAGE_FAILED} image's sources from the new release" ;;
     *) echo_error "Could not build the ${ENGINE_IMAGE_FAILED} image; the engine was not changed" ;;
     esac
+    wait "$stock_pull"
     prepare_kept_webserver_images "$images" "${compose[@]}"
     rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server" "$src/docker-compose.yml-proxy-internal"
     if [ "$ENGINE_IMAGES_CHANGED" = 0 ]; then
@@ -3621,9 +3648,11 @@ EOF
     bash /opt/panelalpha/shared-hosting/scripts/secure-engine-secrets.sh /opt/panelalpha/shared-hosting ||
         echo_warning "Could not make the engine's SFTP logins and FTP password file readable by root alone"
 
+    echo_info "Fetching Cloudflare's address ranges"
     bash /opt/panelalpha/shared-hosting/scripts/update-cloudflare-ips.sh || true
 
     # create docker network if not exists
+    echo_info "Creating the engine's networks"
     bash /opt/panelalpha/shared-hosting/scripts/ensure-docker-network.sh "${DOCKER_NETWORK_MTU}"
     # The accounts' network; sites-db and the registries join it.
     apply_tenant_network_firewall
@@ -3654,6 +3683,7 @@ EOF
     fi
 
     remove_unstarted_containers
+    echo_info "Starting the engine's services"
     start_engine_stack
     check_engine_stack sites-backend
     resume_broker_rotation
@@ -3662,6 +3692,7 @@ EOF
     wait_for_database
     # A re-run keeps core/bootstrap/cache; the app cache stays, it holds scheduler locks.
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan optimize:clear --except=cache
+    echo_info "Migrating the engine's database"
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan migrate --force
     # A front moved behind nginx-proxy in this run serves nothing until the sites are rendered for nginx-proxy and the
     # PHP webserver runs on 127.0.0.1:8098: do it as soon as core can, not at the end of the update.
@@ -3674,6 +3705,7 @@ EOF
     # Accounts from before it leave core's network for pash-tenants,
     # live. Already-moved and stopped ones are left alone, and one that cannot
     # move keeps working where it is, so it never fails the update.
+    echo_info "Bringing every project's configuration up to date"
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:network:move --all || true
     # With the accounts off core's network, the sites database's root signs in from there only, not from
     # pash-tenants, where every account reaches it.
@@ -3929,6 +3961,7 @@ post_install_config() {
     configure_apparmor
     # Before request_certificates: an ACME HTTP-01 challenge is answered through
     # this webserver, so take its restart before any challenge is in flight.
+    echo_info "Rendering the webserver configuration"
     render_webserver_config
     # After set_default_ip: the certificate name is a core setting, so the
     # database has to answer first.
