@@ -1044,14 +1044,39 @@ restore-config), `adminer.yaml` (build produces the entry point), `phpbb.yaml`
 
 ## 12. Engine images and their tags
 
-No engine image carries engine code: core's app (`./core`) and the root broker with its client
-(`./dockerfiles/root-broker`, read-only at `/usr/local/lib/panelalpha` in both) are mounted from the tree the
-installer fetched, so a code change needs no image build.
+`engine-core` is core: its code and its runtime packages (`composer install --no-dev`, an optimised autoloader,
+package discovery) are built into it from `./core`, a named build context (`additional_contexts` in
+`docker-compose.yml-core-image`, `COPY --from=core` in `dockerfiles/Dockerfile-core`, `core/.dockerignore` for what
+stays out). An install or update runs no composer and takes nothing from the host's `core/`; a core change reaches a
+host only as a new image. Measured with rootless Docker on a workstation: `composer install` 13.6s inside a cold build,
+a rebuild after a code-only change 15s, and the code and packages add 176 MB to the image. Build it with compose
+(`docker compose build core`): a plain `docker build dockerfiles/` has no `core` context and fails at `COPY --from=core`.
+
+The images are built once, by the release, and every host pulls them. A host builds one only when no published image
+matches, such as a commit no release published. `php_nginx_prod`, engine-core, is the Dockerfile's last stage, so a
+build that names no target never gets the dev stage's xdebug.
+
+`CORE_CODE` in `.env` picks core's image: `docker-compose.yml`'s `core` extends `docker-compose.yml-core-${CORE_CODE}`,
+which holds its `image` and `build`, so every `docker compose -f docker-compose.yml` (the installer, `webserver.sh`, the
+root broker) keeps the choice. Unset or `image`, it is engine-core. `source` (the installer's `--from-source` and
+`bootstrap-from-source.sh` set it) is `engine-core-dev`: stage `php_nginx_dev`, the same runtime with xdebug in coverage
+mode (`XDEBUG_MODE` in core's environment overrides it) and composer, and no code of core's. `./core` is mounted over
+`/var/www/html`, so an edit is live on the next request, and `core/vendor` is installed with the dev packages on every
+installer or bootstrap run. Its hash covers `Dockerfile-core` alone, so a `git pull` of core's code rebuilds nothing,
+and a host pulls the release's dev image until the Dockerfile changes. A fresh `--from-source` install prepares images
+with `CORE_CODE=source` exported (`prepare_engine_images`), as its `.env` is written later. The release publishes both:
+`docker compose build core` and again with `CORE_CODE=source`.
+
+The root broker's code with its client (`./dockerfiles/root-broker`, read-only at `/usr/local/lib/panelalpha` in
+`core` and `root-broker`) is still mounted from the tree the installer fetched, so a change to it needs no image build.
 
 Every image a compose file builds is tagged with the engine version, `ghcr.io/panelalpha/<image>:v<version>` with the
 version from `core/config/system.php`; `tests/scripts/engine-image-tags.test.sh` fails a tag that differs, so a
 version bump moves every tag. Each Dockerfile ends with `ARG PANELALPHA_SOURCES=` and the label
-`panelalpha.sources.sha256`, the hash of its build inputs (`engine_image_sources` in `scripts/installer.sh`).
+`panelalpha.sources.sha256`, the hash of its build inputs (`engine_image_sources` in `scripts/installer.sh`): the
+Dockerfile, the context files its `COPY` and `ADD` read, and for a named context the files its `COPY --from=<name>`
+lines read there, less what that directory's `.dockerignore` leaves out (`engine_context_files` reads plain paths, `*`,
+`?`, `**` and `!`). Keep `core/.dockerignore` to those, or the hash and the build disagree on what core is.
 
 An update (`prepare_engine_images`) and a source deploy (`ensure_engine_images`) treat every built image the same way:
 

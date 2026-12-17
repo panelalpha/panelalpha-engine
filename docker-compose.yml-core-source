@@ -1,0 +1,13 @@
+# core runs the engine tree's core/ (CORE_CODE=source in .env, which --from-source and bootstrap-from-source.sh set):
+# an edit under core/ is live on the next request, and core/vendor is the tree's own, installed with the dev packages.
+# The image is engine-core-dev, the same runtime with xdebug and composer and no code of core's, so a change to core/
+# builds nothing. docker-compose.yml's `core` extends this.
+services:
+  core:
+    build:
+      context: ./dockerfiles
+      dockerfile: Dockerfile-core
+      target: php_nginx_dev
+    image: ghcr.io/panelalpha/engine-core-dev:v2.5.2
+    volumes:
+      - ./core:/var/www/html

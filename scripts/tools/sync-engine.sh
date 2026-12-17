@@ -3,8 +3,11 @@
 #
 #   scripts/tools/sync-engine.sh root@<host> [--check]
 #
-# `core` is bind-mounted into the container, so php-fpm serves changed PHP on
-# the next request; queue workers need `php artisan queue:restart`.
+# On a host that runs core from its tree (CORE_CODE=source in .env, as
+# bootstrap-from-source.sh sets), `core` is bind-mounted into the container, so
+# php-fpm serves changed PHP on the next request; queue workers need
+# `php artisan queue:restart`. A host the installer set up runs the code built
+# into core's image, which a sync does not change.
 #
 # Excluded: vendor/ and node_modules/ (installed by the image), core/storage/
 # (a docker volume shadows it), .git/, and per-host runtime state (logs/,

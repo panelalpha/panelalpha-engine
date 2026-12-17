@@ -11,8 +11,8 @@ REPO_DIR="$(dirname "$SCRIPT_DIR")"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
-    engine_published_sources engine_retag_built_from ensure_engine_image ensure_engine_image_now engine_image_id \
+for fn in engine_image_inputs engine_context_files engine_image_sources engine_image_built_from engine_built_images \
+    core_runs_from_tree engine_published_sources engine_retag_built_from ensure_engine_image ensure_engine_image_now engine_image_id \
     engine_image_wants_pull engine_image_keep_or_build ensure_engine_images_at_once prepare_engine_images engine_image_present prepare_kept_webserver_images remove_stale_engine_image_tags \
     without_deferred_services engine_stock_images pull_stock_images; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
@@ -72,7 +72,8 @@ docker() {
         *" config --format json "*)
             cp "$SRC/docker-compose.yml-webserver" "$TMP/webserver-read"
             while IFS=$'\t' read -r s f; do
-                printf '"%s":{"image":"%s","build":{"context":"%s","dockerfile":"%s"}}\n' "$s" "$(image_of "$s")" "$SRC/dockerfiles" "$f"
+                printf '"%s":{"image":"%s","build":{"context":"%s","dockerfile":"%s"%s}}\n' "$s" "$(image_of "$s")" "$SRC/dockerfiles" "$f" \
+                    "$([ "$s" = core ] && printf ',"additional_contexts":{"core":"%s"}' "$SRC/core")"
             done < <(printf '%s\n' "$SERVICES"; [ -n "$(variant)" ] && printf 'sites-http\tDockerfile-%s\n' "$(variant)") | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{"sites-dns-plain":{"image":"x"},/; s/$/}}/'
             ;;
         *" pull "*)
@@ -134,15 +135,28 @@ docker() {
     esac
 }
 
+# core/ as the named context `core` gives it to Dockerfile-core: code, what .dockerignore leaves out, and one file a
+# negated pattern takes back.
+put() { mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >"$1"; }
 release() {
     rm -rf "$SRC"
     mkdir -p "$SRC"
     cp -R "$REPO_DIR/dockerfiles" "$SRC/"
+    put "$SRC/core/composer.json" '{}'
+    put "$SRC/core/composer.lock" '{}'
+    put "$SRC/core/app/Engine.php" 'engine v1'
+    put "$SRC/core/vendor/pkg/a.php" 'a host vendor'
+    put "$SRC/core/storage/logs/laravel.log" 'a log'
+    put "$SRC/core/app/deep/debug.log" 'a log'
+    put "$SRC/core/bootstrap/cache/packages.php" 'a cache'
+    put "$SRC/core/bootstrap/cache/.keep" 'kept'
+    printf '%s\n' '# what stays out' vendor /storage/ '**/*.log' 'app/*.tmp' 'bootstrap/cache/*' '!bootstrap/cache/.keep' \
+        .dockerignore >"$SRC/core/.dockerignore"
     echo 'include: [docker-compose.yml-webserver]' >"$SRC/docker-compose.yml"
     echo 'nginx-proxy' >"$SRC/docker-compose.yml-nginx-proxy"
 }
 release
-CORE=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core)
+CORE=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core "core=$SRC/core")
 BROKER=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-root-broker)
 MAIL=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-exim)
 DB=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-database)
@@ -175,7 +189,7 @@ check "the images hash differently" "yes" \
 host
 touch "$SRC/docker-compose.yml-webserver"
 check "every service with a build section, once per image, sorted by image" \
-    "core image-core $SRC/dockerfiles Dockerfile-core|sites-db image-database $SRC/dockerfiles Dockerfile-database|mail image-mail $SRC/dockerfiles Dockerfile-exim|root-broker image-root-broker $SRC/dockerfiles Dockerfile-root-broker" \
+    "core image-core $SRC/dockerfiles Dockerfile-core core=$SRC/core|sites-db image-database $SRC/dockerfiles Dockerfile-database|mail image-mail $SRC/dockerfiles Dockerfile-exim|root-broker image-root-broker $SRC/dockerfiles Dockerfile-root-broker" \
     "$(engine_built_images docker compose | tr '\t' ' ' | paste -sd'|')"
 rm "$SRC/docker-compose.yml-webserver"
 
@@ -382,7 +396,7 @@ check "  and said" "1" "$(grep -c 'info:Removed the leftover image tag ghcr.io/p
 moved() { # <file under dockerfiles> -- whether each image's hash moves when the file changes, "<core> <broker>"
     local core broker
     echo '# changed' >>"$SRC/dockerfiles/$1"
-    core=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core)
+    core=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core "core=$SRC/core")
     broker=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-root-broker)
     release
     printf '%s %s' "$([ "$core" = "$CORE" ] && echo same || echo moved)" "$([ "$broker" = "$BROKER" ] && echo same || echo moved)"
@@ -394,8 +408,57 @@ check "a change to a Dockerfile moves its own image's hash" "moved same" "$(move
 mkdir -p "$SRC/dockerfiles/root-broker/rootbroker/actions/new"
 echo 'x = 1' >"$SRC/dockerfiles/root-broker/rootbroker/actions/new/module.py"
 check "a new broker module moves no hash either" "$CORE $BROKER" \
-    "$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core) $(engine_image_sources "$SRC/dockerfiles" Dockerfile-root-broker)"
+    "$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core "core=$SRC/core") $(engine_image_sources "$SRC/dockerfiles" Dockerfile-root-broker)"
 release
+
+core_moved() { # <file under core/> -- whether core's hash moves when the file changes or appears
+    local core
+    put "$SRC/core/$1" 'changed'
+    core=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core "core=$SRC/core")
+    release
+    [ "$core" = "$CORE" ] && echo same || echo moved
+}
+check "core's code is in its image, so a change to it moves core's hash" "moved" "$(core_moved app/Engine.php)"
+check "and so does a new file" "moved" "$(core_moved routes/new.php)"
+check "and a change to its packages" "moved" "$(core_moved composer.lock)"
+check "a host's vendor/ is left out, as .dockerignore says" "same" "$(core_moved vendor/pkg/a.php)"
+check "a top-level folder anchored with a slash" "same" "$(core_moved storage/app/file)"
+check "a ** pattern, at any depth" "same" "$(core_moved app/deeper/still/trace.log)"
+check "a folder's contents" "same" "$(core_moved bootstrap/cache/config.php)"
+check "a file a ! pattern takes back counts" "moved" "$(core_moved bootstrap/cache/.keep)"
+check "and what is below a folder it leaves out" "same" "$(core_moved bootstrap/cache/sub/file.php)"
+check "a * stops at a slash: app/*.tmp leaves app/x.tmp out" "same" "$(core_moved app/x.tmp)"
+check "  and a deeper one in" "moved" "$(core_moved app/sub/x.tmp)"
+check "a .dockerignore that leaves itself out does not count" "same" \
+    "$(echo '# a comment' >>"$SRC/core/.dockerignore"; engine_image_sources "$SRC/dockerfiles" Dockerfile-core "core=$SRC/core" | sed "s/^$CORE\$/same/"; release)"
+check "the other images take nothing from core/" "$BROKER" \
+    "$(put "$SRC/core/app/Engine.php" 'engine v2'; engine_image_sources "$SRC/dockerfiles" Dockerfile-root-broker "core=$SRC/core"; release)"
+check "without the named context, core's hash is the Dockerfile's alone, as before it existed" \
+    "$(cd "$SRC/dockerfiles" && sha256sum Dockerfile-core | sha256sum | cut -d' ' -f1)" "$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core)"
+check "the files hashed are those Dockerfile-core copies from core" "app/Engine.php bootstrap/cache/.keep composer.json composer.lock" \
+    "$(engine_context_files "$SRC/core" $(cd "$SRC/dockerfiles" && engine_image_inputs Dockerfile-core core) | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+
+host
+all_local
+put "$SRC/core/app/Engine.php" 'engine v2'
+touch "$TMP/unreadable"
+out=$(prepare_engine_images)
+check "an update that changes core's code builds core's image, and only core's" "0|core|$(engine_image_sources "$SRC/dockerfiles" Dockerfile-core "core=$SRC/core")" \
+    "$?|$(builds)|$(label core)"
+release
+
+check "core/.dockerignore leaves out a host's packages, storage, .env and a checkout's tools; the code stays" \
+    "vendor/autoload.php storage/logs/laravel.log .env .env.backup composer.phar phpunit.xml bootstrap/cache/packages.php public/storage/x|app/Engine.php artisan bootstrap/app.php composer.json composer.lock routes/api.php" \
+    "$(D="$TMP/core-ignore" && rm -rf "$D" && cp "$REPO_DIR/core/.dockerignore" "$D.ignore" && mkdir -p "$D" && cp "$D.ignore" "$D/.dockerignore" &&
+        for f in vendor/autoload.php storage/logs/laravel.log .env .env.backup composer.phar phpunit.xml bootstrap/cache/packages.php public/storage/x \
+            app/Engine.php artisan bootstrap/app.php composer.json composer.lock routes/api.php; do put "$D/$f" x; done &&
+        kept=$(engine_context_files "$D" . | LC_ALL=C sort | tr '\n' ' ') &&
+        out='' && for f in vendor/autoload.php storage/logs/laravel.log .env .env.backup composer.phar phpunit.xml bootstrap/cache/packages.php public/storage/x; do
+            [[ " $kept" == *" $f "* ]] || out+="$f "; done &&
+        printf '%s|%s' "${out% }" "$(for f in app/Engine.php artisan bootstrap/app.php composer.json composer.lock routes/api.php; do [[ " $kept" == *" $f "* ]] && printf '%s ' "$f"; done | sed 's/ $//')")"
+check "core/.dockerignore uses only what engine_context_files reads: no [ ] classes or \\ escapes" "" \
+    "$(grep -vE '^(#|$)' "$REPO_DIR/core/.dockerignore" | grep -E '[][\\]')"
+
 check "and the build context leaves it out of the images too" "**/__pycache__ **/*.pyc" \
     "$(tr '\n' ' ' <"$REPO_DIR/dockerfiles/.dockerignore" | sed 's/ $//')"
 
@@ -403,12 +466,37 @@ for f in $(sed -n 's/^ *dockerfile: //p' "$REPO_DIR"/docker-compose.yml "$REPO_D
     check "$f takes the hash as a build argument into the label read" 'LABEL panelalpha.sources.sha256=$PANELALPHA_SOURCES' \
         "$(grep -A1 '^ARG PANELALPHA_SOURCES=$' "$REPO_DIR/dockerfiles/$f" | sed -n 2p)"
 done
-check "core's label is in the stage docker-compose.yml builds" "php_nginx_prod|1" \
-    "$(awk '/^FROM /{stage=$NF} /^ARG PANELALPHA_SOURCES=$/{print stage}' "$REPO_DIR/dockerfiles/Dockerfile-core")|$(grep -c '^ *target: php_nginx_prod$' "$REPO_DIR/docker-compose.yml")"
-check "the Dockerfiles named are the ones docker-compose.yml builds" "Dockerfile-core Dockerfile-root-broker" \
-    "$(grep -E '^ +dockerfile: Dockerfile-(core|root-broker)$' "$REPO_DIR/docker-compose.yml" | sed 's/.*: //' | tr '\n' ' ' | sed 's/ $//')"
-check "and both build from dockerfiles/" "2" \
-    "$(grep -B1 -E '^ +dockerfile: Dockerfile-(core|root-broker)$' "$REPO_DIR/docker-compose.yml" | grep -c 'context: ./dockerfiles$')"
+DF="$REPO_DIR/dockerfiles/Dockerfile-core"
+IMG="$REPO_DIR/docker-compose.yml-core-image"
+DEV="$REPO_DIR/docker-compose.yml-core-source"
+in_core() { sed -n '/^  core:$/,/^  [a-z]/p' "$REPO_DIR/docker-compose.yml"; }
+stage_of() { awk -v re="$1" '/^FROM /{stage=$NF} $0 ~ re {print stage}' "$DF" | paste -sd' '; }
+check "core's image and build are CORE_CODE's: docker-compose.yml's core extends the file it names, and names neither" \
+    "docker-compose.yml-core-\${CORE_CODE:-image}|0" \
+    "$(in_core | sed -n 's/^ *file: //p')|$(in_core | grep -cE '^    (image|build):|\./core:')"
+check "the stages they build: engine-core from core's code, engine-core-dev from the runtime alone" \
+    "php_nginx_prod ghcr.io/panelalpha/engine-core|php_nginx_dev ghcr.io/panelalpha/engine-core-dev" \
+    "$(for f in "$IMG" "$DEV"; do printf '%s %s|' "$(sed -n 's/^ *target: //p' "$f")" "$(sed -n 's/^ *image: //p' "$f" | cut -d: -f1)"; done | sed 's/|$//')"
+check "  both from Dockerfile-core in dockerfiles/, tagged with root-broker's release" \
+    "./dockerfiles Dockerfile-core $(sed -n 's/^ *image: ghcr.io\/panelalpha\/engine-root-broker://p' "$REPO_DIR/docker-compose.yml")" \
+    "$(for f in "$IMG" "$DEV"; do printf '%s %s %s\n' "$(sed -n 's/^ *context: //p' "$f")" "$(sed -n 's/^ *dockerfile: //p' "$f")" "$(sed -n 's/^ *image: .*://p' "$f")"; done | sort -u)"
+check "only engine-core takes core/ as the named context its Dockerfile copies from" \
+    "core: ./core||COPY --from=core composer.json composer.lock ./|COPY --from=core . .|core_app" \
+    "$(sed -n '/^ *additional_contexts:$/{n;s/^ *//;p;}' "$IMG")|$(grep -c additional_contexts "$DEV" | sed 's/^0$//')|$(grep '^COPY --from=core ' "$DF" | paste -sd'|')|$(stage_of '^COPY --from=core ' | tr ' ' '\n' | sort -u)"
+check "only engine-core-dev mounts ./core over the code" "0|1" \
+    "$(grep -c '\./core:' "$IMG")|$(grep -c '^ *- \./core:/var/www/html$' "$DEV")"
+check "both are labelled with their sources" "php_nginx_dev php_nginx_prod" "$(stage_of '^ARG PANELALPHA_SOURCES=$')"
+check "engine-core is the Dockerfile's last stage, so a build naming no target gets it, not the dev one" "php_nginx_prod" \
+    "$(awk '/^FROM /{stage=$NF} END{print stage}' "$DF")"
+check "xdebug and composer are the dev image's, not engine-core's" "php_debug php_nginx_dev|php_nginx_dev core_app" \
+    "$(stage_of 'php8\\.4-xdebug')|$(stage_of '/usr/bin/composer$')"
+check "the Dockerfiles named are the ones the compose files build" "Dockerfile-core Dockerfile-root-broker" \
+    "$(grep -hE '^ +dockerfile: Dockerfile-(core|root-broker)$' "$REPO_DIR/docker-compose.yml" "$IMG" "$DEV" | sed 's/.*: //' | sort -u | paste -sd' ')"
+check "a host core runs from the tree on prepares its images as CORE_CODE=source, before its .env says so" \
+    "source|source|" \
+    "$(for from in 1 0; do (host; FROM_SOURCE=$from; [ "$from" = 1 ] || echo CORE_CODE=source >>"$PANELALPHA_DIR/shared-hosting/.env"
+        unset CORE_CODE; prepare_engine_images >/dev/null 2>&1; printf '%s|' "${CORE_CODE:-}"); done)$(host; FROM_SOURCE=0; unset CORE_CODE
+        prepare_engine_images >/dev/null 2>&1; printf '%s' "${CORE_CODE:-}")"
 check "the update's up recreates a container whose image changed" "0" \
     "$(grep -c 'up -d.*--no-recreate' "$SCRIPT_DIR/installer.sh")"
 

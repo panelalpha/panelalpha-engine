@@ -12,7 +12,7 @@ REPO_DIR="$(dirname "$SCRIPT_DIR")"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_published_sources \
+for fn in engine_image_inputs engine_context_files engine_image_sources engine_image_built_from engine_published_sources \
     engine_retag_built_from ensure_service_image; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/engine-images.sh" >>"$TMP/funcs.sh"
 done
@@ -82,6 +82,12 @@ run() { # run <service>: stdout+stderr of the call, exit code in RC
     RC=$?
 }
 
+# installer.sh carries the same hash, as it runs before the tree is on the host: the two must agree on every image.
+for fn in engine_image_inputs engine_context_files engine_image_sources; do
+    check "$fn is installer.sh's" "$(sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh")" \
+        "$(sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/engine-images.sh")"
+done
+
 # The broker image installs jq, the one tool ensure_service_image() reads the spec with.
 check "the root broker image installs jq" "1" \
     "$(sed -n '/apt-get install -y --no-install-recommends/,/docker-ce-cli/p' "$REPO_DIR/dockerfiles/Dockerfile-root-broker" |
@@ -141,6 +147,20 @@ check "an image from other sources is built with the hash" "yes" \
     "$([[ "$(sed -n '/compose build/p' "$TMP/calls")" == *"--build-arg PANELALPHA_SOURCES=$(sources)"* ]] && echo yes)"
 check "an image from other sources says it is rebuilt" "yes" \
     "$([[ "$OUT" == *"was built from other sources"* ]] && echo yes)"
+
+# A named context (additional_contexts) the Dockerfile copies from counts in the hash, as installer.sh counts it.
+mkdir -p "$TMP/named"
+printf 'named\n' >"$TMP/named/n.txt"
+printf 'FROM scratch\nCOPY app.txt /app/app.txt\nCOPY --from=extra n.txt /app/n.txt\n' >"$TMP/context/Dockerfile.named"
+spec "$(printf '{"services":{"sites-http":{"image":"ghcr.io/panelalpha/app-nginx:v2.5.0","build":{"context":"%s","dockerfile":"Dockerfile.named","additional_contexts":{"extra":"%s"}}}}}' "$TMP/context" "$TMP/named")"
+STUB_LABEL=$(engine_image_sources "$TMP/context" Dockerfile.named "extra=$TMP/named")
+run sites-http
+check "an image built from these sources and its named context passes" "0|" "$RC|$(sed -n '/compose build/p' "$TMP/calls")"
+check "  and its hash is not the one without the context" "yes" \
+    "$([ "$STUB_LABEL" != "$(engine_image_sources "$TMP/context" Dockerfile.named)" ] && echo yes)"
+printf 'changed\n' >"$TMP/named/n.txt"
+run sites-http
+check "a change in the named context rebuilds" "0|yes" "$RC|$([[ -n "$(sed -n '/compose build/p' "$TMP/calls")" ]] && echo yes)"
 
 # A pull-only service (no build context) still passes on an image the host has, and pulls when it does not.
 spec '{"services":{"sites-http":{"image":"ghcr.io/panelalpha/app-nginx:v2.5.0"}}}'

@@ -225,5 +225,25 @@ expect_check "copy_missing copies a file the host lacks" grep -qx template kept/
 expect_check "copy_missing keeps a tree's file the host has" grep -qx host kept/tree/a
 expect_check "copy_missing copies what a tree lacks" grep -qx template kept/tree/sub/b
 
+# core runs this tree's core/ (CORE_CODE=source), mounted over its image's copy; an operator's own choice is kept, and
+# a core that runs its image gets no core/vendor installed.
+eval "$(sed -n '/^append_env_line() {/,/^}/p; /^set_core_code() {/,/^}/p; /^core_runs_from_tree() {/p' "$SCRIPT_DIR/bootstrap-from-source.sh")"
+printf 'COMPOSE_PROFILES=full' >.env
+set_core_code
+expect_check "a tree without CORE_CODE runs core from the tree" grep -qx CORE_CODE=source .env
+expect_check "  on a line of its own" grep -qx COMPOSE_PROFILES=full .env
+expect_check "  which core_runs_from_tree reads" core_runs_from_tree
+set_core_code
+expect_check "  once" test "$(grep -c '^CORE_CODE=' .env)" = 1
+printf 'CORE_CODE=image\n' >.env
+set_core_code
+expect_check "an operator's CORE_CODE=image is kept" test "$(cat .env)" = CORE_CODE=image
+expect_check "  and core runs its image" test "$(core_runs_from_tree && echo tree || echo image)" = image
+printf '#CORE_CODE=image\n' >.env
+set_core_code
+expect_check "a commented example is not a choice" grep -qx CORE_CODE=source .env
+expect_check "docker-compose.yml's core reads CORE_CODE" \
+    grep -qF 'file: docker-compose.yml-core-${CORE_CODE:-image}' "$SCRIPT_DIR/../docker-compose.yml"
+
 [ "$failures" -eq 0 ] && echo "All passed." || echo "${failures} failed."
 exit "$failures"

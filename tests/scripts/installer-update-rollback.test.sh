@@ -93,11 +93,11 @@ fresh_trees() {
     cp -a "$LIVE" "$W/before"
     ENGINE_SNAPSHOT_ARMED=0 ENGINE_ROLLBACK='' ENGINE_ROLLBACK_RESULT='' ENGINE_OP=update INSTALLER_ERROR=''
 }
-# What composer does after the copy.
-composer_runs() {
-    put "$LIVE/core/vendor/autoload.php" 'autoload v2'
-    put "$LIVE/core/vendor/pkg2/b.php" 'vendor v2'
+# What a core that runs from the tree writes after the copy. Nothing writes core/vendor: core's packages are in its
+# image, and an older release's vendor/ stays for a rollback to it.
+core_writes_caches() {
     put "$LIVE/core/bootstrap/cache/packages.php" 'packages v2'
+    put "$LIVE/core/bootstrap/cache/services.php" 'services v2'
 }
 same_as_before() { diff -r --no-dereference "$W/before" "$LIVE" >"$W/diff" 2>&1 && echo same || { cat "$W/diff"; echo differs; }; }
 
@@ -109,12 +109,13 @@ check "the new release is in place" "old v2" "$(cat "$LIVE/core/app/Old.php")"
 check "the dropped file is gone" "no" "$(there "$LIVE/scripts/dropped.sh")"
 check "a link the release ships as a file is that file, not written through" "no|a file now" \
     "$(there_link "$LIVE/scripts/link")|$(cat "$LIVE/scripts/link")"
-composer_runs
+core_writes_caches
 listing=$(tar -tf "$ENGINE_SNAPSHOT_DIR/files.tar" | LC_ALL=C sort | tr '\n' ' ')
 check "the snapshot holds only what the copy replaced or removed" \
     "core/app/Old.php core/app/Same.php core/config/system.php scripts/dropped.sh scripts/link scripts/updater.sh " "$listing"
 check "and no host state" "no" "$(yesno grep -rqs 'runtime data\|alice' "$ENGINE_SNAPSHOT_DIR")"
-check "the folders composer rewrites are kept whole" "vendor v1" "$(cat "$ENGINE_SNAPSHOT_DIR/dirs/core/vendor/pkg/a.php")"
+check "the folders rewritten after the copy are kept whole" "packages v1" "$(cat "$ENGINE_SNAPSHOT_DIR/dirs/core/bootstrap/cache/packages.php")"
+check "the vendor/ the update leaves alone is not copied" "no" "$(there "$ENGINE_SNAPSHOT_DIR/dirs/core/vendor")"
 rollback_engine_update 1 >/dev/null
 check "the previous release is back, byte for byte" "same" "$(same_as_before)"
 check "the link is a link again" "../core/app/Old.php" "$(readlink "$LIVE/scripts/link")"
@@ -128,7 +129,7 @@ check "and nothing is armed" "0" "$ENGINE_SNAPSHOT_ARMED"
 echo "a failure after the new stack started"
 fresh_trees
 unzip_panelalpha_engine >/dev/null
-composer_runs
+core_writes_caches
 mark_engine_stack_touched
 rollback_engine_update 1 >/dev/null
 check "the previous release is back" "same" "$(same_as_before)"
@@ -137,7 +138,7 @@ check "and its stack is started again" "started" "$(cat "$W/stack" 2>/dev/null)"
 echo "a success"
 fresh_trees
 unzip_panelalpha_engine >/dev/null
-composer_runs
+core_writes_caches
 rollback_engine_update 0 >/dev/null
 check "an exit 0 rolls nothing back" "old v2" "$(cat "$LIVE/core/app/Old.php")"
 discard_engine_snapshot
@@ -154,7 +155,7 @@ check "and arms nothing" "0" "$ENGINE_SNAPSHOT_ARMED"
 echo "an update killed after its copy"
 fresh_trees
 unzip_panelalpha_engine >/dev/null
-composer_runs
+core_writes_caches
 mark_engine_stack_touched
 ENGINE_SNAPSHOT_ARMED=0
 out=$(restore_interrupted_update)

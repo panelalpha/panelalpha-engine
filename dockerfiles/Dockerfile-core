@@ -1,28 +1,29 @@
 FROM debian:trixie-slim AS php_prod
 
+# Only what core runs: no build headers and no recommended packages (ghostscript, fonts, a compiler), and the lists
+# removed in the same layer.
 RUN apt-get update -y \
     && apt-get upgrade -y \
-    && apt-get install -y \
+    && apt-get install -y --no-install-recommends \
         lsb-release \
         zip \
         unzip \
-        libzip-dev \
         wget \
         lftp \
-        libmagickwand-dev \
-        libssh2-1-dev \
         libssh2-1 \
         awstats \
-        wget \
         curl \
         git \
         rsync \
         sqlite3 \
         python3 \
+        exim4-daemon-light \
+        gnupg \
+        ca-certificates \
     && wget --https-only --max-redirect=0 --timeout=30 --tries=3 -O /etc/apt/trusted.gpg.d/php.gpg https://packages.sury.org/php/apt.gpg \
     && echo "deb https://packages.sury.org/php/ $(lsb_release -sc) main" >/etc/apt/sources.list.d/php.list \
     && apt-get update -y \
-    && apt-get install -y \
+    && apt-get install -y --no-install-recommends \
         php8.4 \
         php8.4-cli \
         php8.4-ftp \
@@ -39,11 +40,9 @@ RUN apt-get update -y \
         php8.4-mbstring \
         php8.4-sqlite3 \
     && sed -i "s/dc_eximconfig_configtype='local'/dc_eximconfig_configtype='internet'/" /etc/exim4/update-exim4.conf.conf \
-    && update-exim4.conf
-
-# apt clean
-RUN apt-get clean autoclean \
-    && apt-get autoremove -y
+    && update-exim4.conf \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /var/www/html
 
@@ -55,7 +54,7 @@ RUN apt-get update -y \
         php8.4-xdebug \
     && echo 'xdebug.mode = coverage' > /etc/php/8.4/cli/conf.d/docker-xdebug.ini
 
-FROM php_prod AS php_nginx_prod
+FROM php_prod AS php_nginx_runtime
 
 RUN apt-get update -y \
     && apt-get install -y \
@@ -80,20 +79,61 @@ RUN apt-get update -y \
         php8.4-fpm \
         "nginx=${NGINX_VERSION}-1~$(lsb_release -cs)" \
     && apt-get clean autoclean \
-    && apt-get autoremove -y
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
 
 EXPOSE 80
 
 CMD ["nginx", "-g", "daemon off;"]
 
-ARG PANELALPHA_SOURCES=
-LABEL panelalpha.sources.sha256=$PANELALPHA_SOURCES
+# engine-core-dev: the runtime with xdebug and composer and no code of core's, which a host running core from its tree
+# (CORE_CODE=source) mounts. xdebug is in coverage mode, for the test suites: it instruments every line and turns JIT
+# off. XDEBUG_MODE in core's environment overrides it, debug for a step debugger.
+FROM php_nginx_runtime AS php_nginx_dev
 
-FROM php_nginx_prod AS php_nginx_debug
+COPY --from=composer/composer:2.9-bin /composer /usr/bin/composer
+ENV COMPOSER_ALLOW_SUPERUSER=1
 
 RUN apt-get update -y \
-    && apt-get install -y \
+    && apt-get install -y --no-install-recommends \
         nano \
         php8.4-xdebug \
     && echo 'xdebug.mode = coverage' > /etc/php/8.4/cli/conf.d/docker-xdebug.ini \
-    && echo 'xdebug.mode = coverage' > /etc/php/8.4/fpm/conf.d/docker-xdebug.ini
+    && echo 'xdebug.mode = coverage' > /etc/php/8.4/fpm/conf.d/docker-xdebug.ini \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG PANELALPHA_SOURCES=
+LABEL panelalpha.sources.sha256=$PANELALPHA_SOURCES
+
+# Core's runtime packages, as a production install needs them: no dev packages, an optimised autoloader, and
+# the packages Laravel discovers (composer's post-autoload-dump). On the PHP the image runs, so composer's platform
+# check passes there. `core` is a named build context: docker-compose.yml-core-image gives it ./core (additional_contexts), and
+# core/.dockerignore leaves out what a host or a checkout keeps beside the code.
+FROM php_prod AS core_app
+
+COPY --from=composer/composer:2.9-bin /composer /usr/bin/composer
+ENV COMPOSER_ALLOW_SUPERUSER=1
+
+# The packages before the code, so a change to the code alone reuses this layer.
+COPY --from=core composer.json composer.lock ./
+RUN composer install --no-dev --no-interaction --no-progress --no-scripts --no-autoloader \
+    && rm -rf /root/.composer /root/.cache/composer
+
+COPY --from=core . .
+RUN mkdir -p bootstrap/cache storage/framework/cache storage/framework/views storage/logs \
+    && composer dump-autoload --no-dev --optimize --no-interaction \
+    && rm -rf storage /root/.composer /root/.cache/composer
+
+# engine-core: the runtime with core's code and its packages, last, so a code change rebuilds these layers alone, and
+# the last stage, so a build that names no target gets it rather than the dev stage. The code stays root's, and only
+# bootstrap/cache, which Laravel writes as www-data, is handed over; storage/ is core-storage, a volume. index.html is
+# the Apache page php8.4 brings along.
+FROM php_nginx_runtime AS php_nginx_prod
+
+COPY --from=core_app /var/www/html /var/www/html
+RUN rm -f /var/www/html/index.html \
+    && chown -R www-data:www-data /var/www/html/bootstrap/cache
+
+ARG PANELALPHA_SOURCES=
+LABEL panelalpha.sources.sha256=$PANELALPHA_SOURCES

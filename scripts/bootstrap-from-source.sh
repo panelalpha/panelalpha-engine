@@ -7,6 +7,10 @@
 # Idempotent: every step is guarded, so re-running it after another upload is
 # the redeploy path.
 #
+# core runs this tree's core/, with its dev packages, instead of the copy built
+# into its image (CORE_CODE=source in .env), so an edit is live on the next
+# request. CORE_CODE=image in .env runs the image, as an installed host does.
+#
 #   bash scripts/bootstrap-from-source.sh [--ip ADDR] [--no-sysbox]
 #                                         [--no-docker-install] [--composer]
 #                                         [--services "core nginx ..."]
@@ -53,7 +57,7 @@ parse_args() {
         --dind-runtime) DIND_RUNTIME="$2"; shift 2 ;;
         --mtu) DOCKER_NETWORK_MTU="$2"; shift 2 ;;
         --modsecurity-shipped) MODSECURITY_SHIPPED="$2"; shift 2 ;;
-        -h | --help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h | --help) sed -n '2,21p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
         esac
     done
@@ -221,6 +225,13 @@ set_dind_runtime() {
     step "Account containers will use DIND_RUNTIME=${DIND_RUNTIME}"
 }
 
+# An operator's own CORE_CODE is kept.
+set_core_code() {
+    grep -q '^CORE_CODE=' .env || append_env_line .env CORE_CODE=source
+}
+
+core_runs_from_tree() { grep -qE "^CORE_CODE=[\"']?source" .env; }
+
 prepare_env_files() {
     step "Preparing .env and .env-core"
     copy_missing .env.example .env
@@ -237,6 +248,7 @@ prepare_env_files() {
     set_app_uid
     set_compose_profiles
     set_dind_runtime
+    set_core_code
 }
 
 # The upload leaves out core/storage and core/bootstrap/cache, and composer's
@@ -335,6 +347,10 @@ composer_needed() {
 # In the core image ensure_engine_images made current, as installer.sh runs it.
 install_composer_dependencies() {
     local image
+    if ! core_runs_from_tree; then
+        step "core runs the code built into its image (CORE_CODE in .env): no core/vendor to install"
+        return 0
+    fi
     composer_needed || return 0
     step "Installing composer dependencies"
     eval "$(grep '^COMPOSER_BIN_IMAGE=' scripts/installer.sh)"
@@ -420,7 +436,7 @@ free_dns_proxy_port() {
 import_engine_image_functions() {
     local fn
     ENGINE_IMAGES_CHANGED=0
-    for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
+    for fn in engine_image_inputs engine_context_files engine_image_sources engine_image_built_from engine_built_images \
         engine_published_sources engine_retag_built_from engine_image_id engine_image_wants_pull engine_image_keep_or_build \
         ensure_engine_images_at_once; do
         source <(sed -n "/^${fn}() {/,/^}\$/p" scripts/installer.sh)

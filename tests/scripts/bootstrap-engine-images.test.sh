@@ -38,6 +38,13 @@ TREE="$TMP/tree"
 mkdir -p "$TREE/scripts"
 cp -R "$REPO_DIR/dockerfiles" "$TREE/"
 cp "$SCRIPT_DIR/installer.sh" "$TREE/scripts/"
+# core/, the named context core's image takes its code from, with a vendor/ the bootstrap installed for the tree.
+mkdir -p "$TREE/core/app" "$TREE/core/vendor"
+printf '{}\n' >"$TREE/core/composer.json"
+printf '{}\n' >"$TREE/core/composer.lock"
+echo 'engine v1' >"$TREE/core/app/Engine.php"
+echo 'dev packages' >"$TREE/core/vendor/autoload.php"
+printf '%s\n' vendor .dockerignore >"$TREE/core/.dockerignore"
 cd "$TREE" || exit 1
 
 SERVICES=$'core\tDockerfile-core\nroot-broker\tDockerfile-root-broker\nmail\tDockerfile-exim'
@@ -52,7 +59,8 @@ docker() {
         case " ${args[*]} " in
         *" config --format json "*)
             while IFS=$'\t' read -r s f; do
-                printf '"%s":{"image":"image-%s","build":{"context":"%s","dockerfile":"%s"}}\n' "$s" "$s" "$TREE/dockerfiles" "$f"
+                printf '"%s":{"image":"image-%s","build":{"context":"%s","dockerfile":"%s"%s}}\n' "$s" "$s" "$TREE/dockerfiles" "$f" \
+                    "$([ "$s" = core ] && printf ',"additional_contexts":{"core":"%s"}' "$TREE/core")"
             done <<<"$SERVICES" | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{/; s/$/}}/'
             ;;
         *" pull "*)
@@ -99,7 +107,7 @@ for fn in engine_image_inputs engine_context_files engine_image_sources engine_i
     check "$fn is installer.sh's own" "$(sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" | bash -c 'source /dev/stdin; declare -f '"$fn")" \
         "$(declare -f "$fn")"
 done
-CORE=$(engine_image_sources dockerfiles Dockerfile-core)
+CORE=$(engine_image_sources dockerfiles Dockerfile-core "core=$TREE/core")
 BROKER=$(engine_image_sources dockerfiles Dockerfile-root-broker)
 MAIL=$(engine_image_sources dockerfiles Dockerfile-exim)
 
@@ -124,6 +132,21 @@ local_image core 'an older tree'; local_image root-broker "$BROKER"; local_image
 published core 'a release'
 out=$(ensure_engine_images)
 check "a released image from other sources is not pulled; the older one is rebuilt" "|core|$CORE" "$(pulls)|$(builds)|$(label core)"
+
+host
+local_image core "$CORE"; local_image root-broker "$BROKER"; local_image mail "$MAIL"
+echo 'engine v2' >"$TREE/core/app/Engine.php"
+echo 'other dev packages' >"$TREE/core/vendor/autoload.php"
+touch "$TMP/unreadable"
+out=$(ensure_engine_images)
+check "an upload that changes core's code rebuilds core's image, from the tree's core/" "core|$(engine_image_sources dockerfiles Dockerfile-core "core=$TREE/core")" \
+    "$(builds)|$(label core)"
+echo 'engine v1' >"$TREE/core/app/Engine.php"
+host
+local_image core "$CORE"; local_image root-broker "$BROKER"; local_image mail "$MAIL"
+touch "$TMP/unreadable"
+out=$(ensure_engine_images)
+check "the tree's own vendor/ is not core's image: a change to it rebuilds nothing" "" "$(builds)"
 
 host
 published core "$CORE"; published root-broker "$BROKER"; published mail "$MAIL"

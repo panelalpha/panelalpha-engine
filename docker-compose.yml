@@ -6,17 +6,13 @@ include:
   - docker-compose.yml-proxy-internal
 services:
   core:
-    # Versioned, not date-tagged, because this image runs core/vendor and so is
-    # pinned to core/composer.json's PHP. A date tag kept resolving to a real,
-    # pullable 8.3 image after core moved to ^8.4, and core crash-looped on
-    # vendor/composer/platform_check.php. A version tag the registry does not
-    # carry yet is built from Dockerfile-core instead, which is always current.
-    # The rest of the stack stays on date tags -- it has no such coupling.
-    build:
-      context: ./dockerfiles
-      dockerfile: Dockerfile-core
-      target: php_nginx_prod
-    image: ghcr.io/panelalpha/engine-core:v2.5.2
+    # Its image and build: docker-compose.yml-core-image runs the code built
+    # into engine-core; docker-compose.yml-core-source (CORE_CODE=source, which
+    # --from-source and bootstrap-from-source.sh set) runs ./core in
+    # engine-core-dev.
+    extends:
+      file: docker-compose.yml-core-${CORE_CODE:-image}
+      service: core
     pull_policy: missing
     restart: always
     post_start:
@@ -30,7 +26,6 @@ services:
     ports:
       - "2011:2011"
     volumes:
-      - ./core:/var/www/html
       - ./tests/coverage:/var/www/tests/coverage
       - ./.env-core:/var/www/html/.env
       - ./config/core/nginx.conf:/etc/nginx/nginx.conf

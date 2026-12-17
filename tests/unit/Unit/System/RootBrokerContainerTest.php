@@ -58,15 +58,16 @@ class RootBrokerContainerTest extends TestCase
     public function test_the_broker_has_its_own_image_tagged_as_core_s_and_built_where_none_is_published(): void
     {
         $broker = $this->services['root-broker'];
-        $tag = explode(':', $this->services['core']['image'], 2)[1];
+        $core = Yaml::parseFile(self::repo('docker-compose.yml-core-image'))['services']['core'];
+        $tag = explode(':', $core['image'], 2)[1];
 
         $this->assertSame('ghcr.io/panelalpha/engine-root-broker:'.$tag, $broker['image']);
         $this->assertSame(['context' => './dockerfiles', 'dockerfile' => 'Dockerfile-root-broker'], $broker['build']);
         $this->assertSame('missing', $broker['pull_policy']);
     }
 
-    /** One base, so www-data is 33:33 in both and the socket's group means the same; neither image holds engine code. */
-    public function test_both_images_are_runtimes_and_run_the_broker_s_code_from_the_engine_tree(): void
+    /** One base, so www-data is 33:33 in both and the socket's group means the same; neither image holds the broker's code. */
+    public function test_both_images_run_the_broker_s_code_from_the_engine_tree(): void
     {
         $core = (string) file_get_contents(self::repo('dockerfiles/Dockerfile-core'));
         $broker = (string) file_get_contents(self::repo('dockerfiles/Dockerfile-root-broker'));
@@ -148,7 +149,7 @@ class RootBrokerContainerTest extends TestCase
 
     private static function baseImage(string $dockerfile): string
     {
-        return preg_match('/^FROM (\S+)/', $dockerfile, $match) === 1 ? $match[1] : '';
+        return preg_match('/^FROM (\S+)/m', $dockerfile, $match) === 1 ? $match[1] : '';
     }
 
     private static function repo(string $path): string

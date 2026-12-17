@@ -1,0 +1,37 @@
+# What the engine-core image takes from core/ (dockerfiles/Dockerfile-core, COPY --from=core): the application, without
+# what a host or a checkout keeps beside it. scripts/installer.sh hashes the same files for the image's source label
+# (engine_image_sources reads this file), and reads only plain paths, `*`, `?`, `**` and `!`.
+vendor
+vendor.bak
+node_modules
+# core-storage, a volume, is mounted over it.
+storage
+bootstrap/cache/*
+public/build
+public/hot
+public/storage
+.env
+.env.*
+auth.json
+**/*.log
+.phpunit.result.cache
+.phpunit.cache
+.idea
+.vscode
+Homestead.json
+Homestead.yaml
+# A checkout's tools, not the engine's.
+composer.phar
+phpstan
+phpstan.neon
+phpstan-baseline.neon
+psalm.xml
+pint.json
+phpunit.xml
+test-with-report.sh
+package.json
+vite.config.js
+.editorconfig
+.gitattributes
+.gitignore
+.dockerignore

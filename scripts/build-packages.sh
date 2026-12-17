@@ -49,7 +49,7 @@ else
     mv "$core_dir/vendor" "$core_dir/vendor.bak"
   fi
   # composer runs in the engine's core image, as installer.sh runs it
-  core_image=$(sed -n '/^  core:$/,/^  [a-z]/s/^ *image: *//p' "$engine_dir/docker-compose.yml" | head -n1)
+  core_image=$(sed -n 's/^ *image: *//p' "$engine_dir/docker-compose.yml-core-image" | head -n1)
   docker image inspect "$core_image" >/dev/null 2>&1 || docker pull "$core_image"
   eval "$(grep '^COMPOSER_BIN_IMAGE=' "$engine_dir/scripts/installer.sh")"
   source <(sed -n '/^composer_in_core_image() {/,/^}$/p' "$engine_dir/scripts/installer.sh")

@@ -70,8 +70,8 @@ if [ "${PANELALPHA_ENGINE_REPO+x}" = x ]; then
 else
     ENGINE_REPO='https://github.com/panelalpha/engine.git'
 fi
-# A repository clone carries no vendor directory; composer install fills it, run by the core image's PHP. Composer
-# itself is the one file (the phar) of this image.
+# A core run from the tree (--from-source) needs the vendor directory a clone lacks; composer install fills it, run by
+# the core image's PHP. Composer itself is the one file (the phar) of this image.
 COMPOSER_BIN_IMAGE='composer/composer:2.9-bin'
 # The composer images earlier releases ran composer in; an update removes them.
 RETIRED_COMPOSER_IMAGES=('ghcr.io/panelalpha/engine-composer:v2.3.1-20261119' 'panelalpha/engine-composer:local')
@@ -142,6 +142,8 @@ DOCKER_NETWORK_MTU=''
 ASKED_DIND_RUNTIME=0
 ASKED_NETWORK_MTU=0
 IN_CONTAINER=0
+# 1 with --from-source: core runs the tree's core/ with its dev packages, not the code built into its image.
+FROM_SOURCE=0
 # Populated by the TUI wrapper (panelalpha-installer.sh). Empty = no progress UI.
 RUN_DIR=''
 # 1 when the wrapper keeps stdout in RUN_DIR and shows the operator only its ready screen (--background).
@@ -425,6 +427,18 @@ Environment:
   PANELALPHA_MONITORING_HOST  monitoring hostname (same as --monitoring-host)
   PANELALPHA_HUB              PanelAlpha Connect URL for --hub-code (default: https://hub.panelalpha.com)
 
+Working on the engine:
+
+      --from-source        run core from the engine tree's core/, with
+                           composer's dev packages, in the engine-core-dev
+                           image (xdebug, composer) instead of the code built
+                           into engine-core; an edit under core/ is live on the
+                           next request. The image is pulled or built again
+                           only when its Dockerfile changes, not with core's
+                           code.
+                           Kept by every later update (CORE_CODE=source in
+                           .env); remove that line to go back to the image.
+
 Installing into a container (CI, dev):
 
       --in-container       shorthand for a host that is itself a container:
@@ -707,6 +721,10 @@ while true; do
         ;;
     --no-quota)
         QUOTA=0
+        shift
+        ;;
+    --from-source)
+        FROM_SOURCE=1
         shift
         ;;
     --php-webserver)
@@ -2073,13 +2091,30 @@ target_behind_running_commit() { # <clone>
     git -C "$1" merge-base --is-ancestor HEAD "$running" 2>/dev/null
 }
 
-# The vendor tree a git clone lacks, without dev packages (bootstrap-from-source.sh installs those).
+# core runs the tree's core/ instead of the code built into its image: CORE_CODE=source in .env, which --from-source
+# writes and every later run keeps.
+core_runs_from_tree() {
+    [ "${FROM_SOURCE:-0}" = 1 ] || grep -qE "^CORE_CODE=[\"']?source" "$PANELALPHA_DIR/shared-hosting/.env" 2>/dev/null
+}
+
+# The vendor tree a core run from the tree needs, dev packages included, as bootstrap-from-source.sh installs it. A
+# core run from its image has its packages built in, and needs none.
 install_composer_dependencies() {
+    remove_retired_composer_images
+    core_runs_from_tree || return 0
+    echo_info "Installing core's composer packages for the tree it runs from"
     [ -n "$ENGINE_CORE_IMAGE" ] || echo_error "The engine's core image is not known, so composer cannot run"
     composer_in_core_image "$ENGINE_CORE_IMAGE" "$PANELALPHA_DIR/shared-hosting/core" \
-        install --no-interaction --no-progress --no-dev --optimize-autoloader ||
+        install --no-interaction --no-progress --optimize-autoloader ||
         echo_error "composer install failed; core has no vendor tree"
-    remove_retired_composer_images
+}
+
+# --from-source: the engine's .env says so, and every later run keeps running core from the tree.
+record_core_runs_from_tree() { # <.env>
+    [ "${FROM_SOURCE:-0}" = 1 ] || return 0
+    sed -i '/^#\?CORE_CODE=/d' "$1"
+    [ -z "$(tail -c1 "$1")" ] || echo "" >>"$1"
+    echo "CORE_CODE=source" >>"$1"
 }
 
 # The composer images earlier releases ran composer in, 800 MB each, once no container uses them.
@@ -2456,11 +2491,13 @@ replace_running_updaters() { # <src> <engine dir>
     done
 }
 
-# Rewritten by composer after the copy rather than by it, so kept whole.
-ENGINE_REBUILT_DIRS=(core/vendor core/bootstrap/cache)
+# Rewritten after the copy rather than by it, so kept whole: Laravel's caches, by a core that runs from the tree
+# (CORE_CODE=source) or by a release before this one, which did. core/vendor is no longer rewritten: core's packages are
+# in its image, and the vendor/ an older release installed stays as it was, for a rollback to that release.
+ENGINE_REBUILT_DIRS=(core/bootstrap/cache)
 
 # Saves what copying <src> over <engine dir> replaces, and no more: every file the copy overwrites or the
-# dropped-file pass may remove, the files and folders the copy adds, and the folders composer rewrites.
+# dropped-file pass may remove, the files and folders the copy adds, and the folders rewritten after it.
 # Host state is not in a release, so storage, users and logs are never copied.
 snapshot_engine_tree() { # <src> <engine dir> <dropped list> <snapshot dir>
     local path rec dir
@@ -3222,16 +3259,18 @@ restart_kept_broker() { # <root-broker container before compose up>
 }
 
 # The build context paths a Dockerfile's COPY and ADD read, skipping COPY --from and here-documents, which are text in
-# the Dockerfile itself.
-engine_image_inputs() { # <dockerfile>
-    awk '
+# the Dockerfile itself. Given a named context, the paths its COPY --from=<name> lines read from that context instead.
+engine_image_inputs() { # <dockerfile> [named context]
+    awk -v from="${2:-}" '
         heredoc != "" { if ($0 == heredoc) heredoc = ""; next }
         /\\$/ { text = text substr($0, 1, length($0) - 1) " "; next }
         {
             $0 = text $0
             text = ""
             if (toupper($1) != "COPY" && toupper($1) != "ADD") next
-            for (i = 2; i <= NF; i++) if ($i ~ /^--from=/) next
+            named = 0
+            for (i = 2; i <= NF; i++) if ($i ~ /^--from=/) { if (from == "" || $i != "--from=" from) next; named = 1 }
+            if (from != "" && !named) next
             for (i = 2; i < NF; i++) {
                 if ($i ~ /^<</) { heredoc = $i; sub(/^<<-?/, "", heredoc); gsub(/["\047]/, "", heredoc); continue }
                 if ($i !~ /^--/) print $i
@@ -3239,24 +3278,110 @@ engine_image_inputs() { # <dockerfile>
         }' "$1"
 }
 
-# Hash of an engine image's Dockerfile and context inputs, as its panelalpha.sources.sha256 label holds.
-engine_image_sources() { # <context> <dockerfile>
-    local -a inputs
-    mapfile -t inputs < <(cd "$1" && engine_image_inputs "$2")
-    (cd "$1" && set -o pipefail && find "$2" "${inputs[@]}" -name __pycache__ -prune -o -type f ! -name '*.pyc' -print |
-        LC_ALL=C sort -u | xargs sha256sum | sha256sum | cut -d' ' -f1)
+# The files the paths name in a build context, less what the context's .dockerignore leaves out, as the build reads it:
+# the last pattern that matches a file or one of its folders decides, `*` and `?` stop at a `/`, `**` does not.
+engine_context_files() { # <context dir> <path>...
+    local dir="$1" path
+    local -a paths=()
+    shift
+    for path in "$@"; do
+        path=${path#/}
+        paths+=("${path:-.}")
+    done
+    (
+        set -o pipefail
+        cd "$dir" && find "${paths[@]}" -type f -print | awk -v ignore=.dockerignore '
+            function pattern(p, r, i, c, n, j) {
+                r = ""
+                n = length(p)
+                for (i = 1; i <= n; i++) {
+                    c = substr(p, i, 1)
+                    if (c == "*" && substr(p, i + 1, 1) == "*") {
+                        i++
+                        if (substr(p, i + 1, 1) == "/") { i++; r = r "(.*/)?" } else r = r ".*"
+                    } else if (c == "*") r = r "[^/]*"
+                    else if (c == "?") r = r "[^/]"
+                    else if (c == "[" && (j = index(substr(p, i + 1), "]")) > 0) { r = r substr(p, i, j + 1); i += j }
+                    else if (c == "\\" && i < n) { i++; r = r "\\" substr(p, i, 1) }
+                    else if (index(".+()|^${}[]\\", c)) r = r "\\" c
+                    else r = r c
+                }
+                return "^" r "$"
+            }
+            function last(q, i, b) { b = 0; for (i = 1; i <= n; i++) if (q ~ re[i]) b = i; return b }
+            BEGIN {
+                n = 0
+                while ((getline line < ignore) > 0) {
+                    sub(/^[ \t]+/, "", line)
+                    sub(/[ \t\r]+$/, "", line)
+                    if (line == "" || line ~ /^#/) continue
+                    neg = sub(/^![ \t]*/, "", line)
+                    sub(/^(\.?\/)+/, "", line)
+                    sub(/\/+$/, "", line)
+                    if (line == "" || line == ".") continue
+                    re[++n] = pattern(line)
+                    negated[n] = neg
+                }
+            }
+            {
+                sub(/^(\.\/)+/, "")
+                k = split($0, part, "/")
+                folder = ""
+                decided = 0
+                for (j = 1; j < k; j++) {
+                    parent = folder
+                    folder = j == 1 ? part[1] : folder "/" part[j]
+                    if (!(folder in by)) {
+                        b = last(folder)
+                        by[folder] = (j > 1 && by[parent] > b) ? by[parent] : b
+                    }
+                    decided = by[folder]
+                }
+                b = last($0)
+                if (b > decided) decided = b
+                if (decided == 0 || negated[decided]) print
+            }'
+    )
+}
+
+# Hash of an engine image's Dockerfile and context inputs, as its panelalpha.sources.sha256 label holds. A named context
+# (<name>=<dir>, compose's additional_contexts) adds the files its COPY --from=<name> lines read from that directory.
+engine_image_sources() { # <context> <dockerfile> [<name>=<dir>...]
+    local context="$1" dockerfile="$2" named
+    local -a inputs named_inputs
+    shift 2
+    mapfile -t inputs < <(cd "$context" && engine_image_inputs "$dockerfile")
+    (
+        set -o pipefail
+        {
+            (cd "$context" && find "$dockerfile" "${inputs[@]}" -name __pycache__ -prune -o -type f ! -name '*.pyc' -print |
+                LC_ALL=C sort -u | xargs sha256sum) || exit 1
+            for named in "$@"; do
+                [ -d "${named#*=}" ] || continue
+                mapfile -t named_inputs < <(cd "$context" && engine_image_inputs "$dockerfile" "${named%%=*}")
+                [ "${#named_inputs[@]}" -gt 0 ] || continue
+                printf -- '--from=%s\n' "${named%%=*}"
+                engine_context_files "${named#*=}" "${named_inputs[@]}" | LC_ALL=C sort -u |
+                    (cd "${named#*=}" && tr '\n' '\0' | xargs -0 -r sha256sum) || exit 1
+            done
+        } | sha256sum | cut -d' ' -f1
+    )
 }
 
 engine_image_built_from() { # <image> <sources hash>
     [ "$(docker image inspect --format '{{ index .Config.Labels "panelalpha.sources.sha256" }}' "$1" 2>/dev/null)" = "$2" ]
 }
 
-# Every image the compose project builds, once each: service, image, build context and Dockerfile, tab-separated.
+
+
+# Every image the compose project builds, once each: service, image, build context, Dockerfile and then its named
+# contexts as <name>=<dir> (additional_contexts), tab-separated.
 engine_built_images() { # <compose command...>
     local config
     config=$("$@" config --format json) || return
     jq -er '[.services | to_entries[] | select(.value.build)] | unique_by(.value.image)[]
-        | [.key, .value.image, .value.build.context, (.value.build.dockerfile // "Dockerfile")] | @tsv' <<<"$config"
+        | [.key, .value.image, .value.build.context, (.value.build.dockerfile // "Dockerfile")]
+            + [.value.build.additional_contexts // {} | to_entries[] | "\(.key)=\(.value)"] | @tsv' <<<"$config"
 }
 
 # The published image's source hash; empty when it is not published, carries none, or the registry cannot be asked.
@@ -3329,22 +3454,23 @@ ENGINE_IMAGE_FAILED=
 # A source hash that cannot be read stops it (2) before anything is pulled or built, a build that fails (1) after the
 # images before it; ENGINE_IMAGE_FAILED names the service.
 ensure_engine_images_at_once() { # <engine_built_images lines> <compose command...>
-    local images="$1" results service image context dockerfile i n kind value
-    local -a services=() built=() sources=() published=() before=() pull=()
+    local images="$1" results service image context dockerfile contexts i n kind value
+    local -a services=() built=() sources=() published=() before=() pull=() named
     shift
     ENGINE_IMAGE_FAILED=
     # One line per answer, each far below the pipe's atomic write size, so the jobs' lines never mix.
     results=$(
         i=0
-        while IFS=$'\t' read -r service image context dockerfile; do
+        while IFS=$'\t' read -r service image context dockerfile contexts; do
             [ -n "$service" ] || continue
-            { value=$(engine_image_sources "$context" "$dockerfile") && printf '%s\tsources\t%s\n' "$i" "$value"; } &
+            IFS=$'\t' read -r -a named <<<"$contexts"
+            { value=$(engine_image_sources "$context" "$dockerfile" "${named[@]}") && printf '%s\tsources\t%s\n' "$i" "$value"; } &
             { value=$(engine_published_sources "$image") || value=''; printf '%s\tpublished\t%s\n' "$i" "${value//$'\n'/ }"; } &
             i=$((i + 1))
         done <<<"$images"
         wait
     )
-    while IFS=$'\t' read -r service image context dockerfile; do
+    while IFS=$'\t' read -r service image context dockerfile contexts; do
         [ -n "$service" ] || continue
         services+=("$service")
         built+=("$image")
@@ -3432,6 +3558,7 @@ prepare_engine_images() { # [host state dir: the links the images are prepared f
     local src="$INSTALL_DIR/src" host="${1:-$PANELALPHA_DIR/shared-hosting}" images webserver php_server front internal
     local stock_pull
     local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml") env="$host/.env"
+    ! core_runs_from_tree || export CORE_CODE=source
     [ -f "$env" ] || env="$src/.env.example"
     [ -f "$env" ] && compose+=(--env-file "$env")
     # docker-compose.yml includes it, and it is host state, not in the clone.
@@ -3503,18 +3630,20 @@ engine_image_present() { # <image>
 # its tag stays the same across releases and compose only pulls what is missing, so a later switch would otherwise start
 # the image an older release built. One the host does not have is left to the switch that needs it.
 prepare_kept_webserver_images() { # <images prepared> <compose command...>
-    local prepared=$'\n'"$(cut -f2 <<<"$1")"$'\n' src="$INSTALL_DIR/src" variant images service image context dockerfile sources
+    local prepared=$'\n'"$(cut -f2 <<<"$1")"$'\n' src="$INSTALL_DIR/src" variant images service image context dockerfile sources contexts
+    local -a named
     shift
     ln -sfn docker-compose.yml-php-server-account "$src/docker-compose.yml-php-server"
     for variant in apache nginx openlitespeed litespeed; do
         [ -f "$src/docker-compose.yml-$variant" ] || continue
         cp "$src/docker-compose.yml-$variant" "$src/docker-compose.yml-webserver"
         images=$(engine_built_images "$@") || continue
-        while IFS=$'\t' read -r service image context dockerfile; do
+        while IFS=$'\t' read -r service image context dockerfile contexts; do
             [[ "$prepared" == *$'\n'"$image"$'\n'* ]] && continue
             prepared+="$image"$'\n'
             engine_image_present "$image" || continue
-            sources=$(engine_image_sources "$context" "$dockerfile") || continue
+            IFS=$'\t' read -r -a named <<<"$contexts"
+            sources=$(engine_image_sources "$context" "$dockerfile" "${named[@]}") || continue
             ensure_engine_image "$service" "$image" "$sources" "$@" ||
                 echo_warning "Could not rebuild the ${service} image ${image}; a switch to ${variant} builds it"
         done <<<"$images"
@@ -3534,6 +3663,7 @@ install_panelalpha_engine() {
 
     # create .env file based on example, only if not exists
     copy_missing /opt/panelalpha/shared-hosting/.env.example /opt/panelalpha/shared-hosting/.env
+    record_core_runs_from_tree /opt/panelalpha/shared-hosting/.env
     # Root's alone before any password goes in (sed -i keeps the mode); the SFTP logins beside it hold every account's
     # password hash.
     bash /opt/panelalpha/shared-hosting/scripts/secure-engine-secrets.sh /opt/panelalpha/shared-hosting ||
@@ -5784,7 +5914,7 @@ decide_repo_deploy_mode() {
 }
 
 # --update-engine asks for the update, not for the whole pipeline: an engine already at the target commit says so and
-# stops before apt, the images, composer, sysbox, the certificate, migrations and the stack restart. --reinstall runs
+# stops before apt, the images, sysbox, the certificate, migrations and the stack restart. --reinstall runs
 # all of it again, an install an earlier run left unfinished is finished, and any other thing the run was asked to do
 # (a deploy, a Hub connection, an account or network setting) needs the full run too.
 stop_if_update_is_pointless() {
@@ -6229,7 +6359,7 @@ resolve_engine_version
 set_installer_phase engine
 
 # --update-engine on an engine already at the target commit: say so instead of
-# redoing the whole pipeline (apt, images, composer, migrations, stack restart).
+# redoing the whole pipeline (apt, images, migrations, stack restart).
 stop_if_update_is_pointless
 
 if [ "$ENGINE_OP" = update ]; then
@@ -6278,9 +6408,6 @@ fi
 update_progress 35 "Unzip PanelAlpha engine package"
 echo_info "Unzip PanelAlpha engine package"
 unzip_panelalpha_engine
-
-update_progress 40 "Installing composer dependencies"
-echo_info "Installing composer dependencies"
 install_composer_dependencies
 
 if [ "$INSTALL_SYSBOX" = 1 ]; then
