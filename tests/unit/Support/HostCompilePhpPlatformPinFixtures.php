@@ -25,11 +25,15 @@ trait HostCompilePhpPlatformPinFixtures
     /** @var array<string, string> target path => contents, from every `files.copy` the build issued */
     private array $copiedTo = [];
 
+    /** @var list<list<string>> every system command the build ran, in order */
+    private array $execCommands = [];
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->files = [];
         $this->copiedTo = [];
+        $this->execCommands = [];
     }
 
     /**
@@ -40,7 +44,7 @@ trait HostCompilePhpPlatformPinFixtures
      * @param  array<string, mixed>  $decision  the matched manifest's, as
      *                                          DetectProjectStrategy would hand it over
      */
-    private function build(array $files, array $decision, string $appRoot = '', bool $hasComposer = true): ?array
+    private function build(array $files, array $decision, string $appRoot = '', bool $hasComposer = true, ?\Closure $answer = null): ?array
     {
         foreach ($files as $path => $contents) {
             $this->files['/home/acme/project/'.ltrim($path, '/')] = $contents;
@@ -49,7 +53,7 @@ trait HostCompilePhpPlatformPinFixtures
         $filesystem = $this->files;
         $copiedTo = &$this->copiedTo;
 
-        $system = new class($filesystem, $copiedTo) extends System
+        $system = new class($filesystem, $copiedTo, $answer) extends System
         {
             /** @var array<string, string> */
             private array $files;
@@ -57,9 +61,12 @@ trait HostCompilePhpPlatformPinFixtures
             /** @var list<list<string>> */
             public array $commands = [];
 
+            /** @var list<list<string>> */
+            public array $execCommands = [];
+
             /** @param array<string, string> $files
              *  @param array<string, string> $copiedTo */
-            public function __construct(array $files, private array &$copiedTo)
+            public function __construct(array $files, private array &$copiedTo, private ?\Closure $answer = null)
             {
                 $this->files = $files;
             }
@@ -67,24 +74,26 @@ trait HostCompilePhpPlatformPinFixtures
             public function filesystem(): SystemFilesystem
             {
                 $files = $this->files;
+                $copiedTo = &$this->copiedTo;
                 $engine = $this;
 
-                return new class($engine, $files) extends SystemFilesystem
+                return new class($engine, $files, $copiedTo) extends SystemFilesystem
                 {
-                    /** @param array<string, string> $files */
-                    public function __construct(System $engine, private array $files)
+                    /** @param array<string, string> $files
+                     *  @param array<string, string> $copiedTo */
+                    public function __construct(System $engine, private array $files, private array &$copiedTo)
                     {
                         parent::__construct($engine);
                     }
 
                     public function fileExists(string $path): bool
                     {
-                        return isset($this->files[$path]);
+                        return isset($this->files[$path]) || isset($this->copiedTo[$path]);
                     }
 
                     public function fileGetContents(string $path): string
                     {
-                        return $this->files[$path] ?? '';
+                        return $this->files[$path] ?? $this->copiedTo[$path] ?? '';
                     }
                 };
             }
@@ -96,6 +105,12 @@ trait HostCompilePhpPlatformPinFixtures
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
                 $argv = (array) $cmd;
+                $this->execCommands[] = $argv;
+                if (LocalRoot::action($argv) === 'files.removeIfExists') {
+                    foreach (LocalRoot::values($argv) as $path) {
+                        unset($this->copiedTo[$path]);
+                    }
+                }
                 [$source, $target] = LocalRoot::action($argv) === 'files.copy' ? LocalRoot::values($argv) : [null, null];
                 if ($source !== null && is_file($source)) {
                     $this->copiedTo[$target] = (string) file_get_contents($source);
@@ -121,6 +136,12 @@ trait HostCompilePhpPlatformPinFixtures
              */
             private function answer(array $argv): Process
             {
+                if ($this->answer !== null) {
+                    $answered = ($this->answer)($argv);
+                    if ($answered instanceof Process) {
+                        return $answered;
+                    }
+                }
                 $output = LocalRoot::action($argv) === 'files.deviceNumbers' ? str_repeat("1\n", count(LocalRoot::values($argv))) : '';
                 $process = new Process(['php', '-r', 'echo $argv[1];', $output]);
                 $process->run();
@@ -173,6 +194,7 @@ trait HostCompilePhpPlatformPinFixtures
 
         // The first command is the cache preparation; the build container is
         // the last thing the pass runs.
+        $this->execCommands = $system->execCommands;
         if ($system->commands === []) {
             return null;
         }

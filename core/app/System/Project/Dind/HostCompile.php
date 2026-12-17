@@ -34,6 +34,7 @@ use App\Lib\Deploy\Platform\Runtime\JdkRefusal;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
 use App\Lib\Deploy\Platform\Runtime\MissingBuildTool;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
+use App\Lib\Deploy\Platform\Runtime\Php\ComposerStaleLock;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\Platform\Runtime\PhpRuntime;
 use App\Lib\Deploy\Platform\Runtime\Python\BuildTooling;
@@ -1352,6 +1353,26 @@ class HostCompile
 
         $image = $this->accountImage($image, $extensions, $packages);
 
+        try {
+            $this->runPhpHostBuild($account, $image, $script, $appRoot, $withCache, $manifest);
+        } catch (\Exception $failure) {
+            if ($failure instanceof DeployCancelledException || ! ComposerStaleLock::refusedBy($failure->getMessage())) {
+                throw $failure;
+            }
+            $this->resolveWithoutStaleComposerLock($logger, $account, $image, $install, $build, $hasComposer, $appRoot, $withCache);
+        }
+
+        $logger?->ok('PHP dependencies resolved on host');
+    }
+
+    private function runPhpHostBuild(
+        EngineAccount $account,
+        string $image,
+        string $script,
+        string $appRoot,
+        bool $withCache,
+        ?string $manifest
+    ): void {
         $process = $this->runHostBuild(
             static fn (HostBuilder $builder): array => $builder->phpBuildArgv($account, $image, $script, $appRoot, $withCache, $manifest),
             self::PHP_BUILD_TIMEOUT_SECONDS
@@ -1360,8 +1381,30 @@ class HostCompile
         if (! $process->isSuccessful()) {
             throw $this->hostBuildFailure($process, 'Host PHP build failed');
         }
+    }
 
-        $logger?->ok('PHP dependencies resolved on host');
+    /**
+     * The build again from composer.json alone when composer install refused a composer.lock the manifest has moved
+     * past: the lock is not copied beside the runtime manifest and require-dev is dropped as it is for a project that
+     * commits no lock, so Composer resolves the dependencies composer.json declares. The checkout keeps its lock.
+     */
+    private function resolveWithoutStaleComposerLock(
+        ?DeployLogger $logger,
+        EngineAccount $account,
+        string $image,
+        string $install,
+        string $build,
+        bool $hasComposer,
+        string $appRoot,
+        bool $withCache
+    ): void {
+        $manifest = $this->runtimeComposerManifest($account->projectDir(), $appRoot, true);
+        $script = $this->phpBuildScript($install, $build, $hasComposer, $appRoot, $manifest, true);
+        $logger?->warn(
+            'The committed composer.lock is out of date with composer.json, so composer install refused it; '
+            .'resolving dependencies from composer.json instead'
+        );
+        $this->runPhpHostBuild($account, $image, $script, $appRoot, $withCache, $manifest);
     }
 
     /**
@@ -1373,16 +1416,17 @@ class HostCompile
         string $build,
         bool $hasComposer,
         string $appRoot,
-        ?string $manifest
+        ?string $manifest,
+        bool $withoutLock = false
     ): string {
         return PhpHostBuild::script(
             $install,
             $build,
             $hasComposer,
             $this->targetPhpMinor($appRoot),
-            $this->lockPhpContradicted($appRoot),
+            ! $withoutLock && $this->lockPhpContradicted($appRoot),
             $manifest !== null,
-            $manifest !== null && $this->mirrorsRuntimeLock($appRoot),
+            $manifest !== null && ! $withoutLock && $this->mirrorsRuntimeLock($appRoot),
             $this->projectComposerJson($appRoot)
         );
     }
@@ -1485,7 +1529,7 @@ class HostCompile
      * The engine's runtime manifest written beside the app_root's composer.json, by its relative name; null
      * without a composer.json or a write, and Composer then reads composer.json with `--no-plugins`.
      */
-    private function runtimeComposerManifest(string $projectDir, string $appRoot = ''): ?string
+    private function runtimeComposerManifest(string $projectDir, string $appRoot = '', bool $withoutLock = false): ?string
     {
         $appDir = rtrim($projectDir.'/'.trim($appRoot, '/'), '/');
         $files = $this->project->projectTree();
@@ -1495,9 +1539,9 @@ class HostCompile
             return null;
         }
 
-        $composerLock = $files->readIn($appDir, 'composer.lock');
+        $composerLock = $withoutLock ? null : $files->readIn($appDir, 'composer.lock');
         $runtime = PhpHostBuild::runtimeManifest($composerJson, $composerLock);
-        if ($runtime === null || ! $this->writeRuntimeManifest($appDir, $runtime, $composerLock)) {
+        if ($runtime === null || ! $this->writeRuntimeManifest($appDir, $runtime, $composerLock, $withoutLock)) {
             return null;
         }
 
@@ -1508,7 +1552,7 @@ class HostCompile
      * The lock is copied beside the manifest every time: Composer looks for the lock named after the manifest,
      * and would otherwise resolve the whole graph remotely.
      */
-    private function writeRuntimeManifest(string $appDir, string $runtime, ?string $composerLock): bool
+    private function writeRuntimeManifest(string $appDir, string $runtime, ?string $composerLock, bool $withoutLock = false): bool
     {
         $filesystem = $this->project->system()->filesystem();
         $chown = $this->project->userModel()->getChownString();
@@ -1525,6 +1569,10 @@ class HostCompile
                     $composerLock,
                     $chown,
                     '644'
+                );
+            } elseif ($withoutLock && $filesystem->fileExists($appDir.'/'.PhpHostBuild::RUNTIME_LOCK_FILE)) {
+                $this->project->system()->exec(
+                    Privileged::files()->removeIfExists($appDir.'/'.PhpHostBuild::RUNTIME_LOCK_FILE)
                 );
             }
         } catch (\Exception $e) {
