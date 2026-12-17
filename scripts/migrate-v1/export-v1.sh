@@ -11,6 +11,7 @@ set -euo pipefail
 
 OUT=${1:-/opt/panelalpha/migration/v1}
 ENGINE=/opt/panelalpha/shared-hosting
+HERE=$(cd "$(dirname "$0")" && pwd)
 ASIDE=/opt/panelalpha/shared-hosting-v1
 VOLUMES="core-storage database-core-data database-users-data"
 SYSTEM_USERS="'root','mariadb.sys','healthcheck','mysql',''"
@@ -32,17 +33,8 @@ CORE_DB=shared-hosting-database-core-1
 SITES_DB=shared-hosting-database-users-1
 core_sql() { docker exec -e MYSQL_PWD="$CORE_PASS" "$CORE_DB" mariadb -ucore core -N -B -r "$@"; }
 sites_sql() { docker exec -e MYSQL_PWD="$SITES_PASS" "$SITES_DB" mariadb -uroot -N -B -r "$@"; }
-# Row count and CHECKSUM TABLE of every table in the given databases, one line each.
-table_checksums() { # <database list file>
-    while read -r db; do
-        sites_sql -e "SELECT table_name FROM information_schema.tables WHERE table_schema='$db' AND table_type='BASE TABLE' ORDER BY 1" </dev/null |
-            while read -r t; do
-                printf '%s\t%s\t%s\t%s\n' "$db" "$t" \
-                    "$(sites_sql -e "SELECT COUNT(*) FROM \`$db\`.\`$t\`" </dev/null)" \
-                    "$(sites_sql -e "CHECKSUM TABLE \`$db\`.\`$t\` EXTENDED" </dev/null | cut -f2)"
-            done
-    done <"$1"
-}
+# shellcheck source=table-checksums.sh
+. "$HERE/table-checksums.sh"
 
 core_sql -e 'SELECT 1' >/dev/null || die "cannot reach the core database"
 sites_sql -e 'SELECT 1' >/dev/null || die "cannot reach the tenant database server"

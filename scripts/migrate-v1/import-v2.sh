@@ -26,17 +26,8 @@ SITES_DB=$(container 'shared-hosting-(sites-db|database-users)-1')
 [ -n "$CORE" ] && [ -n "$SITES_DB" ] || die "core or sites-db is not running"
 SITES_PASS=$(grep '^USERS_MYSQL_ROOT_PASSWORD=' "$ENGINE/.env" | cut -d= -f2-)
 sites_sql() { docker exec -i -e MYSQL_PWD="$SITES_PASS" "$SITES_DB" mariadb -uroot -N -B -r "$@"; }
-# Row count and CHECKSUM TABLE of every table in the given databases, one line each.
-table_checksums() { # <database list file>
-    while read -r db; do
-        sites_sql -e "SELECT table_name FROM information_schema.tables WHERE table_schema='$db' AND table_type='BASE TABLE' ORDER BY 1" </dev/null |
-            while read -r t; do
-                printf '%s\t%s\t%s\t%s\n' "$db" "$t" \
-                    "$(sites_sql -e "SELECT COUNT(*) FROM \`$db\`.\`$t\`" </dev/null)" \
-                    "$(sites_sql -e "CHECKSUM TABLE \`$db\`.\`$t\` EXTENDED" </dev/null | cut -f2)"
-            done
-    done <"$1"
-}
+# shellcheck source=table-checksums.sh
+. "$HERE/table-checksums.sh"
 
 artisan() { docker exec "$CORE" php /var/www/html/artisan "$@"; }
 ACCOUNTS=$(cat "$IN/accounts.txt")

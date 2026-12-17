@@ -34,6 +34,8 @@ SITES_PASS=$(grep '^USERS_MYSQL_ROOT_PASSWORD=' "$ENGINE/.env" | cut -d= -f2-)
 printf 'core=%s core_db=%s sites_db=%s\n' "$CORE" "$CORE_DB" "$SITES_DB" >&3
 
 sites_sql() { docker exec -e MYSQL_PWD="$SITES_PASS" "$SITES_DB" mariadb -uroot -B "$@"; }
+# shellcheck source=table-checksums.sh
+. "$(cd "$(dirname "$0")" && pwd)/table-checksums.sh"
 # Core's own data: MySQL on Engine 1.0, SQLite on 2.x. Both print raw tab-separated rows with a header line.
 CORE_SQLITE=/var/www/html/storage/database/core.sqlite
 if [ -n "$CORE_DB" ]; then
@@ -92,15 +94,7 @@ done <"$OUT/core/tables.txt"
 
 # --- tenant databases: tables, exact row counts, checksums, accounts and grants
 sites_sql -N -e "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ('mysql','sys','performance_schema','information_schema') ORDER BY 1" >"$OUT/sites-db/databases.txt"
-: >"$OUT/sites-db/tables.tsv"
-while read -r db; do
-    sites_sql -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema='$db' AND table_type='BASE TABLE' ORDER BY 1" |
-        while read -r t; do
-            rows=$(sites_sql -N -e "SELECT COUNT(*) FROM \`$db\`.\`$t\`")
-            sum=$(sites_sql -N -e "CHECKSUM TABLE \`$db\`.\`$t\` EXTENDED" | awk '{print $2}')
-            printf '%s\t%s\t%s\t%s\n' "$db" "$t" "$rows" "$sum"
-        done >>"$OUT/sites-db/tables.tsv"
-done <"$OUT/sites-db/databases.txt"
+table_checksums "$OUT/sites-db/databases.txt" >"$OUT/sites-db/tables.tsv"
 sites_sql -N -e "SELECT user, host FROM mysql.user WHERE user NOT IN ('root','mariadb.sys','healthcheck','') ORDER BY 1,2" >"$OUT/sites-db/users.txt"
 while read -r u h; do
     sites_sql -N -e "SHOW GRANTS FOR '$u'@'$h'" | sed -E "s/IDENTIFIED BY PASSWORD '[^']+'/IDENTIFIED BY PASSWORD '<hash>'/"
