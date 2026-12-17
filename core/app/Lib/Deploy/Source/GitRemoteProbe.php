@@ -52,6 +52,12 @@ class GitRemoteProbe
         ],
     ];
 
+    /**
+     * Git's own line under a forge's bare `remote: not found`. Quoted and anchored on "repository" so that
+     * "remote branch ... not found" stays out.
+     */
+    private const MISSING_REPOSITORY_LINE = "/repository '[^'\\n]+' not found/";
+
     public function __construct(
         private readonly int $timeout = self::TIMEOUT_SECONDS,
         private readonly int $attempts = self::ATTEMPTS,
@@ -628,6 +634,9 @@ class GitRemoteProbe
 
     private function matches(string $stderr, string $outcome): bool
     {
+        if ($outcome === 'missing' && preg_match(self::MISSING_REPOSITORY_LINE, $stderr) === 1) {
+            return true;
+        }
         foreach (self::SIGNATURES[$outcome] as $needle) {
             if (str_contains($stderr, $needle)) {
                 return true;

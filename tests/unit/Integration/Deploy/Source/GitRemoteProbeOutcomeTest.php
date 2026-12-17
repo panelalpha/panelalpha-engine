@@ -44,6 +44,8 @@ class GitRemoteProbeOutcomeTest extends TestCase
         $timedOut = ['timedOut' => true, 'ok' => false, 'stderr' => ''];
         $refused = static fn (string $stderr): array => ['timedOut' => false, 'ok' => false, 'stderr' => $stderr];
         $reset = $refused("fatal: unable to access 'https://example.test/o/r.git/': Recv failure: Connection reset by peer");
+        // A forge that answers a gone or private repository with a bare 404 leaves only git's own line to go on.
+        $gone = $refused("remote: Not Found\nfatal: repository 'https://example.test/o/r.git/' not found");
 
         return [
             'timed out twice' => [$timedOut, null, 2, 'unchecked', 2, [
@@ -84,6 +86,21 @@ class GitRemoteProbeOutcomeTest extends TestCase
                 'field' => 'git_repo',
                 'code' => 'git_repo_not_found',
                 'message' => 'No such repository on example.test, or the token cannot see it.',
+            ]],
+            'gone repository with token' => [$gone, 'tok', 2, 'refused', 1, [
+                'field' => 'git_repo',
+                'code' => 'git_repo_not_found',
+                'message' => 'No such repository on example.test, or the token cannot see it.',
+            ]],
+            'gone repository without token' => [$gone, null, 2, 'refused', 1, [
+                'field' => 'git_repo',
+                'code' => 'git_repo_requires_token',
+                'message' => 'This repository is private, or does not exist. Send a token that can read it, or check the address.',
+            ]],
+            'a missing branch is not a missing repository' => [$refused("fatal: Remote branch 'main' not found in upstream origin"), 'tok', 2, 'refused', 1, [
+                'field' => 'git_repo',
+                'code' => 'git_repo_unreadable',
+                'message' => "The repository could not be read: fatal: Remote branch 'main' not found in upstream origin",
             ]],
             'connection reset twice' => [$reset, null, 2, 'unchecked', 2, [
                 'field' => 'git_repo',
