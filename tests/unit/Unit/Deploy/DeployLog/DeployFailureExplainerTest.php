@@ -657,6 +657,32 @@ OUT;
         $this->assertStringContainsString('Dockerfile that installs the frontend dependencies', $match['message']);
     }
 
+    /**
+     * gitjobs: its own `build.rs` needs the Tailwind CSS CLI (`which("tailwindcss")`) and bails with a plain
+     * `Error:` line, no panic, so the generic rule left the cause out of the message.
+     */
+    public function test_a_build_script_that_needs_a_tool_outside_the_image_names_it(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `gitjobs-server v0.0.1 (/app/gitjobs-server)`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/gitjobs-server/893fa2baa23821c3/out/build_script_build` (exit status: 1)
+        --- stdout
+        cargo:rerun-if-changed=static
+        cargo:rerun-if-changed=templates
+        --- stderr
+        Error: tailwindcss not found in PATH (required)
+        warning: build failed, waiting for other jobs to finish...
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-tool-not-found', $match['rule'] ?? null);
+        $this->assertStringContainsString("The project's Rust crate `gitjobs-server v0.0.1 (/app/gitjobs-server)`", $match['message']);
+        $this->assertStringContainsString('runs `tailwindcss` in its build script', $match['message']);
+        $this->assertStringContainsString('Dockerfile that installs `tailwindcss`', $match['message']);
+    }
+
     /** opanel's pumpkin assets, which panic on a frontend dependency before Cargo runs. */
     public function test_a_missing_frontend_dependency_points_at_the_frontend_build(): void
     {

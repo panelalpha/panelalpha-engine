@@ -61,6 +61,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'rust-build-script-system-library',
             'rust-build-script-pyo3-config-missing',
             'rust-build-script-frontend-not-built',
+            'rust-build-script-tool-not-found',
             'rust-build-script-failed',
             'rust-link-system-library',
             'rust-manifest-target-missing',

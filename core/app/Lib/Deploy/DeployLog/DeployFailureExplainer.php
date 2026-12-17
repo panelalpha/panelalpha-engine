@@ -1862,6 +1862,25 @@ class DeployFailureExplainer
                         .'files if the project looks for them in the checkout.',
             ],
 
+            // A build script that checks for a program of its own (`which("tailwindcss")` and bails with
+            // `Error: tailwindcss not found in PATH (required)`): the generic rule quotes only a panic, so this
+            // failure named no cause at all.
+            'rust-build-script-tool-not-found' => [
+                '/failed to run custom build command for `([^`]+)`(?:(?!failed to run custom build command)[\s\S])*?'
+                    .'^[ \t]*(?:Error:[ \t]*)?([A-Za-z0-9_.+-]+) not found in PATH\b/mi',
+                static function (array $m): string {
+                    $crate = preg_match('/\(\/[^)]*\)\s*$/', $m[1]) === 1
+                        ? "The project's Rust crate `{$m[1]}`"
+                        : "The Rust dependency `{$m[1]}`";
+                    $tool = $m[2];
+
+                    return "{$crate} runs `{$tool}` in its build script, and the Rust build image does not carry it: "
+                        .'a host build runs as the account and cannot install it. Deploy the project from a Dockerfile '
+                        ."that installs `{$tool}` before `cargo build`, or change the project's build script so it does "
+                        .'not need it. The full output is in the deploy log.';
+                },
+            ],
+
             'rust-build-script-failed' => [
                 '/error: failed to run custom build command for `([^`]+)`/',
                 static function (array $m, string $output = ''): string {
