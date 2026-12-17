@@ -218,15 +218,7 @@ class ImageSeeding
         if ($operatorRefs === null || $operatorRefs === [] || ! $fs->fileExists($composePath)) {
             return [];
         }
-        $read = static function (string $path) use ($fs): ?string {
-            try {
-                $contents = $fs->fileExists($path) ? $fs->fileGetContents($path) : null;
-            } catch (\Throwable) {
-                return null;
-            }
-
-            return is_string($contents) ? $contents : null;
-        };
+        $read = $this->projectFileReader();
 
         return OperatorBaseImages::neededBy(
             $composePath,
@@ -235,6 +227,47 @@ class ImageSeeding
             $read,
             $this->activeProfiles(dirname($composePath).'/.env')
         );
+    }
+
+    /**
+     * Our own images the compose file's builds start FROM: the shared Ruby, Python or PHP base a generated Dockerfile
+     * names. The strategy picked it while the account held it, and the reclaim before a build (or after ENOSPC) then
+     * prunes every image no container uses; the framework preload knows only the stock image it was built from, so
+     * without this BuildKit asks Docker Hub for a tag that was never published there.
+     */
+    public function preloadBuiltBases(string $composePath): void
+    {
+        if (! $this->inner->dind()->system()->filesystem()->fileExists($composePath)) {
+            return;
+        }
+        $read = $this->projectFileReader();
+        $bases = OperatorBaseImages::buildBases(
+            $composePath,
+            (string) $read($composePath),
+            $read,
+            $this->activeProfiles(dirname($composePath).'/.env')
+        );
+        foreach ($bases as $image) {
+            if (BuiltImage::isOurs($image) && ImageTransfer::isSafeImageRef($image)) {
+                $this->ensure($image);
+            }
+        }
+    }
+
+    /** @return \Closure(string): ?string an absolute path to its contents, null when missing or unreadable */
+    private function projectFileReader(): \Closure
+    {
+        $fs = $this->inner->dind()->system()->filesystem();
+
+        return static function (string $path) use ($fs): ?string {
+            try {
+                $contents = $fs->fileExists($path) ? $fs->fileGetContents($path) : null;
+            } catch (\Throwable) {
+                return null;
+            }
+
+            return is_string($contents) ? $contents : null;
+        };
     }
 
     /**

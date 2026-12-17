@@ -39,6 +39,7 @@ use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Generation\CheckoutAside;
 use App\System\Project\Dind\Generation\RoutingSnapshot;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
+use App\System\Project\Dind\Inner\ImageSeeding;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
@@ -1264,7 +1265,8 @@ final class AppLauncher
 
     /**
      * Reclaims first, since its prune removes every image no container uses, including a base just fetched
-     * that Docker Hub does not have (panelalpha/*); the preloads then put back what the run file names.
+     * that Docker Hub does not have (panelalpha/*); the preloads then put back what the run file names, and the
+     * shared base its generated Dockerfile starts FROM ({@see ImageSeeding::preloadBuiltBases()}).
      *
      * @throws \Exception
      */

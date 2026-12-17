@@ -117,6 +117,31 @@ class OperatorBaseImagesTest extends TestCase
         $this->assertSame([], $needed);
     }
 
+    public function test_every_base_the_active_builds_start_from_is_listed_whoever_publishes_it(): void
+    {
+        $compose = <<<'YAML'
+            services:
+              app:
+                build:
+                  context: .
+                  dockerfile: panelalpha.Dockerfile
+              assets:
+                build:
+                  dockerfile_inline: |
+                    FROM node:22
+              debug:
+                profiles: [debug]
+                build: ./debug
+            YAML;
+
+        $bases = OperatorBaseImages::buildBases(self::COMPOSE_PATH, $compose, $this->files([
+            '/home/demo/project/panelalpha.Dockerfile' => "FROM panelalpha/ruby:3.4.5-slim-trixie-paa8965b04 AS base\nFROM base\n",
+            '/home/demo/project/debug/Dockerfile' => "FROM tools:1\n",
+        ]), []);
+
+        $this->assertSame(['panelalpha/ruby:3.4.5-slim-trixie-paa8965b04', 'node:22'], $bases);
+    }
+
     /**
      * @param  array<string, string>  $files
      * @return callable(string): ?string

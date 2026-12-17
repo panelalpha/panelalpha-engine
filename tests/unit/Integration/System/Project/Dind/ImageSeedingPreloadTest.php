@@ -2,7 +2,9 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\Lib\Deploy\CacheManager\BuiltImage;
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
+use App\Lib\Deploy\CacheManager\RubyBaseImage;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Engine\ImageStore;
@@ -331,6 +333,57 @@ class ImageSeedingPreloadTest extends TestCase
         $this->seeding()->preloadOperatorBases(self::COMPOSE);
 
         $this->assertSame([], $this->scripts);
+    }
+
+    public function test_the_shared_ruby_base_a_generated_dockerfile_names_is_put_back_from_the_stores(): void
+    {
+        $tag = $this->rubyBase();
+        $this->files[self::COMPOSE] = $this->generatedBuild();
+        $this->files['/home/demo/project/panelalpha.Dockerfile'] = "FROM {$tag} AS base\nENV BUNDLE_DEPLOYMENT=1\nFROM base\n";
+
+        $this->seeding()->preloadBuiltBases(self::COMPOSE);
+
+        $this->assertSame(["seed {$tag} ours"], $this->scripts);
+        $this->assertContains($tag, $this->present);
+    }
+
+    public function test_a_shared_base_the_account_still_holds_is_not_fetched_again(): void
+    {
+        $tag = $this->rubyBase();
+        $this->present = [$tag];
+        $this->files[self::COMPOSE] = $this->generatedBuild();
+        $this->files['/home/demo/project/panelalpha.Dockerfile'] = "FROM {$tag} AS base\n";
+
+        $this->seeding()->preloadBuiltBases(self::COMPOSE);
+
+        $this->assertSame([], $this->scripts);
+        $this->assertSame([], $this->logged);
+    }
+
+    public function test_a_build_from_a_public_image_leaves_it_to_the_other_preloads(): void
+    {
+        $this->files[self::COMPOSE] = $this->generatedBuild();
+        $this->files['/home/demo/project/panelalpha.Dockerfile'] = "FROM ruby:3.4.5-slim-trixie AS base\n";
+
+        $this->seeding()->preloadBuiltBases(self::COMPOSE);
+        $this->seeding()->preloadBuiltBases('/home/demo/project/missing.yml');
+
+        $this->assertSame([], $this->scripts);
+        $this->assertSame([], $this->logged);
+    }
+
+    private function rubyBase(): string
+    {
+        $tag = RubyBaseImage::tag('ruby:3.4.5-slim-trixie', ['libpq-dev']);
+        $this->assertNotNull($tag);
+        $this->assertTrue(BuiltImage::isOurs($tag));
+
+        return $tag;
+    }
+
+    private function generatedBuild(): string
+    {
+        return "services:\n  app:\n    build:\n      context: .\n      dockerfile: panelalpha.Dockerfile\n";
     }
 
     public function test_the_ports_an_image_declares_come_from_the_host_store(): void

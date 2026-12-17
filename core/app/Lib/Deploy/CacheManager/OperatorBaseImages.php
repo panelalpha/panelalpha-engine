@@ -34,16 +34,38 @@ final class OperatorBaseImages
         }
 
         $needed = [];
-        foreach (DeployCompose::buildSpecs($composeYaml, $activeProfiles) as $build) {
-            foreach (self::fromRefs(self::dockerfileOf($composePath, $build, $read)) as $from) {
-                $ref = $byName[OperatorImageRef::normalize($from)] ?? null;
-                if ($ref !== null) {
-                    $needed[$ref] = true;
-                }
+        foreach (self::buildBases($composePath, $composeYaml, $read, $activeProfiles) as $from) {
+            $ref = $byName[OperatorImageRef::normalize($from)] ?? null;
+            if ($ref !== null) {
+                $needed[$ref] = true;
             }
         }
 
         return array_keys($needed);
+    }
+
+    /**
+     * Every base the compose file's active builds start `FROM`, as written, whoever publishes it: the operator's,
+     * a public one, or one of the engine's own a generated Dockerfile names.
+     *
+     * @param  callable(string): ?string  $read  an absolute path to its contents, null when unreadable
+     * @param  list<string>|null  $activeProfiles
+     * @return list<string>
+     */
+    public static function buildBases(
+        string $composePath,
+        string $composeYaml,
+        callable $read,
+        ?array $activeProfiles = null
+    ): array {
+        $bases = [];
+        foreach (DeployCompose::buildSpecs($composeYaml, $activeProfiles) as $build) {
+            foreach (self::fromRefs(self::dockerfileOf($composePath, $build, $read)) as $from) {
+                $bases[$from] = true;
+            }
+        }
+
+        return array_keys($bases);
     }
 
     /**
