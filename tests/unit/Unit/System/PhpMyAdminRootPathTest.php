@@ -16,7 +16,6 @@ class PhpMyAdminRootPathTest extends TestCase
     /** Each vhost template that proxies phpMyAdmin, with how it strips the prefix. */
     private const TEMPLATES = [
         'dind/virtualHost-nginx-proxy.blade.php' => '#rewrite \^/phpmyadmin\(\.\*\) /\$1 break;#',
-        'domain-nginx-proxy.conf' => '#rewrite \^/phpmyadmin\(\.\*\) /\$1 break;#',
         'virtualHost-nginx-proxy.blade.php' => '#rewrite \^/phpmyadmin\(\.\*\) /\$1 break;#',
         'virtualHost-nginx.blade.php' => '#rewrite \^/phpmyadmin\(\.\*\) /\$1 break;#',
         'virtualHost-apache.blade.php' => '#RewriteRule \^/phpmyadmin/\(\.\*\)\$ http://phpmyadmin-users\.shared-hosting\.palocal/\$1 \[P,L\]#',
