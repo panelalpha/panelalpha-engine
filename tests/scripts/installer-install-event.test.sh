@@ -15,11 +15,15 @@ ADDRESS=$(tn_host PUBLIC 7)
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in normalize_ref redact_repo_url installer_error_message installer_signal_name install_event_deploy_result is_panel_deploy image_ref_tag panel_install_event send_update_status post_install_events send_panel_status; do
+for fn in normalize_ref redact_repo_url installer_error_message installer_signal_name install_event_deploy_result is_panel_deploy image_ref_tag panel_install_event send_update_status post_install_events send_panel_status close_inherited_fds; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
 source "$W/funcs.sh"
+# The event is posted in the background. Each post here waits for it in the shell that started it, the pipeline's own,
+# as the stub writes what it was sent.
+eval "detached_$(declare -f post_install_events)"
+post_install_events() { detached_post_install_events; wait; }
 
 # curl keeps the event it was sent.
 mkdir -p "$W/bin"
@@ -184,6 +188,18 @@ rm -f "$W/event.json"
 send_panel_status
 check "a failed deploy-only panel update" "panel.update 1 failed" \
     "$(jq -r '.events[0] | "\(.type) \(.payload.exit_code) \(.payload.deploy_result)"' "$W/event.json")"
+
+cat >"$W/bin/curl" <<STUB
+#!/bin/bash
+sleep 3
+cat >"$W/event.json"
+STUB
+rm -f "$W/event.json"
+began=$SECONDS
+echo '{"type":"engine.install"}' | detached_post_install_events
+check "the post does not hold up the run's end" "1|no" "$((SECONDS - began < 2))|$([ -e "$W/event.json" ] && echo yes || echo no)"
+for _ in $(seq 50); do [ -s "$W/event.json" ] && break; sleep 0.1; done
+check "  and is still sent" "engine.install" "$(jq -r '.events[0].type' "$W/event.json" 2>/dev/null)"
 
 echo
 echo "$PASS passed, $FAIL failed"

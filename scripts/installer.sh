@@ -1339,18 +1339,22 @@ send_update_status() {
     } || true
 }
 
-# Reads the events as a JSON stream; nothing is sent when there are none.
+# Reads the events as a JSON stream; nothing is sent when there are none. The POST runs on its own, detached: the TLS
+# handshake with monitoring alone can take several seconds, and the run's end must not wait for it.
 post_install_events() {
     local batch
     batch=$(jq -cs '{events:.}') || return 0
     [ "$batch" != '{"events":[]}' ] || return 0
-    printf '%s' "$batch" \
-    | curl -4 -sS -X POST "https://${MONITORING_HOST}/api/v1/events" \
-        -H "Content-Type: application/json" \
-        -H "Accept: application/json" \
-        -H "User-Agent: PanelAlpha-Engine/installer" \
-        ${APP_UID:+-H} ${APP_UID:+"X-Engine-App-UID: ${APP_UID}"} \
-        -d @- >/dev/null 2>&1 || true
+    (
+        close_inherited_fds
+        printf '%s' "$batch" |
+            setsid -w curl -4 -sS --max-time 60 -X POST "https://${MONITORING_HOST}/api/v1/events" \
+                -H "Content-Type: application/json" \
+                -H "Accept: application/json" \
+                -H "User-Agent: PanelAlpha-Engine/installer" \
+                ${APP_UID:+-H} ${APP_UID:+"X-Engine-App-UID: ${APP_UID}"} \
+                -d @- || true
+    ) </dev/null >/dev/null 2>&1 &
 }
 
 # A run that only deployed the panel on an engine already up to date: the panel event alone, no engine event.
@@ -3650,6 +3654,31 @@ prepare_kept_webserver_images() { # <images prepared> <compose command...>
     done
 }
 
+# Accounts from before it leave core's network for pash-tenants, live. Already-moved and stopped ones are left alone,
+# and one that cannot move keeps working where it is, so it never fails the update. A fresh install has no project.
+move_projects_off_core_network() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:network:move --all || true
+}
+
+# What an update rewrites on every existing project; a fresh install has none, and each command costs a PHP boot.
+# One site must not take every sites-db connection. PHP errors reach a project's own file only once its ini and pool
+# carry the directives, and the PHP handlers whose files changed are restarted so they read them now. Each account's
+# stored CPU limit goes on its compose file and container, live. The config mounts apply on each container's next
+# recreate; no site restarts. Stored NAT maps for docker0 and the engine's bridges go, whether or not NAT is rebuilt.
+refresh_project_configuration() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan mysql:users:cap-connections ||
+        echo_warning "Some MySQL users may still open connections without limit; 'pae mysql:users:cap-connections' retries"
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:php-config:refresh --all || true
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:cpu-limit:apply --all || true
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:domain-config:refresh --all ||
+        echo_warning "Could not rewrite the domain vhosts of every PHP hosting project; 'pae projects:domain-config:refresh --all' retries"
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:wp-config:restrict --all ||
+        echo_warning "Could not restrict the wp-config.php of every PHP hosting project; 'pae projects:wp-config:restrict --all' retries"
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:config-mounts:restrict --all ||
+        echo_warning "Could not make the config mounts of every PHP hosting project read-only; 'pae projects:config-mounts:restrict --all' retries"
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:nat:prune || true
+}
+
 install_panelalpha_engine() {
 
     PUBLIC_HOST=$(ip route get 8.8.8.8 | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
@@ -3832,38 +3861,20 @@ EOF
     resume_core_background
     ensure_default_backup_store
     update_recipes
-    # Accounts from before it leave core's network for pash-tenants,
-    # live. Already-moved and stopped ones are left alone, and one that cannot
-    # move keeps working where it is, so it never fails the update.
-    echo_info "Bringing every project's configuration up to date"
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:network:move --all || true
+    if [ "$ENGINE_OP" = update ]; then
+        echo_info "Bringing every project's configuration up to date"
+        move_projects_off_core_network
+    fi
     # With the accounts off core's network, the sites database's root signs in from there only, not from
     # pash-tenants, where every account reaches it.
     bash /opt/panelalpha/shared-hosting/scripts/restrict-sites-db-root.sh /opt/panelalpha/shared-hosting/docker-compose.yml ||
         echo_warning "The sites database's root may still sign in from the accounts' network; the update retries it"
-    # one site must not take every sites-db connection
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan mysql:users:cap-connections ||
-        echo_warning "Some MySQL users may still open connections without limit; 'pae mysql:users:cap-connections' retries"
-    # PHP errors reach a project's own file only once its ini and pool carry the
-    # directives; accounts from before that are rewritten here, and the PHP
-    # handlers whose files changed are restarted so they read them now.
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:php-config:refresh --all || true
-    # Puts each account's stored CPU limit on its compose file and container, live.
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:cpu-limit:apply --all || true
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:domain-config:refresh --all ||
-        echo_warning "Could not rewrite the domain vhosts of every PHP hosting project; 'pae projects:domain-config:refresh --all' retries"
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:wp-config:restrict --all ||
-        echo_warning "Could not restrict the wp-config.php of every PHP hosting project; 'pae projects:wp-config:restrict --all' retries"
-    # Applies on each container's next recreate; no site restarts.
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:config-mounts:restrict --all ||
-        echo_warning "Could not make the config mounts of every PHP hosting project read-only; 'pae projects:config-mounts:restrict --all' retries"
+    [ "$ENGINE_OP" != update ] || refresh_project_configuration
     # Exim listens on docker0's gateway, which differs per host (bip, or a
     # 172.17 clash), and on pash-tenants' gateway, the PA_SMTP_HOST container
     # projects get, and relays for pash-tenants; all are read from Docker.
     service_deferred mail ||
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:exim:rebuild --networks || true
-    # Stored NAT maps for docker0 and the engine's bridges go, whether or not NAT is rebuilt.
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:nat:prune || true
     if [ "$ENABLE_NAT" = 1 ]; then
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:nat:build --replace-default-ipv4 || true
     fi
@@ -4107,9 +4118,11 @@ post_install_config() {
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:set email "$INSTALL_EMAIL" >/dev/null \
             || echo_warning "Could not record the email setting"
     fi
-    # Register notification email + probe URL with monitoring (best-effort).
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan telemetry:enable >/dev/null 2>&1 \
-        || echo_warning "Could not sync telemetry preferences to monitoring"
+    # Register notification email + probe URL with monitoring (best-effort), detached so the run's end does not wait.
+    (
+        close_inherited_fds
+        exec setsid docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan telemetry:enable
+    ) </dev/null >/dev/null 2>&1 &
     # Build the shared PHP base images now, in the background: without this the
     # ~150s per PHP minor is paid by whichever customer deploys that minor first.
     bash /opt/panelalpha/shared-hosting/scripts/prewarm-images.sh || echo_warning "Could not start image prewarm"

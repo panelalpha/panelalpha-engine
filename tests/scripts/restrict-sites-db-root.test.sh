@@ -122,8 +122,10 @@ check "and it is not an error" "0" "$(cat "$W/status")"
 # The installer runs it on every install and update, once the accounts have left core's network.
 install=$(sed -n '/^install_panelalpha_engine() {/,/^}$/p' "$ROOT/scripts/installer.sh")
 check "install_panelalpha_engine restricts root after the accounts moved to pash-tenants" \
-    "project:network:move restrict-sites-db-root.sh" \
-    "$(grep -oE 'project:network:move|restrict-sites-db-root\.sh' <<<"$install" | tr '\n' ' ' | sed 's/ $//')"
+    "move_projects_off_core_network restrict-sites-db-root.sh" \
+    "$(grep -oE 'move_projects_off_core_network|restrict-sites-db-root\.sh' <<<"$install" | tr '\n' ' ' | sed 's/ $//')"
+check "  on a fresh install too, which moves and refreshes no project, having none" "1|1|1" \
+    "$(grep -c '^    bash /opt/panelalpha/shared-hosting/scripts/restrict-sites-db-root.sh' <<<"$install")|$(grep -B2 '^        move_projects_off_core_network$' <<<"$install" | grep -c '^    if \[ "\$ENGINE_OP" = update \]; then$')|$(grep -c '^    \[ "\$ENGINE_OP" != update \] || refresh_project_configuration$' <<<"$install")"
 
 echo
 echo "restrict-sites-db-root: ${PASS} passed, ${FAIL} failed"

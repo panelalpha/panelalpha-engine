@@ -192,11 +192,11 @@ expect_order() { # expect_order <label> <file> <regex 1> <regex 2> <regex 3>
 expect_order "the bootstrap clears them once core is up, before the migrations" \
     "$SCRIPT_DIR/bootstrap-from-source.sh" '^wait_for_database$' '^clear_cached_bootstrap_files$' '^update_core_state$'
 expect_order "installer.sh clears them before the migrations that follow 'up'" \
-    "$SCRIPT_DIR/installer.sh" 'artisan optimize:clear' 'artisan migrate --force' 'artisan project:network:move --all'
+    "$SCRIPT_DIR/installer.sh" 'artisan optimize:clear' 'artisan migrate --force' '^ +move_projects_off_core_network$'
 
 # Stored NAT maps go after the migrations and before an --enable-nat rebuild.
-expect_order "installer.sh prunes the NAT maps after the migrations, before a NAT rebuild" \
-    "$SCRIPT_DIR/installer.sh" 'artisan migrate --force' 'artisan system:nat:prune \|\| true$' 'artisan system:nat:build'
+expect_order "installer.sh prunes the NAT maps (refresh_project_configuration) after the migrations, before a NAT rebuild" \
+    "$SCRIPT_DIR/installer.sh" 'artisan migrate --force' '\|\| refresh_project_configuration$' 'artisan system:nat:build'
 expect_order "the bootstrap prunes the NAT maps after the migrations" \
     "$SCRIPT_DIR/bootstrap-from-source.sh" 'core_artisan migrate --force' 'core_artisan system:exim:rebuild' 'core_artisan system:nat:prune'
 
@@ -209,6 +209,8 @@ expect_check() { # expect_check <label> <command...>
         failures=$((failures + 1))
     fi
 }
+expect_check "refresh_project_configuration prunes the NAT maps" \
+    grep -q 'artisan system:nat:prune || true$' <(sed -n '/^refresh_project_configuration() {/,/^}$/p' "$SCRIPT_DIR/installer.sh")
 expect_check "the bootstrap copies nothing with cp -n" \
     bash -c "! grep -nE '^[^#]*\bcp -[A-Za-z]*n\b' '$SCRIPT_DIR/bootstrap-from-source.sh'"
 eval "$(sed -n '/^copy_missing() {/,/^}/p' "$SCRIPT_DIR/bootstrap-from-source.sh")"
