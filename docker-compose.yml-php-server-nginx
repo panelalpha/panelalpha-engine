@@ -7,7 +7,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-nginx
-    image: ghcr.io/panelalpha/app-nginx:v2.5.2
+    image: ghcr.io/panelalpha/app-nginx:v2.5.3
     pull_policy: missing
     labels:
       - com.panelalpha.php-server=nginx
