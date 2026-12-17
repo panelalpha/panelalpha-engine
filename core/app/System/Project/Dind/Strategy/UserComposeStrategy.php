@@ -4,6 +4,7 @@ namespace App\System\Project\Dind\Strategy;
 
 use App\Lib\Deploy\CacheManager\RegistryImageConfig;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
+use App\Lib\Deploy\Compose\BuiltImageTags;
 use App\Lib\Deploy\Compose\ComposeBuilds;
 use App\Lib\Deploy\Compose\ComposeExtends;
 use App\Lib\Deploy\Compose\ComposeFileInspector;
@@ -152,6 +153,7 @@ class UserComposeStrategy
         $parsed = $this->withFallbackDockerfiles($parsed, $projectDir, $logger);
         $parsed = $this->withLocalImageBuilds($parsed, $composePath, $projectDir, $env, $logger);
         $parsed = $this->withMovedImages($parsed, $env, $logger);
+        $parsed = $this->withBuiltImageTags($parsed, $env, $logger);
         $parsed = $this->withBuildCaches($parsed, $projectDir);
         $parsed = $this->hostingReady($parsed, $composePath, $projectDir, $chown, $logger, $replaced, $env);
         $parsed = $this->withAppEnvFile($parsed, $replaced);
@@ -335,6 +337,24 @@ class UserComposeStrategy
         $result = MovedImages::apply($parsed['services'], $env, $this->imagePublished(...));
         foreach ($result['moved'] as $moved) {
             $logger?->info(MovedImages::line($moved));
+        }
+        $parsed['services'] = $result['services'];
+
+        return $parsed;
+    }
+
+    /**
+     * A build tagged with a reference an unset variable left incomplete gets a tag docker accepts ({@see BuiltImageTags}).
+     *
+     * @param  array<string, mixed>  $parsed
+     * @param  array<string, list<?string>>  $env
+     * @return array<string, mixed>
+     */
+    private function withBuiltImageTags(array $parsed, array $env, ?DeployLogger $logger): array
+    {
+        $result = BuiltImageTags::apply($parsed['services'], $env);
+        foreach ($result['retagged'] as $retagged) {
+            $logger?->info(BuiltImageTags::line($retagged));
         }
         $parsed['services'] = $result['services'];
 

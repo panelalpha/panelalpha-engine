@@ -41,6 +41,20 @@ class ComposeImageRefsTest extends TestCase
         $this->assertStringContainsString('OIOIOI_VERSION', $unusable[0]['reason']);
     }
 
+    /** ethlance: `${DOCKER_REGISTRY}/ethlance-server:latest` with the registry unset. */
+    public function test_an_empty_registry_is_named_with_the_variable(): void
+    {
+        $yaml = "services:\n  server:\n    image: \${DOCKER_REGISTRY}/ethlance-server:latest\n";
+
+        $unusable = ComposeImageRefs::unusable($yaml, []);
+
+        $this->assertSame('/ethlance-server:latest', $unusable[0]['resolved']);
+        $this->assertSame(
+            'a part of its name before a "/" is empty because DOCKER_REGISTRY is not set in the project\'s environment',
+            $unusable[0]['reason']
+        );
+    }
+
     public function test_a_digest_placeholder_is_not_a_digest(): void
     {
         $yaml = "services:\n  binaries:\n"

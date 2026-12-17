@@ -332,6 +332,21 @@ class UserComposeStrategyTest extends TestCase
         $this->assertArrayHasKey('deemix-config-path', $run['volumes']);
     }
 
+    /** scratchpads2: `image: …varnish:${TAG}` beside a `build:`, TAG unset, was refused by docker as a tag. */
+    public function test_a_build_tagged_from_an_unset_variable_gets_a_whole_tag_in_the_run_file(): void
+    {
+        $clientPath = self::PROJECT_DIR . '/docker-compose.yml';
+        $system = $this->stubbedSystem([$clientPath => "services:\n  varnish:\n    image: naturalhistorymuseum/scratchpads.varnish:\${TAG}\n"
+            . "    build:\n      context: .\n      dockerfile_inline: FROM varnish\n    ports:\n      - 8080:80\n"]);
+
+        (new UserComposeStrategy($this->stubbedDind($system, $clientPath)))->refreshRunFile(self::PROJECT_DIR, '1001:1001');
+
+        $run = Yaml::parse($this->copiedTo[self::PROJECT_DIR . '/' . EngineArtifacts::RUN_COMPOSE]);
+        $this->assertSame('naturalhistorymuseum/scratchpads.varnish:latest', $run['services']['varnish']['image']);
+        $this->assertSame("services:\n  varnish:\n    image: naturalhistorymuseum/scratchpads.varnish:\${TAG}\n"
+            . "    build:\n      context: .\n      dockerfile_inline: FROM varnish\n    ports:\n      - 8080:80\n", $system->filesystem()->fileGetContents($clientPath));
+    }
+
     public function test_the_clients_override_is_layered_as_a_hardened_copy_and_left_untouched(): void
     {
         $clientPath = self::PROJECT_DIR . '/docker-compose.yml';

@@ -43,20 +43,32 @@ final class ComposeImageRefs
                 continue;
             }
 
-            $resolved = self::resolved(trim($declared), $env);
-            if ($resolved === null || ImageTransfer::isSafeImageRef(self::normalized($resolved))) {
+            $judged = self::judge(trim($declared), $env);
+            if ($judged === null) {
                 continue;
             }
 
-            $unusable[] = [
-                'service' => (string) $name,
-                'image' => trim($declared),
-                'resolved' => $resolved,
-                'reason' => self::reason($resolved, trim($declared), $env),
-            ];
+            $unusable[] = ['service' => (string) $name, 'image' => trim($declared)] + $judged;
         }
 
         return $unusable;
+    }
+
+    /**
+     * One `image:` value as compose runs it, when docker would refuse it; null when it is usable or the engine cannot
+     * tell ({@see resolved()}).
+     *
+     * @param  array<string, list<?string>|string>  $env  as {@see ComposeInterpolation::candidates()} takes it
+     * @return array{resolved: string, reason: string}|null
+     */
+    public static function judge(string $declared, array $env): ?array
+    {
+        $resolved = self::resolved($declared, $env);
+        if ($resolved === null || ImageTransfer::isSafeImageRef(self::normalized($resolved))) {
+            return null;
+        }
+
+        return ['resolved' => $resolved, 'reason' => self::reason($resolved, $declared, $env)];
     }
 
     /**
@@ -128,14 +140,23 @@ final class ComposeImageRefs
             return 'it is empty';
         }
         if (str_ends_with($resolved, ':')) {
-            $empty = self::emptyVariables($declared, $env);
-
-            return $empty === []
-                ? 'its tag is empty'
-                : 'its tag is empty because '.self::names($empty).' not set in the project\'s environment';
+            return self::because('its tag is empty', $declared, $env);
+        }
+        if (str_starts_with($resolved, '/') || str_contains($resolved, '//')) {
+            return self::because('a part of its name before a "/" is empty', $declared, $env);
         }
 
         return 'it is not a Docker image reference';
+    }
+
+    /**
+     * @param  array<string, list<?string>|string>  $env
+     */
+    private static function because(string $what, string $declared, array $env): string
+    {
+        $empty = self::emptyVariables($declared, $env);
+
+        return $empty === [] ? $what : $what.' because '.self::names($empty).' not set in the project\'s environment';
     }
 
     /**
