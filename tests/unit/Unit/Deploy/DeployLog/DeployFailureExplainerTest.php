@@ -5029,4 +5029,43 @@ OUT;
             $match['message'] ?? null
         );
     }
+
+    /**
+     * The account's own files fill its quota: the root broker cannot hand its relay socket to the confined docker
+     * client and answers the bare kernel error, which reached the deploy as "Failed to start app: pa-root: Disk quota
+     * exceeded" (Monitoring problem group f6e0c317931f7765). The same EDQUOT comes back from a build step writing as
+     * the account, and from `chown` of a file to it.
+     */
+    #[DataProvider('accountQuotaExceeded')]
+    public function test_an_account_at_its_quota_is_named_with_its_limit(string $output): void
+    {
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('account-quota-full', $match['rule'] ?? null);
+        $this->assertSame(
+            'The project has reached its disk limit or its file (inode) limit, so the account can take no more data '
+                .'or files and nothing could be written: the deploy stopped. Raise the project\'s disk limit or its inode '
+                .'limit, or remove files from the project, then deploy again.',
+            $match['message'] ?? null
+        );
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function accountQuotaExceeded(): array
+    {
+        return [
+            'broker relay socket' => ["Starting application (docker compose up -d)\npa-root: Disk quota exceeded\n"],
+            'chown to the account' => ["[Errno 122] Disk quota exceeded: '/run/panelalpha-compose/app-1a2b3c4d/docker.sock'"],
+            'chown in a build step' => ['chown: changing ownership of \'/app/data\': Disk quota exceeded'],
+            'extractor' => ["tar: ./project/.env: Cannot open: Disk quota exceeded"],
+        ];
+    }
+
+    /** A full host disk (ENOSPC) is the server's, not the account's quota. */
+    public function test_a_full_host_disk_keeps_the_disk_full_rule(): void
+    {
+        $match = DeployFailureExplainer::match('write /var/lib/docker/tmp/x: no space left on device (errno=28)');
+
+        $this->assertSame('disk-full', $match['rule'] ?? null);
+    }
 }

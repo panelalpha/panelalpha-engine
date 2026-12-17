@@ -1592,6 +1592,15 @@ class DeployFailureExplainer
                 static fn (): string => 'The build ran out of disk space because the server\'s disk is full. Free disk space on the server and deploy again.',
             ],
 
+            // The account's own files fill its quota: every write as the account fails with EDQUOT, the root broker
+            // handing its relay socket to the confined docker client included (dockerfiles/root-broker sandbox.Relay).
+            'account-quota-full' => [
+                '/(?:\bDisk quota exceeded\b|\bEDQUOT\b|\berrno[= ]122\b)/i',
+                static fn (): string => 'The project has reached its disk limit or its file (inode) limit, so the account can '
+                        .'take no more data or files and nothing could be written: the deploy stopped. Raise the project\'s '
+                        .'disk limit or its inode limit, or remove files from the project, then deploy again.',
+            ],
+
             'owner-id-out-of-range' => [
                 '/(?:Cannot change ownership to uid (\d+), gid (\d+)|lchown ([^\n:]+)): invalid argument/i',
                 static fn (array $m): string => (($m[1] ?? '') !== ''

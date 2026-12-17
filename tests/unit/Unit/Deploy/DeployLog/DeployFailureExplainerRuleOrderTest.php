@@ -49,6 +49,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'composer-unresolvable',
             'node-engine-mismatch',
             'disk-full',
+            'account-quota-full',
             'owner-id-out-of-range',
             'java-heap-space',
             'node-heap-space',
