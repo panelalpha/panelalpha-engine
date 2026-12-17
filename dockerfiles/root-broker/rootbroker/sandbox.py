@@ -8,6 +8,7 @@ has none.
 """
 
 import ctypes
+import errno
 import os
 import resource
 import select
@@ -20,7 +21,7 @@ import threading
 import time
 
 from . import hostns
-from .dockerapi import Unavailable
+from .dockerapi import Failed, Unavailable
 from .libc import LIBC
 from .protocol import CHUNK, exit_code
 
@@ -98,18 +99,38 @@ class Relay:
     def __init__(self, connect, account):
         self.connect = connect
         self.directory = tempfile.mkdtemp(prefix=f'{account.name}-', dir=self.run_directory())
-        self.root = os.path.join(self.directory, 'root')
-        os.mkdir(self.root, 0o755)
-        self.path = os.path.join(self.directory, 'docker.sock')
-        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.listener.bind(self.path)
-        if CONFINED:
-            os.chown(self.path, account.uid, account.gid)
-        os.chmod(self.path, 0o600)
-        self.listener.listen(64)
+        self.listener = None
+        try:
+            self.root = os.path.join(self.directory, 'root')
+            os.mkdir(self.root, 0o755)
+            self.path = os.path.join(self.directory, 'docker.sock')
+            self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.listener.bind(self.path)
+            if CONFINED:
+                self.give(account)
+            os.chmod(self.path, 0o600)
+            self.listener.listen(64)
+        except BaseException:
+            # The directory is made before the socket: a bind or chown that fails must not leave it in RUN.
+            if self.listener is not None:
+                self.listener.close()
+            shutil.rmtree(self.directory, ignore_errors=True)
+            raise
         self.pairs = set()
         self.refused = 0
         self.lock = threading.Lock()
+
+    def give(self, account):
+        """The socket as the account's, for the client that connects as it. A socket is an inode like any other, so
+        the account's quota takes it: one at its disk or file (inode) limit cannot hold it (EDQUOT), and the bare
+        errno it raises says nothing of the account or of what was being done."""
+        try:
+            os.chown(self.path, account.uid, account.gid)
+        except OSError as e:
+            if e.errno != errno.EDQUOT:
+                raise
+            raise Failed(f'the account {account.name} is at its disk or inode limit, so the docker client cannot be '
+                         f'given its socket: {e.strerror}') from e
 
     @staticmethod
     def run_directory():
