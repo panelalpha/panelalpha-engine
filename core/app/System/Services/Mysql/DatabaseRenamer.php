@@ -98,15 +98,24 @@ class DatabaseRenamer
     }
 
     /**
+     * The phpMyAdmin account is among them: a grant it kept on the old name would apply to the next database created
+     * under that name.
+     *
      * @return array<string, string> MySQL user => privileges held on the database
      */
     private function grantsOn(User $user, string $database): array
     {
-        $grants = [];
+        $accounts = [];
         foreach ($user->mysqlUsers as $row) {
-            $privileges = $this->mysql->privileges()->showPrivileges($row->user)[$database] ?? null;
+            $accounts[] = $row->user;
+        }
+        $accounts[] = SsoAccount::nameFor($user);
+
+        $grants = [];
+        foreach ($accounts as $account) {
+            $privileges = $this->mysql->privileges()->showPrivileges($account)[$database] ?? null;
             if ($privileges !== null) {
-                $grants[$row->user] = $privileges;
+                $grants[$account] = $privileges;
             }
         }
 

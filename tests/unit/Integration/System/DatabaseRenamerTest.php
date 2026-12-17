@@ -193,6 +193,72 @@ class DatabaseRenamerTest extends TestCase
         $this->assertSame('shop_old', $row->fresh()->database);
     }
 
+    /** MySQL applies a grant left on the old name to the next database created under it. */
+    public function test_the_phpmyadmin_account_grant_moves_with_the_database(): void
+    {
+        $record = $this->recorder(
+            tables: ['posts'],
+            privileges: ['shop_old' => 'SELECT, INSERT'],
+            ssoPrivileges: ['shop_old' => 'ALL PRIVILEGES', 'shop_other' => 'ALL PRIVILEGES'],
+        );
+        [$user, $row] = $this->projectWithDatabase('shop', 'shop_old', 'shop_user');
+
+        $this->renamer($record)->rename($user, $row, 'shop_new');
+
+        $this->assertSame([
+            ['shop_user', 'shop_new', 'SELECT, INSERT'],
+            ['sso_shop', 'shop_new', 'ALL PRIVILEGES'],
+        ], $record->grants);
+        $this->assertSame([['shop_user', 'shop_old'], ['sso_shop', 'shop_old']], $record->revokes);
+        $this->assertSame(['shop_old'], $record->deleted);
+    }
+
+    public function test_a_failed_rename_puts_the_phpmyadmin_account_grant_back(): void
+    {
+        $record = $this->recorder(
+            tables: ['posts'],
+            privileges: ['shop_old' => 'SELECT, INSERT'],
+            ssoPrivileges: ['shop_old' => 'ALL PRIVILEGES'],
+            failGrantOn: 'shop_new',
+        );
+        [$user, $row] = $this->projectWithDatabase('shop', 'shop_old', 'shop_user');
+
+        try {
+            $this->renamer($record)->rename($user, $row, 'shop_new');
+            $this->fail('the grant should have failed');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('grant exploded', $e->getMessage());
+        }
+
+        $this->assertSame([['shop_user', 'shop_new'], ['sso_shop', 'shop_new']], $record->revokes);
+        $this->assertSame([
+            ['shop_user', 'shop_old', 'SELECT, INSERT'],
+            ['sso_shop', 'shop_old', 'ALL PRIVILEGES'],
+        ], $record->grants);
+        $this->assertSame('shop_old', $row->fresh()->database);
+    }
+
+    /** A phpMyAdmin session writing during the dump would lose its write, as a project user's would. */
+    public function test_the_phpmyadmin_account_loses_the_old_database_and_its_sessions_before_the_dump(): void
+    {
+        $record = $this->recorder(
+            tables: ['posts'],
+            beyondTables: true,
+            privileges: ['shop_old' => 'ALL PRIVILEGES'],
+            ssoPrivileges: ['shop_old' => 'ALL PRIVILEGES'],
+        );
+        [$user, $row] = $this->projectWithDatabase('shop', 'shop_old', 'shop_user');
+
+        $this->renamer($record)->rename($user, $row, 'shop_new');
+
+        $this->assertSame(
+            ['revoke shop_user shop_old', 'kill shop_user', 'revoke sso_shop shop_old', 'kill sso_shop', 'copy'],
+            array_slice($record->steps, 0, 5),
+        );
+        $this->assertStringEndsWith('shop_old shop_new \'\' shop_user', $record->scripts[0]);
+        $this->assertContains(['sso_shop', 'shop_new', 'ALL PRIVILEGES'], $record->grants);
+    }
+
     public function test_an_existing_destination_is_refused_untouched(): void
     {
         $record = $this->recorder(exists: ['shop_new'], privileges: ['shop_old' => 'ALL PRIVILEGES']);
@@ -227,11 +293,13 @@ class DatabaseRenamerTest extends TestCase
      * @param list<string>          $tables
      * @param list<string>          $exists
      * @param array<string, string> $privileges
+     * @param array<string, string> $ssoPrivileges the phpMyAdmin account's, by database
      */
     private function recorder(
         array $tables = [],
         array $exists = [],
         array $privileges = [],
+        array $ssoPrivileges = [],
         bool $beyondTables = false,
         bool $failStream = false,
         ?string $failGrantOn = null,
@@ -241,6 +309,7 @@ class DatabaseRenamerTest extends TestCase
             'tables'         => $tables,
             'exists'         => $exists,
             'privileges'     => $privileges,
+            'ssoPrivileges'  => $ssoPrivileges,
             'beyondTables'   => $beyondTables,
             'failStream'     => $failStream,
             'failGrantOn'    => $failGrantOn,
@@ -336,6 +405,10 @@ class DatabaseRenamerTest extends TestCase
 
                     public function showPrivileges(string $user): array
                     {
+                        if (str_starts_with($user, 'sso_')) {
+                            return $this->record->ssoPrivileges;
+                        }
+
                         return $this->record->privileges;
                     }
 
