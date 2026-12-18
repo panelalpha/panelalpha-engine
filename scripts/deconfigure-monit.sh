@@ -2,8 +2,13 @@
 
 monit_conf_file="${PANELALPHA_MONIT_CONF:-/etc/monit/conf.d/panelalpha.conf}"
 installed_marker="${PANELALPHA_MONIT_MARKER:-/etc/panelalpha/monit-installed-by-engine}"
+memory_log_dir="${PANELALPHA_MEMORY_LOG_DIR:-/var/log/panelalpha}"
 
 rm -f "$monit_conf_file"
+
+# What scripts/memory-pressure.sh recorded; the folder goes when nothing else is in it.
+rm -f "$memory_log_dir"/memory-pressure.log "$memory_log_dir"/memory-pressure-restarts "$memory_log_dir"/monit_psdump_*.log
+rmdir "$memory_log_dir" 2>/dev/null || true
 
 # A monit the engine installed (configure-monit.sh) goes with it; one the host
 # had before keeps running with its own configuration.

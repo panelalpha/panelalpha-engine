@@ -152,6 +152,20 @@ What the assistant is allowed to do lives in the same file: [Decide what the ass
 
 The engine runs as several containers, each with a memory cap. By default the engine's own container may use 6 GB (`MEM_LIMIT_CORE`) and the root broker 4 GB (`MEM_LIMIT_ROOT_BROKER`, with `MEMSWAP_LIMIT_ROOT_BROKER` for its swap). They are caps, not memory set aside, so a quiet engine uses far less. They sit in `/opt/panelalpha/shared-hosting/.env`, the file with the internal settings, so change one only when PanelAlpha support asks you to. Count them when you plan the VPS's memory beside your projects.
 
+## When the VPS runs short of memory
+
+The installer sets up monit to watch the VPS's memory. When more than 91% of it has been in use for three checks in a row (about 6 minutes), the engine records it and leaves your sites running:
+
+- a line in `/var/log/panelalpha/memory-pressure.log` and in the system log (`journalctl -t panelalpha-memory`) with the memory and swap in use and the sites using the most;
+- the full process list in `/var/log/panelalpha/monit_psdump_<time>.log`, kept 7 days.
+
+While it lasts it adds a line every 30 minutes, and one more when memory is back under the limit. No site is restarted: when the VPS as a whole is short of memory, restarting the biggest site frees little, for a few minutes, and takes that site offline. Add memory, or move sites to another server. Earlier engines restarted the two sites using the most memory every 2 minutes. An update moves a VPS still on that default to this one; a copy you changed is kept, and the update warns when it still restarts sites.
+
+To change the limit or what happens, edit the VPS's own copies, which updates keep:
+
+- `/opt/panelalpha/shared-hosting/scripts/monit.conf`: the limit and how often. Every install and update copies it over `/etc/monit/conf.d/panelalpha.conf`, so a change made in `/etc` is lost. Apply a change with `sudo bash /opt/panelalpha/shared-hosting/scripts/configure-monit.sh`.
+- `/opt/panelalpha/shared-hosting/scripts/monit-script.sh`: what runs. Uncomment `export MEMORY_PRESSURE_ACTION=restart` to let the engine restart a site that is at its own memory limit (95% of it). That is one site at a time, the same site at most once an hour and at most two an hour in all, never one of the engine's own containers, and every restart, or why there was none, is logged. A site without a memory limit of its own is never restarted. `scripts/memory-pressure.sh` lists the settings.
+
 ## Outgoing email
 
 Your engine can send email. Ask your assistant:

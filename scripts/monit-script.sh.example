@@ -1,9 +1,10 @@
 #!/bin/bash
-mkdir -p /opt/panelalpha/log
-ps aux --sort=-%mem > /opt/panelalpha/log/monit_psdump_$(date +"%Y-%m-%d_%H-%M-%S").log
-# Only tenant accounts (compose projects under users/), never the engine's own containers.
-for c in $(docker ps -q); do
-    case "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$c")" in
-    /opt/panelalpha/shared-hosting/users/*) echo "$c" ;;
-    esac
-done | xargs -r docker stats --no-stream --format "{{.Container}} {{.MemUsage}}" | sort -k2 -h -r | head -n 2 | awk '{print $1}' | xargs -r docker restart
+# monit runs this when host memory is over the limit in scripts/monit.conf, and with --recovered once it is back
+# under. scripts/configure-monit.sh copies this file once to scripts/monit-script.sh and keeps that copy over
+# updates: change the copy.
+#
+# By default it only records the event: /var/log/panelalpha/memory-pressure.log, syslog (panelalpha-memory) and a
+# process list; no container is restarted. scripts/memory-pressure.sh describes both modes.
+# To also restart a tenant container that is at its own memory limit (with a cooldown and an hourly cap), uncomment:
+#export MEMORY_PRESSURE_ACTION=restart
+exec bash /opt/panelalpha/shared-hosting/scripts/memory-pressure.sh "$@"

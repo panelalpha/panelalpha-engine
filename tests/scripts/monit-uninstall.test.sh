@@ -23,6 +23,7 @@ export PATH="$BIN:$PATH"
 export PANELALPHA_ENGINE_DIR="$TMP/engine"
 export PANELALPHA_MONIT_CONF="$TMP/etc/monit/conf.d/panelalpha.conf"
 export PANELALPHA_MONIT_MARKER="$TMP/etc/panelalpha/monit-installed-by-engine"
+export PANELALPHA_MEMORY_LOG_DIR="$TMP/var/log/panelalpha"
 
 PASS=0
 FAIL=0
@@ -49,6 +50,16 @@ check "and it is noted that the engine brought monit" "yes" "$(there "$PANELALPH
 bash "$SCRIPT_DIR/deconfigure-monit.sh" >/dev/null 2>&1
 check "uninstall stops and removes that monit" "yes yes" "$(logged 'systemctl disable --now monit') $(logged 'apt-get -o DPkg::Lock::Timeout=300 purge -y monit')"
 check "  and its config and the note go" "no no" "$(there "$PANELALPHA_MONIT_CONF") $(there "$PANELALPHA_MONIT_MARKER")"
+
+echo "what memory-pressure.sh recorded"
+mkdir -p "$PANELALPHA_MEMORY_LOG_DIR"
+touch "$PANELALPHA_MEMORY_LOG_DIR"/{memory-pressure.log,memory-pressure-restarts,monit_psdump_2026-12-18_14-00-00.log}
+bash "$SCRIPT_DIR/deconfigure-monit.sh" >/dev/null 2>&1
+check "goes with the folder" "no" "$(there "$PANELALPHA_MEMORY_LOG_DIR")"
+mkdir -p "$PANELALPHA_MEMORY_LOG_DIR"
+touch "$PANELALPHA_MEMORY_LOG_DIR"/{memory-pressure.log,other.log}
+bash "$SCRIPT_DIR/deconfigure-monit.sh" >/dev/null 2>&1
+check "  a file of someone else keeps the folder" "no yes" "$(there "$PANELALPHA_MEMORY_LOG_DIR/memory-pressure.log") $(there "$PANELALPHA_MEMORY_LOG_DIR/other.log")"
 
 echo "a re-run over the engine's own monit"
 rm -f "$TMP/had-monit"

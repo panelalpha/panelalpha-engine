@@ -1,3 +1,11 @@
-check system \$HOST
-  if memory usage > 91% for 1 cycle then
-    exec "/opt/panelalpha/shared-hosting/scripts/monit-script.sh" repeat every 1 cycle
+# Host memory watch. scripts/configure-monit.sh copies this file once to
+# scripts/monit.conf, then installs that copy as /etc/monit/conf.d/panelalpha.conf
+# on every engine install and update: change scripts/monit.conf, not /etc.
+# monit checks every 2 minutes (a cycle). scripts/monit-script.sh, and the
+# scripts/memory-pressure.sh it runs, say what happens on high memory: by
+# default only a log line, no container is restarted.
+check system $HOST
+  if memory usage > 91% for 3 cycles then
+    exec "/opt/panelalpha/shared-hosting/scripts/monit-script.sh" repeat every 15 cycles
+  else if succeeded then
+    exec "/opt/panelalpha/shared-hosting/scripts/monit-script.sh --recovered"
