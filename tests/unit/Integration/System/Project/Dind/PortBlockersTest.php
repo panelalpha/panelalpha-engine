@@ -59,6 +59,7 @@ class PortBlockersTest extends TestCase
         $dind->method('system')->willReturn($system);
         $dind->method('username')->willReturn('acme');
         $dind->method('homeDirPath')->willReturn('/home/acme');
+        $dind->method('userAppDirPath')->willReturn('/home/acme/project');
         $dind->method('userModel')->willReturn(new User);
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('acme'));
@@ -98,6 +99,37 @@ class PortBlockersTest extends TestCase
                 8080 => "bbb222\tproject-next-app-1\tdead\tapp\tproject-next\n",
             ])->free(8080)
         );
+    }
+
+    /**
+     * The reported failure: the compose file now names its stack `h25l1stack`, and the stack the project ran before as
+     * `project`, from the same checkout directory, still held 8080. It is this project's, so it goes.
+     */
+    public function test_the_projects_stack_under_its_earlier_compose_name_is_removed(): void
+    {
+        $this->assertSame(
+            ['Removed the container project-app-1 (running), which still held port 8080'],
+            $this->blockers('{"name":"h25l1stack"}', [
+                8080 => "eee555	project-app-1	running	app	project	/home/acme/project
+",
+            ])->free(8080)
+        );
+        $this->assertCount(1, $this->removedCommands());
+        $this->assertStringContainsString('eee555', $this->removedCommands()[0]);
+    }
+
+    /** Started from elsewhere, or with no compose project at all, a container in that directory is not the stack's. */
+    public function test_a_container_from_another_directory_or_without_a_compose_project_stays(): void
+    {
+        $blockers = $this->blockers('{"name":"h25l1stack"}', [
+            8080 => "fff666	tools-app-1	running	app	tools	/home/acme/tools
+"
+                ."ggg777	manual	running			/home/acme/project
+",
+        ]);
+
+        $this->assertSame([], $blockers->free(8080));
+        $this->assertSame([], $this->removedCommands());
     }
 
     /** Another project's container, or one with no compose labels, is someone else's. */

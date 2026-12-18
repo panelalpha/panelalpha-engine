@@ -231,8 +231,8 @@ final class AppLauncher
     }
 
     /**
-     * Refuses two services publishing one host port before anything starts: Docker would start the first, refuse
-     * the second and leave half the stack running.
+     * Refuses two services, or the copies of one, publishing one host port before anything starts: Docker would
+     * start the first, refuse the second and leave half the stack running.
      *
      * @see ComposePortOverlap
      *
@@ -250,10 +250,12 @@ final class AppLauncher
             return;
         }
         [$first, $second] = $overlap['services'];
+        $copies = $overlap['copies'] ?? 1;
         throw new DeployRefusal(
             'compose-port-published-twice',
-            ComposePortOverlap::sentence($overlap['port'], $first, $second),
+            ComposePortOverlap::sentence($overlap['port'], $first, $second, $copies),
             ['port' => $overlap['port'], 'protocol' => $overlap['protocol'], 'services' => $overlap['services']]
+                + ($copies > 1 ? ['copies' => $copies] : [])
         );
     }
 

@@ -80,6 +80,58 @@ class ComposePortOverlapTest extends TestCase
         $this->assertNull(ComposePortOverlap::first(['services' => ['web' => ['ports' => ['8080:80', '8080:80']]]]));
     }
 
+    /**
+     * The reported failure: `web` ran as two copies publishing 8082. Docker started one, refused the other, and the
+     * retry that freed the port recreated the same pair and failed the same way.
+     */
+    public function test_copies_of_one_service_publishing_a_fixed_port_overlap(): void
+    {
+        $compose = ['services' => ['web' => ['image' => 'nginx:alpine', 'deploy' => ['replicas' => 2], 'ports' => ['8082:80']]]];
+
+        $this->assertSame(
+            ['port' => 8082, 'protocol' => 'tcp', 'services' => ['web', 'web'], 'copies' => 2],
+            ComposePortOverlap::first($compose)
+        );
+        $this->assertSame(
+            "The compose file runs 2 copies of the 'web' service, and each would publish host port 8082, which only one of them can hold. Run a service that publishes a fixed host port as one copy (drop its `scale:` or set `deploy.replicas: 1`), then deploy again.",
+            ComposePortOverlap::sentence(8082, 'web', 'web', 2)
+        );
+    }
+
+    /** @return iterable<string, array{0: array<string, mixed>}> */
+    public static function scaledOverlapping(): iterable
+    {
+        yield 'scale' => [['scale' => 3, 'ports' => ['8080:80']]];
+        yield 'replicas as a string' => [['deploy' => ['replicas' => '2'], 'ports' => ['8080:80']]];
+        yield 'long syntax' => [['deploy' => ['replicas' => 2], 'ports' => [['target' => 80, 'published' => 8080]]]];
+        yield 'a range narrower than the copies' => [['deploy' => ['replicas' => 3], 'ports' => ['8080-8081:80']]];
+    }
+
+    /** @param  array<string, mixed>  $service */
+    #[DataProvider('scaledOverlapping')]
+    public function test_a_scaled_service_with_too_few_host_ports_overlaps(array $service): void
+    {
+        $this->assertSame(['web', 'web'], ComposePortOverlap::first(['services' => ['web' => $service]])['services'] ?? null);
+    }
+
+    /** @return iterable<string, array{0: array<string, mixed>}> */
+    public static function scaledApart(): iterable
+    {
+        yield 'one copy' => [['deploy' => ['replicas' => 1], 'ports' => ['8080:80']]];
+        yield 'a range with a port for each copy' => [['deploy' => ['replicas' => 2], 'ports' => ['8080-8081:80']]];
+        yield 'ephemeral host ports' => [['deploy' => ['replicas' => 3], 'ports' => ['80']]];
+        yield 'loopback publishes nothing' => [['scale' => 2, 'ports' => [TestNetwork::LOOPBACK.':8080:80']]];
+        yield 'a count given by a variable' => [['deploy' => ['replicas' => '${WEB_COPIES:-2}'], 'ports' => ['8080:80']]];
+        yield 'scaled without ports' => [['deploy' => ['replicas' => 4]]];
+    }
+
+    /** @param  array<string, mixed>  $service */
+    #[DataProvider('scaledApart')]
+    public function test_a_scaled_service_that_can_start_every_copy_does_not_overlap(array $service): void
+    {
+        $this->assertNull(ComposePortOverlap::first(['services' => ['web' => $service]]));
+    }
+
     /** @return iterable<string, array{0: array<string, mixed>}> */
     public static function notRunTogether(): iterable
     {

@@ -3,9 +3,11 @@
 namespace App\Lib\Deploy\Port;
 
 /**
- * Two services of one compose file publishing the same host port: Docker starts the first, refuses the second with
- * "port is already allocated", and the deploy fails with half the new stack running and the service that serves the
- * site never created. Found in the run file before `up`, so nothing is started.
+ * Two services of one compose file publishing the same host port, or one service run as several copies (`scale:`,
+ * `deploy.replicas:`) that each publish it: Docker starts the first, refuses the next with "port is already
+ * allocated", and the deploy fails with half the new stack running and the service that serves the site never
+ * created. Freeing the port and starting again cannot help, since the run file itself asks for it twice. Found in the
+ * run file before `up`, so nothing is started.
  *
  * Only what is certain is reported: a port given by a variable (whose default the environment may replace), a loopback
  * binding (which {@see PortMapping} reads as publishing nothing), a bare container port (an ephemeral host port) or a
@@ -18,10 +20,11 @@ final class ComposePortOverlap
     private const MAX_RANGE = 65535;
 
     /**
-     * The first host port two services both publish, or null.
+     * The first host port two services both publish, or that the copies of one service would all publish, or null.
+     * For copies of one service both names are that service's and `copies` says how many run.
      *
      * @param  array<array-key, mixed>  $compose  a decoded run file
-     * @return ?array{port: int, protocol: string, services: array{0: string, 1: string}}
+     * @return ?array{port: int, protocol: string, services: array{0: string, 1: string}, copies?: int}
      */
     public static function first(array $compose): ?array
     {
@@ -34,8 +37,17 @@ final class ComposePortOverlap
                 continue;
             }
             $own = [];
+            $copies = self::copies($service);
             foreach ($service['ports'] as $entry) {
                 foreach (self::bindings($entry) as $binding) {
+                    if ($copies > $binding['to'] - $binding['from'] + 1) {
+                        return [
+                            'port' => $binding['from'],
+                            'protocol' => $binding['protocol'],
+                            'services' => [(string) $name, (string) $name],
+                            'copies' => $copies,
+                        ];
+                    }
                     foreach ($seen as $other) {
                         if ($other['service'] !== (string) $name && self::overlap($binding, $other)) {
                             return [
@@ -68,6 +80,23 @@ final class ComposePortOverlap
     }
 
     /**
+     * How many copies of the service `up` starts: `scale:`, else `deploy.replicas:`, else one. A count the file gives
+     * by a variable or in a form compose would refuse is read as one: only a certain overlap is reported.
+     *
+     * @param  array<array-key, mixed>  $service
+     */
+    private static function copies(array $service): int
+    {
+        $deploy = is_array($service['deploy'] ?? null) ? $service['deploy'] : [];
+        $count = $service['scale'] ?? $deploy['replicas'] ?? 1;
+        if (is_string($count) && preg_match('/^\d+$/', trim($count)) === 1) {
+            $count = (int) trim($count);
+        }
+
+        return is_int($count) && $count > 1 ? $count : 1;
+    }
+
+    /**
      * The services another one waits to see completed, such as a migration that shares the app's `ports:` through a
      * YAML anchor: each has given its port back by then.
      *
@@ -89,9 +118,15 @@ final class ComposePortOverlap
         return $finished;
     }
 
-    /** The refusal's sentence. */
-    public static function sentence(int $port, string $first, string $second): string
+    /** The refusal's sentence; $copies above one names the copies of the one service $first and $second both are. */
+    public static function sentence(int $port, string $first, string $second, int $copies = 1): string
     {
+        if ($first === $second && $copies > 1) {
+            return "The compose file runs {$copies} copies of the '{$first}' service, and each would publish host port {$port}, "
+                .'which only one of them can hold. Run a service that publishes a fixed host port as one copy (drop its '
+                .'`scale:` or set `deploy.replicas: 1`), then deploy again.';
+        }
+
         return "The compose file publishes host port {$port} in both the '{$first}' and the '{$second}' service, "
             .'and only one of them can hold it. Publish each host port from one service only, then deploy again.';
     }
