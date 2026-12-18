@@ -59,6 +59,12 @@ class GitRepoInputTest extends TestCase
             'embedded credentials' => ['https://user:pw@github.com/o/r.git', 'git_repo_embedded_credentials'],
                         // Not https://vvolv/market-radar.
             'owner/repo shorthand' => ['vvolv/market-radar', 'git_repo_shorthand'],
+            // parse_url() reads a control character as `_`, so these would pass as github.com/octo_cat/...
+            'NUL inside the path' => ["https://github.com/octo\0cat/Spoon-Knife.git", 'git_repo_malformed'],
+            'line break inside the path' => ["https://github.com/octo\ncat/Spoon-Knife.git", 'git_repo_malformed'],
+            'tab inside the host' => ["https://git\thub.com/o/r.git", 'git_repo_malformed'],
+            'DEL inside the path' => ["https://github.com/o/r\x7F.git", 'git_repo_malformed'],
+            'NUL in an SSH remote' => ["git@github.com:octo\0cat/r.git", 'git_repo_malformed'],
         ];
     }
 
@@ -157,6 +163,15 @@ class GitRepoInputTest extends TestCase
 
         $this->assertNotNull($problem);
         $this->assertSame('git_repo_too_long', $problem['code']);
+    }
+
+    public function test_an_ssh_remote_with_a_deploy_key_is_refused_for_a_control_character(): void
+    {
+        $problem = GitRepoInput::sshProblemWithKey('repo_url', "git@github.com:octo\0cat/r.git", static fn (): bool => true);
+
+        $this->assertNotNull($problem);
+        $this->assertSame('repo_url_malformed', $problem['code']);
+        $this->assertStringNotContainsString("\0", json_encode($problem, JSON_THROW_ON_ERROR));
     }
 
     /** The field name travels, so one rule can serve three endpoints. */

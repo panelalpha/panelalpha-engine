@@ -84,6 +84,23 @@ class DindGitRepositoryEdgesTest extends TestCase
         $this->assertNotEmpty(array_filter($commands, fn (string $c): bool => str_contains($c, 'fetch --unshallow --tags origin')));
     }
 
+    public function test_a_saved_repository_url_with_a_nul_byte_is_refused_before_any_git_command(): void
+    {
+        $commands = [];
+        $git = new TestableGitRepository(
+            $this->homeDind(['git_repo' => "https://github.com/octo\0cat/Spoon-Knife.git"]),
+            $this->cloneWriting([], $commands),
+        );
+
+        try {
+            $git->cloneConfiguredRepository();
+            $this->fail('the clone should be refused');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('contains a control character', $e->getMessage());
+        }
+        $this->assertSame([], $commands);
+    }
+
     public function test_a_malformed_app_config_does_not_deepen_the_clone(): void
     {
         $commands = [];

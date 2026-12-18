@@ -6,6 +6,7 @@ use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployStartLine;
 use App\Lib\Deploy\Platform\ManifestException;
+use App\Lib\Deploy\Source\GitRepoInput;
 use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Deploy\Source\RepositoryAddress;
 use App\Models\User as ModelsUser;
@@ -68,6 +69,11 @@ class GitRepository extends WorkTree
     {
         $user = $this->project->userModel();
         $gitRepo = $user->getGitRepoOrFail();
+        if (GitRepoInput::hasControlCharacters($gitRepo)) {
+            // Stored before the API refused it; every git argument would otherwise fail in escapeshellarg().
+            throw new \RuntimeException('The repository URL saved on this project contains a control character (such as a NUL '
+                .'byte), so it cannot be cloned. Set the repository URL again and rebuild.');
+        }
         $gitProjectDir = $this->tree()->appDirPath();
         $logger = $this->project->shell()->logger();
 

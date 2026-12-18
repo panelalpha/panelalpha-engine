@@ -18,6 +18,12 @@ final class GitRepoInput
 
     private const SCP_STYLE = '#^[^@\s/]+@(\[[^\]]+\]|[^:\s/]+):[^\s]+$#';
 
+    /** C0 controls and DEL: no clone URL carries one raw, and a NUL fails every shell-out at clone time. */
+    private const CONTROL_CHARACTERS = '/[\x00-\x1F\x7F]/';
+
+    public const CONTROL_CHARACTERS_MESSAGE = 'A repository URL must not contain control characters such as a NUL '
+        .'byte, a tab or a line break.';
+
     /**
      * Hosts where a repository is always `owner/repo`. A list rather than a
      * rule, because a self-hosted server serves `https://host/repo.git`.
@@ -92,6 +98,12 @@ final class GitRepoInput
         return 'https://'.ltrim($raw, '/');
     }
 
+    /** A NUL, line break or other control character anywhere in the value; trim() only strips them at the ends. */
+    public static function hasControlCharacters(string $raw): bool
+    {
+        return preg_match(self::CONTROL_CHARACTERS, $raw) === 1;
+    }
+
     /** An HTTP(S) URL with a user or password in it; an SSH remote's user is its login, not a credential. */
     public static function embedsCredentials(string $raw): bool
     {
@@ -144,6 +156,9 @@ final class GitRepoInput
      */
     public static function sshProblemWithKey(string $field, string $raw, callable $pinned): ?array
     {
+        if (self::hasControlCharacters(trim($raw))) {
+            return self::problemOf($field, 'malformed', self::CONTROL_CHARACTERS_MESSAGE);
+        }
         $host = self::sshHost($raw);
         if ($host === null) {
             return self::namesNoHost($field, $raw);
@@ -203,6 +218,10 @@ final class GitRepoInput
         $value = trim($raw);
         if ($value === '') {
             return null;
+        }
+        // Before parse_url(), which reads each control character as `_` and so would pass `octo\0cat` as `octo_cat`.
+        if (self::hasControlCharacters($value)) {
+            return self::problemOf($field, 'malformed', self::CONTROL_CHARACTERS_MESSAGE);
         }
         if (strlen($value) > self::MAX_LENGTH) {
             return self::problemOf($field, 'too_long',
