@@ -58,8 +58,8 @@ image_of() {
     esac
 }
 
-# Stub state in $TMP: local/<image>, registry/<image>, unbuildable, unreadable (the registry cannot be asked) and slow
-# (each registry answer takes a second).
+# Stub state in $TMP: local/<image>, registry/<image>, unbuildable, unreadable (the registry cannot be asked), slow
+# (each registry answer takes a second) and slow-stock (a stock image pull takes two).
 docker() {
     local args=("$@") service image
     case "$1" in
@@ -102,7 +102,11 @@ docker() {
         [ -f "$TMP/slow" ] && sleep 1
         [ -f "$TMP/registry/${!#}" ] && cat "$TMP/registry/${!#}"
         ;;
-    pull) echo "stock-pull ${!#}" >>"$TMP/calls" ;;
+    pull)
+        echo "stock-pull ${!#}" >>"$TMP/calls"
+        [ -f "$TMP/slow-stock" ] && sleep 2
+        true
+        ;;
     image)
         if [ "$#" = 3 ] && [ "$2" = inspect ]; then
             [ -f "$TMP/local/$3" ]
@@ -510,6 +514,17 @@ all_local
 printf x >"$TMP/local/x"
 out=$(prepare_engine_images)
 check "  and left alone when the host has it, so an update changes nothing there" "0|" "$?|$(grep '^stock-pull' "$TMP/calls")"
+host
+all_local
+touch "$TMP/slow-stock"
+(prepare_engine_images >/dev/null 2>"$TMP/stall") &
+stalled=$!
+for _ in $(seq 40); do kill -0 "$stalled" 2>/dev/null || break; sleep 0.5; done
+kill -0 "$stalled" 2>/dev/null && { pkill -P "$stalled"; kill "$stalled"; } 2>/dev/null
+wait "$stalled" 2>/dev/null
+rm -f "$TMP/slow-stock"
+check "  and a slow one does not stall the images' own lookups (bash 5.3 loops in a bare wait while it runs)" "" \
+    "$(head -c 200 "$TMP/stall" | grep -m1 'not a child')"
 check "  the engine's own images are not among them" "sites-dns-plain	x" \
     "$(host; touch "$SRC/docker-compose.yml-webserver"; engine_stock_images docker compose; rm "$SRC/docker-compose.yml-webserver")"
 

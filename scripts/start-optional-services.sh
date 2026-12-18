@@ -47,11 +47,13 @@ services_to_start() { # <service...>
 # Every image made current at once, as the installer pulls them at once; prints the services whose image is not.
 prepare_images() { # <service...>
     local service failed
+    local -a jobs=()
     failed=$(mktemp) || return 1
     for service in "$@"; do
         { ensure_service_image "$service" >/dev/null 2>&1 || echo "$service" >>"$failed"; } &
+        jobs+=($!)
     done
-    wait
+    [ ${#jobs[@]} -eq 0 ] || wait "${jobs[@]}"
     cat "$failed"
     rm -f "$failed"
 }

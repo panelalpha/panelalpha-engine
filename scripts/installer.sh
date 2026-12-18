@@ -3456,7 +3456,8 @@ ENGINE_IMAGE_FAILED=
 # sources are hashed and its published label asked for in parallel, and every image to pull is pulled in one compose
 # call, which pulls them concurrently. Keeping, retagging and building stay one image at a time, in the list's order.
 # A source hash that cannot be read stops it (2) before anything is pulled or built, a build that fails (1) after the
-# images before it; ENGINE_IMAGE_FAILED names the service.
+# images before it; ENGINE_IMAGE_FAILED names the service. Its jobs are waited for by pid: a bare `wait` in a command
+# substitution loops forever on bash 5.3 while the caller's stock pull is still running.
 ensure_engine_images_at_once() { # <engine_built_images lines> <compose command...>
     local images="$1" results service image context dockerfile contexts i n kind value
     local -a services=() built=() sources=() published=() before=() pull=() named
@@ -3465,14 +3466,17 @@ ensure_engine_images_at_once() { # <engine_built_images lines> <compose command.
     # One line per answer, each far below the pipe's atomic write size, so the jobs' lines never mix.
     results=$(
         i=0
+        jobs=()
         while IFS=$'\t' read -r service image context dockerfile contexts; do
             [ -n "$service" ] || continue
             IFS=$'\t' read -r -a named <<<"$contexts"
             { value=$(engine_image_sources "$context" "$dockerfile" "${named[@]}") && printf '%s\tsources\t%s\n' "$i" "$value"; } &
+            jobs+=($!)
             { value=$(engine_published_sources "$image") || value=''; printf '%s\tpublished\t%s\n' "$i" "${value//$'\n'/ }"; } &
+            jobs+=($!)
             i=$((i + 1))
         done <<<"$images"
-        wait
+        [ ${#jobs[@]} -eq 0 ] || wait "${jobs[@]}"
     )
     while IFS=$'\t' read -r service image context dockerfile contexts; do
         [ -n "$service" ] || continue
@@ -3550,12 +3554,14 @@ engine_stock_images() { # <compose command...>
 # update changes nothing here; a pull that fails is left to `up`, which tries again.
 pull_stock_images() { # <engine_stock_images lines>
     local image
+    local -a pulls=()
     while IFS= read -r image; do
         [ -n "$image" ] || continue
         docker image inspect "$image" >/dev/null 2>&1 && continue
         docker pull -q "$image" >/dev/null 2>&1 &
+        pulls+=($!)
     done < <(cut -f2 <<<"$1" | sort -u)
-    wait
+    [ ${#pulls[@]} -eq 0 ] || wait "${pulls[@]}"
 }
 
 prepare_engine_images() { # [host state dir: the links the images are prepared for; default the engine's own]
