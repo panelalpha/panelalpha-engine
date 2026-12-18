@@ -474,8 +474,17 @@ class Domain implements IssuableDomain
     /**
      * The set is made beside the live files and renamed over them, the `.crt` last: a reader that finds the `.crt`
      * finds a whole, readable set, never a leaf that is still private or whose chain is still being copied.
+     *
+     * Under the vhost lock, as every write of the files a vhost names: the staged names are fixed, so two runs for one
+     * name at once renamed each other's files away (`chmod: cannot access '….crt.new'`) or left one run's key beside
+     * the other's certificate, and `nginx -t` then refused every change on the host (`key values mismatch`).
      */
     public function generateSelfSignedCertificate(): void
+    {
+        VhostLock::run(fn () => $this->generateSelfSignedCertificateLocked());
+    }
+
+    private function generateSelfSignedCertificateLocked(): void
     {
         $system = $this->system();
         $staged = [];
@@ -592,6 +601,12 @@ class Domain implements IssuableDomain
         return true;
     }
 
+    /**
+     * Whether the vhost can name a certificate, self-signing one when it has none.
+     *
+     * Asked again under the vhost lock: another worker may have just written the set, and a second self-sign beside it
+     * would leave one run's key next to the other's certificate.
+     */
     public function ensureServableCertificate(): bool
     {
         if ($this->hasServableCertificate()) {
@@ -605,15 +620,20 @@ class Domain implements IssuableDomain
             return false;
         }
 
-        try {
-            $this->generateSelfSignedCertificate();
-        } catch (\Throwable $e) {
-            Log::warning(
-                "Could not self-sign a certificate for {$this->model->domain}: ".$e->getMessage()
-            );
-        }
+        return VhostLock::run(function (): bool {
+            if ($this->hasServableCertificate()) {
+                return true;
+            }
+            try {
+                $this->generateSelfSignedCertificate();
+            } catch (\Throwable $e) {
+                Log::warning(
+                    "Could not self-sign a certificate for {$this->model->domain}: ".$e->getMessage()
+                );
+            }
 
-        return $this->hasServableCertificate();
+            return $this->hasServableCertificate();
+        });
     }
 
     /**
@@ -691,6 +711,12 @@ class Domain implements IssuableDomain
      * leaf counts as no bundle.
      */
     public function putCertificate(string $cert, string $key, string $ca = ''): void
+    {
+        VhostLock::run(fn () => $this->putCertificateLocked($cert, $key, $ca));
+    }
+
+    /** One file at a time, so under the lock a self-sign of the same name takes too ({@see generateSelfSignedCertificate()}). */
+    private function putCertificateLocked(string $cert, string $key, string $ca): void
     {
         $chain = trim($cert).PHP_EOL;
         if (trim($ca) === '' || preg_replace('/\s+/', '', $ca) === preg_replace('/\s+/', '', $cert)) {

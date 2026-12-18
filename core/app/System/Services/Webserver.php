@@ -1172,9 +1172,14 @@ class Webserver implements WebserverInterface
     /** Only writes: the reload that asked for the test sends it once the config passes. */
     protected function renderDomainConfigAgain(Domain $domain): void
     {
-        foreach ($this->domainDrivers($domain) as $driver) {
-            $driver->rebuildDomainConfig($domain);
-        }
+        VhostLock::run(function () use ($domain): void {
+            if (! VhostLock::stillStored($domain)) {
+                return;
+            }
+            foreach ($this->domainDrivers($domain) as $driver) {
+                $driver->rebuildDomainConfig($domain);
+            }
+        });
     }
 
     /**

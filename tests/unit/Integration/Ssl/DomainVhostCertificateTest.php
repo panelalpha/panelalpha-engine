@@ -8,7 +8,9 @@ use App\System;
 use App\System\Project;
 use App\System\Project\Domain as ProjectDomain;
 use App\System\Services\Webserver\NginxProxy;
+use App\System\Services\Webserver\VhostLock;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Process\Process;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -20,6 +22,7 @@ use Tests\TestCase;
 class DomainVhostCertificateTest extends TestCase
 {
     private const DOMAIN = 'glowbear2-0e4b.panelalpha.online';
+    public const DOMAIN_NAME = self::DOMAIN;
     private const USERNAME = 'glowbear2';
 
     private string $projectDir;
@@ -36,6 +39,12 @@ class DomainVhostCertificateTest extends TestCase
     public array $commands = [];
     public bool $opensslFails = false;
 
+    /** Another worker's change writes the domain's set while this one waits for the vhost lock. */
+    public bool $setWrittenWhileWaiting = false;
+
+    /** @var list<string> the vhost lock's state as each certificate file was made or put in place */
+    public array $lockStates = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -45,6 +54,9 @@ class DomainVhostCertificateTest extends TestCase
         $this->engine = null;
         $this->commands = [];
         $this->opensslFails = false;
+        $this->setWrittenWhileWaiting = false;
+        $this->lockStates = [];
+        config(['webserver.vhost_lock_wait_seconds' => 1]);
     }
 
     protected function tearDown(): void
@@ -75,6 +87,47 @@ class DomainVhostCertificateTest extends TestCase
         $this->assertTrue($connection->ensureServableCertificate());
         $this->assertTrue($connection->ensureServableCertificate());
         $this->assertSame(1, $this->opensslRuns());
+    }
+
+    /**
+     * The staged names are fixed: two self-signs of one name at once renamed each other's files away or left one run's
+     * key beside the other's certificate, and `nginx -t` refused every change on the host (`key values mismatch`).
+     */
+    public function test_the_self_signed_set_is_made_and_put_in_place_holding_the_vhost_lock(): void
+    {
+        $this->connection()->generateSelfSignedCertificate();
+
+        $this->assertNotSame([], $this->lockStates);
+        $this->assertSame(['held'], array_values(array_unique($this->lockStates)));
+        $this->assertSame('free', self::lockState(), 'released once the set is in place');
+    }
+
+    public function test_a_set_written_while_waiting_for_the_lock_is_kept(): void
+    {
+        $this->setWrittenWhileWaiting = true;
+
+        $this->assertTrue($this->connection()->ensureServableCertificate());
+        $this->assertSame(0, $this->opensslRuns());
+    }
+
+    public function test_an_installed_certificate_is_written_holding_the_vhost_lock(): void
+    {
+        $this->connection()->putCertificate('CERT', 'KEY');
+
+        $this->assertNotSame([], $this->lockStates);
+        $this->assertSame(['held'], array_values(array_unique($this->lockStates)));
+    }
+
+    /** Whether another worker could take the vhost lock now; a lock taken to find out is given back. */
+    public static function lockState(): string
+    {
+        $probe = Cache::lock(VhostLock::KEY, 10);
+        if (! $probe->get()) {
+            return 'held';
+        }
+        $probe->release();
+
+        return 'free';
     }
 
     public function test_an_existing_cert_is_used_as_it_is(): void
@@ -198,6 +251,13 @@ class DomainVhostCertificateTest extends TestCase
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
+                if ($this->test->setWrittenWhileWaiting && DomainVhostCertificateTest::lockState() === 'held') {
+                    $this->test->setWrittenWhileWaiting = false;
+                    $certDir = $this->test->activeProjectDirForTest().'/ssl-certs/';
+                    foreach (['crt', 'key', 'ca', 'pem'] as $ext) {
+                        $this->test->touchCert($certDir.DomainVhostCertificateTest::DOMAIN_NAME.'.'.$ext);
+                    }
+                }
                 $exists = is_array($cmd)
                     && ($cmd[0] ?? '') === 'test'
                     && ($cmd[1] ?? '') === '-e'
@@ -211,6 +271,9 @@ class DomainVhostCertificateTest extends TestCase
             {
                 $cmd = is_array($cmd) ? LocalRoot::plain($cmd) : $cmd;
                 $this->test->commands[] = $cmd;
+                if (is_array($cmd) && array_intersect(['openssl', 'mv', 'cp'], $cmd) !== []) {
+                    $this->test->lockStates[] = DomainVhostCertificateTest::lockState();
+                }
                 if (is_array($cmd) && in_array('openssl', $cmd, true)) {
                     if ($this->test->opensslFails) {
                         throw new \RuntimeException('openssl: command not found');
