@@ -58,9 +58,10 @@ final class UsernamePolicy
         return (bool) preg_match(self::PATTERN, $username);
     }
 
+    /** `sso` and `sso_*` too: their MySQL prefix would make their users the phpMyAdmin accounts of other projects. */
     public static function isReserved(string $username): bool
     {
-        return in_array($username, self::RESERVED, true);
+        return in_array($username, self::RESERVED, true) || $username === 'sso' || str_starts_with($username, 'sso_');
     }
 
     /** @return list<string> */

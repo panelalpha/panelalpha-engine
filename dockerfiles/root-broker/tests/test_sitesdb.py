@@ -243,7 +243,12 @@ case " $* " in
         n=$(( $(cat "$d/reads" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$d/reads"
         method=$(sed -n "${n}p" "$d/methods"); [ -n "$method" ] || method=$(tail -n 1 "$d/methods"); echo "$method" ;;
     "SHOW GRANTS FOR "*)
-        echo 'GRANT USAGE ON *.* TO `bob_app`@`%`'; [ -s "$d/grant" ] && cat "$d/grant" ;;
+        echo 'GRANT USAGE ON *.* TO `bob_app`@`%`'
+        [ -s "$d/grant" ] || exit 0
+        case " $* " in
+        *" -r "*) cat "$d/grant" ;;
+        *) sed 's/\\/\\\\/g' "$d/grant" ;;
+        esac ;;
     "GRANT ALL PRIVILEGES ON "*" TO '"*)
         printf '%s\n' "$sql" | sed "s/ TO '\([^']*\)'@'%'/ TO \`\1\`@\`%\`/" > "$d/grant" ;;
     GRANT*)
@@ -261,8 +266,8 @@ esac
 '''
 HASH = '*' + '0123456789ABCDEF' * 2 + '01234567'
 NEWER = '*' + 'FEDCBA9876543210' * 2 + '76543210'
-OWN_GRANT = 'GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP ON `bob_wp`.* TO `bob_app`@`%`'
-ALL_GRANT = 'GRANT ALL PRIVILEGES ON `bob_wp`.* TO `bob_app`@`%`'
+OWN_GRANT = 'GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP ON `bob\\_wp`.* TO `bob_app`@`%`'
+ALL_GRANT = 'GRANT ALL PRIVILEGES ON `bob\\_wp`.* TO `bob_app`@`%`'
 DUMP = '#!/bin/sh\necho "CREATE DEFINER=\\`root\\`@\\`localhost\\` PROCEDURE p() SELECT 1;"\n'
 
 
@@ -363,8 +368,21 @@ class ImportScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f'grant during import: {ALL_GRANT}', lines)
         self.assertEqual(self.read('grant'), OWN_GRANT + '\n')
-        self.assertIn("query pwd=r00t GRANT ALL PRIVILEGES ON `bob_wp`.* TO 'bob_app'@'%'", lines)
+        self.assertIn("query pwd=r00t GRANT ALL PRIVILEGES ON `bob\\_wp`.* TO 'bob_app'@'%'", lines)
         self.assertNotIn('ON *.*', ' '.join(line for line in lines if 'GRANT ALL' in line))
+
+    def test_the_grant_and_revoke_escape_the_wildcards_of_the_database_name(self):
+        """MariaDB reads `_` and `%` in a database grant as wildcards, also inside backticks: `abc__app` covers another
+        project's `abcb_app`."""
+        self.assertEqual(engineservices.grant_database('abc__app'), 'abc\\_\\_app')
+        self.assertEqual(engineservices.grant_database('a%b\\c`d'), 'a\\%b\\\\c``d')
+        self.flag('grant')
+        result, lines = self.run_script(engineservices.sites_db_copy('alice_wp', 'abc__app', '', 'bob_app'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("query pwd=r00t GRANT ALL PRIVILEGES ON `abc\\_\\_app`.* TO 'bob_app'@'%'", lines)
+        self.assertIn("query pwd=r00t REVOKE ALL PRIVILEGES ON `abc\\_\\_app`.* FROM 'bob_app'@'%'", lines)
+        self.assertFalse([line for line in lines if 'abc__app`' in line])
+        self.assertEqual(self.read('grant'), '')
 
     def test_an_account_with_no_grant_on_the_target_has_none_again_after(self):
         self.flag('grant')
@@ -381,7 +399,7 @@ class ImportScriptTest(unittest.TestCase):
         self.assertEqual(self.read('grant'), ALL_GRANT + '\n')
 
     def test_a_grant_changed_during_the_import_is_kept(self):
-        changed = 'GRANT SELECT ON `bob_wp`.* TO `bob_app`@`%`'
+        changed = 'GRANT SELECT ON `bob\\_wp`.* TO `bob_app`@`%`'
         self.flag('import-changes-grant', changed + '\n')
         result, lines = self.copy()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -438,7 +456,7 @@ class ImportScriptTest(unittest.TestCase):
                 password = created.rsplit("IDENTIFIED BY '", 1)[1].rstrip("'")
                 self.assertRegex(name, r'\Apa\.import\.[0-9a-f]{16}\Z')
                 self.assertRegex(password, r'\A[A-Za-z0-9]{32}\Z')
-                self.assertIn(f"query pwd=r00t GRANT ALL PRIVILEGES ON `bob_wp`.* TO '{name}'@'%'", lines)
+                self.assertIn(f"query pwd=r00t GRANT ALL PRIVILEGES ON `bob\\_wp`.* TO '{name}'@'%'", lines)
                 self.assertIn(f'import pwd={password} --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user={name} -- bob_wp', lines)
                 self.assertIn('lock held during import', lines)
                 self.assertIn(f'DEFINER=`{name}`@`%`', self.read('imported'))

@@ -152,6 +152,24 @@ class FtpAccountHttpTest extends TestCase
         $this->assertSame([], $this->broker->requests());
     }
 
+    /**
+     * The broker refuses a control character, which must not reach it as a 500; pure-pw stores a colon as `_`, so the
+     * login would open an empty sibling folder.
+     */
+    public function test_a_directory_with_a_colon_or_a_control_character_is_refused_before_the_server_is_asked(): void
+    {
+        foreach (["/shop.test/public_html/foo\nbar", "/shop.test/public_html/foo\tbar", "/foo\rbar", '/shop.test/public_html/a:b'] as $directory) {
+            $this->postJson('/api/projects/alice/ftp-accounts', [
+                'user' => 'deploy', 'domain' => 'shop.test', 'password' => 'secret-pass-1', 'directory' => $directory, 'unlimited_quota' => true,
+            ])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.directory.0', 'Directory cannot contain a colon, a tab, a line break or another control character.');
+        }
+
+        $this->assertSame(0, FtpAccount::query()->count());
+        $this->assertSame([], $this->broker->requests());
+    }
+
     public function test_an_update_of_the_quota_alone_keeps_the_password(): void
     {
         $this->account('deploy@shop.test', ['unlimited_quota' => false, 'quota' => 50]);

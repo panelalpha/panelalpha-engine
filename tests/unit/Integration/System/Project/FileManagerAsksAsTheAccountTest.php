@@ -216,6 +216,24 @@ class FileManagerAsksAsTheAccountTest extends TestCase
         $this->assertSame(['confine', 'entry-type'], $this->ran());
     }
 
+    /** The source is confined and copied or moved as one entry: `d/` would follow a link swapped in for `d` after the check. */
+    public function test_a_copy_or_move_source_named_with_a_slash_is_used_without_it(): void
+    {
+        mkdir($this->homeDir . '/d');
+        $files = $this->files();
+
+        $files->cp('d/', 'copy');
+        $files->mv('d//', 'moved');
+
+        $sources = [];
+        foreach ($this->commands as $argv) {
+            if (in_array(LocalRoot::action($argv), ['account.copyEntry', 'account.moveEntry'], true)) {
+                $sources[] = LocalRoot::values($argv)[2];
+            }
+        }
+        $this->assertSame([$this->homeDir . '/d', $this->homeDir . '/d'], $sources);
+    }
+
     private function assertNotFound(\Closure $call): void
     {
         try {

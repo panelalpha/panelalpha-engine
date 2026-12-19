@@ -570,6 +570,11 @@ class GitRepository extends WorkTree
         return $this->project->homeDirPath();
     }
 
+    public function accountHomePath(): string
+    {
+        return $this->homeDirPath();
+    }
+
     /** A fresh `git init` stays empty here until a pull: this class never synced it on connect. */
     protected function fetchAndSyncFreshInit(string $branch, ?string $token): ?string
     {

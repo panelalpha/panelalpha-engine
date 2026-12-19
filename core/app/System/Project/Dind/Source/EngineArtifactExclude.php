@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Dind\Source;
 
+use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Checkout\CheckoutExclude;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Checkout\InstallLockfiles;
@@ -54,7 +55,7 @@ final class EngineArtifactExclude
                 return;
             }
 
-            $existing = is_file($path) ? (string) file_get_contents($path) : '';
+            $existing = $this->existingContents($path);
             $patterns = [
                 ...EngineArtifacts::reservedPatterns(),
                 ...$this->untrackedGeneratedPatterns(),
@@ -72,6 +73,15 @@ final class EngineArtifactExclude
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * The exclude file, opened before it is checked so no link swapped in can hand core another home's file or the
+     * engine's own; nothing when it is missing or resolves outside the account's home.
+     */
+    private function existingContents(string $path): string
+    {
+        return (string) AccountHomeRead::contents($path);
     }
 
     /**

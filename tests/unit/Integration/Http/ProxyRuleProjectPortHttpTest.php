@@ -50,6 +50,21 @@ class ProxyRuleProjectPortHttpTest extends TestCase
         $this->assertWebserverApplied(0);
     }
 
+    /** The integer rule accepts these, so each is refused as the privileged port it stands for. */
+    public function test_a_privileged_port_sent_as_a_float_a_boolean_or_a_padded_string_is_refused(): void
+    {
+        foreach ([[1023.0, 1023], [100.0, 100], [true, 1], [' 22', 22]] as [$sent, $port]) {
+            $body = $this->projectRule('tcp', 2000);
+            $body['listen_port'] = $sent;
+            $this->postJson('/api/proxy-rules', $body)
+                ->assertStatus(422)
+                ->assertJsonPath('errors.listen_port.0', "Port {$port} is a privileged port; a project's rule listens on 1024 or above.");
+        }
+
+        $this->assertSame(0, ProxyRule::query()->count());
+        $this->assertWebserverApplied(0);
+    }
+
     public function test_owner_scope_left_out_is_a_projects_rule_and_disabled_is_no_way_round(): void
     {
         $body = $this->projectRule('tcp', 500, ['enabled' => false]);

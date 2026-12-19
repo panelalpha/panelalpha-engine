@@ -2,7 +2,9 @@
 
 namespace Tests\Integration\System;
 
+use App\Exceptions\MysqlUserRefusedException;
 use App\Models\MysqlSsoUser;
+use App\Models\MysqlUser;
 use App\Models\User;
 use App\System\Services\Mysql\SsoAccount;
 use Tests\Support\InMemoryDatabase;
@@ -117,6 +119,34 @@ class SsoAccountTest extends TestCase
     }
 
     /** @param list<string> $databases */
+    /**
+     * A project named `sso` could make `sso_shop` as its own MySQL user: signing in with it, or granting it, would hand
+     * that project the password and every database of `shop`.
+     */
+    public function test_an_account_a_project_made_as_its_own_mysql_user_is_neither_signed_in_with_nor_granted(): void
+    {
+        $user = $this->projectWithDatabases('shop', ['shop_a']);
+        $other = $this->makeUser('sso', ['mysql_prefix' => 'sso_']);
+        MysqlUser::create(['user_id' => $other->id, 'user' => 'sso_shop']);
+        $this->mysql->existingUsers = ['sso_shop'];
+
+        foreach ([
+            fn () => (new SsoAccount($this->mysql))->provision($user),
+            fn () => (new SsoAccount($this->mysql))->provision($user, 'shop_a'),
+            fn () => (new SsoAccount($this->mysql))->freshCredentials($user),
+        ] as $call) {
+            try {
+                $call();
+                $this->fail('the account should have been refused');
+            } catch (MysqlUserRefusedException $e) {
+                $this->assertStringContainsString("'sso_shop'", $e->getMessage());
+            }
+        }
+
+        $this->assertSame([], $this->mysql->recorded());
+        $this->assertSame(0, MysqlSsoUser::query()->count());
+    }
+
     private function projectWithDatabases(string $username, array $databases): User
     {
         $user = $this->makeUser($username, ['mysql_prefix' => $username.'_']);

@@ -88,9 +88,10 @@ rm -f -- "$3"'''
 
 # AccountFileManager
 
+# An entry with a trailing slash is what its link points to: `cp -a link/` copies the target, so it is resolved whole.
 CONFINE_SCRIPT = (
     r'''home=$(realpath -- "$1") || exit 1; shift; for p; '''
-    r'''do case "$p" in F:*) r=$(realpath -m -- "${p#F:}") ;; *) q=${p#E:}; q=${q%/}; '''
+    r'''do case "$p" in F:*|E:*/) r=$(realpath -m -- "${p#?:}") ;; *) q=${p#E:}; '''
     r'''r=$(realpath -m -- "$(dirname -- "$q")")/$(basename -- "$q") ;; esac; '''
     r'''case "$r" in "$home"|"$home"/*) ;; '''
     r'''*) echo "Refusing ${p#?:}: it resolves outside the project home" >&2; exit 3 ;; esac; done'''

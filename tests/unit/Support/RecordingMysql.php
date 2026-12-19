@@ -21,6 +21,9 @@ class RecordingMysql extends Mysql
     /** @var array<string, array<string, string>> user => database => grant */
     public array $grants = [];
 
+    /** @var array<string, list<string>> user => databases it holds through an unescaped grant */
+    public array $wildcardGrants = [];
+
     /** @var array<string, int> */
     public array $sizes = [];
 
@@ -153,12 +156,22 @@ class RecordingMysql extends Mysql
         $calls = $this->calls;
         $grants = $this->grants;
 
-        return new class($this->unused, $calls, $grants) extends Privileges
+        return new class($this->unused, $calls, $grants, $this->wildcardGrants) extends Privileges
         {
-            /** @param array<string, array<string, string>> $grants */
-            public function __construct(PDO $pdo, private readonly ArrayObject $calls, private readonly array $grants)
+            /**
+             * @param  array<string, array<string, string>>  $grants
+             * @param  array<string, list<string>>  $wildcardGrants
+             */
+            public function __construct(PDO $pdo, private readonly ArrayObject $calls, private readonly array $grants, private readonly array $wildcardGrants)
             {
                 parent::__construct($pdo, '%');
+            }
+
+            public function escapeWildcardGrants(string $user): array
+            {
+                $this->calls[] = ['escapeWildcardGrants', $user];
+
+                return $this->wildcardGrants[$user] ?? [];
             }
 
             public function revokeIfExists(string $user, string $database): void

@@ -123,6 +123,30 @@ class SsoAccountSitesDbTest extends TestCase
         $this->assertSame([$this->database('b')], array_keys($this->mysql->privileges()->showPrivileges($this->sso)));
     }
 
+    /**
+     * MariaDB reads `_` in a database grant as any one character, also inside backticks: granted `<project>__b`
+     * unescaped, the account also reached `<project>_ab`, which a project named `<project>_a` could own.
+     */
+    public function test_a_database_name_with_wildcard_characters_grants_that_database_alone(): void
+    {
+        $wildcard = $this->database('_b');
+        $other = $this->database('ab');
+        $this->mysql->databases()->createDatabase($wildcard);
+        $this->mysql->databases()->createDatabase($other);
+        try {
+            $this->user->mysqlDatabases()->create(['database' => $wildcard]);
+            (new SsoAccount($this->mysql))->provision($this->user->refresh());
+            $this->mysql->users()->changeUserPassword($this->sso, self::PASSWORD);
+
+            $this->signIn($wildcard)->exec('CREATE TABLE own (id INT)');
+            $this->assertRefused(fn () => $this->signIn($other));
+            $this->assertContains($wildcard, array_keys($this->mysql->privileges()->showPrivileges($this->sso)));
+        } finally {
+            $this->mysql->databases()->deleteDatabase($wildcard);
+            $this->mysql->databases()->deleteDatabase($other);
+        }
+    }
+
     private function database(string $name): string
     {
         return $this->user->username.'_'.$name;
@@ -141,7 +165,7 @@ class SsoAccountSitesDbTest extends TestCase
             $statement();
             $this->fail('the statement should have been refused');
         } catch (PDOException $e) {
-            $this->assertMatchesRegularExpression('/\b(1044|1142) .*denied/', $e->getMessage());
+            $this->assertMatchesRegularExpression('/\b(1044|1142)\]? .*denied/', $e->getMessage());
         }
     }
 

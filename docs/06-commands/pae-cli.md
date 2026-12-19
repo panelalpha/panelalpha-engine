@@ -469,6 +469,7 @@ Images you keep in the server's image cache for every project's Dockerfile to st
 | Command | What it does |
 |---|---|
 | `pae mysql:users:cap-connections` | Caps every project MySQL user that may still open connections without limit at 50. Every install and update runs it; a limit set on a user by hand is kept. |
+| `pae mysql:grants:repair` | Grants each project and phpMyAdmin MySQL user its databases again with `_` and `%` escaped, where a grant still reads them as wildcards, and takes from a project MySQL user named `sso_*` every database its project does not own, naming that project in the output and the log. Every update runs it; running it again changes nothing. |
 | `pae mysql:database:export {project} {database}` | Writes the MySQL database to `~/exports/<database>-<timestamp>.sql.gz` in the project's home, owned by the project, readable by it alone and counted against its disk space. `--table=` dumps one table. |
 
 ```bash

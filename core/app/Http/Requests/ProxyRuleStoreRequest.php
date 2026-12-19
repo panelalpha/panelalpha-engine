@@ -51,8 +51,8 @@ class ProxyRuleStoreRequest extends FormRequest
     }
 
     /**
-     * A project's rule (owner_scope user, the default) stays off the privileged ports, enabled or not: a disabled
-     * one would take the port when switched on.
+     * A project's rule (owner_scope user, the default) stays off the privileged ports, enabled or not, and in every form
+     * the integer rule accepts (1023.0, true, " 22"): a disabled one would take the port when switched on.
      *
      * @param  \Closure(string): void  $fail
      */
@@ -60,13 +60,14 @@ class ProxyRuleStoreRequest extends FormRequest
     {
         $ownerScope = $this->input('owner_scope');
         $transport = $this->input('transport');
-        if (! is_int($value) && ! (is_string($value) && ctype_digit($value))) {
+        $port = filter_var($value, FILTER_VALIDATE_INT);
+        if ($port === false) {
             return;
         }
         $refusal = ProxyListenPort::projectPortRefusal(
             is_string($ownerScope) ? $ownerScope : null,
             is_string($transport) ? $transport : '',
-            (int) $value,
+            $port,
         );
         if ($refusal !== null) {
             $fail($refusal);

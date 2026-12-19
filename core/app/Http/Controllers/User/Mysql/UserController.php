@@ -16,6 +16,7 @@ use App\System;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Services\Mysql\Logins;
+use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -401,6 +402,12 @@ class UserController extends Controller
         if (in_array(strtolower($name), ['root', 'mysql', 'admin', 'administrator', 'sys'])) {
             throw ValidationException::withMessages([
                 'name' => 'This username is reserved by MySQL and cannot be used.',
+            ]);
+        }
+
+        if (SsoAccount::isReservedName($name)) {
+            throw ValidationException::withMessages([
+                'name' => 'MySQL user names starting with sso_ are reserved for the phpMyAdmin accounts of projects.',
             ]);
         }
 

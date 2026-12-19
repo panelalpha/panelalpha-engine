@@ -43,7 +43,7 @@ class MysqlPrivilegesKeptOnRefusalHttpTest extends TestCase
         $this->putJson('/api/projects/shop/mysql/privileges/app/db', ['privileges' => 'ALL PRIVILEGES, SELECT'])
             ->assertOk();
 
-        $this->assertSame(['GRANT ALL PRIVILEGES ON `shop_db`.*'], $this->grants());
+        $this->assertSame(['GRANT ALL PRIVILEGES ON `shop\_db`.*'], $this->grants());
     }
 
     public function test_a_grant_the_server_refuses_puts_the_previous_privileges_back(): void
@@ -55,7 +55,7 @@ class MysqlPrivilegesKeptOnRefusalHttpTest extends TestCase
             ->assertJsonPath('problems.0.code', 'mysql_user_refused');
 
         $this->assertSame(
-            ['GRANT SELECT,INSERT ON `shop_db`.*', 'GRANT ALL PRIVILEGES ON `shop_db`.*'],
+            ['GRANT SELECT,INSERT ON `shop\_db`.*', 'GRANT ALL PRIVILEGES ON `shop\_db`.*'],
             $this->grants(),
             'the user was left without its previous grant',
         );

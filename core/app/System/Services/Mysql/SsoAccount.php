@@ -2,7 +2,9 @@
 
 namespace App\System\Services\Mysql;
 
+use App\Exceptions\MysqlUserRefusedException;
 use App\Models\MysqlSsoUser;
+use App\Models\MysqlUser;
 use App\Models\User;
 use App\Support\JobBudget;
 use App\System\Services\Mysql;
@@ -18,13 +20,21 @@ class SsoAccount
 {
     private const int PASSWORD_LENGTH = 27;
 
+    private const string PREFIX = 'sso_';
+
     public function __construct(
         private readonly Mysql $mysql,
     ) {}
 
     public static function nameFor(User $user): string
     {
-        return 'sso_'.$user->username;
+        return self::PREFIX.$user->username;
+    }
+
+    /** A project's MySQL user may not be named so: it would be another project's account, and be granted its databases. */
+    public static function isReservedName(string $mysqlUser): bool
+    {
+        return str_starts_with(strtolower($mysqlUser), self::PREFIX);
     }
 
     /**
@@ -35,6 +45,7 @@ class SsoAccount
     public function freshCredentials(User $user): array
     {
         $username = self::nameFor($user);
+        self::refuseProjectUser($username);
         $password = Str::random(self::PASSWORD_LENGTH);
 
         if (! $this->mysql->users()->userExists($username)) {
@@ -60,6 +71,7 @@ class SsoAccount
     public function provision(User $user, ?string $importInto = null): string
     {
         $username = self::nameFor($user);
+        self::refuseProjectUser($username);
         if (! $this->mysql->users()->userExists($username)) {
             $this->mysql->users()->createUser($username, Str::random(self::PASSWORD_LENGTH));
         }
@@ -91,6 +103,21 @@ class SsoAccount
         }
 
         MysqlSsoUser::firstOrNew(['user_id' => $user->id, 'username' => $username])->save();
+    }
+
+    /**
+     * An account of this name that a project made as one of its own MySQL users is not the engine's: signing in with
+     * it would hand that project the password and the grants.
+     *
+     * @throws MysqlUserRefusedException
+     */
+    private static function refuseProjectUser(string $username): void
+    {
+        if (MysqlUser::query()->where('user', $username)->exists()) {
+            throw new MysqlUserRefusedException(
+                "The MySQL account '{$username}' that phpMyAdmin and imports sign in with is a project's MySQL user, so it is not used.",
+            );
+        }
     }
 
     private static function importKey(User $user): string

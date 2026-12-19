@@ -674,9 +674,10 @@ class FileManager
         return $parents;
     }
 
+    /** The source without its trailing slash, so the entry confined is the one moved: `d/` follows a link swapped in for `d`. */
     public function mv(string $sourcePath, string $destPath): void
     {
-        $sourcePath = $this->resolvePath($sourcePath);
+        $sourcePath = rtrim($this->resolvePath($sourcePath), '/');
         $destPath = $this->resolvePath($destPath);
         $this->refuseMoveIntoItself($sourcePath, $destPath);
         $this->assertInsideHome([$destPath], [$sourcePath]);
@@ -692,9 +693,10 @@ class FileManager
         }
     }
 
+    /** The source without its trailing slash, so the entry confined is the one copied: `d/` follows a link swapped in for `d`. */
     public function cp(string $sourcePath, string $destPath): void
     {
-        $sourcePath = $this->resolvePath($sourcePath);
+        $sourcePath = rtrim($this->resolvePath($sourcePath), '/');
         $destPath = $this->resolvePath($destPath);
         $this->refuseCopyIntoItself($sourcePath, $destPath);
         $this->assertInsideHome([$destPath], [$sourcePath]);

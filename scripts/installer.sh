@@ -3703,6 +3703,8 @@ move_projects_off_core_network() {
 refresh_project_configuration() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan mysql:users:cap-connections ||
         echo_warning "Some MySQL users may still open connections without limit; 'pae mysql:users:cap-connections' retries"
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan mysql:grants:repair ||
+        echo_warning "Some MySQL database grants may still match other projects' databases; 'pae mysql:grants:repair' retries"
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:php-config:refresh --all || true
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:cpu-limit:apply --all || true
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:domain-config:refresh --all ||

@@ -11,6 +11,7 @@ use Tests\TestCase;
 /** How SHOW GRANTS output is read into database => privileges. */
 class MysqlShowPrivilegesTest extends TestCase
 {
+    /** A grant names its database with `_` and `%` escaped, so the escapes are read back. */
     public function test_each_database_grant_is_read_and_usage_and_odd_rows_are_skipped(): void
     {
         $statement = $this->createMock(PDOStatement::class);
@@ -30,7 +31,7 @@ class MysqlShowPrivilegesTest extends TestCase
 
         $this->assertSame([
             'bob_wp' => 'SELECT, INSERT, UPDATE',
-            'bob\_shop' => 'ALL PRIVILEGES',
+            'bob_shop' => 'ALL PRIVILEGES',
         ], (new Privileges($pdo, '%'))->showPrivileges('bob_wp'));
     }
 

@@ -23,6 +23,9 @@ class FtpAccountStoreRequest extends FormRequest
 
     public const CONTROL_CHARACTERS_MESSAGE = 'Password cannot contain a tab, a line break or another control character.';
 
+    /** A control character the broker refuses, and a colon, which pure-pw stores as `_`: the login would open another folder. */
+    private const DIRECTORY_REFUSED = '/[\x00-\x1F\x7F:]/';
+
     protected function prepareForValidation(): void
     {
         $this->refuseMissingProject();
@@ -40,7 +43,7 @@ class FtpAccountStoreRequest extends FormRequest
             'user' => 'string|required|alpha_num:ascii|max:32',
             'domain' => 'string|required|regex:'.DomainName::REGEX,
             'password' => 'required|string|min:8|max:255|not_regex:'.self::CONTROL_CHARACTERS,
-            'directory' => 'string|nullable|max:4096',
+            'directory' => 'string|nullable|max:4096|not_regex:'.self::DIRECTORY_REFUSED,
             'unlimited_quota' => 'boolean',
             'quota' => self::quotaRules(),
         ];
@@ -57,6 +60,7 @@ class FtpAccountStoreRequest extends FormRequest
             'password.max' => 'Password cannot be longer than 255 characters.',
             'password.not_regex' => self::CONTROL_CHARACTERS_MESSAGE,
             'directory.max' => 'Directory path is too long (maximum 4096 characters).',
+            'directory.not_regex' => 'Directory cannot contain a colon, a tab, a line break or another control character.',
             'quota.min' => 'Quota must be a positive number.',
             'quota.required_if_declined' => self::QUOTA_REQUIRED_MESSAGE,
         ];

@@ -72,6 +72,15 @@ class FileOutsideHomeHttpTest extends TestCase
         $this->assertRefusal($this->getJson('/api/projects/alice/files/download?path=bob/theirs.txt'), 'bob/theirs.txt');
     }
 
+    /** `cp -a bob/` would copy what the link points to: the source is copied as `bob`, the link itself. */
+    public function test_copying_a_link_out_of_the_home_named_with_a_trailing_slash_copies_the_link(): void
+    {
+        $this->putJson('/api/projects/alice/files/cp', ['source_path' => 'bob/', 'dest_path' => 'leak'])->assertOk();
+
+        $this->assertTrue(is_link($this->tmpRoot.'/home/alice/leak'));
+        $this->assertTrue(is_link($this->tmpRoot.'/home/alice/bob'));
+    }
+
     private function assertRefusal(TestResponse $response, string $path): void
     {
         $message = "Refusing {$this->tmpRoot}/home/alice/{$path}: it resolves outside the project home";

@@ -26,13 +26,48 @@ class Privileges
      */
     public function revokeIfExists(string $user, string $database): void
     {
-        $showPrivileges = $this->showPrivileges($user);
-        if (! empty($showPrivileges[$database])) {
+        foreach ($this->databaseGrantTargetsOn($user, $database) as $on) {
             StatementRefusal::guard(
-                fn () => $this->execFlushed("REVOKE ALL ON `{$database}`.* FROM `{$user}`@'{$this->host}'"),
+                fn () => $this->execFlushed("REVOKE ALL ON {$on} FROM `{$user}`@'{$this->host}'"),
                 "Revoking the privileges of MySQL user '{$user}' on '{$database}'",
             );
         }
+    }
+
+    /**
+     * $database as a database-level grant target. MariaDB reads `_` and `%` there as wildcards, also inside backticks,
+     * so `abc__app` would also cover another project's `abcb_app`.
+     */
+    public static function grantTarget(string $database): string
+    {
+        return '`'.strtr($database, ['\\' => '\\\\', '_' => '\\_', '%' => '\\%', '`' => '``']).'`.*';
+    }
+
+    /**
+     * The database-level grants $user holds on $database, as SHOW GRANTS writes them, so each is revoked exactly as it
+     * was granted: escaped, or with the wildcards of a grant made before they were escaped.
+     *
+     * @return list<string>
+     */
+    private function databaseGrantTargetsOn(string $user, string $database): array
+    {
+        $query = StatementRefusal::guard(fn () => $this->grantsOf($user), "Reading the privileges of MySQL user '{$user}'");
+        if ($query === null) {
+            return [];
+        }
+
+        $targets = [];
+        while ($res = $query->fetch()) {
+            if (! is_array($res) || ! is_string($res[0] ?? null) || Str::betweenFirst($res[0], 'GRANT ', ' ON ') === 'USAGE') {
+                continue;
+            }
+            $on = Str::betweenFirst($res[0], ' ON ', " TO `{$user}`@`{$this->host}`");
+            if (self::databaseOf($on) === $database) {
+                $targets[] = $on;
+            }
+        }
+
+        return $targets;
     }
 
     /**
@@ -116,13 +151,53 @@ class Privileges
         }
     }
 
+    /**
+     * Grants $user again, escaped, each database it holds through a target with live `_`/`%` wildcards; grants already
+     * escaped, and names with no wildcard, are left alone.
+     *
+     * @return list<string> the databases granted again
+     */
+    public function escapeWildcardGrants(string $user): array
+    {
+        $databases = $this->wildcardGrantDatabases($user);
+        $held = $databases === [] ? [] : array_intersect_key($this->showPrivileges($user), array_flip($databases));
+        foreach ($held as $database => $privileges) {
+            $this->updatePrivileges($user, (string) $database, $privileges);
+        }
+
+        return array_map('strval', array_keys($held));
+    }
+
+    /** @return list<string> */
+    private function wildcardGrantDatabases(string $user): array
+    {
+        $query = StatementRefusal::guard(fn () => $this->grantsOf($user), "Reading the privileges of MySQL user '{$user}'");
+        if ($query === null) {
+            return [];
+        }
+
+        $databases = [];
+        while ($res = $query->fetch()) {
+            if (! is_array($res) || ! is_string($res[0] ?? null) || Str::betweenFirst($res[0], 'GRANT ', ' ON ') === 'USAGE') {
+                continue;
+            }
+            $on = Str::betweenFirst($res[0], ' ON ', " TO `{$user}`@`{$this->host}`");
+            $database = self::databaseOf($on);
+            if ($database !== null && $on !== self::grantTarget($database)) {
+                $databases[] = $database;
+            }
+        }
+
+        return array_values(array_unique($databases));
+    }
+
     /** @throws MysqlUserRefusedException */
     private function grant(string $user, string $database, string $privileges): void
     {
         $conn = new Connection($this->pdo);
         StatementRefusal::guard(
             function () use ($conn, $user, $database, $privileges): void {
-                $conn->statement("GRANT {$privileges} ON `{$database}`.* TO \"{$user}\"@'{$this->host}'");
+                $conn->statement("GRANT {$privileges} ON ".self::grantTarget($database)." TO \"{$user}\"@'{$this->host}'");
                 $conn->statement('FLUSH PRIVILEGES');
             },
             "Granting {$privileges} on '{$database}' to MySQL user '{$user}'",
@@ -191,13 +266,13 @@ class Privileges
         return $privileges;
     }
 
-    /** The database a grant is on, or null when the grant is on a table, a routine or every database. */
+    /** The database a grant is on, its wildcard escapes read back, or null for a table, a routine or every database. */
     private static function databaseOf(string $on): ?string
     {
         if (preg_match(self::DATABASE_GRANT_TARGET, $on, $match) !== 1) {
             return null;
         }
 
-        return str_replace('``', '`', $match[1]);
+        return preg_replace('/\\\\(.)/s', '$1', str_replace('``', '`', $match[1])) ?? $match[1];
     }
 }

@@ -60,6 +60,38 @@ class GitWorkTreeExecuteFailuresTest extends TestCase
         $this->assertContains(['files.removeTree', $tree . '/.git'], $system->asked);
     }
 
+    /** The broker refuses to make the work tree through the link; the refusal is a 422 naming the path, not a 500. */
+    public function test_a_connect_to_a_path_that_is_a_symlink_is_refused_as_a_422_naming_it(): void
+    {
+        $model = new ModelsUser();
+        $model->username = 'alice';
+        $model->details = [];
+        $system = new RefusingHostSystem();
+        $git = new ScriptedWorkTree($model, $system, function (array $cmd): string {
+            $joined = implode(' ', $cmd);
+            if (str_contains($joined, 'rev-parse --is-inside-work-tree')) {
+                throw new \RuntimeException('fatal: not a git repository (or any of the parent directories): .git');
+            }
+
+            return str_contains($joined, 'ls-remote') ? "abc123\trefs/heads/main\n" : '';
+        });
+        $home = dirname($git->absolutePath());
+        mkdir($home . '/elsewhere', 0777, true);
+        symlink($home . '/elsewhere', $git->absolutePath());
+
+        try {
+            $git->connect('https://github.com/octocat/Hello-World.git', 'main', null);
+            $this->fail('A work tree through a symlink was connected.');
+        } catch (GitException $e) {
+            $this->assertSame(422, $e->httpStatus);
+            $this->assertStringContainsString("'public_html' is a symlink", $e->getMessage());
+        } finally {
+            exec('rm -rf ' . escapeshellarg($home));
+        }
+
+        $this->assertNotContains('files.makeDirectories', array_column($system->asked, 0));
+    }
+
     public function test_an_argument_git_cannot_take_is_refused_as_a_422(): void
     {
         $ran = [];

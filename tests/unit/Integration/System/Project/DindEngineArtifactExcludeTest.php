@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project;
 
+use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Platform\Dockerfile\BuildContextIgnore;
 use App\Models\User as ModelsUser;
 use App\System;
@@ -29,10 +30,12 @@ class DindEngineArtifactExcludeTest extends TestCase
         $this->homeRoot = $this->tmpRoot . '/home';
         $this->checkout = $this->homeRoot . '/alice/project';
         mkdir($this->checkout, 0777, true);
+        AccountHomeRead::useHomesDir($this->homeRoot);
     }
 
     protected function tearDown(): void
     {
+        AccountHomeRead::useHomesDir(null);
         $this->removeTree($this->tmpRoot);
         parent::tearDown();
     }
@@ -139,9 +142,61 @@ class DindEngineArtifactExcludeTest extends TestCase
         $this->assertNotContains('/index.html', explode("\n", $this->excludeFile('.git/info/exclude')));
     }
 
+    /**
+     * Core sees every home and the engine's own files: an exclude file planted as a link to another project's file
+     * would be copied into the checkout with the block, and a linked info folder would take the block into that home.
+     */
+    public function test_an_exclude_file_through_a_link_out_of_the_home_is_not_read(): void
+    {
+        $this->gitInit();
+        mkdir($this->homeRoot . '/bob/info', 0777, true);
+        file_put_contents($this->homeRoot . '/bob/secret.txt', "bob's secret\n");
+        file_put_contents($this->homeRoot . '/bob/info/exclude', "bob's pattern\n");
+        $info = $this->checkout . '/.git/info';
+        @unlink($info . '/exclude');
+        symlink($this->homeRoot . '/bob/secret.txt', $info . '/exclude');
+        $this->assertSame([$info . '/exclude'], array_keys($this->writtenBlocks()));
+        $this->assertStringNotContainsString("bob's secret", $this->writtenBlocks()[$info . '/exclude']);
+
+        unlink($info . '/exclude');
+        rmdir($info);
+        symlink($this->homeRoot . '/bob/info', $info);
+        $this->assertSame([], $this->writtenBlocks());
+        $this->assertSame("bob's pattern\n", file_get_contents($this->homeRoot . '/bob/info/exclude'));
+    }
+
+    public function test_an_exclude_file_linked_inside_the_home_keeps_the_clients_patterns(): void
+    {
+        $this->gitInit();
+        file_put_contents($this->homeRoot . '/alice/my-excludes', "*.swp\n");
+        $exclude = $this->checkout . '/.git/info/exclude';
+        @unlink($exclude);
+        symlink($this->homeRoot . '/alice/my-excludes', $exclude);
+        $this->put('.env', "A=1\n");
+
+        $this->exclude()->write();
+
+        $this->assertStringStartsWith("*.swp\n", (string) file_get_contents($exclude));
+        $this->assertStringContainsString("\n/.env\n", (string) file_get_contents($exclude));
+    }
+
+    /** A gitfile can name any git directory: another home's, or the engine's own, gets no block. */
+    public function test_a_gitfile_pointing_out_of_the_home_gets_no_block(): void
+    {
+        $this->shell(['git', 'init', '-q', $this->homeRoot . '/bob/repo']);
+        $bobGit = $this->homeRoot . '/bob/repo/.git';
+        file_put_contents($bobGit . '/info/exclude', "bob's pattern\n");
+        file_put_contents($this->checkout . '/.git', 'gitdir: ' . $bobGit . "\n");
+        $this->put('.env', "A=1\n");
+
+        $this->assertSame([], $this->writtenBlocks());
+        $this->exclude()->write();
+        $this->assertSame("bob's pattern\n", file_get_contents($bobGit . '/info/exclude'));
+    }
+
     public function test_checkout_whose_git_directory_is_a_gitfile_gets_the_block_in_that_directory(): void
     {
-        $gitDir = $this->tmpRoot . '/separate-git-dir';
+        $gitDir = $this->homeRoot . '/alice/separate-git-dir';
         $this->shell(['git', 'init', '-q', '--separate-git-dir=' . $gitDir, $this->checkout]);
         $this->put('.env', "A=1\n");
 
@@ -395,6 +450,20 @@ class DindEngineArtifactExcludeTest extends TestCase
             }
             file_put_contents($path, $contents);
         });
+    }
+
+    /** @return array<string, string> path => contents of what a write of the block was asked to write */
+    private function writtenBlocks(): array
+    {
+        $written = [];
+        $git = new TestableGitRepository($this->dind(), function (array $command): string {
+            return $this->shell($command);
+        });
+        (new EngineArtifactExclude($git, static function (string $path, string $contents) use (&$written): void {
+            $written[$path] = $contents;
+        }))->write();
+
+        return $written;
     }
 
     private function gitInit(): void

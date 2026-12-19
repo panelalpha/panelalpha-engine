@@ -130,6 +130,17 @@ class UsernamePolicyTest extends TestCase
         }
     }
 
+    /** Their MySQL prefix `sso_` would make their users the phpMyAdmin accounts of other projects (`sso_<project>`). */
+    public function test_sso_and_a_name_starting_with_sso_and_an_underscore_are_reserved(): void
+    {
+        foreach (['sso', 'sso_shop', 'sso_'] as $name) {
+            $this->assertTrue(UsernamePolicy::isReserved($name), $name);
+            $this->assertFalse(UsernamePolicy::isAcceptable($name), $name);
+        }
+        $this->assertTrue(UsernamePolicy::isAcceptable('ssoshop'));
+        $this->assertTrue(UsernamePolicy::isAcceptable('my_sso'));
+    }
+
     public function test_a_name_that_merely_contains_a_reserved_one_is_fine(): void
     {
         $this->assertTrue(UsernamePolicy::isAcceptable('rooted'));

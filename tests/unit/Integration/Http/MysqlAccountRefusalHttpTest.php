@@ -112,6 +112,22 @@ class MysqlAccountRefusalHttpTest extends TestCase
         $this->assertSame(['shop_app'], MysqlUser::query()->pluck('user')->all());
     }
 
+    /** `sso_<project>` is the account another project's phpMyAdmin signs in with and is granted that project's databases. */
+    public function test_a_user_named_as_a_projects_phpmyadmin_account_is_refused(): void
+    {
+        $sso = $this->makeUser('sso', ['mysql_prefix' => 'sso_']);
+        MysqlUser::create(['user_id' => $sso->id, 'user' => 'sso_victim']);
+
+        $this->postJson('/api/projects/sso/mysql/users', ['name' => 'shop', 'password' => 'secret-pass'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.name.0', 'MySQL user names starting with sso_ are reserved for the phpMyAdmin accounts of projects.');
+        $this->putJson('/api/projects/sso/mysql/users/victim/rename', ['name' => 'keep'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.name.0', 'MySQL user names starting with sso_ are reserved for the phpMyAdmin accounts of projects.');
+
+        $this->assertSame(['sso_victim'], MysqlUser::query()->pluck('user')->all());
+    }
+
     public function test_a_rename_onto_a_taken_or_reserved_name_is_refused(): void
     {
         MysqlUser::create(['user_id' => $this->shop->id, 'user' => 'shop_app']);

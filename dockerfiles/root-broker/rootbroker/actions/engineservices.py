@@ -41,8 +41,9 @@ PREG_SPECIAL = set('.\\+*?[^]$(){}=!<>|:-#/')
 IMPORT_SCRIPT = r'''set -o pipefail
 A=@ACCOUNT@
 D=@DATABASE@
+W=@GRANTDATABASE@
 TEMPORARY= G0= GSET= GRANTED=
-query() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -N -B -e "$1" </dev/null; }
+query() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -N -B -r -e "$1" </dev/null; }
 # a dump's own SELECTs print to the client's output too: only the first warnings and their count leave sites-db
 warnings() { awk '/^Warning \(Code [0-9]+\): / { if (++n <= @WARNINGS@) print } END { print "warnings " n + 0 }'; }
 secret() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot; }
@@ -55,7 +56,7 @@ own() {
 grant() {
     local all
     all=$(query "SHOW GRANTS FOR '$A'@'%'") || return 1
-    G=$(printf '%s\n' "$all" | grep -F " ON \`$D\`.* TO \`$A\`@\`%\`")
+    G=$(printf '%s\n' "$all" | grep -F " ON \`$W\`.* TO \`$A\`@\`%\`")
     return 0
 }
 give_back_grant() {
@@ -63,7 +64,7 @@ give_back_grant() {
     [ -n "$GRANTED" ] || return 0
     [ -n "$GSET" ] || GSET=$G
     [ "$G" = "$GSET" ] && [ "$G0" != "$GSET" ] || return 0
-    query "REVOKE ALL PRIVILEGES ON \`$D\`.* FROM '$A'@'%'" || return 1
+    query "REVOKE ALL PRIVILEGES ON \`$W\`.* FROM '$A'@'%'" || return 1
     [ -z "$G0" ] || query "$G0"
 }
 restore() {
@@ -104,7 +105,7 @@ else
     printf "ALTER USER '%s'@'%%' IDENTIFIED VIA mysql_native_password USING '%s' OR mysql_native_password USING PASSWORD('%s')" "$A" "$H" "$T" | secret || exit
 fi
 GRANTED=1
-query "GRANT ALL PRIVILEGES ON \`$D\`.* TO '$A'@'%'" || exit
+query "GRANT ALL PRIVILEGES ON \`$W\`.* TO '$A'@'%'" || exit
 [ -n "$TEMPORARY" ] || { grant || exit; GSET=$G; }
 @STREAM@ | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user="$A" -- "$D" | warnings'''
 
@@ -450,6 +451,12 @@ def sites_db_restore(name):
     return 'mariadb --local-infile=0 --default-character-set=utf8mb4 -uroot -- ' + escapeshellarg(name)
 
 
+def grant_database(name):
+    """`name` in a database-level grant, where MariaDB reads `_` and `%` as wildcards, also inside backticks: unescaped,
+    `abc__app` would also cover another project's `abcb_app`."""
+    return name.replace('\\', '\\\\').replace('_', '\\_').replace('%', '\\%').replace('`', '``')
+
+
 def import_as(account, name, stream):
     """`stream` loaded into `name` as `account`, which gets a password made here and `ALL PRIVILEGES` on `name` for
     this import only; the trap puts back its sign-in and its grant on `name` as they are by then. With no `account` a
@@ -465,6 +472,7 @@ def import_as(account, name, stream):
             .replace('@ACCOUNT@', escapeshellarg(account))
             .replace('@LOCK@', escapeshellarg(lock))
             .replace('@WARNINGS@', str(IMPORT_WARNINGS))
+            .replace('@GRANTDATABASE@', escapeshellarg(grant_database(name)))
             .replace('@STREAM@', stream)
             .replace('@DATABASE@', escapeshellarg(name)))
 

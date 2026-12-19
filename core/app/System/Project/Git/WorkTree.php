@@ -144,7 +144,8 @@ abstract class WorkTree
 
     /**
      * The checkout's local exclude file, wherever git keeps it, a gitfile's git directory included. Null when this path
-     * is not the top of a work tree: no repository, or a directory inside someone else's.
+     * is not the top of a work tree: no repository, or a directory inside someone else's; and when its folder resolves
+     * outside the account's home, where a gitfile can point git.
      */
     public function localExcludePath(): ?string
     {
@@ -160,7 +161,21 @@ abstract class WorkTree
             return null;
         }
 
-        return self::isAbsolutePath($path) ? $path : $this->absolutePath.'/'.$path;
+        $path = self::isAbsolutePath($path) ? $path : $this->absolutePath.'/'.$path;
+
+        return $this->isInHome(dirname($path)) ? $path : null;
+    }
+
+    /** Whether $dir, or the nearest folder above it that exists, resolves inside the account's home. */
+    private function isInHome(string $dir): bool
+    {
+        while (! is_link($dir) && ! file_exists($dir) && dirname($dir) !== $dir) {
+            $dir = dirname($dir);
+        }
+        $real = realpath($dir);
+        $home = realpath($this->homeDirPath());
+
+        return $real !== false && $home !== false && str_starts_with($real.'/', rtrim($home, '/').'/');
     }
 
     /**
@@ -2152,11 +2167,32 @@ abstract class WorkTree
 
     protected function ensureWorkTreeDirectory(): void
     {
+        $this->refuseLinkedWorkTree();
         $system = $this->system();
         $system->exec(Privileged::files()->makeDirectories($this->absolutePath));
         $chown = $this->user()->getChownString();
         if ($chown) {
             $system->exec(Privileged::files()->changeOwner($chown, $this->absolutePath));
+        }
+    }
+
+    /** The broker refuses to make a work tree through a symlink: a 422 that names the path, before it is asked. */
+    private function refuseLinkedWorkTree(): void
+    {
+        $home = rtrim($this->homeDirPath(), '/');
+        if (! str_starts_with($this->absolutePath, $home.'/')) {
+            return;
+        }
+        clearstatcache(true);
+        $path = $home;
+        foreach (explode('/', substr($this->absolutePath, strlen($home) + 1)) as $part) {
+            if ($part === '') {
+                continue;
+            }
+            $path .= '/'.$part;
+            if (is_link($path)) {
+                throw new GitException("'".substr($path, strlen($home) + 1)."' is a symlink; git connects only to a folder inside the project.", 422);
+            }
         }
     }
 

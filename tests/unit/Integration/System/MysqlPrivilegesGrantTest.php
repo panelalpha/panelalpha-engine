@@ -22,7 +22,7 @@ class MysqlPrivilegesGrantTest extends TestCase
         $this->assertSame([
             "REVOKE ALL ON `alice_db`.* FROM `alice_u`@'%'",
             'FLUSH PRIVILEGES',
-            "GRANT ALL PRIVILEGES ON `alice_db`.* TO \"alice_u\"@'%'",
+            'GRANT ALL PRIVILEGES ON `alice\_db`.* TO "alice_u"@\'%\'',
             'FLUSH PRIVILEGES',
         ], $executed);
     }
@@ -35,9 +35,79 @@ class MysqlPrivilegesGrantTest extends TestCase
         $privileges->updatePrivileges('alice_u', 'alice_db', 'SELECT, INSERT');
 
         $this->assertSame([
-            "GRANT SELECT, INSERT ON `alice_db`.* TO \"alice_u\"@'%'",
+            'GRANT SELECT, INSERT ON `alice\_db`.* TO "alice_u"@\'%\'',
             'FLUSH PRIVILEGES',
         ], $executed);
+    }
+
+    /**
+     * MariaDB reads `_` and `%` in a database grant as wildcards, also inside backticks: `abc__app` would also cover
+     * another project's `abcb_app`.
+     */
+    public function test_a_grant_escapes_the_wildcards_of_the_database_name(): void
+    {
+        $executed = [];
+        $privileges = $this->privileges(['GRANT USAGE ON *.* TO `abc_u1`@`%`'], $executed);
+
+        $privileges->updatePrivileges('abc_u1', 'abc__app', 'ALL PRIVILEGES');
+        $privileges->updatePrivileges('abc_u1', 'abc%', 'SELECT');
+
+        $this->assertSame([
+            'GRANT ALL PRIVILEGES ON `abc\_\_app`.* TO "abc_u1"@\'%\'',
+            'FLUSH PRIVILEGES',
+            'GRANT SELECT ON `abc\%`.* TO "abc_u1"@\'%\'',
+            'FLUSH PRIVILEGES',
+        ], $executed);
+    }
+
+    public function test_an_escaped_grant_is_replaced_as_it_is_listed(): void
+    {
+        $executed = [];
+        $privileges = $this->privileges(['GRANT SELECT ON `abc\_\_app`.* TO `abc_u1`@`%`'], $executed);
+
+        $privileges->updatePrivileges('abc_u1', 'abc__app', 'ALL PRIVILEGES');
+
+        $this->assertSame([
+            'REVOKE ALL ON `abc\_\_app`.* FROM `abc_u1`@\'%\'',
+            'FLUSH PRIVILEGES',
+            'GRANT ALL PRIVILEGES ON `abc\_\_app`.* TO "abc_u1"@\'%\'',
+            'FLUSH PRIVILEGES',
+        ], $executed);
+    }
+
+    /** A grant whose `_` still reads as a wildcard is granted again escaped, with the privileges it held. */
+    public function test_a_wildcard_grant_is_granted_again_escaped(): void
+    {
+        $executed = [];
+        $privileges = $this->privileges([
+            'GRANT USAGE ON *.* TO `abc_u1`@`%`',
+            'GRANT SELECT, INSERT ON `abc__app`.* TO `abc_u1`@`%`',
+            'GRANT ALL PRIVILEGES ON `abcapp`.* TO `abc_u1`@`%`',
+        ], $executed);
+
+        $escaped = $privileges->escapeWildcardGrants('abc_u1');
+
+        $this->assertSame(['abc__app'], $escaped);
+        $this->assertSame([
+            'REVOKE ALL ON `abc__app`.* FROM `abc_u1`@\'%\'',
+            'FLUSH PRIVILEGES',
+            'GRANT SELECT, INSERT ON `abc\_\_app`.* TO "abc_u1"@\'%\'',
+            'FLUSH PRIVILEGES',
+        ], $executed);
+    }
+
+    public function test_escaped_grants_and_names_without_a_wildcard_are_left_alone(): void
+    {
+        $executed = [];
+        $privileges = $this->privileges([
+            'GRANT USAGE ON *.* TO `abc_u1`@`%`',
+            'GRANT ALL PRIVILEGES ON `abc\_\_app`.* TO `abc_u1`@`%`',
+            'GRANT ALL PRIVILEGES ON `abcapp`.* TO `abc_u1`@`%`',
+            'GRANT SELECT ON `abc\_\_app`.`t` TO `abc_u1`@`%`',
+        ], $executed);
+
+        $this->assertSame([], $privileges->escapeWildcardGrants('abc_u1'));
+        $this->assertSame([], $executed);
     }
 
     public function test_revoking_all_clears_every_grant_of_the_user(): void
