@@ -50,14 +50,44 @@ final class AccountTeardown
     /**
      * A deploy step stopped for disk. A first deploy's stack is taken down as a cancel takes it, since nothing served
      * before it: what it started holds the images and keeps running, and the account stays over its limit after the
-     * failure. False for a redeploy, whose containers may be the version still serving.
+     * failure. Its volumes go too when this deploy made them all ({@see FirstDeployVolumes}). False for a redeploy,
+     * whose containers may be the version still serving.
      */
     public function takeDownFirstDeployStack(): bool
     {
         if ($this->isRedeploy()) {
             return false;
         }
-        $this->tryStep($this->project->userAppCompose()->down(false, removeOrphans: true), 120, true);
+        $removeVolumes = $this->volumesAreAllThisDeploys();
+        $this->tryStep($this->project->userAppCompose()->down($removeVolumes, removeOrphans: true), 120, true);
+
+        return true;
+    }
+
+    /** A deploy that cannot be dated, or volumes that cannot be listed, keep the volumes. */
+    private function volumesAreAllThisDeploys(): bool
+    {
+        $logger = $this->project->shell()->logger();
+        $startedAt = $logger === null ? null : ($logger->recorded()['started_at'] ?? null);
+        if ($logger === null || ! is_numeric($startedAt)) {
+            return false;
+        }
+        try {
+            $volumes = $this->project->accountDaemon()->listVolumes(60);
+        } catch (\Exception $e) {
+            Log::warning("Could not list {$this->project->username()}'s volumes after the disk limit: ".$e->getMessage());
+
+            return false;
+        }
+        if ($volumes === []) {
+            return false;
+        }
+        if (! FirstDeployVolumes::allMadeByTheDeploy($volumes, $this->project->userAppComposeProjectName(), (int) $startedAt)) {
+            $logger->info('Kept the project\'s volumes, since some of them held data before this deploy started');
+
+            return false;
+        }
+        $logger->info('Removing the volumes this deploy created with its stack, since what it wrote there counts against the disk limit');
 
         return true;
     }

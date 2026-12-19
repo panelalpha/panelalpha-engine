@@ -29,6 +29,9 @@ class DindApplicationOperationsTest extends TestCase
     /** @var list<string|list<string>> */
     private array $executed = [];
 
+    /** What the account daemon lists as its volumes. */
+    private string $volumes = '[]';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -105,6 +108,7 @@ class DindApplicationOperationsTest extends TestCase
         $this->assertStringNotContainsString('service docker stop', $this->flattenExecuted(), 'the account\'s dockerd stays up');
     }
 
+    /** With no running deploy to date them against, the volumes stay. */
     public function test_a_first_deploy_stopped_for_disk_takes_its_stack_down_and_keeps_its_volumes(): void
     {
         $this->app->useStoragePath($this->tmpRoot . '/storage');
@@ -116,6 +120,73 @@ class DindApplicationOperationsTest extends TestCase
 
         $this->assertSame([['down', '--remove-orphans']], $this->composeDowns());
         $this->assertStringNotContainsString('service docker stop', $this->flattenExecuted(), 'the reclaim after it needs dockerd');
+    }
+
+    /** What the stack wrote into the volume it made kept the account over its limit after the failure. */
+    public function test_a_first_deploy_stopped_for_disk_takes_down_the_volumes_it_made(): void
+    {
+        $this->app->useStoragePath($this->tmpRoot . '/storage');
+        $model = $this->dindModel(['deploy_strategy' => 'compose']);
+        file_put_contents($this->tmpRoot . '/users/alice/docker-compose.yml', "services:\n  dind:\n    image: test\n");
+        file_put_contents($this->homeRoot . '/alice/project/docker-compose.yml', "services:\n  app:\n    image: test\n");
+        $deploy = DeployLogger::start('alice');
+        $this->volumes = (string) json_encode([
+            self::volume('project_data', time(), ['com.docker.compose.project' => 'project', 'com.docker.compose.volume' => 'data']),
+            self::volume(str_repeat('ab', 32), time(), ['com.docker.volume.anonymous' => '']),
+        ]);
+
+        $this->assertTrue($this->dind($model)->takeDownFirstDeployStack());
+
+        $this->assertSame([['down', '-v', '--remove-orphans']], $this->composeDowns());
+        $deploy->finish(DeployLogger::STATUS_FAILED);
+    }
+
+    /**
+     * A volume older than the deploy held data before it: filled from a backup, a template or another project, or
+     * written by an earlier attempt.
+     *
+     * @param list<array<string, mixed>> $volumes
+     */
+    #[DataProvider('volumesThatHeldDataBefore')]
+    public function test_a_first_deploy_stopped_for_disk_keeps_volumes_that_held_data_before_it(array $volumes): void
+    {
+        $this->app->useStoragePath($this->tmpRoot . '/storage');
+        $model = $this->dindModel(['deploy_strategy' => 'compose']);
+        file_put_contents($this->tmpRoot . '/users/alice/docker-compose.yml', "services:\n  dind:\n    image: test\n");
+        file_put_contents($this->homeRoot . '/alice/project/docker-compose.yml', "services:\n  app:\n    image: test\n");
+        $deploy = DeployLogger::start('alice');
+        $this->volumes = (string) json_encode($volumes);
+
+        $this->assertTrue($this->dind($model)->takeDownFirstDeployStack());
+
+        $this->assertSame([['down', '--remove-orphans']], $this->composeDowns());
+        $deploy->finish(DeployLogger::STATUS_FAILED);
+    }
+
+    /** @return array<string, array{list<array<string, mixed>>}> */
+    public static function volumesThatHeldDataBefore(): array
+    {
+        $compose = ['com.docker.compose.project' => 'project', 'com.docker.compose.volume' => 'data'];
+
+        return [
+            'made by compose before the deploy' => [[self::volume('project_data', time() - 3600, $compose)]],
+            'one of two made before the deploy' => [[
+                self::volume('project_data', time() - 3600, $compose),
+                self::volume('project_cache', time(), ['com.docker.compose.project' => 'project', 'com.docker.compose.volume' => 'cache']),
+            ]],
+            'made by a restore, not compose' => [[self::volume('project_data', time() + 1, null)]],
+            'anonymous, made before the deploy' => [[self::volume(str_repeat('ab', 32), time() - 3600, ['com.docker.volume.anonymous' => ''])]],
+            'no creation time' => [[['Name' => 'project_data', 'Driver' => 'local', 'Labels' => $compose]]],
+        ];
+    }
+
+    /**
+     * @param ?array<string, string> $labels
+     * @return array<string, mixed>
+     */
+    private static function volume(string $name, int $createdAt, ?array $labels): array
+    {
+        return ['Name' => $name, 'Driver' => 'local', 'Labels' => $labels, 'CreatedAt' => gmdate('Y-m-d\TH:i:s\Z', $createdAt)];
     }
 
     /** @param array<string, mixed> $details */
@@ -446,13 +517,15 @@ class DindApplicationOperationsTest extends TestCase
     private function recordingSystem(): System
     {
         $executed = &$this->executed;
+        $volumes = &$this->volumes;
 
-        return new class ($this->tmpRoot, $this->homeRoot, $executed) extends System {
+        return new class ($this->tmpRoot, $this->homeRoot, $executed, $volumes) extends System {
             /** @param list<string|list<string>> $executed */
             public function __construct(
                 private string $engineRoot,
                 private string $homesRoot,
                 private array &$executed,
+                private string &$volumes,
             ) {
             }
 
@@ -470,7 +543,7 @@ class DindApplicationOperationsTest extends TestCase
             {
                 $this->executed[] = $cmd;
 
-                return '';
+                return is_array($cmd) && LocalRoot::action($cmd) === 'account-docker.listVolumes' ? $this->volumes : '';
             }
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): \Symfony\Component\Process\Process

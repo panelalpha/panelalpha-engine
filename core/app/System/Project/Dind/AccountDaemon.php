@@ -316,12 +316,22 @@ final class AccountDaemon
             ?? throw new DockerErrorException("Error response from daemon: get {$volume}: no such volume");
     }
 
+    /**
+     * `docker volume ls`: each volume's name, driver, labels and creation time.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listVolumes(int $timeout = self::TIMEOUT_SECONDS): array
+    {
+        return array_values(array_filter($this->decoded($this->docker()->listVolumes(), $timeout), is_array(...)));
+    }
+
     /** @return list<string> */
     public function volumeNames(int $timeout = self::TIMEOUT_SECONDS): array
     {
         $names = [];
-        foreach ($this->decoded($this->docker()->listVolumes(), $timeout) as $volume) {
-            if (is_array($volume) && is_string($volume['Name'] ?? null)) {
+        foreach ($this->listVolumes($timeout) as $volume) {
+            if (is_string($volume['Name'] ?? null)) {
                 $names[] = $volume['Name'];
             }
         }
