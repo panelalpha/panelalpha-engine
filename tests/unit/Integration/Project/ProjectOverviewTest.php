@@ -2,10 +2,14 @@
 
 namespace Tests\Integration\Project;
 
+use App\Jobs\CopyProject;
 use App\Jobs\DeleteBackup;
 use App\Jobs\DeployProject;
+use App\Jobs\FillFromStored;
+use App\Jobs\FillProject;
 use App\Jobs\PushState;
 use App\Jobs\RebuildProject;
+use App\Jobs\RestoreStoredInto;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigLocator;
 use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
@@ -131,6 +135,54 @@ class ProjectOverviewTest extends TestCase
 
         $this->assertSame('live', $this->statusOf('rebuilt', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
         $this->assertSame('live', $this->statusOf('pushed', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    /** The clone's copy task is recorded under the clone, which no sample has seen yet. */
+    public function test_a_clone_completed_after_the_sample_is_not_down_yet(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->deployTask('cloned', '-20 seconds', CopyProject::class);
+
+        $this->assertSame('live', $this->statusOf('cloned', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    public function test_a_fill_from_another_project_completed_after_the_sample_is_not_down_yet(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->deployTask('filled', '-20 seconds', FillProject::class);
+
+        $this->assertSame('live', $this->statusOf('filled', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    public function test_a_fill_from_a_stored_backup_completed_after_the_sample_is_not_down_yet(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->deployTask('filled-stored', '-20 seconds', FillFromStored::class);
+
+        $this->assertSame('live', $this->statusOf('filled-stored', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    public function test_a_project_made_from_a_stored_backup_after_the_sample_is_not_down_yet(): void
+    {
+        $this->sampleRun('-1 minute', true);
+        $this->deployTask('restored-stored', '-20 seconds', RestoreStoredInto::class);
+
+        $this->assertSame('live', $this->statusOf('restored-stored', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    public function test_a_clone_completed_before_the_sample_that_missed_it_is_down(): void
+    {
+        $this->deployTask('cloned', '-3 minutes', CopyProject::class);
+        $this->sampleRun('-1 minute', true);
+
+        $this->assertSame('down', $this->statusOf('cloned', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
+    }
+
+    public function test_a_project_with_no_task_that_no_sample_saw_is_down(): void
+    {
+        $this->sampleRun('-1 minute', true);
+
+        $this->assertSame('down', $this->statusOf('unseen', 'active', ['deploy_strategy' => 'php', 'deployment_status' => 'success']));
     }
 
     public function test_a_task_that_starts_no_containers_does_not_hide_a_down_project(): void

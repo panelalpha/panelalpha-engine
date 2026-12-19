@@ -4,12 +4,16 @@ namespace App\Lib\Project;
 
 use App\Jobs\ApplyEnvVars;
 use App\Jobs\ApplyOperatorImage;
+use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
 use App\Jobs\DeployProject;
+use App\Jobs\FillFromStored;
+use App\Jobs\FillProject;
 use App\Jobs\PushState;
 use App\Jobs\RebuildProject;
 use App\Jobs\RestoreBackup;
 use App\Jobs\RestoreBackupInto;
+use App\Jobs\RestoreStoredInto;
 use App\Lib\Host\ProjectStats;
 use App\Models\Domain;
 use App\Models\Task;
@@ -189,9 +193,10 @@ final class ProjectListFacts
     }
 
     /**
-     * The tasks that start a project's containers again: a deploy, a rebuild, a push or restore into it, a staging
-     * copy, an env var or image change. Until the host samples the new containers, the last sample cannot prove the
-     * project down.
+     * The tasks that start a project's containers again: a deploy, a rebuild, a push or restore into it, a copy of
+     * another project (a clone, a staging copy or a fill), a fill or new project from a stored backup, an env var or
+     * image change. Each is recorded under the project it starts. Until the host samples the new containers, the last
+     * sample cannot prove the project down.
      */
     private const CONTAINER_STARTING_JOBS = [
         DeployProject::class,
@@ -199,7 +204,11 @@ final class ProjectListFacts
         PushState::class,
         RestoreBackup::class,
         RestoreBackupInto::class,
+        RestoreStoredInto::class,
+        CopyProject::class,
         CreateStaging::class,
+        FillProject::class,
+        FillFromStored::class,
         ApplyEnvVars::class,
         ApplyOperatorImage::class,
     ];
