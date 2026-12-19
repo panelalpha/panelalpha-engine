@@ -93,7 +93,7 @@ class HttpAcmeChallengeController extends Controller
             required: ['token', 'content'],
             properties: [
                 new OA\Property(property: 'token', type: 'string'),
-                new OA\Property(property: 'content', type: 'string'),
+                new OA\Property(property: 'content', type: 'string', maxLength: HttpAcmeChallengeStore::MAX_CONTENT_LENGTH),
             ],
         )),
         responses: [

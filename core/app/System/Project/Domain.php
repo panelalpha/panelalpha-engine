@@ -15,6 +15,7 @@ use App\Lib\Ssl\EngineCertificate;
 use App\Lib\Ssl\IssuableDomain;
 use App\Lib\Ssl\Issuers;
 use App\Lib\Ssl\KeptCertificate;
+use App\Lib\Ssl\ProjectCertificate;
 use App\Models\Domain as DomainModel;
 use App\Models\ProxyRule;
 use App\Models\Setting;
@@ -406,10 +407,27 @@ class Domain implements IssuableDomain
     public function resetCertificate(): void
     {
         $this->generateCertificate();
+        $hadChallenges = (new HttpAcmeChallengeStore($this->system()))->enabled($this->model->domain);
         $this->forgetAcmeChallenges();
+        if ($hadChallenges) {
+            $this->rebuildVhostWithoutChallenges();
+        }
 
         $this->project->reloadWebserver();
         $this->reloadHostWebserver();
+    }
+
+    /**
+     * The host vhost serves the challenge directory only while it holds a token; rendered again, the alias goes. The
+     * certificate is already reset, so a failure is logged and the stale alias waits for the next render.
+     */
+    private function rebuildVhostWithoutChallenges(): void
+    {
+        try {
+            $this->hostWebserver()->rebuildDomainConfig($this->model);
+        } catch (\Throwable $e) {
+            Log::warning("Rendering the vhost of {$this->model->domain} again after its ACME challenges were forgotten failed: ".$e->getMessage());
+        }
     }
 
     /** The domain that answers for the server's bare IP serves the engine's own certificate. */
@@ -600,7 +618,8 @@ class Domain implements IssuableDomain
     }
 
     /**
-     * A `.ca` that is not there or not readable yet reads as no bundle: the facts come from the leaf.
+     * A `.ca` that is not there or not readable yet reads as no bundle: the facts come from the leaf. `domain` tells the
+     * certificates of a project's list apart, as the SslCert schema says.
      *
      * @return array<string, mixed>
      *
@@ -623,7 +642,7 @@ class Domain implements IssuableDomain
         ];
 
         // A `.ca` that only repeats the leaf is no bundle anybody supplied ({@see putCertificate()}).
-        return ['certificate' => $cert, 'cabundle' => trim($ca) === trim($cert) ? '' : $ca]
+        return ['domain' => $this->model->domain, 'certificate' => $cert, 'cabundle' => trim($ca) === trim($cert) ? '' : $ca]
             + $facts
             + CertificateStatus::of($facts, $this->model->domain)
             + ['uncovered_aliases' => $this->uncoveredAliases($facts['domains'])];
@@ -651,12 +670,13 @@ class Domain implements IssuableDomain
 
     /**
      * With no CA bundle the `.ca` file holds the leaf, as Apache's SSLCertificateChainFile needs a file, but the `.pem`
-     * nginx serves holds it once: leaf and leaf again is a chain no client asked for.
+     * nginx serves holds it once: leaf and leaf again is a chain no client asked for. A bundle that only repeats the
+     * leaf counts as no bundle.
      */
     public function putCertificate(string $cert, string $key, string $ca = ''): void
     {
         $chain = trim($cert).PHP_EOL;
-        if (trim($ca) === '') {
+        if (trim($ca) === '' || preg_replace('/\s+/', '', $ca) === preg_replace('/\s+/', '', $cert)) {
             $ca = $cert;
         } else {
             $chain .= trim($ca).PHP_EOL;
@@ -721,17 +741,34 @@ class Domain implements IssuableDomain
             $this->installCertFile($contents, $path);
             $system->exec(Privileged::files()->changeMode($ext === 'key' ? '600' : 'a+r', $path));
         }
+        $this->reloadProjectAfterRestore();
+        ProjectCertificate::remember($this->userModel());
+    }
+
+    /**
+     * The project's own webserver may already have loaded the refused certificate before the host refused it. A failure
+     * is logged: the caller answers the refusal either way.
+     */
+    private function reloadProjectAfterRestore(): void
+    {
+        try {
+            $this->project->reloadWebserver();
+        } catch (\Throwable $e) {
+            Log::warning("Reloading the project webserver after putting back the certificate of {$this->model->domain} failed: ".$e->getMessage());
+        }
     }
 
     /**
      * A certificate somebody installed: the engine's issued mark goes, as the engine did not make it. Its chain is served
-     * in signing order, however the bundle was sent ({@see CertificateChain}).
+     * in signing order, however the bundle was sent ({@see CertificateChain}). A container project's `details.ssl`
+     * is refreshed to it.
      */
     public function installCertificate(string $cert, string $key, string $ca = ''): void
     {
         ['cert' => $cert, 'ca' => $ca] = CertificateChain::inSigningOrder($cert, $ca);
         $this->putCertificate($cert, $key, $ca);
         $this->system()->exec(Privileged::files()->removeIfExists($this->certFile(self::ISSUED_MARK)));
+        ProjectCertificate::remember($this->userModel());
     }
 
     /**

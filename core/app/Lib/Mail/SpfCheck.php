@@ -212,7 +212,10 @@ final class SpfCheck
         return null;
     }
 
-    /** The result one mechanism ends the check with, or null when it does not match. */
+    /**
+     * The result one mechanism ends the check with, or null when it does not match. A prefix longer than the address
+     * makes the record invalid (RFC 7208 5.6), not a match on the whole address.
+     */
     private function termResult(string $term, string $domain, string $ip): ?string
     {
         $qualifier = '+';
@@ -225,7 +228,6 @@ final class SpfCheck
 
             return 'permerror';
         }
-        // A prefix longer than the address makes the record invalid (RFC 7208 5.6), not a match on the whole address.
         $max4 = strtolower($m[1]) === 'ip6' ? 128 : 32;
         if ((($m[3] ?? '') !== '' && (int) $m[3] > $max4) || (($m[4] ?? '') !== '' && (int) $m[4] > 128)) {
             $this->reason = "{$domain}'s SPF record has a prefix length that does not fit the address: {$term}";
@@ -315,6 +317,7 @@ final class SpfCheck
         return in_array($result, ['temperror', 'permerror'], true) ? $result : $result === 'pass';
     }
 
+    /** A null MX (RFC 7505) names no host to look up. */
     private function matchesAddress(string $name, string $target, string $domain, string $ip, bool $v6, string $prefix): bool|string
     {
         if (++$this->lookups > self::MAX_LOOKUPS) {
@@ -326,7 +329,6 @@ final class SpfCheck
             if ($mx === false) {
                 return $this->lookupFailed("the MX lookup for {$target} failed");
             }
-            // A null MX (RFC 7505) names no host to look up.
             $targets = array_map(static fn (array $rr): string => rtrim((string) ($rr['target'] ?? ''), '.'), $mx);
             $hosts = array_slice(array_values(array_filter($targets, static fn (string $host): bool => $host !== '')), 0, 10);
         }

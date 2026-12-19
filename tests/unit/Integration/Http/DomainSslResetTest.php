@@ -2,7 +2,9 @@
 
 namespace Tests\Integration\Http;
 
+use App\Exceptions\WebserverConfigRejectedException;
 use App\Http\Middleware\Authenticate;
+use App\Lib\Ssl\CertificateStatus;
 use App\Models\Domain as DomainModel;
 use App\Models\User;
 use App\Lib\Ssl\CertificateFacts;
@@ -291,6 +293,106 @@ class DomainSslResetTest extends TestCase
         $this->assertSame(trim($bundle).PHP_EOL, (string) file_get_contents($this->certFile('ca')), 'comment lines and all');
     }
 
+    /**
+     * The host refused the new certificate after the project's webserver had loaded it: the files went back, and that
+     * webserver kept serving the refused one until something reloaded it.
+     */
+    public function test_a_certificate_the_host_refuses_is_put_back_and_the_project_webserver_reloaded(): void
+    {
+        $this->project();
+        $custom = $this->installCustomCertificate();
+        $this->host = $this->createStub(WebserverInterface::class);
+        $this->host->method('reload')->willThrowException(new WebserverConfigRejectedException);
+        $this->bindSystem();
+        $refused = TestCertificates::signedPairBy([self::DOMAIN], TestCertificates::authority('Refused Test CA'));
+
+        $this->putJson('/api/projects/alice/domains/'.self::DOMAIN.'/install-ssl-cert', $refused)
+            ->assertStatus(409)
+            ->assertJsonPath('code', WebserverConfigRejectedException::CODE);
+
+        $this->assertSame(trim($custom['cert']), trim((string) file_get_contents($this->certFile('crt'))), 'the certificate it had is back');
+        $this->assertSame(
+            ['project-reload', 'project-reload'],
+            $this->calls->getArrayCopy(),
+            'the project webserver loads the new files, then the old ones again'
+        );
+    }
+
+    /** `details.ssl`, which a container project reports its certificate from, kept the one an install replaced. */
+    public function test_an_installed_certificate_is_the_one_the_project_reports(): void
+    {
+        $user = $this->project();
+        $first = TestCertificates::signedPairBy([self::DOMAIN], TestCertificates::authority('First Test CA'), 30);
+        $second = TestCertificates::signedPairBy([self::DOMAIN], TestCertificates::authority('Second Test CA'), 60);
+
+        foreach (['first' => $first, 'second' => $second] as $which => $pair) {
+            $this->putJson('/api/projects/alice/domains/'.self::DOMAIN.'/install-ssl-cert', $pair)->assertOk();
+
+            $expected = CertificateStatus::of(CertificateFacts::fromPem($pair['cert']) ?? [], self::DOMAIN)['expires_at'];
+            $this->assertNotNull($expected);
+            $this->assertSame($expected, $user->fresh()?->getDetails()['ssl']['expires_at'] ?? null, "details.ssl follows the {$which} install");
+        }
+    }
+
+    /** A bundle that only repeats the certificate put the certificate twice into the chain nginx serves. */
+    public function test_a_ca_bundle_that_repeats_the_certificate_is_served_once(): void
+    {
+        $this->project();
+        $pair = TestCertificates::selfSigned([self::DOMAIN]);
+
+        $this->putJson('/api/projects/alice/domains/'.self::DOMAIN.'/install-ssl-cert', [
+            'cert' => $pair['cert'],
+            'key' => $pair['key'],
+            'ca' => "\n".$pair['cert'],
+        ])->assertOk();
+
+        $this->assertSame([self::block($pair['cert'])], $this->blocksIn('pem'), 'served once');
+        $this->getJson(self::URL)->assertOk()->assertJsonPath('data.cabundle', '');
+    }
+
+    /**
+     * The host vhost serves the challenge directory only while a token is in it: a reset that forgot the tokens and
+     * did not render the vhost again left that alias in place.
+     */
+    public function test_a_reset_that_forgets_challenges_renders_the_host_vhost_again(): void
+    {
+        $this->project();
+        $this->installCustomCertificate();
+        $challenge = $this->acmeToken(self::DOMAIN);
+        $this->expectHostRender(1);
+
+        $this->deleteJson(self::URL)->assertOk()->assertJsonPath('data.status', 'self_signed');
+
+        $this->assertFileDoesNotExist($challenge);
+    }
+
+    /** The certificate is already reset when the vhost is rendered again, so a render that fails does not fail the removal. */
+    public function test_a_failed_render_after_forgetting_challenges_still_answers_the_reset(): void
+    {
+        $this->project();
+        $this->installCustomCertificate();
+        $challenge = $this->acmeToken(self::DOMAIN);
+        $this->host = $this->createMock(WebserverInterface::class);
+        $this->host->expects($this->once())->method('reload');
+        $this->host->expects($this->once())->method('rebuildDomainConfig')->willThrowException(new \RuntimeException('render failed'));
+        $this->bindSystem();
+        Log::spy();
+
+        $this->deleteJson(self::URL)->assertOk()->assertJsonPath('data.status', 'self_signed');
+
+        $this->assertFileDoesNotExist($challenge);
+        Log::shouldHaveReceived('warning')->withArgs(static fn (string $message): bool => str_contains($message, 'render failed'));
+    }
+
+    public function test_a_reset_with_no_challenges_renders_no_vhost_again(): void
+    {
+        $this->project();
+        $this->installCustomCertificate();
+        $this->expectHostRender(0);
+
+        $this->deleteJson(self::URL)->assertOk()->assertJsonPath('data.status', 'self_signed');
+    }
+
     /** @return array{array{cert: string, key: string}, array{cert: string, key: \OpenSSLAsymmetricKey}, array{cert: string, key: \OpenSSLAsymmetricKey}} */
     private function chain(): array
     {
@@ -326,6 +428,16 @@ class DomainSslResetTest extends TestCase
     {
         $this->host = $this->createMock(WebserverInterface::class);
         $this->host->expects($this->exactly($times))->method('reload');
+        $this->bindSystem();
+    }
+
+    /** One reload, and $renders renders of this domain's host vhost. */
+    private function expectHostRender(int $renders): void
+    {
+        $this->host = $this->createMock(WebserverInterface::class);
+        $this->host->expects($this->once())->method('reload');
+        $this->host->expects($this->exactly($renders))->method('rebuildDomainConfig')
+            ->with($this->callback(static fn (DomainModel $domain): bool => $domain->domain === self::DOMAIN));
         $this->bindSystem();
     }
 
@@ -489,6 +601,11 @@ class DomainSslResetTest extends TestCase
                     };
 
                     return $exists ? FakeProcess::ok() : FakeProcess::failed();
+                }
+                if (is_array($cmd) && LocalRoot::action($cmd) === 'files.listAllNames') {
+                    $dir = (string) (LocalRoot::values($cmd)[0] ?? '');
+
+                    return is_dir($dir) ? FakeProcess::ok(implode("\n", (array) scandir($dir))."\n") : FakeProcess::failed();
                 }
 
                 return FakeProcess::forCommand($cmd);

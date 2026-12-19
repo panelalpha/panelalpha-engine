@@ -18,7 +18,7 @@ class ProjectDeleteForgetsStatisticsTest extends TestCase
     {
         $source = (string) file_get_contents(app_path('System/Project.php'));
         $this->assertMatchesRegularExpression(
-            '/\$user->domains\(\)->delete\(\);[\s\S]{0,200}\$this->forgetDomainsStatistics\(\$domainNames\);/',
+            '/\$user->domains\(\)->delete\(\);[\s\S]{0,400}\$this->forgetDomainsStatistics\(\$domainNames\);/',
             $source
         );
     }

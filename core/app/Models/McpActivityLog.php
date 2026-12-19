@@ -172,12 +172,14 @@ class McpActivityLog extends Model
         return $out;
     }
 
-    /** One argument, by its lowercased name (null for a list index). */
+    /**
+     * One argument, by its lowercased name (null for a list index). A `<secret>_set` flag is kept only as a boolean:
+     * anything else in it could be the secret itself.
+     */
     private static function redactEntry(?string $name, mixed $value): mixed
     {
         return match (true) {
             $name !== null && self::isSecretKey($name) => self::REDACTED,
-            // `<secret>_set` says only whether one is stored; a value that is not a boolean could be the secret itself.
             $name !== null && str_ends_with($name, '_set') && self::isSecretKey(substr($name, 0, -4)) => is_bool($value) ? $value : self::REDACTED,
             $name !== null && in_array($name, self::REDACT_VALUES_UNDER, true) => self::redactValues($value),
             $name !== null && in_array($name, self::SUMMARISE_KEYS, true) => self::summarise($value),

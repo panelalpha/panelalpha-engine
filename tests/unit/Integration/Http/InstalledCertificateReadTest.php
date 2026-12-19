@@ -85,6 +85,24 @@ class InstalledCertificateReadTest extends TestCase
             ->assertJsonPath('data.0.cabundle', '');
     }
 
+    /** The list held no name, so a project with several domains could not tell whose certificate each entry was. */
+    public function test_each_installed_certificate_names_its_domain(): void
+    {
+        $pair = TestCertificates::selfSigned(['*.example.test']);
+        file_put_contents($this->certFile('crt'), trim($pair['cert']).PHP_EOL);
+        file_put_contents($this->certFile('key'), trim($pair['key']).PHP_EOL);
+
+        $this->getJson(self::URL)
+            ->assertOk()
+            ->assertJsonPath('data.domain', self::DOMAIN)
+            ->assertJsonPath('data.common_name', '*.example.test');
+
+        $this->getJson(self::LIST_URL)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.domain', self::DOMAIN);
+    }
+
     public function test_a_leaf_the_engine_cannot_read_yet_is_not_found(): void
     {
         $pair = TestCertificates::selfSigned([self::DOMAIN]);

@@ -624,7 +624,7 @@ class DomainController extends Controller
             new OA\Response(response: 200, description: 'SSL cert installed', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'The PHP webserver is being switched (problems[].code webserver_switching); nothing was written, try again once it has ended', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 422, description: 'The key does not match the certificate, the certificate is expired or not valid yet, it does not cover the domain, it or a CA bundle certificate has a key or signature the webserver refuses to load (RSA under 2048 bits, EC under 224 bits, MD5 or SHA-1), or the CA bundle is not certificates, lacks the issuer of the certificate or makes the chain longer than 16 KB', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The key is encrypted or does not match the certificate, the certificate is expired or not valid yet, it does not cover the domain, it or a CA bundle certificate has a key or signature the webserver refuses to load (RSA under 2048 bits, EC under 224 bits, MD5 or SHA-1), or the CA bundle is not certificates, lacks the issuer of the certificate or makes the chain longer than 16 KB', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**

@@ -32,6 +32,8 @@ class AcmeDirectoryUrlTest extends TestCase
             'a host without a scheme' => ['acme.example.net/directory'],
             'a scheme with no host' => ['https://'],
             'a number' => [42],
+            'a list' => [['https://acme.example.net/directory']],
+            'an object' => [['url' => 'https://acme.example.net/directory']],
         ];
     }
 

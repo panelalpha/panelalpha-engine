@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Exceptions\ProblemException;
 use App\Http\Requests\Concerns\BuildsNewProjectInput;
+use App\Http\Requests\Concerns\RefusesBodyThatIsNoObject;
 use App\Http\Requests\Concerns\ReportsProblems;
 use App\Lib\Host\HostMemory;
 use App\Lib\Host\HostMemoryProbe;
@@ -15,6 +16,7 @@ use Illuminate\Foundation\Http\FormRequest;
 class UserStoreRequest extends FormRequest
 {
     use BuildsNewProjectInput;
+    use RefusesBodyThatIsNoObject;
     use ReportsProblems;
 
     /** What the caller called the project name: problems are reported under it. */
@@ -30,6 +32,7 @@ class UserStoreRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         $this->refuseMissingBody();
+        $this->refuseBodyThatIsNoObject();
         $this->refuseUnknownFields();
 
         // `name` is accepted for `username`; see NewProjectRules::normalised().

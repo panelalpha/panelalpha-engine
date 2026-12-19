@@ -269,7 +269,11 @@ final class MailDnsRecords
         };
     }
 
-    /** @return array{status: string, found: list<string>, problem: ?string} */
+    /**
+     * A tag may carry whitespace around its = (RFC 6376 3.2).
+     *
+     * @return array{status: string, found: list<string>, problem: ?string}
+     */
     private function checkDkim(?string $host, string $relay): array
     {
         if ($relay === '') {
@@ -288,7 +292,6 @@ final class MailDnsRecords
             return self::outcome('missing', [], "{$host} publishes no DKIM key.");
         }
         foreach ($found as $value) {
-            // RFC 6376 3.2 allows whitespace around the = of a tag.
             if (preg_match('/(?:^|;)\s*p\s*=\s*([^;\s]+)/', $value) === 1) {
                 return self::outcome('ok', $found, null);
             }
@@ -299,6 +302,7 @@ final class MailDnsRecords
 
     /**
      * Receivers fall back to a parent domain's policy (DMARCbis walks the tree), so a record further up covers this one.
+     * Without a valid p= (required by RFC 7489 6.3) receivers apply no policy.
      *
      * @return array{status: string, found: list<string>, problem: ?string}
      */
@@ -324,7 +328,6 @@ final class MailDnsRecords
             if (count($found) > 1) {
                 return self::outcome('wrong', $found, "_dmarc.{$name} publishes more than one DMARC record, so receivers ignore them all.");
             }
-            // RFC 7489 6.3: p= is required; without a valid one receivers apply no policy.
             if (preg_match('/;\s*p\s*=\s*(none|quarantine|reject)\s*(;|$)/i', $found[0]) !== 1) {
                 return self::outcome('wrong', $found, "_dmarc.{$name} has no valid policy tag (p=none, quarantine or reject), so receivers apply no DMARC policy.");
             }

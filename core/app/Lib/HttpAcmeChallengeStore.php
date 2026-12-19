@@ -2,11 +2,16 @@
 
 namespace App\Lib;
 
+use App\Exceptions\ProblemException;
 use App\Models\Domain;
 use App\System;
 use App\System\Privileged;
 use App\System\Privileged\Arguments;
 use App\System\Privileged\InvalidArgument;
+use Illuminate\Container\Container;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 class HttpAcmeChallengeStore
@@ -27,11 +32,70 @@ class HttpAcmeChallengeStore
 
     private const ORPHANS_PER_REQUEST = 100;
 
+    /** How long a domain's lock lives if its holder dies: longer than any change of its directory. */
+    public const LOCK_SECONDS = 120;
+
+    /** Tests shorten it with config `webserver.acme_challenge_lock_wait_seconds`. */
+    public const LOCK_WAIT_SECONDS = 30;
+
+    public const LOCK_CODE = 'acme_challenge_change_running';
+
     protected System $system;
+
+    /** @var array<string, true> the domains whose lock this store holds, so a change inside another one goes ahead */
+    private array $held = [];
 
     public function __construct(?System $system = null)
     {
         $this->system = $system ?? new System;
+    }
+
+    /**
+     * Runs $work while no other change to the domain's challenges runs. A delete reads the directory as empty and then
+     * removes it: a create in between had its token removed with it while it answered 201. The enabled or disabled
+     * change each call reports is read under the lock too, so every change that turns the vhost's alias on or off is
+     * reported once; the rebuild after it reads the directory again under the vhost lock.
+     *
+     * Without a cache to lock in (the store used outside the application), or one that cannot hold a lock at all (its
+     * file written by root), the change goes ahead unlocked.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     *
+     * @throws ProblemException 409 acme_challenge_change_running when the change before this one does not finish in time
+     */
+    public function locked(string $primaryDomain, callable $work): mixed
+    {
+        $key = 'acme-challenges:'.strtolower($primaryDomain);
+        if (isset($this->held[$key]) || ! Container::getInstance()->bound('cache')) {
+            return $work();
+        }
+
+        $lock = Cache::lock($key, self::LOCK_SECONDS);
+        $locked = false;
+        try {
+            $locked = $lock->block((int) config('webserver.acme_challenge_lock_wait_seconds', self::LOCK_WAIT_SECONDS));
+        } catch (LockTimeoutException) {
+            throw ProblemException::conflict(
+                'domain',
+                self::LOCK_CODE,
+                "Another change to the ACME challenges of {$primaryDomain} is still running; try again."
+            );
+        } catch (\Throwable $e) {
+            Log::warning("Changing the ACME challenges of {$primaryDomain} without their lock: {$e->getMessage()}");
+        }
+
+        $this->held[$key] = true;
+        try {
+            return $work();
+        } finally {
+            unset($this->held[$key]);
+            if ($locked) {
+                $lock->release();
+            }
+        }
     }
 
     public function basePath(): string
@@ -146,17 +210,19 @@ class HttpAcmeChallengeStore
         $this->assertValidToken($token);
         $this->assertValidContent($content);
 
-        if ($this->exists($primaryDomain, $token)) {
-            throw new InvalidArgumentException('Challenge token already exists');
-        }
+        return $this->locked($primaryDomain, function () use ($primaryDomain, $token, $content): array {
+            if ($this->exists($primaryDomain, $token)) {
+                throw new InvalidArgumentException('Challenge token already exists');
+            }
 
-        $wasEnabled = $this->enabled($primaryDomain);
-        $dir = $this->domainDir($primaryDomain);
-        $fs = $this->system->filesystem();
-        $fs->makeDirWithParents($dir);
-        $fs->filePutContents($this->challengePath($primaryDomain, $token), $content, null, '644');
+            $wasEnabled = $this->enabled($primaryDomain);
+            $dir = $this->domainDir($primaryDomain);
+            $fs = $this->system->filesystem();
+            $fs->makeDirWithParents($dir);
+            $fs->filePutContents($this->challengePath($primaryDomain, $token), $content, null, '644');
 
-        return ['became_enabled' => ! $wasEnabled];
+            return ['became_enabled' => ! $wasEnabled];
+        });
     }
 
     /**
@@ -166,18 +232,21 @@ class HttpAcmeChallengeStore
     {
         $this->assertValidToken($token);
         $path = $this->challengePath($primaryDomain, $token);
-        if (! $this->system->filesystem()->fileExists($path)) {
-            return ['became_disabled' => false, 'deleted' => false];
-        }
 
-        $wasEnabled = $this->enabled($primaryDomain);
-        $this->system->exec(Privileged::files()->removeIfExists($path));
-        $this->removeDomainDirIfEmpty($primaryDomain);
+        return $this->locked($primaryDomain, function () use ($primaryDomain, $path): array {
+            if (! $this->system->filesystem()->fileExists($path)) {
+                return ['became_disabled' => false, 'deleted' => false];
+            }
 
-        return [
-            'became_disabled' => $wasEnabled && ! $this->enabled($primaryDomain),
-            'deleted' => true,
-        ];
+            $wasEnabled = $this->enabled($primaryDomain);
+            $this->system->exec(Privileged::files()->removeIfExists($path));
+            $this->removeDomainDirIfEmpty($primaryDomain);
+
+            return [
+                'became_disabled' => $wasEnabled && ! $this->enabled($primaryDomain),
+                'deleted' => true,
+            ];
+        });
     }
 
     /**
@@ -185,22 +254,24 @@ class HttpAcmeChallengeStore
      */
     public function deleteAll(string $primaryDomain): array
     {
-        $tokens = $this->listTokens($primaryDomain);
-        if ($tokens === []) {
-            return ['became_disabled' => false, 'deleted_count' => 0];
-        }
+        return $this->locked($primaryDomain, function () use ($primaryDomain): array {
+            $tokens = $this->listTokens($primaryDomain);
+            if ($tokens === []) {
+                return ['became_disabled' => false, 'deleted_count' => 0];
+            }
 
-        $this->deleteDomainDir($primaryDomain);
+            $this->deleteDomainDir($primaryDomain);
 
-        return [
-            'became_disabled' => true,
-            'deleted_count' => count($tokens),
-        ];
+            return [
+                'became_disabled' => true,
+                'deleted_count' => count($tokens),
+            ];
+        });
     }
 
     public function deleteDomainDir(string $primaryDomain): void
     {
-        $this->deleteDomainDirs([$primaryDomain]);
+        $this->locked($primaryDomain, fn () => $this->deleteDomainDirs([$primaryDomain]));
     }
 
     /**
@@ -221,7 +292,7 @@ class HttpAcmeChallengeStore
 
     /**
      * Remove challenge files older than TTL, and the directory of a name no domain has once it is stale; returns the
-     * domains whose ACME vhost block should be disabled.
+     * domains whose ACME vhost block should be disabled. A domain whose challenges are being changed waits for the next prune.
      *
      * @return list<string>
      */
@@ -253,8 +324,12 @@ class HttpAcmeChallengeStore
                 continue;
             }
 
-            if ($this->removedEmptyDomainDir($domainName)) {
-                $domainsNeedingRebuild[] = $domainName;
+            try {
+                if ($this->removedEmptyDomainDir($domainName)) {
+                    $domainsNeedingRebuild[] = $domainName;
+                }
+            } catch (ProblemException) {
+                continue;
             }
         }
 
@@ -296,18 +371,20 @@ class HttpAcmeChallengeStore
     /** True when the domain's challenge directory existed with no token left, and was removed. */
     private function removedEmptyDomainDir(string $domainName): bool
     {
-        $dir = $this->domainDir($domainName);
-        if (! $this->system->directoryExists($dir)) {
-            return false;
-        }
+        return $this->locked($domainName, function () use ($domainName): bool {
+            $dir = $this->domainDir($domainName);
+            if (! $this->system->directoryExists($dir)) {
+                return false;
+            }
 
-        if ($this->listTokens($domainName) !== []) {
-            return false;
-        }
+            if ($this->listTokens($domainName) !== []) {
+                return false;
+            }
 
-        $this->deleteDomainDir($domainName);
+            $this->deleteDomainDir($domainName);
 
-        return true;
+            return true;
+        });
     }
 
     public function assertValidToken(string $token): void

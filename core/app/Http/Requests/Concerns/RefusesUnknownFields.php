@@ -10,8 +10,12 @@ use App\Exceptions\ProblemException;
  */
 trait RefusesUnknownFields
 {
+    use RefusesBodyThatIsNoObject;
+
     protected function refuseUnknownFields(): void
     {
+        $this->refuseBodyThatIsNoObject();
+
         $unknown = array_values(array_diff(array_keys($this->all()), $this->bodyFields()));
         if ($unknown === []) {
             return;

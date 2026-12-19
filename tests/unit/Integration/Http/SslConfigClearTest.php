@@ -46,6 +46,18 @@ class SslConfigClearTest extends TestCase
         $this->assertNull(Setting::get('acme_directory_url'));
     }
 
+    /** A list or an object was cast to text before it was checked to be text, and the request failed with a 500. */
+    public function test_a_directory_url_sent_as_a_list_or_an_object_is_refused_and_not_stored(): void
+    {
+        foreach ([['https://acme.example.net/directory'], ['url' => 'https://acme.example.net/directory']] as $value) {
+            $this->putJson('/api/system/ssl-config', ['acme_directory_url' => $value])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['acme_directory_url']);
+        }
+
+        $this->assertNull(Setting::get('acme_directory_url'));
+    }
+
     public function test_a_url_and_a_shorthand_are_stored_as_given(): void
     {
         $this->putJson('/api/system/ssl-config', ['acme_directory_url' => AcmeIssuer::LETS_ENCRYPT_STAGING])

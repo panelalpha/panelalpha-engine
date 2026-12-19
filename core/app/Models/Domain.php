@@ -53,11 +53,20 @@ class Domain extends Model
         'details' => 'array',
     ];
 
-    /** The relay lets a project send from its domains and aliases, so the sender map follows each change of them. */
+    /**
+     * The relay lets a project send from its domains and aliases, so the sender map follows each change of them. A name
+     * added or removed starts with no certificate backoff, so a name added again is not held back by the earlier one's.
+     */
     protected static function booted(): void
     {
-        static::created(static fn (self $domain) => Exim::refreshSendersAfterChangeOfUser((int) $domain->user_id));
-        static::deleted(static fn (self $domain) => Exim::refreshSendersAfterChangeOfUser((int) $domain->user_id));
+        static::created(static function (self $domain): void {
+            Exim::refreshSendersAfterChangeOfUser((int) $domain->user_id);
+            CertificateAttempt::forget((string) $domain->domain);
+        });
+        static::deleted(static function (self $domain): void {
+            Exim::refreshSendersAfterChangeOfUser((int) $domain->user_id);
+            CertificateAttempt::forget((string) $domain->domain);
+        });
         static::updated(static function (self $domain): void {
             if ($domain->wasChanged(['domain', 'user_id']) || $domain->aliasesChanged()) {
                 Exim::refreshSendersAfterChangeOfUser((int) $domain->user_id);
@@ -188,6 +197,7 @@ class Domain extends Model
         /** @var list<string> $names */
         $names = self::query()->whereDoesntHave('user')->pluck('domain')->all();
         self::query()->whereDoesntHave('user')->delete();
+        CertificateAttempt::forget(...$names);
 
         return $names;
     }

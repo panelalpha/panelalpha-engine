@@ -18,6 +18,7 @@ use App\Lib\HttpAcmeChallengeStore;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\ApiAccess;
 use App\Models\Backup as BackupRecord;
+use App\Models\CertificateAttempt;
 use App\Models\Domain as DomainModel;
 use App\Models\ProxyRule;
 use App\Models\User as ModelsUser;
@@ -515,6 +516,8 @@ class Project
             $this->forgetAcmeChallenges($domainNames);
         }
         $user->domains()->delete();
+        // Deleted in one query, so no row's delete event forgets its backoff.
+        CertificateAttempt::forget(...$domainNames);
         $this->system->webserver()->deleteDomainsConfigs($domainNames);
         if ($closesPorts) {
             app(HttpsPortsChange::class)->listenersChanged();

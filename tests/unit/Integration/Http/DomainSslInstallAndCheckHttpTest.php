@@ -94,6 +94,29 @@ class DomainSslInstallAndCheckHttpTest extends TestCase
         ])->assertOk();
     }
 
+    /**
+     * PHP reads a key encrypted with an empty passphrase, so it passed as matching; the webserver asks for the passphrase
+     * and `nginx -t` refused the files once they were written.
+     */
+    public function test_an_encrypted_private_key_is_refused_before_anything_is_written(): void
+    {
+        $leaf = TestCertificates::signedPairBy(['shop.test'], TestCertificates::authority());
+        $key = openssl_pkey_get_private($leaf['key']);
+        $this->assertInstanceOf(\OpenSSLAsymmetricKey::class, $key);
+
+        foreach (['' => 'an empty passphrase', 'secret' => 'a passphrase'] as $passphrase => $case) {
+            openssl_pkey_export($key, $encrypted, (string) $passphrase);
+            $this->assertStringContainsString('-----BEGIN ENCRYPTED PRIVATE KEY-----', $encrypted);
+
+            $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $leaf['cert'], 'key' => $encrypted])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['key'])
+                ->assertJsonPath('errors.key.0', fn (string $message): bool => str_starts_with($message, 'The private key is encrypted'));
+        }
+
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'), 'no certificate file was written');
+    }
+
     /** The probe met the host's default certificate on 443 and reported it as the domain's: a domain_mismatch about to expire. */
     public function test_an_ssl_check_of_a_domain_without_ssl_says_so_and_shakes_no_hands(): void
     {

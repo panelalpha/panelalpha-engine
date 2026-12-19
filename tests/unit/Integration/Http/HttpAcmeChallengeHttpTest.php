@@ -3,6 +3,8 @@
 namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
+use App\Lib\HttpAcmeChallengeStore;
+use Illuminate\Support\Facades\Cache;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\ScriptedBroker;
 use Tests\TestCase;
@@ -103,6 +105,53 @@ class HttpAcmeChallengeHttpTest extends TestCase
 
         $this->assertStringContainsString(self::DIR . '/tok-new', implode(' ', array_merge(...$this->broker->requests())));
         $this->assertNotContains('compose.nginxReload', $this->broker->actions());
+    }
+
+    /**
+     * The content was checked as 512 characters and stored as 512 bytes, so multibyte content passed validation and was
+     * refused by the store with a bare message.
+     */
+    public function test_content_over_512_bytes_is_refused_as_a_validation_error_whatever_its_characters(): void
+    {
+        $this->postJson('/api/domains/shop.test/http-acme-challenges', ['token' => 'tok-new', 'content' => str_repeat('é', 300)])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['content'])
+            ->assertJsonPath('errors.content.0', 'The content must not be greater than 512 bytes.')
+            ->assertJsonPath('problems.0.field', 'content');
+
+        $this->assertSame([], $this->broker->requests(), 'nothing was asked of the host');
+    }
+
+    public function test_content_of_512_bytes_is_taken(): void
+    {
+        $this->served(['tok-a']);
+        $this->broker->answer('files.isFile', exit: 1, match: self::DIR . '/tok-new');
+
+        $this->postJson('/api/domains/shop.test/http-acme-challenges', ['token' => 'tok-new', 'content' => str_repeat('é', 256)])
+            ->assertCreated();
+    }
+
+    /** A change of the domain's challenges waits for the one running and refuses with 409 when it does not end in time. */
+    public function test_a_change_while_another_holds_the_domain_lock_is_a_conflict(): void
+    {
+        config(['webserver.acme_challenge_lock_wait_seconds' => 0]);
+        $this->served(['tok-a']);
+        $held = Cache::lock('acme-challenges:shop.test', 10);
+        $this->assertTrue($held->get());
+
+        try {
+            $this->deleteJson('/api/domains/shop.test/http-acme-challenges/tok-a')
+                ->assertStatus(409)
+                ->assertJsonPath('problems.0.code', HttpAcmeChallengeStore::LOCK_CODE);
+            $this->deleteJson('/api/domains/www.shop.test/http-acme-challenges')
+                ->assertStatus(409)
+                ->assertJsonPath('problems.0.code', HttpAcmeChallengeStore::LOCK_CODE);
+        } finally {
+            $held->release();
+        }
+
+        $this->assertSame([], $this->broker->valuesOf('files.removeIfExists'));
+        $this->assertSame([], $this->broker->valuesOf('acme.removeChallenges'));
     }
 
     public function test_deleting_every_challenge_of_a_domain_with_none_changes_nothing(): void

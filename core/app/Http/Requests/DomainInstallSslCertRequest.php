@@ -87,6 +87,12 @@ class DomainInstallSslCertRequest extends FormRequest
             return;
         }
 
+        if (self::isEncryptedKey((string) $this->input('key'))) {
+            $validator->errors()->add('key', 'The private key is encrypted, and the webserver cannot load a key that needs a passphrase. Send it decrypted, for example from `openssl pkey -in encrypted.key -out plain.key`.');
+
+            return;
+        }
+
         $cert = (string) $this->input('cert');
         if (! self::onlyReadableCertificates($cert)) {
             // Only the first block is checked below; the webserver loads every one, and one it cannot read stops it
@@ -117,6 +123,15 @@ class DomainInstallSslCertRequest extends FormRequest
         if (! CertificateStatus::covers($names, $domain)) {
             $validator->errors()->add('cert', self::mismatch($names, $domain));
         }
+    }
+
+    /**
+     * A PKCS#8 `ENCRYPTED PRIVATE KEY` block, or a traditional PEM key with an encryption header. PHP reads one with an
+     * empty passphrase, but the webserver asks for the passphrase and `nginx -t` fails.
+     */
+    private static function isEncryptedKey(string $key): bool
+    {
+        return preg_match('/-----BEGIN ENCRYPTED PRIVATE KEY-----|^Proc-Type:\s*4,ENCRYPTED/m', $key) === 1;
     }
 
     /** Browsers read a certificate's names from its subjectAltName alone and refuse one that names a host only in its common name. */

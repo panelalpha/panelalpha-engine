@@ -202,13 +202,15 @@ class Exim
         $this->whileConfigLocked(fn () => $this->writeEximConfig());
     }
 
-    /** @param  callable(): void  $work */
+    /**
+     * The settings are read again once the lock is held: a copy read before the wait could predate the change that held it.
+     *
+     * @param  callable(): void  $work
+     */
     private function whileConfigLocked(callable $work): void
     {
         try {
             Cache::lock(self::CONFIG_LOCK, self::CONFIG_LOCK_SECONDS)->block(self::CONFIG_LOCK_WAIT_SECONDS, function () use ($work): void {
-                // The settings this process read before it waited (the request's validation reads them) can predate
-                // the change that held the lock: merged over or written from, that copy undid the change.
                 Setting::flushCache();
                 $work();
             });
@@ -1191,12 +1193,12 @@ class Exim
         return $result;
     }
 
+    /** Hides what a peer that is not an SMTP server sent, in its replies and in Exim's `cmdlog:` line ('SSH-', 'HTTP'). */
     private static function withoutForeignReplies(string $output): string
     {
         $output = (string) preg_replace('/^(\h*SMTP<<\h*+)(?!\d{3}(?:[ -]|$)).+$/m', '$1'.self::FOREIGN_REPLY, $output);
         $output = (string) preg_replace('/(Malformed SMTP reply[^:\n]*):[^\n]*/', '$1: '.self::FOREIGN_REPLY, $output);
 
-        // Exim's `cmdlog:` line logs the first bytes of each reply too ('SSH-', 'HTTP'): only commands and codes are kept.
         return (string) preg_replace_callback(
             "/^(\\h*cmdlog: ')([^'\\n]*)'/m",
             static fn (array $m): string => $m[1].implode(':', array_map(
@@ -1226,7 +1228,8 @@ class Exim
      * accepted it: a deferral (`==`) leaves it on the queue for a retry, and a bounce (`**`) exits 0 as well.
      * A discard is logged as a delivery to `:blackhole:`, so it is told apart by that address. A delivery after a failed
      * STARTTLS that Exim retried in plain text is `delivered_unencrypted`, with the TLS failure as its reason, and a
-     * deferral after the relay refused the login with a 5xx is `failed`, with that refusal as its reason.
+     * deferral after the relay refused the login with a 5xx is `failed`, with that refusal as its reason: the relay
+     * often closes the connection on the next authenticator, so the deferral itself names only the closed connection.
      *
      * @return array{status: string, delivered: bool, reason: ?string}
      */
@@ -1251,11 +1254,8 @@ class Exim
         $delivered = isset($first['=>']) || isset($first['->']);
         $tls = [];
         $login = [];
-        // Exim logs a failed STARTTLS it retried in plain text before the delivery line, which then looks clean.
         $unencrypted = $delivered && preg_match('/^.*?(TLS session: .*delivering unencrypted to .*)$/m', $output, $tls) === 1;
 
-        // A relay that refuses the login (535) is often left by closing the connection when Exim tries its next
-        // authenticator, so the deferral names only the closed connection; the refusal is the earlier line.
         $refusedLogin = preg_match('/^\h*(?:\d{4}-\d\d-\d\d [\d:.]+ (?:\[\d+\] )?(?:[\w-]+ )?)?(\w+ authenticator failed .*?\h5\d\d(?:[ -].*)?)$/m', $output, $login) === 1;
 
         [$status, $reason] = match (true) {
