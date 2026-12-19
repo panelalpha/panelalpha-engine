@@ -56,6 +56,11 @@ class DatabaseImporter
     {
         $user = User::findByUsername($username)
             ?? throw new NotFoundException("Project '{$username}' not found.", User::class);
+        // A suspend refuses while an import is queued or running, but one queued just as the project was suspended
+        // would still write into it.
+        if ($user->isSuspended()) {
+            throw new RuntimeException("Project '{$username}' was suspended before the import started. Nothing was imported.");
+        }
         /** @var ?MysqlDatabase $row */
         $row = $user->mysqlDatabases()->getQuery()->where('database', $database)->first();
         if ($row === null) {

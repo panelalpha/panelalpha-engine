@@ -77,8 +77,9 @@ class UserController extends Controller
     private const QUOTA_LIMITS = ['disk_space_limit', 'inodes_limit'];
 
     /** When a suspend or unsuspend of a project without a container app is refused as busy. */
-    private const SUSPEND_BUSY_PHP_HOSTING = 'A PHP hosting project is busy while a restore of it is queued or running, '
-        .'or while a restore or staging copy is still making it';
+    private const SUSPEND_BUSY_PHP_HOSTING = 'A PHP hosting project is busy while a restore, deploy, rebuild or database '
+        .'import of it is queued or running, or while a restore or staging copy is still making it. Any project is busy '
+        .'while another suspend or unsuspend of it still runs after a short wait';
 
     /** How a create answers with what it found in the repository before cloning it. */
     private const INSPECTION_DOC = 'A public github.com repository with no git_token is inspected from its '
@@ -1481,27 +1482,9 @@ class UserController extends Controller
     public function suspend(string $username): UserResource
     {
         $user = $this->projectOr404($username);
-        $system = app(System::class);
-        $suspension = app(ProjectSuspension::class);
-        $suspension->assertAppCanFollow($user, true);
-
-        $reloaded = $suspension->change($user, 'suspended');
-        $this->applyFileLogins($system, $user, 'The project is suspended');
+        $reloaded = app(ProjectSuspension::class)->suspend($user);
 
         return (new UserResource($user))->additional(['reload_pending' => ! $reloaded, 'file_logins' => FileLogins::state($user)]);
-    }
-
-    /**
-     * The FTP and SFTP logins follow the project's state. A service that could not be reached is a 503 the caller
-     * repeats: the state is saved already, and applying it again is safe.
-     */
-    private function applyFileLogins(System $system, User $user, string $done): void
-    {
-        try {
-            $system->project($user)->fileLogins()->apply();
-        } catch (\Throwable $e) {
-            $this->fileLoginsNotApplied($user, $e, $done);
-        }
     }
 
     private function fileLoginsNotApplied(User $user, \Throwable $e, string $done): never
@@ -1532,12 +1515,7 @@ class UserController extends Controller
     public function unsuspend(string $username): UserResource
     {
         $user = $this->projectOr404($username);
-        $system = app(System::class);
-        $suspension = app(ProjectSuspension::class);
-        $suspension->assertAppCanFollow($user, false);
-
-        $reloaded = $suspension->change($user, 'active');
-        $this->applyFileLogins($system, $user, 'The project is unsuspended');
+        $reloaded = app(ProjectSuspension::class)->unsuspend($user);
 
         return (new UserResource($user))->additional(['reload_pending' => ! $reloaded, 'file_logins' => FileLogins::state($user)]);
     }

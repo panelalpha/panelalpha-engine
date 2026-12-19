@@ -70,7 +70,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 204, description: 'PHP version set'),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Another PHP version change of the same project is still running, or the PHP webserver is being switched (problems[].code webserver_switching)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another PHP version change of the same project is still running, the PHP webserver is being switched (problems[].code webserver_switching), or the domain\'s project is suspended (code project_suspended)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -133,6 +133,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 204, description: 'Domain PHP directives replaced'),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The domain\'s project is suspended (code project_suspended)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error: a value PHP cannot read, an unknown directive name or body key (`unknown_field`), or a directive PHP takes only from php.ini (`system_only`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

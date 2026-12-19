@@ -148,7 +148,7 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
             'aliases' => $domain->getVhostAltNames(),
             'relative_document_root' => $domain->getDocumentRoot(),
             'user' => $user->username,
-            'suspended' => $user->status === 'suspended',
+            'suspended' => $user->isSuspendedAsStored(),
             'php_port' => $this->phpPortForVersion($domain->getPhpVersion()),
             'lsphp_max_conns' => $user->getLsPhpMaxConns(),
             'cache_engine' => $cacheEnabled ? '7' : '0',

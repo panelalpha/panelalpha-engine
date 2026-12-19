@@ -2,7 +2,9 @@
 
 namespace App\Lib\Project;
 
+use App\Exceptions\FileLoginsNotAppliedException;
 use App\Exceptions\ProjectBusyException;
+use App\Jobs\ImportMysqlDatabase;
 use App\Jobs\RestoreBackup;
 use App\Jobs\RestoreBackupInto;
 use App\Models\Task;
@@ -12,6 +14,8 @@ use App\System\Project\Cron;
 use App\System\Project\Dind;
 use App\System\Services\Mysql\Logins as MysqlLogins;
 use App\System\Services\Mysql\SsoAccount;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -23,13 +27,162 @@ class ProjectSuspension
 {
     public const PENDING = 'status_pending_since_ms';
 
+    /** How long the lock lives if its holder dies; longer than a suspend that stops a container app. */
+    public const LOCK_SECONDS = 300;
+
+    /** How long a suspend or unsuspend waits for another one of the same project. Tests shorten it with config `projects.suspension_lock_wait_seconds`. */
+    public const WAIT_SECONDS = 20;
+
     public function __construct(private readonly System $system) {}
 
-    /** Saves the new status, then applies it. Returns false when the web server reload is still pending. */
+    /**
+     * Suspends the project and its FTP and SFTP logins.
+     *
+     * @return bool false when the web server reload is still pending
+     *
+     * @throws ProjectBusyException|FileLoginsNotAppliedException
+     */
+    public function suspend(User $user): bool
+    {
+        return $this->switchTo($user, 'suspended', 'The project is suspended');
+    }
+
+    /**
+     * Unsuspends the project and its FTP and SFTP logins.
+     *
+     * @return bool false when the web server reload is still pending
+     *
+     * @throws ProjectBusyException|FileLoginsNotAppliedException
+     */
+    public function unsuspend(User $user): bool
+    {
+        return $this->switchTo($user, 'active', 'The project is unsuspended');
+    }
+
+    private function switchTo(User $user, string $status, string $done): bool
+    {
+        return $this->exclusively($user, function () use ($user, $status, $done): bool {
+            $this->assertAppCanFollow($user, $status === 'suspended');
+            $reloaded = $this->change($user, $status);
+            $this->applyFileLogins($user, $done);
+
+            return $reloaded;
+        });
+    }
+
+    /** @throws FileLoginsNotAppliedException */
+    private function applyFileLogins(User $user, string $done): void
+    {
+        try {
+            $this->system->project($user)->fileLogins()->apply();
+        } catch (\Throwable $e) {
+            throw new FileLoginsNotAppliedException($user, $done, $e);
+        }
+    }
+
+    /**
+     * Runs $change while no other suspend or unsuspend of the project runs, with the project read again once it is its
+     * turn. Side by side, their steps interleave (an unsuspend unlocking the MySQL users a suspend has just locked), and
+     * a burst of them on one project races on the same rows.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $change
+     * @return T
+     *
+     * @throws ProjectBusyException when another one still runs after the wait
+     */
+    public function exclusively(User $user, callable $change): mixed
+    {
+        $release = $this->acquire($user, (int) config('projects.suspension_lock_wait_seconds', self::WAIT_SECONDS));
+        if ($release === null) {
+            throw ProjectBusyException::suspensionChanging((string) $user->username);
+        }
+        try {
+            $user->refresh();
+
+            return $change();
+        } finally {
+            $release();
+        }
+    }
+
+    /**
+     * Takes the project's suspension lock within $wait seconds. A cache that cannot hold the lock at all (its file
+     * written by root through the operator CLI) hands it to a file lock of the project ({@see fileLock()}).
+     *
+     * @return (callable(): void)|null what releases the lock, or null when another holder kept it past the wait
+     */
+    private function acquire(User $user, int $wait): ?callable
+    {
+        $lock = Cache::lock(self::lockKey($user), self::LOCK_SECONDS);
+        try {
+            $lock->block($wait);
+
+            return static function () use ($lock): void {
+                $lock->release();
+            };
+        } catch (LockTimeoutException) {
+            return null;
+        } catch (\Throwable $e) {
+            return self::fileLock($user, $wait, $e);
+        }
+    }
+
+    /**
+     * A file root created is still locked through a read-only handle; a file that cannot be opened at all lets the
+     * change go ahead without a lock, as it would without this lock.
+     *
+     * @return (callable(): void)|null
+     */
+    private static function fileLock(User $user, int $wait, \Throwable $cause): ?callable
+    {
+        $path = self::lockFile($user);
+        $handle = @fopen($path, 'c');
+        if ($handle === false) {
+            $handle = @fopen($path, 'r');
+        }
+        if ($handle === false) {
+            Log::warning("Changing the suspension of {$user->username} without its lock: it could not be taken: {$cause->getMessage()}; nor could {$path} be opened.");
+
+            return static function (): void {};
+        }
+
+        $deadline = microtime(true) + $wait;
+        while (! flock($handle, LOCK_EX | LOCK_NB)) {
+            if (microtime(true) >= $deadline) {
+                fclose($handle);
+
+                return null;
+            }
+            usleep(100_000);
+        }
+        Log::warning("The suspension lock of {$user->username} could not be taken in the cache ({$cause->getMessage()}), so {$path} holds it instead.");
+
+        return static function () use ($handle): void {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        };
+    }
+
+    /** Tests point it elsewhere with config `projects.suspension_lock_dir`. */
+    public static function lockFile(User $user): string
+    {
+        return rtrim((string) config('projects.suspension_lock_dir', storage_path('framework')), '/')."/project-suspension-{$user->id}.lock";
+    }
+
+    public static function lockKey(User $user): string
+    {
+        return "project-suspension:{$user->id}";
+    }
+
+    /**
+     * Saves the new status, then applies it; a suspend saves once no file manager write runs, or once the wait is over.
+     * Returns false when the web server reload is still pending.
+     */
     public function change(User $user, string $status): bool
     {
         $since = (int) now()->getTimestampMs();
-        // a suspend saves once no file manager write runs, so none goes on writing into the suspended project
         $save = static function () use ($user, $status, $since): void {
             $user->status = $status;
             $user->setDetails([self::PENDING => $since]);
@@ -42,14 +195,17 @@ class ProjectSuspension
 
     /**
      * A busy project is refused before its state changes: a queued deploy starts the app again and a backup holds it up.
-     * Whatever its runtime, a project a restore or a staging copy is still writing is refused too: that work goes on
-     * under the new status, and a restore or copy making the project saves its own status when it ends.
+     * Whatever its runtime, a project a restore, a staging copy, a deploy or a database import is still writing is
+     * refused too: that work goes on under the new status, and a restore or copy making the project saves its own
+     * status when it ends.
      */
     public function assertAppCanFollow(User $user, bool $suspend): void
     {
         self::assertNotBeingWritten($user);
         if ($this->appRuntime($user, $suspend) !== null) {
             app(ProjectRebuild::class)->assertIdle($user);
+        } else {
+            ProjectRebuild::assertNoDeploy($user);
         }
     }
 
@@ -65,7 +221,7 @@ class ProjectSuspension
         }
         $restore = Task::query()
             ->where('username', $user->username)
-            ->whereIn('job_type', [RestoreBackup::class, RestoreBackupInto::class])
+            ->whereIn('job_type', [RestoreBackup::class, RestoreBackupInto::class, ImportMysqlDatabase::class])
             ->whereNotIn('status', Task::TERMINAL_STATUSES)
             ->orderByDesc('id')
             ->first();
@@ -90,9 +246,9 @@ class ProjectSuspension
                 continue;
             }
             try {
-                $this->assertAppCanFollow($user, $user->isSuspended());
-                $this->apply($user, $since);
-                $this->system->project($user)->fileLogins()->apply();
+                if (! $this->reapplyLocked($user, $since)) {
+                    continue;
+                }
             } catch (\Throwable $e) {
                 Log::warning('The interrupted '.($user->isSuspended() ? 'suspend' : 'unsuspend')." of {$user->username} is not applied yet: ".$e->getMessage());
 
@@ -103,6 +259,33 @@ class ProjectSuspension
         }
 
         return $done;
+    }
+
+    /**
+     * A suspend or unsuspend running now is left to finish its own change. False when one finished the change while
+     * this waited for the lock.
+     *
+     * @throws ProjectBusyException
+     */
+    private function reapplyLocked(User $user, int $since): bool
+    {
+        $release = $this->acquire($user, 0);
+        if ($release === null) {
+            throw ProjectBusyException::suspensionChanging((string) $user->username);
+        }
+        try {
+            $user->refresh();
+            if (($user->getDetails()[self::PENDING] ?? null) !== $since) {
+                return false;
+            }
+            $this->assertAppCanFollow($user, $user->isSuspended());
+            $this->apply($user, $since);
+            $this->system->project($user)->fileLogins()->apply();
+
+            return true;
+        } finally {
+            $release();
+        }
     }
 
     /** @param  int  $since  the marker this run applies; a newer one belongs to a later request, which applies its own */
@@ -136,14 +319,17 @@ class ProjectSuspension
 
     /**
      * An open phpMyAdmin session works through any domain's /phpmyadmin, so a new SSO password cuts
-     * it off; the next token sets a fresh one. Best-effort: a failure is only logged.
+     * it off; the next token sets a fresh one. A query already running keeps its connection, so the
+     * connections are ended too. Best-effort: a failure is only logged.
      */
     private function rotatePhpMyAdminSsoPassword(User $user): void
     {
         try {
             $sso = SsoAccount::nameFor($user);
-            if ($this->system->mysql()->users()->userExists($sso)) {
-                $this->system->mysql()->users()->changeUserPassword($sso, Str::random(27));
+            $users = $this->system->mysql()->users();
+            if ($users->userExists($sso)) {
+                $users->changeUserPassword($sso, Str::random(27));
+                $users->killSessions($sso);
             }
         } catch (\Throwable $e) {
             Log::warning("Could not rotate the phpMyAdmin SSO password of {$user->username}: ".$e->getMessage());

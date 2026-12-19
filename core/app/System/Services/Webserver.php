@@ -987,22 +987,31 @@ class Webserver implements WebserverInterface
      * show: a suspend or unsuspend (each driver renders `suspended` into the domain's own vhost). Rendering every
      * site of a host with many domains can outlast the panel's 30-second wait for the engine.
      * A webserver that rewrites every site from one file (the (Open)LiteSpeed pair) renders that file once.
+     *
+     * Each domain is written under {@see VhostLock}, as every other vhost change is: a PHP version change or a rename
+     * rendering the same vhost meanwhile reads the status under the lock, so whichever writes last writes the status
+     * saved last. A domain removed meanwhile is not written back.
      */
     public function rebuildProjectDomains(Domain ...$domains): void
     {
         $whole = [];
         foreach ($domains as $domain) {
-            foreach ($this->domainDrivers($domain) as $driver) {
-                if ($driver instanceof AbstractWebserver && $driver->rewritesEverySite()) {
-                    $whole[spl_object_id($driver)] = $driver;
-
-                    continue;
+            VhostLock::run(function () use ($domain, &$whole): void {
+                if (! VhostLock::stillStored($domain)) {
+                    return;
                 }
-                $driver->rebuildDomainConfig($domain);
-            }
+                foreach ($this->domainDrivers($domain) as $driver) {
+                    if ($driver instanceof AbstractWebserver && $driver->rewritesEverySite()) {
+                        $whole[spl_object_id($driver)] = $driver;
+
+                        continue;
+                    }
+                    $driver->rebuildDomainConfig($domain);
+                }
+            });
         }
         foreach ($whole as $driver) {
-            $driver->rebuildConfig();
+            VhostLock::run(static fn () => $driver->rebuildConfig());
         }
     }
 

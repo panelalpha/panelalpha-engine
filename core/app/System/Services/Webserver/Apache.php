@@ -172,7 +172,7 @@ class Apache extends AbstractWebserver implements WebserverInterface
             'aliases' => $domain->getVhostAltNames(),
             'relative_document_root' => $domain->getDocumentRoot(),
             'user' => $user->username,
-            'suspended' => $user->status === 'suspended',
+            'suspended' => $user->isSuspendedAsStored(),
             ...$this->listenVars($ips),
             'php_port' => $this->phpPortForVersion($domain->getPhpVersion()),
         ];

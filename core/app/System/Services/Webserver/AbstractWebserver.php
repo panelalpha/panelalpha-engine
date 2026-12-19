@@ -448,7 +448,7 @@ abstract class AbstractWebserver implements WebserverInterface
             'domain' => $domain->domain,
             'aliases' => $domain->getVhostAltNames(),
             'user' => $user->username,
-            'suspended' => $user->status === 'suspended',
+            'suspended' => $user->isSuspendedAsStored(),
             'ips_v4' => $ips['ipv4'],
             'ips_v6' => $ips['ipv6'],
             'ssl_enabled' => false,

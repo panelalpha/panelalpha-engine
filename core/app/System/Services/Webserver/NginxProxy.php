@@ -702,7 +702,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
         return [
             'user' => $user->username,
-            'suspended' => $user->status === 'suspended',
+            'suspended' => $user->isSuspendedAsStored(),
             'ips_v4' => $ips['ipv4'],
             'ips_v6' => $ips['ipv6'],
             'domain' => $domain->domain,

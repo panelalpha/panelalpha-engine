@@ -99,7 +99,7 @@ class HttpAcmeChallengeController extends Controller
         responses: [
             new OA\Response(response: 201, description: 'Challenge created'),
             new OA\Response(response: 404, description: 'Domain not found'),
-            new OA\Response(response: 409, description: 'Token already exists'),
+            new OA\Response(response: 409, description: 'Token already exists, or the domain\'s project is suspended (code project_suspended)'),
         ],
     )]
     public function store(string $domain, HttpAcmeChallengeStoreRequest $request): JsonResponse

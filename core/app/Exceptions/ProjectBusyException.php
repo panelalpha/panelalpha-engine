@@ -107,6 +107,12 @@ class ProjectBusyException extends \RuntimeException
         return new self("Project '{$project}' is busy: its main domain is being changed by another request.", self::WAIT);
     }
 
+    /** Another suspend or unsuspend of the project still runs after this one waited its turn. */
+    public static function suspensionChanging(string $project): self
+    {
+        return new self("Project '{$project}' is busy: another suspend or unsuspend of it is still running.", self::WAIT);
+    }
+
     /** Another request is still changing the project's WordPress install after this one waited its turn. */
     public static function wordpressChanging(string $project): self
     {
@@ -127,12 +133,6 @@ class ProjectBusyException extends \RuntimeException
     public static function stagingRunning(string $project): self
     {
         return new self("Project '{$project}' is busy: a staging copy is running.", self::WAIT);
-    }
-
-    /** A suspend waited for the project's file manager writes, and some still run. */
-    public static function fileWritesRunning(string $project): self
-    {
-        return new self("Project '{$project}' is busy: file manager writes to it are still running.", 'Try again once they have finished.');
     }
 
     /**

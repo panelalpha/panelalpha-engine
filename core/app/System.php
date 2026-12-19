@@ -288,10 +288,14 @@ class System implements ProcessRunner
      * {@see rebuildDomains()} for one project whose change shows only in its own vhosts (a suspend or unsuspend): the
      * other sites are not written again ({@see Webserver::rebuildProjectDomains()}).
      *
+     * The domains are read again, after the caller saved the change: a rename that swapped the main domain's row since
+     * the project was loaded renders the new row itself only if it read the change.
+     *
      * @return bool false when the proxy was down and the reload is pending in the background
      */
     public function rebuildProjectDomains(ModelsUser $user): bool
     {
+        $user->unsetRelation('domains');
         $this->webserver()->rebuildProjectDomains(...$user->getDomains());
 
         return $this->reloadWebserver();

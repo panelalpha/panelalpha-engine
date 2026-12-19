@@ -221,6 +221,25 @@ class DatabaseImporterTest extends TestCase
         $this->assertSame([], $this->recorded);
     }
 
+    /** A suspend refuses while an import is queued; one queued as the project was being suspended writes nothing. */
+    public function test_a_queued_import_into_a_project_suspended_since_fails_before_any_shell(): void
+    {
+        $this->bootInMemoryDatabase();
+        $user = $this->makeUser('shop', ['mysql_prefix' => 'shop_', 'UID' => 1001, 'GID' => 1002]);
+        $user->mysqlDatabases()->create(['database' => 'shop_db']);
+        $user->status = 'suspended';
+        $user->save();
+
+        try {
+            $this->importer(successful: true, provisions: false)->importByName('shop', 'shop_db', '/home/shop/dump.sql');
+            $this->fail('a suspended project should not be imported into');
+        } catch (\RuntimeException $e) {
+            $this->assertSame("Project 'shop' was suspended before the import started. Nothing was imported.", $e->getMessage());
+        }
+
+        $this->assertSame([], $this->recorded);
+    }
+
     private function project(): User
     {
         $user = new User;

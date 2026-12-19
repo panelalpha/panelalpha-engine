@@ -7,6 +7,7 @@ use App\Http\Kernel;
 use App\Http\Middleware\EnsureProjectNotSuspended;
 use App\Mcp\Tools\Api\ApiTool;
 use App\Models\Admin;
+use App\Models\Domain;
 use App\Models\PersonalAccessToken;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -36,7 +37,15 @@ class EnsureProjectNotSuspendedTest extends TestCase
         $alice = $this->makeUser('alice');
         $alice->status = 'suspended';
         $alice->save();
-        $this->makeUser('bob');
+        $this->makeMainDomain($alice, 'alice.example.test');
+        Domain::query()->create([
+            'user_id' => $alice->id,
+            'domain' => 'shop.alice.test',
+            'type' => 'addon',
+            'details' => ['document_root' => '/shop.alice.test/public_html', 'aliases' => ['www.shop.alice.test']],
+        ]);
+        $bob = $this->makeUser('bob');
+        $this->makeMainDomain($bob, 'bob.example.test');
     }
 
     /**
@@ -66,6 +75,9 @@ class EnsureProjectNotSuspendedTest extends TestCase
             'install a plugin' => ['POST', 'api/projects/{username}/wp/plugins/install', ['username' => 'alice'], []],
             'push onto it' => ['POST', 'api/projects/{username}/push', ['username' => 'bob'], ['target' => 'alice']],
             'through the users alias' => ['POST', 'api/users/{username}/cron-jobs', ['username' => 'alice'], []],
+            'change the PHP version of its domain' => ['PUT', 'api/domains/{domain}/php-version', ['domain' => 'alice.example.test'], ['version' => '8.3']],
+            'change the PHP settings of its addon' => ['PUT', 'api/domains/{domain}/php-directives', ['domain' => 'shop.alice.test'], []],
+            'name its domain in another case' => ['PUT', 'api/domains/{domain}/php-version', ['domain' => 'Alice.Example.Test'], ['version' => '8.3']],
         ];
     }
 
@@ -110,6 +122,11 @@ class EnsureProjectNotSuspendedTest extends TestCase
             'read its files' => ['GET', 'api/projects/{username}/files/list', ['username' => 'alice'], []],
             'read its cron jobs' => ['GET', 'api/projects/{username}/cron-jobs', ['username' => 'alice'], []],
             'write to another project' => ['POST', 'api/projects/{username}/cron-jobs', ['username' => 'bob'], []],
+            'write an ACME challenge for its domain, which renews its certificate' => ['POST', 'api/domains/{domain}/http-acme-challenges', ['domain' => 'alice.example.test'], ['token' => 't', 'content' => 'c']],
+            'remove an ACME challenge of its domain' => ['DELETE', 'api/domains/{domain}/http-acme-challenges/{token}', ['domain' => 'alice.example.test', 'token' => 't'], []],
+            'read the PHP version of its domain' => ['GET', 'api/domains/{domain}/php-version', ['domain' => 'alice.example.test'], []],
+            'change the PHP version of another project\'s domain' => ['PUT', 'api/domains/{domain}/php-version', ['domain' => 'bob.example.test'], ['version' => '8.3']],
+            'change the PHP version of a domain no project has' => ['PUT', 'api/domains/{domain}/php-version', ['domain' => 'nobody.example.test'], ['version' => '8.3']],
         ];
     }
 

@@ -269,12 +269,23 @@ class ProjectRebuild
             throw ProjectBusyException::taskRunning($user->username, $backup);
         }
 
+        self::assertNoDeploy($user);
+
+        Projects::assertNoPushInPair($user);
+    }
+
+    /**
+     * The part of assertIdle() for work that writes into the project: a deploy, rebuild, env apply, copy or fill queued
+     * or running, or anything else holding its deploy lock.
+     *
+     * @throws DeployBusyException
+     */
+    public static function assertNoDeploy(User $user): void
+    {
         $task = self::settledIfOrphaned($user->username, self::pendingTask($user->username));
         if ($task !== null || DeployLogger::isLockedFor($user->username)) {
             throw new DeployBusyException($user->username, $task);
         }
-
-        Projects::assertNoPushInPair($user);
     }
 
     /**

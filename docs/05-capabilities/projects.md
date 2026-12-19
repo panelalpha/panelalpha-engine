@@ -193,9 +193,9 @@ Turn them back on.
 
 While the project is suspended its file logins stay off, even when they are turned on; the unsuspend brings them back.
 
-A project that is busy is not suspended or unsuspended: the engine refuses with `409` and changes nothing, so ask again once the work has finished. Any project is busy while a restore of it is queued or running, and while a restore into it or a staging copy is still making it. A container project is also busy while a deploy or a backup is queued or running.
+A project that is busy is not suspended or unsuspended: the engine refuses with `409` and changes nothing, so ask again once the work has finished. Any project is busy while a restore, a deploy, a rebuild or a database import of it is queued or running, and while a restore into it or a staging copy is still making it. A container project is also busy while a backup is queued or running. Two suspends or unsuspends of one project run one after the other; one that has waited about 20 seconds for the other is refused with `409` too.
 
-While it is suspended, an API or MCP token cannot change it: its files, databases, cron jobs, FTP and SFTP accounts, domains, deploys and WordPress are refused with `project_suspended` until it is unsuspended. Reading it still works, and so do unsuspending, deleting, changing its limits or settings, backing it up, copying it (a clone, a staging copy or a template), cancelling a deploy and stopping its containers. A push from a staging copy into it is refused. Your own `pae` commands on the server are not affected.
+While it is suspended, an API or MCP token cannot change it: its files, databases, cron jobs, FTP and SFTP accounts, domains (their PHP version and PHP settings included), deploys and WordPress are refused with `project_suspended` until it is unsuspended. Reading it still works, and so do unsuspending, deleting, changing its limits or settings, backing it up, copying it (a clone, a staging copy or a template), cancelling a deploy and stopping its containers. ACME challenges for its domains are still written, so its certificates keep renewing. A push from a staging copy into it is refused. Your own `pae` commands on the server are not affected.
 
 ## Maintenance mode
 

@@ -25,6 +25,7 @@ use App\System\Project\FileLogins;
 use App\System\Project\MaintenanceMode;
 use App\System\Project\SiteProtectionCopy;
 use App\System\Services\Exim;
+use App\System\Services\Webserver\VhostLock;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -1253,6 +1254,21 @@ class User extends Authenticatable
     public function isSuspended(): bool
     {
         return $this->status === 'suspended';
+    }
+
+    /**
+     * Whether the project is suspended as stored now, for a vhost rendered under {@see VhostLock}: a PHP version change
+     * or a rename can hold a copy loaded before a suspend or unsuspend saved its status, and would render the old one.
+     * A status changed on this model and not saved yet is the one rendered.
+     */
+    public function isSuspendedAsStored(): bool
+    {
+        if (! $this->exists || $this->isDirty('status')) {
+            return $this->isSuspended();
+        }
+        $stored = self::query()->whereKey($this->getKey())->value('status');
+
+        return ($stored ?? $this->status) === 'suspended';
     }
 
     /**

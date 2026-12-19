@@ -3,11 +3,9 @@
 namespace Tests\Integration\Http;
 
 use App\Auth\TokenAbilities;
-use App\Exceptions\ProjectBusyException;
 use App\Http\Middleware\EnsureProjectNotSuspended;
 use App\Http\Middleware\HoldProjectFileWrite;
 use App\Lib\Project\ProjectFileWrites;
-use App\Lib\Project\ProjectSuspension;
 use App\Models\Admin;
 use App\Models\PersonalAccessToken;
 use App\Models\User;
@@ -21,9 +19,9 @@ use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * A file manager write that runs while the project is suspended: the suspend saves the status only once no write runs,
- * or answers busy, and a write that starts while it waits, or after the save but behind the status the request read
- * first, is refused. The status was read once when a write started, and an unzip kept writing after the save.
+ * A file manager write that runs while the project is suspended: the suspend saves the status once no write runs, or
+ * once its wait is over, and a write that starts while it waits, or after the save but behind the status the request
+ * read first, is refused.
  */
 class FileWriteDuringSuspendTest extends TestCase
 {
@@ -43,20 +41,18 @@ class FileWriteDuringSuspendTest extends TestCase
         $this->alice->save();
     }
 
-    public function test_a_suspend_while_a_write_runs_is_refused_busy_and_saves_nothing(): void
+    public function test_a_suspend_while_a_write_runs_waits_for_it_then_saves_anyway(): void
     {
-        $entry = ProjectFileWrites::begin($this->alice);
-        $this->assertNotNull($entry);
+        $entry = (string) ProjectFileWrites::begin($this->alice);
+        $started = microtime(true);
 
         try {
-            app(ProjectSuspension::class)->change($this->alice, 'suspended');
-            $this->fail('The project was suspended while a write ran');
-        } catch (ProjectBusyException $e) {
-            $this->assertSame(409, $e->getCode());
+            $this->assertSame('saved', ProjectFileWrites::afterRunningOnes($this->alice, fn (): string => 'saved'));
         } finally {
             ProjectFileWrites::end($this->alice, $entry);
         }
-        $this->assertSame('active', User::query()->whereKey($this->alice->id)->value('status'));
+
+        $this->assertGreaterThanOrEqual(0.3, microtime(true) - $started);
     }
 
     public function test_a_suspend_after_the_write_ended_saves_at_once(): void

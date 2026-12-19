@@ -26,6 +26,10 @@ use Illuminate\Support\Facades\Log;
  *
  * A batch ({@see batch()}) writes every file first and tests once: rendering a whole host must not cost one test per
  * site. A test that cannot run (the container is down) refuses nothing.
+ *
+ * A single file is written and tested, and a batch tested, under {@see VhostLock}: `nginx -t` loads every site's vhost
+ * and certificate, so a test beside another project's change (a vhost written before the certificate it names) would
+ * refuse a valid file for that project's half-written one.
  */
 final class NginxConfigInstall
 {
@@ -75,16 +79,20 @@ final class NginxConfigInstall
      */
     public function replace(string $path, string $contents, ?string $previous): void
     {
-        $this->system->filesystem()->writeFileReplacingPath($path, $contents);
-        if ($previous === $contents) {
-            return;
-        }
         if ($this->batch !== null) {
-            $this->batch[$path] = ['previous' => $this->batch[$path]['previous'] ?? $previous, 'written' => $contents];
+            $this->system->filesystem()->writeFileReplacingPath($path, $contents);
+            if ($previous !== $contents) {
+                $this->batch[$path] = ['previous' => $this->batch[$path]['previous'] ?? $previous, 'written' => $contents];
+            }
 
             return;
         }
-        $this->settle([$path => ['previous' => $previous, 'written' => $contents]], true);
+        VhostLock::run(function () use ($path, $contents, $previous): void {
+            $this->system->filesystem()->writeFileReplacingPath($path, $contents);
+            if ($previous !== $contents) {
+                $this->settle([$path => ['previous' => $previous, 'written' => $contents]], true);
+            }
+        });
     }
 
     /**
@@ -128,6 +136,16 @@ final class NginxConfigInstall
         if ($files === [] || $this->service() === null) {
             return;
         }
+        VhostLock::run(fn () => $this->settleLocked($files, $single));
+    }
+
+    /**
+     * @param  array<string, array{previous: ?string, written: string}>  $files
+     *
+     * @throws WebserverConfigRejectedException
+     */
+    private function settleLocked(array $files, bool $single): void
+    {
         $service = (string) $this->service();
 
         $webserver = $this->system->webserver();

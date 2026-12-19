@@ -2,23 +2,23 @@
 
 namespace App\Lib\Project;
 
-use App\Exceptions\ProjectBusyException;
 use App\Models\User;
 use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
- * The file manager writes running in a project, so a suspend saves the project as suspended only once none runs: the
- * status was read when a write started, and an unzip or a copy kept writing for seconds after the save. A write that
- * starts while a suspend waits for the others is refused, as one after the save is.
+ * The file manager writes running in a project, so a suspend saves the project as suspended once none runs: the status
+ * was read when a write started, and an unzip or a copy kept writing for seconds after the save. A write that starts
+ * while a suspend waits for the others is refused, as one after the save is. A suspend never fails on them: one still
+ * running after the wait goes on under the new status.
  */
 final class ProjectFileWrites
 {
     /** How long an entry outlives a request that died without ending it. */
     public const ENTRY_SECONDS = 900;
 
-    /** How long a suspend waits for the running writes. Tests shorten it with config `projects.file_writes_wait_seconds`. */
+    /** How long a suspend waits for the running writes before it saves anyway. Tests shorten it with config `projects.file_writes_wait_seconds`. */
     public const WAIT_SECONDS = 20;
 
     private const POLL_MICROSECONDS = 100_000;
@@ -43,19 +43,23 @@ final class ProjectFileWrites
         if (! $begun) {
             return null;
         }
-        // A request ended by a fatal error skips its finally blocks, not its shutdown functions.
+        self::endAtShutdown($user, $entry);
+
+        return $entry;
+    }
+
+    /** A request ended by a fatal error skips its finally blocks, not its shutdown functions; a failed end expires. */
+    private static function endAtShutdown(User $user, string $entry): void
+    {
         self::$open[$entry] = true;
         register_shutdown_function(static function () use ($user, $entry): void {
             if (isset(self::$open[$entry])) {
                 try {
                     self::end($user, $entry);
                 } catch (\Throwable) {
-                    // the entry expires on its own
                 }
             }
         });
-
-        return $entry;
     }
 
     public static function end(User $user, string $entry): void
@@ -72,14 +76,12 @@ final class ProjectFileWrites
     }
 
     /**
-     * Runs $suspend once no write of the project runs; a write that begins meanwhile is refused.
+     * Runs $suspend once no write of the project runs, or once the wait is over; a write that begins meanwhile is refused.
      *
      * @template T
      *
      * @param  Closure(): T  $suspend
      * @return T
-     *
-     * @throws ProjectBusyException when writes still run after the wait
      */
     public static function afterRunningOnes(User $user, Closure $suspend): mixed
     {
@@ -91,10 +93,7 @@ final class ProjectFileWrites
         });
         try {
             $deadline = microtime(true) + (float) config('projects.file_writes_wait_seconds', self::WAIT_SECONDS);
-            while (self::state($user)['writes'] !== []) {
-                if (microtime(true) >= $deadline) {
-                    throw ProjectBusyException::fileWritesRunning((string) $user->username);
-                }
+            while (self::state($user)['writes'] !== [] && microtime(true) < $deadline) {
                 usleep(self::POLL_MICROSECONDS);
             }
 

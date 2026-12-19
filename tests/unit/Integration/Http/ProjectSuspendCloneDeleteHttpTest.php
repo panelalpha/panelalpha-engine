@@ -87,9 +87,11 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
 
         $this->assertSame('suspended', User::findByUsernameOrFail('shop')->status);
         $calls = $this->mysql->recorded();
-        $this->assertCount(1, $calls);
+        $this->assertCount(2, $calls);
         $this->assertSame(['changeUserPassword', 'sso_shop'], array_slice($calls[0], 0, 2));
         $this->assertSame(27, strlen($calls[0][2]));
+        // A query already running keeps its connection through a new password.
+        $this->assertSame(['killSessions', 'sso_shop'], $calls[1]);
     }
 
     public function test_a_project_that_never_signed_in_to_phpmyadmin_has_no_password_to_rotate(): void
