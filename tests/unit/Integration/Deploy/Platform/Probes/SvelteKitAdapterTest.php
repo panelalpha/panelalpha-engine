@@ -223,4 +223,60 @@ class SvelteKitAdapterTest extends ProbeTestCase
         $this->assertNull(SvelteKitAdapter::workersRuntime($this->context(), ['adapter' => 'vercel', 'file' => 'vite.config.ts']));
         $this->assertStringContainsString('builds for Vercel only', (string) $this->refusal());
     }
+
+    /**
+     * sveltejs/realworld configures adapter-vercel and loads data in +page.server.js and hooks.server.js: adapter-static
+     * cannot build that, so the refusal names adapter-node alone and the file that needs it.
+     */
+    public function test_a_platform_adapter_app_with_server_routes_is_told_to_use_adapter_node(): void
+    {
+        $this->project('@sveltejs/adapter-vercel', ['@sveltejs/adapter-vercel' => '^6.3.2']);
+        $this->write('src/routes/+page.svelte', '');
+        $this->write('src/routes/login/+page.server.js', '');
+
+        $this->assertSame('src/routes/login/+page.server.js', SvelteKitAdapter::serverCode($this->context()));
+        $this->assertSame(
+            'svelte.config.js uses @sveltejs/adapter-vercel, which builds for Vercel only. The app has server code '
+            .'(src/routes/login/+page.server.js), which @sveltejs/adapter-static cannot build: switch it to '
+            .'@sveltejs/adapter-node (a Node server) in package.json and svelte.config.js to deploy it here.',
+            $this->refusal()
+        );
+
+        $this->write('src/hooks.server.js', '');
+        $this->assertSame('src/hooks.server.js', SvelteKitAdapter::serverCode($this->context()));
+    }
+
+    /** The shallowest server file is named, whatever order the directory lists in; +server endpoints and layouts count. */
+    public function test_the_shallowest_server_route_is_named(): void
+    {
+        $this->write('src/routes/a/b/+page.server.ts', '');
+        $this->write('src/routes/z/+layout.server.ts', '');
+        $this->assertSame('src/routes/z/+layout.server.ts', SvelteKitAdapter::serverCode($this->context()));
+
+        $this->write('src/routes/+server.js', '');
+        $this->assertSame('src/routes/+server.js', SvelteKitAdapter::serverCode($this->context()));
+    }
+
+    /** Pages, universal loads (+page.js) and a server file inside node_modules do not need a server. */
+    public function test_client_routes_alone_keep_both_adapters_in_the_advice(): void
+    {
+        $this->project('@sveltejs/adapter-auto', ['@sveltejs/adapter-auto' => '^3.0.0']);
+        $this->write('src/routes/+page.svelte', '');
+        $this->write('src/routes/blog/+page.js', '');
+        $this->write('src/routes/node_modules/x/+page.server.js', '');
+        $this->write('src/lib/server.js', '');
+
+        $this->assertNull(SvelteKitAdapter::serverCode($this->context()));
+        $this->assertStringContainsString('or @sveltejs/adapter-static (a static site)', (string) $this->refusal());
+    }
+
+    /** Workers services still decide the message: switching adapters would not be enough for them. */
+    public function test_workers_services_win_over_server_routes(): void
+    {
+        $this->viteConfiguredProject('cloudflare', ['@sveltejs/adapter-cloudflare' => '^8.0.0']);
+        $this->write('wrangler.toml', "[[d1_databases]]\nbinding = \"DB\"\n");
+        $this->write('src/routes/+page.server.ts', '');
+
+        $this->assertStringContainsString('runs only on Cloudflare', (string) $this->refusal());
+    }
 }

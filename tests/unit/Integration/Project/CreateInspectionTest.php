@@ -3,6 +3,7 @@
 namespace Tests\Integration\Project;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Inspect\Report\ApplicationReport;
 use App\Lib\Deploy\Inspect\Report\DeployVerdict;
 use App\Lib\Project\CreateInspection;
@@ -74,6 +75,23 @@ class CreateInspectionTest extends TestCase
         $this->assertSame(CreateInspection::NOT_DEPLOYABLE, $inspection->verdict);
         $this->assertSame(DeployVerdict::NOTHING_TO_START, $inspection->reason);
         $this->assertStringContainsString('start script', (string) $inspection->suggestion);
+    }
+
+    /** A refusal whose reason names the change is not sent to recipes from application.candidates, which cannot help. */
+    public function test_a_platform_adapter_refusal_is_told_to_make_the_change_it_names(): void
+    {
+        $reason = 'svelte.config.js uses @sveltejs/adapter-vercel, which builds for Vercel only. Switch it to @sveltejs/adapter-node.';
+        $inspection = CreateInspection::fromReport(self::report([
+            'strategy' => 'sveltekit',
+            'label' => 'SvelteKit',
+            'verdict' => DeployVerdict::NOT_DEPLOYABLE,
+            'deployable' => false,
+            'issue' => ['code' => DeployabilityCheck::SVELTEKIT_ADAPTER_UNSUPPORTED, 'message' => $reason],
+        ]));
+
+        $this->assertSame($reason, $inspection->reason);
+        $this->assertSame('Change the repository as the reason says, then deploy again.', $inspection->suggestion);
+        $this->assertSame(DeployabilityCheck::SVELTEKIT_ADAPTER_UNSUPPORTED, $inspection->toResponse()['code'] ?? null);
     }
 
     public function test_a_deployable_report_deploys(): void

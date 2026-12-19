@@ -37,6 +37,15 @@ final class SvelteKitAdapter
         'vectorize' => 'a Vectorize index',
     ];
 
+    /** SvelteKit's route files that run on a server: only adapter-node (or a platform) can serve them, never adapter-static. */
+    private const SERVER_ROUTE = '~^\+(?:(?:page|layout)\.server|server)\.[cm]?[jt]s$~';
+
+    /** The server hooks SvelteKit loads from src/ on every request. */
+    private const SERVER_HOOKS = ['hooks.server.js', 'hooks.server.ts', 'hooks.server.mjs', 'hooks.server.mts'];
+
+    /** Directory levels under src/routes searched for a server route; deeper apps have one higher up too. */
+    private const MAX_ROUTE_DEPTH = 12;
+
     /** Where SvelteKit 3 takes the adapter, passed to its Vite plugin, when svelte.config does not name one. */
     private const VITE_CONFIGS = [
         'vite.config.js', 'vite.config.mjs', 'vite.config.ts',
@@ -139,11 +148,61 @@ final class SvelteKitAdapter
     }
 
     /**
+     * The first file that makes the app need a server, such as `src/hooks.server.js` or `src/routes/login/+page.server.js`;
+     * null when it has none. A tree inspection writes every file of the tree, empty, so inspect and a clone agree.
+     */
+    public static function serverCode(ProjectContext $context): ?string
+    {
+        foreach (self::SERVER_HOOKS as $hooks) {
+            if ($context->isFile('src/'.$hooks)) {
+                return 'src/'.$hooks;
+            }
+        }
+
+        return self::serverRoute($context->projectDir, 'src/routes');
+    }
+
+    /** Breadth first, names sorted, so the shallowest route is named and the answer never depends on scandir order. */
+    private static function serverRoute(string $root, string $routes): ?string
+    {
+        $level = [$routes];
+        for ($depth = 0; $level !== [] && $depth <= self::MAX_ROUTE_DEPTH; $depth++) {
+            $next = [];
+            foreach ($level as $relative) {
+                $entries = ProjectContext::entries($root.'/'.$relative);
+                sort($entries);
+                foreach ($entries as $entry) {
+                    if ($entry === '.' || $entry === '..' || $entry === 'node_modules') {
+                        continue;
+                    }
+                    $path = $relative.'/'.$entry;
+                    if (is_link($root.'/'.$path)) {
+                        continue; // never followed out of the checkout, nor round in a loop
+                    }
+                    if (is_dir($root.'/'.$path)) {
+                        $next[] = $path;
+                    } elseif (preg_match(self::SERVER_ROUTE, $entry) === 1) {
+                        return $path;
+                    }
+                }
+            }
+            $level = $next;
+        }
+
+        return null;
+    }
+
+    /**
      * Why a project configured for $adapter cannot be served here, or null when it can. $workersRuntime (from
      * workersRuntime()) replaces the advice to switch adapters, which a project built on Workers services cannot follow.
+     * $serverCode (from serverCode()) narrows the advice to adapter-node: adapter-static cannot build server routes.
      */
-    public static function refusal(string $adapter, string $file = 'svelte.config', ?string $workersRuntime = null): ?string
-    {
+    public static function refusal(
+        string $adapter,
+        string $file = 'svelte.config',
+        ?string $workersRuntime = null,
+        ?string $serverCode = null
+    ): ?string {
         if (! array_key_exists($adapter, self::PLATFORM_ONLY)) {
             return null;
         }
@@ -156,6 +215,11 @@ final class SvelteKitAdapter
         $head = $platform === null
             ? "{$file} uses @sveltejs/adapter-auto, which writes no output outside Vercel, Netlify or Cloudflare."
             : "{$file} uses @sveltejs/adapter-{$adapter}, which builds for {$platform} only.";
+
+        if ($serverCode !== null) {
+            return $head." The app has server code ({$serverCode}), which @sveltejs/adapter-static cannot build: switch "
+                ."it to @sveltejs/adapter-node (a Node server) in package.json and {$file} to deploy it here.";
+        }
 
         return $head.' Switch it to @sveltejs/adapter-node (a Node server) or @sveltejs/adapter-static '
             .'(a static site) to deploy it here.';

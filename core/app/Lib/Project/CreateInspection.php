@@ -3,6 +3,7 @@
 namespace App\Lib\Project;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Inspect\Report\DeployVerdict;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Findings\Finding;
@@ -26,6 +27,15 @@ final class CreateInspection
 
     private const START_SCRIPT_SUGGESTION = 'Add a start script that runs the server to package.json, or a '
         .'panelalpha.yaml that names the start command.';
+
+    /** For a refusal whose reason names the change itself: no other recipe builds a platform adapter's output. */
+    private const CHANGE_AS_SAID_SUGGESTION = 'Change the repository as the reason says, then deploy again.';
+
+    /** Refusals whose reason already says what to change in the repository. */
+    private const SELF_EXPLAINING_REFUSALS = [
+        DeployabilityCheck::SVELTEKIT_ADAPTER_UNSUPPORTED,
+        DeployabilityCheck::REACT_ROUTER_PRESET_UNSUPPORTED,
+    ];
 
     private function __construct(
         public readonly ?string $verdict,
@@ -82,10 +92,12 @@ final class CreateInspection
             $strategy,
             $label,
             $issue->message ?? 'Detection could not work out how to deploy it.',
-            $issue?->code === DeployVerdict::CODE_NOTHING_TO_START
-                ? self::START_SCRIPT_SUGGESTION
-                : 'Inspect the repository to see what detection found, then deploy it with a recipe from '
+            match (true) {
+                $issue?->code === DeployVerdict::CODE_NOTHING_TO_START => self::START_SCRIPT_SUGGESTION,
+                in_array($issue?->code, self::SELF_EXPLAINING_REFUSALS, true) => self::CHANGE_AS_SAID_SUGGESTION,
+                default => 'Inspect the repository to see what detection found, then deploy it with a recipe from '
                     .'application.candidates or add a panelalpha.yaml that says how to build and start it.',
+            },
             code: $issue->code ?? self::REPOSITORY_NOT_DEPLOYABLE,
         );
     }

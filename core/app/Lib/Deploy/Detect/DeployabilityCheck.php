@@ -113,7 +113,9 @@ final class DeployabilityCheck
         $refusal = $configured === null ? null : SvelteKitAdapter::refusal(
             $configured['adapter'],
             $configured['file'],
-            SvelteKitAdapter::workersRuntime($context, $configured)
+            SvelteKitAdapter::workersRuntime($context, $configured),
+            // Walks src/routes, so only for an adapter that is refused anyway.
+            array_key_exists($configured['adapter'], SvelteKitAdapter::PLATFORM_ONLY) ? SvelteKitAdapter::serverCode($context) : null
         );
         if ($refusal !== null) {
             throw new DeployRefusal(self::SVELTEKIT_ADAPTER_UNSUPPORTED, $refusal, ['adapter' => $configured['adapter']]);
