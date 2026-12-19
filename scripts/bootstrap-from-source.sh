@@ -262,12 +262,14 @@ create_storage_tree() {
         warn "Could not chown core/storage and core/bootstrap/cache to www-data"
 }
 
-# docker-compose.yml includes the gitignored docker-compose.yml-webserver and
-# docker-compose.yml-php-server, so compose cannot parse the project without them.
+# docker-compose.yml includes the gitignored docker-compose.yml-webserver, docker-compose.yml-php-server and
+# docker-compose.yml-proxy-internal, so compose cannot parse the project without them.
 seed_compose_include() {
     copy_missing docker-compose.yml-nginx-proxy docker-compose.yml-webserver
     [ -e docker-compose.yml-php-server ] || [ -L docker-compose.yml-php-server ] ||
         ln -s docker-compose.yml-php-server-account docker-compose.yml-php-server
+    [ -e docker-compose.yml-proxy-internal ] || [ -L docker-compose.yml-proxy-internal ] ||
+        ln -s docker-compose.yml-proxy-internal-none docker-compose.yml-proxy-internal
     bash scripts/refresh-webserver-image.sh "$PWD" || warn "Could not bring the webserver image tag up to date"
 }
 

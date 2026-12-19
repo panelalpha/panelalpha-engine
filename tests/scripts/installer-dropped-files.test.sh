@@ -340,6 +340,14 @@ missing=$(
     for e in "${EXCLUDES[@]}"; do engine_host_state "$e" || echo "$e"; done
 )
 check "everything deploy-from-source.sh keeps out of its upload is host state here" "" "$missing"
+unprotected=$(
+    eval "$(sed -n '/^EXCLUDES=(/,/^)$/p' "$SCRIPT_DIR/tools/deploy-from-source.sh")"
+    excluded() { local x; for x in "${EXCLUDES[@]}"; do [[ "$x" == "$1" ]] && return 0; done; return 1; }
+    for e in "${ENGINE_HOST_STATE[@]}"; do
+        excluded "$e" || echo "$e"
+    done
+)
+check "and the upload keeps out all of it, so --delete removes none of it from the host" "" "$unprotected"
 
 echo
 echo "$PASS passed, $FAIL failed"

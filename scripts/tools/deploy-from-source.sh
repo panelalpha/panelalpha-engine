@@ -56,7 +56,8 @@ EXCLUDES=(
     nginx-proxy-conf.d nginx-proxy-logs
     pureftpd data awstats-config awstats-data litespeed-config build
     scripts/monit.conf scripts/monit-script.sh
-    docker-compose.yml-webserver
+    docker-compose.yml-webserver docker-compose.yml-webserver.pre-php-server
+    docker-compose.yml-php-server docker-compose.yml-proxy-internal
     # An operator's own Compose override: bootstrap and pae run bare `docker compose`
     # so that it applies.
     docker-compose.override.yml
