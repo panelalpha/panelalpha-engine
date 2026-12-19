@@ -472,22 +472,121 @@ final class DockerfileFinder
     }
 
     /**
-     * The `./<file>` an image starts with when only a bind of the checkout can provide it: the Dockerfile has no `COPY`
-     * or `ADD` and never clones, so WORKDIR is empty, yet its ENTRYPOINT (or CMD) runs a file the checkout has.
-     * ifmeorg/ifme's compose mounts `.:/app` over it; built alone it fails `exec: "./docker-entrypoint.sh": no such file`.
+     * The file an image starts with when only a bind of the checkout can provide it: its ENTRYPOINT (or CMD) runs
+     * `./<file>`, or `<WORKDIR>/<file>`, that the checkout has, yet nothing in the Dockerfile puts it there. No
+     * `COPY`/`ADD` reads it (or a directory above it) from the context, nothing comes from another stage, image, URL or
+     * archive, nothing clones, and no other instruction names it. Such a dev image copies at most a lockfile to
+     * install dependencies; compose mounts `.:/app` over WORKDIR for the rest. Built alone it fails at running:
+     * ifmeorg/ifme `exec: "./docker-entrypoint.sh": no such file`, DeepInsight-AI/DeepBI and openaustralia/morph
+     * `exec: "/app/bin/docker-entrypoint": no such file`.
      */
     public static function uncopiedStartFile(string $contents, string $contextDir): ?string
     {
         $instructions = self::withoutHeredocBodies($contents);
-        if (preg_match(self::COPY_LINE_PATTERN, $instructions) === 1 || preg_match('/\bgit\s+clone\b/i', $instructions) === 1) {
+        if (preg_match('/\bgit\s+clone\b/i', $instructions) === 1) {
             return null;
         }
+        $declared = self::declaredValues($contents);
         $start = self::startArgv($contents)[0] ?? '';
-        if (preg_match('#^\./([^$*?\[]+)$#', $start, $m) !== 1 || preg_match('#(?:^|/)\.\.(?:/|$)#', $m[1]) === 1) {
+        $relative = self::checkoutPathOf($start, self::finalWorkdir($instructions, $declared));
+        if ($relative === null || ! is_file(rtrim($contextDir, '/').'/'.$relative)) {
             return null;
         }
 
-        return is_file(rtrim($contextDir, '/').'/'.$m[1]) ? $start : null;
+        $joined = preg_replace('/\\\\[ \t]*\r?\n/', ' ', $instructions) ?? $instructions;
+        foreach (preg_split('/\r?\n/', $joined) ?: [] as $line) {
+            if (preg_match('/^[ \t]*(COPY|ADD)[ \t]+(.+)$/i', $line, $copy) === 1) {
+                if (self::copyMayProvide(strtoupper($copy[1]) === 'ADD', trim($copy[2]), $relative, $declared)) {
+                    return null;
+                }
+            } elseif (preg_match(self::START_LINE_PATTERN, $line) !== 1 && str_contains($line, $relative)) {
+                return null;
+            }
+        }
+
+        return $start;
+    }
+
+    /**
+     * The checkout path a start file names: `./bin/run` as `bin/run`, and `/app/bin/run` under `WORKDIR /app` the same.
+     * Anything else (another absolute path, a bare name looked up in PATH, a variable, a glob, `..`) is null.
+     */
+    private static function checkoutPathOf(string $start, ?string $workdir): ?string
+    {
+        if (preg_match('#^\./(.+)$#', $start, $m) === 1) {
+            $relative = $m[1];
+        } elseif ($workdir !== null && $workdir !== '/' && str_starts_with($start, rtrim($workdir, '/').'/')) {
+            $relative = substr($start, strlen(rtrim($workdir, '/')) + 1);
+        } else {
+            return null;
+        }
+        $relative = implode('/', array_filter(explode('/', $relative), static fn (string $s): bool => $s !== '' && $s !== '.'));
+        if ($relative === '' || strpbrk($relative, '$*?[') !== false || preg_match('#(?:^|/)\.\.(?:/|$)#', $relative) === 1) {
+            return null;
+        }
+
+        return $relative;
+    }
+
+    /**
+     * The WORKDIR the last stage runs in, relative ones joined onto the one before; null when there is none or it
+     * holds a variable the file does not define.
+     *
+     * @param  array<string, string>  $declared
+     */
+    private static function finalWorkdir(string $instructions, array $declared): ?string
+    {
+        $workdir = null;
+        foreach (preg_split('/\r?\n/', $instructions) ?: [] as $line) {
+            if (preg_match(self::FROM_LINE_PATTERN, $line) === 1) {
+                $workdir = null;
+
+                continue;
+            }
+            if (preg_match('/^[ \t]*WORKDIR[ \t]+(.+)$/i', $line, $m) !== 1) {
+                continue;
+            }
+            $dir = trim(self::substitute(trim($m[1]), $declared), "\"' \t");
+            if ($dir === '' || str_contains($dir, '$')) {
+                return null;
+            }
+            $workdir = str_starts_with($dir, '/') ? $dir : ($workdir === null ? null : rtrim($workdir, '/').'/'.$dir);
+        }
+
+        return $workdir;
+    }
+
+    /**
+     * Whether one `COPY`/`ADD` could put checkout file `$relative` into the image: a source naming it or a directory
+     * above it, the whole context, a glob or variable that may match it, another stage or image, a URL, a local
+     * archive `ADD` unpacks, or a heredoc that writes a file of its own.
+     *
+     * @param  array<string, string>  $declared
+     */
+    private static function copyMayProvide(bool $add, string $arguments, string $relative, array $declared): bool
+    {
+        $argv = self::instructionArgv($arguments);
+        foreach ($argv as $arg) {
+            if (str_starts_with(strtolower($arg), '--from=')) {
+                return true;
+            }
+        }
+        $paths = array_values(array_filter($argv, static fn (string $a): bool => ! str_starts_with($a, '--')));
+        array_pop($paths);
+        foreach ($paths as $source) {
+            if (str_starts_with($source, '<<') || self::isRemote($source)) {
+                return true;
+            }
+            if ($add && preg_match('/\.(?:tar|tgz|tbz2?|txz|tar\.(?:gz|bz2|xz|zst))$/i', $source) === 1) {
+                return true;
+            }
+            $prefix = self::literalPrefix(self::withPlatformArgs(self::substitute($source, $declared)));
+            if ($prefix === null || $prefix === $relative || str_starts_with($relative, $prefix.'/')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
