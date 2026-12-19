@@ -1,7 +1,8 @@
 #!/bin/bash
 #
 # Every image the engine builds is tagged with the engine's release, so an install pulls the images of its release.
-# A hotfix's fourth version number (2.3.2.1) keeps the images of its release.
+# A hotfix's fourth version number (2.3.2.1) keeps the images of its release, except one built from ./core: core's code
+# is in it, so the hotfix's own version bump changes it.
 #
 #   bash tests/scripts/engine-image-tags.test.sh
 
@@ -26,23 +27,26 @@ VERSION="v$(sed -n "s/^ *'version' => '\([^']*\)',.*/\1/p" "$REPO_DIR/core/confi
 check "the engine has a version" "yes" "$([[ "$VERSION" =~ ^v[0-9]+\.[0-9]+ ]] && echo yes)"
 RELEASE=$(printf '%s' "$VERSION" | cut -d. -f1-3)
 
-# The image of every service with a build section, as "<file>: <image>".
+# The image of every service with a build section, as "<file>: <image> <core|->", core when it builds from ./core.
 built_images() {
     local file
     for file in "$REPO_DIR"/docker-compose.yml "$REPO_DIR"/docker-compose.yml-*; do
         awk -v file="$(basename "$file")" '
-            /^  [a-z][a-z0-9-]*:$/ { build = 0; image = "" }
+            /^  [a-z][a-z0-9-]*:$/ { build = 0; core = 0; image = "" }
             /^    build:/ { build = 1 }
+            build && /^ +core: \.\/core$/ { core = 1 }
             /^    image: / { image = $2 }
-            build && image != "" { print file ": " image; build = 0; image = "" }
+            build && image != "" { print file ": " image " " (core ? "core" : "-"); build = 0; core = 0; image = "" }
         ' "$file"
     done
 }
 
 images=$(built_images)
 check "the compose files build images" "yes" "$([ "$(printf '%s\n' "$images" | grep -c .)" -ge 10 ] && echo yes)"
-while read -r file image; do
-    check "$file $image is tagged $RELEASE" "$RELEASE" "${image##*:}"
+while read -r file image from; do
+    expected=$RELEASE
+    [ "$from" != core ] || expected=$VERSION
+    check "$file $image is tagged $expected" "$expected" "${image##*:}"
 done <<<"$images"
 
 check "the core database helper runs the release's database image" \

@@ -481,9 +481,9 @@ check "core's image and build are CORE_CODE's: docker-compose.yml's core extends
 check "the stages they build: engine-core from core's code, engine-core-dev from the runtime alone" \
     "php_nginx_prod ghcr.io/panelalpha/engine-core|php_nginx_dev ghcr.io/panelalpha/engine-core-dev" \
     "$(for f in "$IMG" "$DEV"; do printf '%s %s|' "$(sed -n 's/^ *target: //p' "$f")" "$(sed -n 's/^ *image: //p' "$f" | cut -d: -f1)"; done | sed 's/|$//')"
-check "  both from Dockerfile-core in dockerfiles/, tagged with root-broker's release" \
-    "./dockerfiles Dockerfile-core $(sed -n 's/^ *image: ghcr.io\/panelalpha\/engine-root-broker://p' "$REPO_DIR/docker-compose.yml")" \
-    "$(for f in "$IMG" "$DEV"; do printf '%s %s %s\n' "$(sed -n 's/^ *context: //p' "$f")" "$(sed -n 's/^ *dockerfile: //p' "$f")" "$(sed -n 's/^ *image: .*://p' "$f")"; done | sort -u)"
+check "  both from Dockerfile-core in dockerfiles/, tagged with root-broker's release (a hotfix number aside)" \
+    "./dockerfiles Dockerfile-core $(sed -n 's/^ *image: ghcr.io\/panelalpha\/engine-root-broker://p' "$REPO_DIR/docker-compose.yml" | cut -d. -f1-3)" \
+    "$(for f in "$IMG" "$DEV"; do printf '%s %s %s\n' "$(sed -n 's/^ *context: //p' "$f")" "$(sed -n 's/^ *dockerfile: //p' "$f")" "$(sed -n 's/^ *image: .*://p' "$f" | cut -d. -f1-3)"; done | sort -u)"
 check "only engine-core takes core/ as the named context its Dockerfile copies from" \
     "core: ./core||COPY --from=core composer.json composer.lock ./|COPY --from=core . .|core_app" \
     "$(sed -n '/^ *additional_contexts:$/{n;s/^ *//;p;}' "$IMG")|$(grep -c additional_contexts "$DEV" | sed 's/^0$//')|$(grep '^COPY --from=core ' "$DF" | paste -sd'|')|$(stage_of '^COPY --from=core ' | tr ' ' '\n' | sort -u)"
