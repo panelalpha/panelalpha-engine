@@ -496,18 +496,16 @@ class ContainerLogsHttpTest extends TestCase
             $this->assertSame("Invalid service name: app\n", $e->getMessage());
         }
 
-        // REST trims query strings; an MCP call reaches the controller untrimmed.
+        $this->assertSame([], $this->commands);
+
+        // MCP trims a time as REST trims the query string, so compose gets it without the newline.
         foreach (['since', 'until'] as $field) {
             $response = app(ContainerServiceLogsTool::class)->handle(
                 new McpRequest(['name' => 'alice', 'service' => 'app', $field => "10m\n"]),
             );
-            $this->assertTrue($response->isError());
-            $payload = json_decode((string) $response->content(), true);
-            $this->assertSame(422, $payload['status']);
-            $this->assertSame("{$field}_invalid", $payload['data']['problems'][0]['code']);
+            $this->assertFalse($response->isError(), (string) $response->content());
+            $this->assertStringContainsString("'--{$field}=10m' '--' 'app'", $this->innerCommand());
         }
-
-        $this->assertSame([], $this->commands);
     }
 
     public function test_an_unknown_service_is_refused_with_the_services_the_project_has(): void

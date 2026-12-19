@@ -97,7 +97,6 @@ class AppServiceProvider extends ServiceProvider
         // is surrounding whitespace. The global TrimStrings and
         // ConvertEmptyStringsToNull would change both; ConvertEmptyStringsToNull
         // turns '' into null, which the request then rejects as a non-string.
-        // MCP tools dispatch in-process and never pass these middleware.
         TrimStrings::skipWhen(static fn (Request $request): bool => self::takesVerbatimWordPressInput($request));
         // A file or folder name may start or end with a space (`x ` next to `x`), and the files routes address it
         // by that name: trimmed, `files/remove?path=x%20` removed `x`. Paths stay as sent, as MCP already has them;

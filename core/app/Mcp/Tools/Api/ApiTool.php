@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools\Api;
 
 use App\Lib\Findings\Hints\FindingPresenter;
+use App\Mcp\BlankArguments;
 use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Concerns\OmitsTitle;
 use App\Rules\RuleExpectation;
@@ -183,10 +184,15 @@ abstract class ApiTool extends Tool
     /**
      * A malformed upload argument (an InvalidArgumentException) is the caller's
      * mistake, not an incident: it is answered without being reported.
+     *
+     * The tool's own rules judge the arguments as a REST request's input reaches its rules, with blanks null, while
+     * the values sent on are the ones the caller gave: the sub-request passes REST's input middleware itself, which
+     * knows the fields and routes that keep a blank or its whitespace.
      */
     public function handle(Request $request): Response
     {
-        [$arguments, $aliasProblems] = $this->withArgumentAliases($request->all());
+        [$sent, $aliasProblems] = $this->withArgumentAliases($request->all());
+        $arguments = BlankArguments::asNull($sent);
         if (($refusal = $this->unconfirmedRefusal($arguments)) !== null) {
             return $refusal;
         }
@@ -202,7 +208,7 @@ abstract class ApiTool extends Tool
             return $this->argumentRefusal($problems);
         }
 
-        $input = $this->apiInput($validator->validated());
+        $input = $this->apiInput(array_intersect_key($sent, $validator->validated()));
 
         try {
             $response = $this->dispatch($input);
@@ -403,7 +409,7 @@ abstract class ApiTool extends Tool
 
         $size = strlen($this->encode($payload));
         if ($size > self::MAX_RESULT_BYTES) {
-            return Response::error($this->oversizeMessage($size, $input));
+            return Response::error($this->oversizeMessage($size, $input, $body));
         }
 
         return $status >= 400
@@ -414,7 +420,7 @@ abstract class ApiTool extends Tool
     /**
      * @param array<string, mixed> $input
      */
-    private function oversizeMessage(int $size, array $input): string
+    private function oversizeMessage(int $size, array $input, mixed $body): string
     {
         $over = sprintf(
             'The result is %d KB, over the %d KB a tool returns. ',
@@ -422,7 +428,7 @@ abstract class ApiTool extends Tool
             intdiv(self::MAX_RESULT_BYTES, 1024)
         );
 
-        return $over . ($this->smallerPageHint($size, $input) ?? 'Ask for less: use the paging or filter '
+        return $over . ($this->smallerPageHint($size, $input, $body) ?? 'Ask for less: use the paging or filter '
             . 'arguments this tool has, or for command output pipe it through head, tail or grep.');
     }
 
@@ -433,27 +439,38 @@ abstract class ApiTool extends Tool
      *
      * @param array<string, mixed> $input
      */
-    private function smallerPageHint(int $size, array $input): ?string
+    private function smallerPageHint(int $size, array $input, mixed $body): ?string
     {
         if (!in_array(self::PAGE_LIMIT, $this->queryParams(), true)) {
             return null;
         }
         $limit = is_numeric($input[self::PAGE_LIMIT] ?? null) ? (int) $input[self::PAGE_LIMIT] : null;
-        if ($limit !== null && $limit <= 1) {
+        // Sized from the rows the page held: scaled from a limit above them, the suggestion would not fit either.
+        $rows = self::rowsReturned($body);
+        $held = $limit === null || $rows === null ? $limit : min($limit, $rows);
+        if ($held !== null && $held <= 1) {
             return null;
         }
 
-        return 'Call again with ' . $this->smallerLimit($limit, $size) . $this->sameCursor($input) . '.';
+        return 'Call again with ' . $this->smallerLimit($limit, $held, $size) . $this->sameCursor($input) . '.';
     }
 
-    private function smallerLimit(?int $limit, int $size): string
+    private function smallerLimit(?int $limit, ?int $held, int $size): string
     {
         $name = $this->argument(self::PAGE_LIMIT);
-        if ($limit === null) {
+        if ($limit === null || $held === null) {
             return "a smaller `{$name}`";
         }
 
-        return sprintf('`%s` %d or less (this call asked for %d)', $name, self::pageThatFits($limit, $size), $limit);
+        return sprintf('`%s` %d or less (this call asked for %d)', $name, self::pageThatFits($held, $size), $limit);
+    }
+
+    /** The rows of a page: its `data` list, or the body when that is the list. Null for any other body. */
+    private static function rowsReturned(mixed $body): ?int
+    {
+        $rows = is_object($body) && property_exists($body, 'data') ? $body->data : $body;
+
+        return is_array($rows) ? count($rows) : null;
     }
 
     /**
@@ -473,9 +490,9 @@ abstract class ApiTool extends Tool
     }
 
     /** Half the rows that would have fit, so the next page has room for longer ones. */
-    private static function pageThatFits(int $limit, int $size): int
+    private static function pageThatFits(int $rows, int $size): int
     {
-        return max(1, intdiv($limit * self::MAX_RESULT_BYTES, $size * 2));
+        return max(1, intdiv($rows * self::MAX_RESULT_BYTES, $size * 2));
     }
 
     /**
@@ -794,8 +811,9 @@ abstract class ApiTool extends Tool
 
     /**
      * A multipart endpoint gets its fields as form parameters and the files in the
-     * files bag, as a browser sends them; everything else is a JSON body, which is
-     * put in the `request` bag too, as Request::createFromBase() does for a real one.
+     * files bag, as a browser sends them; everything else is a JSON body, whose bag is
+     * the `request` bag too, as Request::createFromBase() makes it for a real one, so
+     * the input middleware clean what both `input()` and `get()` read.
      * REMOTE_ADDR is the caller's, not 127.0.0.1: the firewall checks a deny against it.
      * The scheme and host are the ones the MCP call came in on, so the links and
      * `meta.path` an endpoint answers with are the ones REST gives, not http://localhost.
@@ -817,9 +835,11 @@ abstract class ApiTool extends Tool
 
         if ($files === [] && $body !== []) {
             $sub->request->replace($body);
+            $sub->setJson($sub->request);
         }
 
-        return $sub;
+        // The endpoint reads `""` and whitespace as REST gives them, where a blank skips its `integer` and `array` rules.
+        return BlankArguments::inRequest($sub);
     }
 
     /**

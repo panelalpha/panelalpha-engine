@@ -2,6 +2,7 @@
 
 namespace App\Mcp\ToolSearch;
 
+use App\Mcp\BlankArguments;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -30,6 +31,8 @@ class PagedSearchTools extends SearchTools
 
     public function handle(Request $request): Response
     {
+        // `integer` skips a blank limit, which (int) reads as 0: a page of no tools that "has more" at the same offset.
+        $request = new Request(BlankArguments::asNull($request->all()), $request->meta(), $request->uri());
         $request->validate([
             'query' => ['nullable', 'string', 'max:4096'],
             'limit' => ['nullable', 'integer', 'between:1,50'],

@@ -101,6 +101,34 @@ class AbstractWebserverDefaultsTest extends TestCase
         );
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function noSingleFolderName(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'whitespace' => ['  '];
+        yield 'dot' => ['.'];
+        yield 'dot dot' => ['..'];
+        yield 'a path' => ['../nginx-proxy'];
+        yield 'a nested path' => ['alice.test/sub'];
+        yield 'a backslash' => ['alice\\test'];
+        yield 'a NUL' => ["alice.test\0"];
+    }
+
+    /** For a blank name the tree to remove is the logs folder every domain writes into. */
+    #[DataProvider('noSingleFolderName')]
+    public function test_deleting_logs_for_a_name_that_is_no_single_folder_removes_nothing(string $domainName): void
+    {
+        $host = $this->host();
+
+        $this->driver($host)->deleteDomainLogsDir($domainName);
+        $this->driver($host)->deleteDomainsLogsDirs([$domainName, 'alice.test']);
+
+        $this->assertSame(
+            [['files.removeTree', ['/opt/engine/webserver-logs/unknown/alice.test']]],
+            array_map(static fn (array $argv): array => [LocalRoot::action($argv), LocalRoot::values($argv)], $host->commands)
+        );
+    }
+
     public function test_the_fallback_proxy_is_off_without_the_app_lite_proxy(): void
     {
         config(['env.APP_LITE_PROXY_ENABLED' => false, 'env.APP_LITE_PROXY_CA_HOST' => 'panel']);

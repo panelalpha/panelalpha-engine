@@ -434,34 +434,34 @@ class EximConfigInputTest extends TestCase
             ->assertJsonValidationErrors(['email']);
     }
 
-    /** @return array<string, array{string, array<string, mixed>, string}> */
+    /** @return array<string, array{string, array<string, mixed>, string, string}> */
     public static function untrimmedOverMcp(): array
     {
         $config = ['smarthost_provider' => 'smtp', 'smtp_host' => 'smtp.example.com', 'smtp_port' => '587'];
+        $badPort = ['smtp_port' => 'submission'];
+        $badHost = ['smtp_host' => 'smtp.example.com| cat /etc/passwd'];
 
         return [
-            'smtp_port " 587"' => ['config', [...$config, 'smtp_port' => ' 587'], 'smtp_port'],
-            'smtp_port "\\n587"' => ['config', [...$config, 'smtp_port' => "\n587"], 'smtp_port'],
-            'smtp_port "587\\n"' => ['config', [...$config, 'smtp_port' => "587\n"], 'smtp_port'],
-            'smtp_port "+587"' => ['config', [...$config, 'smtp_port' => '+587'], 'smtp_port'],
-            'smtp_host " smtp.example.com"' => ['config', [...$config, 'smtp_host' => ' smtp.example.com'], 'smtp_host'],
-            'smtp_host "smtp.example.com\\n"' => ['config', [...$config, 'smtp_host' => "smtp.example.com\n"], 'smtp_host'],
-            'sender_domain "mail.example.com\\n"' => ['config', [...$config, 'sender_domain' => "mail.example.com\n"], 'sender_domain'],
-            'test email config.smtp_port "\\n587"' => ['test', ['email' => 'ops@example.test', 'config' => [...$config, 'smtp_port' => "\n587"]], 'config.smtp_port'],
-            'test email recipient "ops@example.test\\n"' => ['test', ['email' => "ops@example.test\n"], 'email'],
-            'test email recipient " ops@example.test"' => ['test', ['email' => ' ops@example.test'], 'email'],
+            'smtp_port " 587"' => ['config', [...$config, ...$badHost, 'smtp_port' => ' 587'], 'smtp_port', 'smtp_host'],
+            'smtp_port "\\n587"' => ['config', [...$config, ...$badHost, 'smtp_port' => "\n587"], 'smtp_port', 'smtp_host'],
+            'smtp_port "587\\n"' => ['config', [...$config, ...$badHost, 'smtp_port' => "587\n"], 'smtp_port', 'smtp_host'],
+            'smtp_host " smtp.example.com"' => ['config', [...$config, ...$badPort, 'smtp_host' => ' smtp.example.com'], 'smtp_host', 'smtp_port'],
+            'smtp_host "smtp.example.com\\n"' => ['config', [...$config, ...$badPort, 'smtp_host' => "smtp.example.com\n"], 'smtp_host', 'smtp_port'],
+            'sender_domain "mail.example.com\\n"' => ['config', [...$config, ...$badPort, 'sender_domain' => "mail.example.com\n"], 'sender_domain', 'smtp_port'],
+            'test email config.smtp_port "\\n587"' => ['test', ['email' => 'ops@example.test', 'config' => [...$config, ...$badHost, 'smtp_port' => "\n587"]], 'config.smtp_port', 'config.smtp_host'],
+            'test email recipient "ops@example.test\\n"' => ['test', ['email' => "ops@example.test\n", 'config' => [...$config, ...$badPort]], 'email', 'config.smtp_port'],
+            'test email recipient " ops@example.test"' => ['test', ['email' => ' ops@example.test', 'config' => [...$config, ...$badPort]], 'email', 'config.smtp_port'],
         ];
     }
 
     /**
-     * MCP reaches the controller through Router::dispatch(), past the global
-     * middleware, so TrimStrings never runs: whitespace has to be refused by
-     * the rules themselves.
+     * MCP trims tool arguments as REST's TrimStrings does, so surrounding whitespace is no error. A bad field beside
+     * it keeps the call from reaching the mail container.
      *
      * @param  array<string, mixed>  $arguments
      */
     #[DataProvider('untrimmedOverMcp')]
-    public function test_untrimmed_values_from_mcp_are_refused(string $tool, array $arguments, string $field): void
+    public function test_untrimmed_values_from_mcp_are_trimmed_as_rest_trims_them(string $tool, array $arguments, string $trimmed, string $bad): void
     {
         $this->withoutMiddleware();
         $tool = $tool === 'config' ? new SystemEximConfigSetTool : new SystemTestEmailSendTool;
@@ -469,7 +469,21 @@ class EximConfigInputTest extends TestCase
         $result = json_decode((string) $tool->handle(new McpRequest($arguments))->content(), true);
 
         $this->assertSame(422, $result['status'] ?? null, json_encode($result));
-        $this->assertArrayHasKey($field, $result['data']['errors'] ?? []);
+        $this->assertArrayHasKey($bad, $result['data']['errors'] ?? []);
+        $this->assertArrayNotHasKey($trimmed, $result['data']['errors'] ?? [], json_encode($result));
+        $this->assertSame(self::SAVED, $this->saved());
+    }
+
+    public function test_a_port_with_a_sign_from_mcp_is_refused(): void
+    {
+        $this->withoutMiddleware();
+
+        $result = json_decode((string) (new SystemEximConfigSetTool)->handle(new McpRequest(
+            ['smarthost_provider' => 'smtp', 'smtp_host' => 'smtp.example.com', 'smtp_port' => '+587'],
+        ))->content(), true);
+
+        $this->assertSame(422, $result['status'] ?? null, json_encode($result));
+        $this->assertArrayHasKey('smtp_port', $result['data']['errors'] ?? []);
         $this->assertSame(self::SAVED, $this->saved());
     }
 

@@ -19,8 +19,8 @@ trait ValidatesCronJobFields
     use RefusesUnknownFields;
 
     /**
-     * TrimStrings does this for REST; an MCP tool dispatches to the router
-     * without it, so the ends are trimmed here to make both callers equal.
+     * The ends are trimmed here as well as by TrimStrings, so a request
+     * built without the middleware gets the same job.
      * A key the job does not have is refused first: a mistyped `servcie`
      * would otherwise be dropped and the job made without it.
      */
