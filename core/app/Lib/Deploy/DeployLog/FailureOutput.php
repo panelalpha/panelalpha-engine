@@ -392,7 +392,28 @@ final class FailureOutput
             static fn (string $l): bool => str_starts_with($l, '#'.$step.' ')
         ));
 
-        return trim(implode("\n", array_slice($own, -self::STEP_LINES)));
+        $tail = array_slice($own, -self::STEP_LINES);
+
+        return trim(implode("\n", [...self::npmBlockHeadAboveCut($own, count($own) - count($tail)), ...$tail]));
+    }
+
+    /**
+     * The head of the `npm error` block that the STEP_LINES cut at $cut falls inside, at most CONTEXT lines; empty when the cut
+     * falls outside one. npm prints its reason at the top of the block (`npm error code EUSAGE`, `... are in sync`, the
+     * `Missing:` list) and npm 11 some ninety lines of usage below it, so the tail alone kept only the usage and the deploy
+     * ended at build-step-failed.
+     *
+     * @param  list<string>  $own
+     * @return list<string>
+     */
+    private static function npmBlockHeadAboveCut(array $own, int $cut): array
+    {
+        if ($cut === 0 || ! self::isNpmErrorLine($own[$cut]) || ! self::isNpmErrorLine($own[$cut - 1])) {
+            return [];
+        }
+        $start = self::npmBlockStart($own, $cut - 1);
+
+        return array_slice($own, $start, min(self::CONTEXT, $cut - $start));
     }
 
     /**
@@ -585,15 +606,20 @@ final class FailureOutput
      */
     private static function npmBlockStart(array $lines, int $at): int
     {
-        $isNpmError = static fn (string $l): bool => preg_match('/^npm error(?:\s|$)/', (string) preg_replace(self::STEP_PREFIX, '', $l)) === 1;
-        if (! $isNpmError($lines[$at])) {
+        if (! self::isNpmErrorLine($lines[$at])) {
             return $at;
         }
-        while ($at > 0 && $isNpmError($lines[$at - 1])) {
+        while ($at > 0 && self::isNpmErrorLine($lines[$at - 1])) {
             $at--;
         }
 
         return $at;
+    }
+
+    /** A line of an `npm error` block, a bare `npm error` included, with or without BuildKit's prefix. */
+    private static function isNpmErrorLine(string $line): bool
+    {
+        return preg_match('/^npm error(?:\s|$)/', (string) preg_replace(self::STEP_PREFIX, '', $line)) === 1;
     }
 
     /**

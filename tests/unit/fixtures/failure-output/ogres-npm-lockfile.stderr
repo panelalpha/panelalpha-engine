@@ -1,0 +1,22 @@
+------
+ > [frontend node 5/9] RUN npm ci:
+8.015 npm error
+8.015 npm error aliases: clean-install, ic, install-clean, isntall-clean
+8.015 npm error
+8.015 npm error Run "npm help ci" for more info
+8.017 npm notice
+8.017 npm notice New major version of npm available! 11.21.3 -> 12.2.3
+8.017 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+8.017 npm notice To update run: npm install -g npm@12.2.3
+8.017 npm notice
+8.017 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-19T08_07_32_167Z-debug-0.log
+------
+frontend.dockerfile:7
+--------------------
+   5 |     WORKDIR /node
+   6 |     COPY package.json package-lock.json ./
+   7 | >>> RUN npm ci
+   8 |     RUN mkdir -p web/release
+   9 |     COPY . .
+--------------------
+target frontend: failed to solve: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1

@@ -54,6 +54,40 @@ class BuildStepOutputTest extends TestCase
         $this->assertStringNotContainsString('cargo fetch', $step);
     }
 
+    /** npm 11 prints its reason, then ninety lines of usage: the kept tail alone was all usage. */
+    public function test_an_npm_error_block_longer_than_the_kept_lines_keeps_its_head(): void
+    {
+        $usage = implode('', array_map(static fn (int $i): string => "#7 4.0 npm error   --option-{$i}\n", range(1, 90)));
+        $stdout = "#7 [deps 3/3] RUN npm ci\n"
+            ."#7 4.0 npm error code EUSAGE\n"
+            ."#7 4.0 npm error\n"
+            ."#7 4.0 npm error `npm ci` can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync.\n"
+            ."#7 4.0 npm error Missing: left-pad@1.3.0 from lock file\n"
+            .$usage
+            ."#7 ERROR: process \"/bin/sh -c npm ci\" did not complete successfully: exit code: 1\n";
+
+        $step = FailureOutput::failedBuildStep($stdout);
+        $lines = explode("\n", $step);
+
+        $this->assertSame('#7 4.0 npm error code EUSAGE', $lines[0]);
+        $this->assertStringNotContainsString('RUN npm ci', $step);
+        $this->assertCount(12 + 60, $lines);
+        $this->assertStringEndsWith('exit code: 1', $step);
+        $this->assertSame('npm-lockfile-out-of-sync', DeployFailureExplainer::match(FailureOutput::select($step))['rule'] ?? null);
+    }
+
+    public function test_a_long_step_that_is_not_one_npm_error_block_keeps_only_its_tail(): void
+    {
+        $stdout = "#7 4.0 npm error code E404\n"
+            .implode('', array_map(static fn (int $i): string => "#7 4.1 compiling unit {$i}\n", range(1, 80)))
+            ."#7 ERROR: process \"/bin/sh -c make\" did not complete successfully: exit code: 2\n";
+
+        $step = FailureOutput::failedBuildStep($stdout);
+
+        $this->assertStringNotContainsString('E404', $step);
+        $this->assertCount(60, explode("\n", $step));
+    }
+
     public function test_no_failed_step_means_nothing_to_add(): void
     {
         $this->assertSame('', FailureOutput::failedBuildStep("#5 [1/2] FROM alpine\n#5 CACHED\n"));

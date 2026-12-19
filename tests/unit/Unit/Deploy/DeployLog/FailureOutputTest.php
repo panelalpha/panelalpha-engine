@@ -1043,6 +1043,7 @@ NPMUSAGE;
     /**
      * flexisip (CentOS 7 base) and publify (selma's bindgen): the cause is in the failed step's own output above
      * `#N ERROR:`, so the region starts there.
+     * ogres: the failed step printed 134 lines, npm's reason in the first ones.
      *
      * @return array<string, array{string, string, string}>
      */
@@ -1051,6 +1052,8 @@ NPMUSAGE;
         return [
             'yum mirrorlist gone' => ['flexisip', 'package-archive-gone', 'Could not resolve host: mirrorlist.centos.org'],
             'bindgen without libclang' => ['publify', 'rust-build-tool-missing', 'Unable to find libclang'],
+            // ogres (compose): npm 11's EUSAGE block is longer than the step lines kept, its reason at the top.
+            'npm lockfile out of sync, usage longer than the kept step' => ['ogres-npm-lockfile', 'npm-lockfile-out-of-sync', 'are in sync'],
         ];
     }
 

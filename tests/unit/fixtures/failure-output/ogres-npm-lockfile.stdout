@@ -1,0 +1,192 @@
+#23 [frontend node 5/9] RUN npm ci
+#23 ...
+#14 [backend final 1/6] FROM docker.io/library/eclipse-temurin:21-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13
+#14 extracting sha256:75a195ad86f155892445d5e36c8a99d93847124fca0566c0d9aea75302f83aa7 5.8s done
+#14 DONE 43.6s
+#14 [backend final 1/6] FROM docker.io/library/eclipse-temurin:21-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13
+#14 extracting sha256:a1c77954bc52b873dae2ea65818333181fae687b04f4d446d641cce7af9ef1e0 0.0s done
+#14 extracting sha256:6a2083867428de48fb2704e6f6b06bc45bdf14616ca51f6e4126e97307644e77 0.0s done
+#14 DONE 43.6s
+#24 [backend final 2/6] RUN apk add --no-cache dumb-init
+#24 ...
+#12 [backend frontend-release 1/6] FROM docker.io/library/clojure:temurin-21-tools-deps-bookworm@sha256:ed3c162461b80ed60714e06ec0ea7a0a386c14ca385486b167e9e01754651a98
+#12 extracting sha256:6038f8aaa67cbbcce972bb1158257165672caf1a1dc4b02023d97b9874c9ebf6 4.6s done
+#12 extracting sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1 done
+#12 extracting sha256:d35796a24d0ccac29ad69222ac5201015c43a157e75ba4993ef5062ec23cc1e4 1.6s done
+#12 extracting sha256:ad176211010292e215bd981ced2b3a535edbd724dbd1b415b16dc868e3478aff 0.0s done
+#12 extracting sha256:45616a34fd212a040fa7e94a1642be4a5656710166983d8d04bb430785aa3452 done
+#12 DONE 45.9s
+#25 [frontend frontend-release 2/6] WORKDIR /build
+#25 ...
+#26 [backend builder 2/5] RUN mkdir -p /build
+#26 DONE 0.5s
+#25 [frontend frontend-release 2/6] WORKDIR /build
+#25 DONE 0.5s
+#27 [backend builder 3/5] WORKDIR /build
+#27 DONE 0.0s
+#28 [frontend frontend-release 3/6] COPY . .
+#28 DONE 0.1s
+#29 [backend builder 4/5] COPY ./ /build
+#29 DONE 0.0s
+#30 [backend builder 5/5] RUN clojure -T:build uber :out ogres-server.jar
+#30 ...
+#24 [backend final 2/6] RUN apk add --no-cache dumb-init
+#24 3.962 (1/1) Installing dumb-init (1.2.5-r4)
+#24 4.036 Executing busybox-1.37.0-r31.trigger
+#24 4.053 OK: 54.0 MiB in 78 packages
+#24 DONE 4.1s
+#31 [backend final 3/6] RUN adduser     --disabled-password     --gecos ""     --home "/nonexistent"     --shell "/sbin/nologin"     --no-create-home     --uid "10001"     clojure
+#31 DONE 0.3s
+#23 [frontend node 5/9] RUN npm ci
+#23 ...
+#32 [backend final 4/6] RUN mkdir -p /service && chown -R clojure. /service
+#32 0.334 chown: warning: '.' should be ':': ‘clojure.’
+#32 DONE 0.4s
+#19 [nginx website 4/4] RUN git clone --single-branch --branch gh-pages https://github.com/samcf/ogres.git .
+#19 DONE 41.8s
+#33 [backend final 5/6] WORKDIR /service
+#33 DONE 0.1s
+#30 [backend builder 5/5] RUN clojure -T:build uber :out ogres-server.jar
+#30 ...
+#34 [nginx stage-1 2/3] COPY --from=website /website /usr/share/nginx/html
+#34 DONE 0.2s
+#35 [nginx stage-1 3/3] RUN if [ -n "" ]; then echo "" >> /usr/share/nginx/html/releases.txt; fi
+#35 DONE 0.2s
+#23 [frontend node 5/9] RUN npm ci
+#23 ...
+#36 [nginx] exporting to image
+#36 exporting layers
+#36 ...
+#23 [frontend node 5/9] RUN npm ci
+#23 8.002 npm error code EUSAGE
+#23 8.015 npm error
+#23 8.015 npm error `npm ci` can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync. Please update your lock file with `npm install` before continuing.
+#23 8.015 npm error
+#23 8.015 npm error Missing: @esbuild/aix-ppc64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/android-arm@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/android-arm64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/android-x64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/darwin-x64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/freebsd-arm64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/freebsd-x64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-arm@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-arm64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-ia32@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-loong64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-mips64el@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-ppc64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-riscv64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-s390x@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/linux-x64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/netbsd-arm64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/netbsd-x64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/openbsd-arm64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/openbsd-x64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/sunos-x64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/win32-arm64@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/win32-ia32@0.25.0 from lock file
+#23 8.015 npm error Missing: @esbuild/win32-x64@0.25.0 from lock file
+#23 8.015 npm error
+#23 8.015 npm error Clean install a project
+#23 8.015 npm error
+#23 8.015 npm error Usage:
+#23 8.015 npm error npm ci
+#23 8.015 npm error
+#23 8.015 npm error Options:
+#23 8.015 npm error [--install-strategy <hoisted|nested|shallow|linked>] [--legacy-bundling]
+#23 8.015 npm error [--global-style] [--omit <dev|optional|peer> [--omit <dev|optional|peer> ...]]
+#23 8.015 npm error [--include <prod|dev|optional|peer> [--include <prod|dev|optional|peer> ...]]
+#23 8.015 npm error [--strict-peer-deps] [--foreground-scripts] [--ignore-scripts]
+#23 8.015 npm error [--allow-directory <all|none|root>] [--allow-file <all|none|root>]
+#23 8.015 npm error [--allow-git <all|none|root>] [--allow-remote <all|none|root>]
+#23 8.015 npm error [--allow-scripts <package-list> [--allow-scripts <package-list> ...]]
+#23 8.015 npm error [--strict-allow-scripts] [--dangerously-allow-all-scripts] [--no-audit]
+#23 8.015 npm error [--no-bin-links] [--no-fund] [--dry-run]
+#23 8.015 npm error [-w|--workspace <workspace-name> [-w|--workspace <workspace-name> ...]]
+#23 8.015 npm error [--workspaces] [--include-workspace-root] [--install-links]
+#23 8.015 npm error
+#23 8.015 npm error   --install-strategy
+#23 8.015 npm error     Sets the strategy for installing packages in node_modules.
+#23 8.015 npm error
+#23 8.015 npm error   --legacy-bundling
+#23 8.015 npm error     Instead of hoisting package installs in `node_modules`, install packages
+#23 8.015 npm error
+#23 8.015 npm error   --global-style
+#23 8.015 npm error     Only install direct dependencies in the top level `node_modules`,
+#23 8.015 npm error
+#23 8.015 npm error   --omit
+#23 8.015 npm error     Dependency types to omit from the installation tree on disk.
+#23 8.015 npm error
+#23 8.015 npm error   --include
+#23 8.015 npm error     Option that allows for defining which types of dependencies to install.
+#23 8.015 npm error
+#23 8.015 npm error   --strict-peer-deps
+#23 8.015 npm error     If set to `true`, and `--legacy-peer-deps` is not set, then _any_
+#23 8.015 npm error
+#23 8.015 npm error   --foreground-scripts
+#23 8.015 npm error     Run all build scripts (ie, `preinstall`, `install`, and
+#23 8.015 npm error
+#23 8.015 npm error   --ignore-scripts
+#23 8.015 npm error     If true, npm does not run scripts specified in package.json files.
+#23 8.015 npm error
+#23 8.015 npm error   --allow-directory
+#23 8.015 npm error     Limits the ability for npm to install dependencies from directories.
+#23 8.015 npm error
+#23 8.015 npm error   --allow-file
+#23 8.015 npm error     Limits the ability for npm to install dependencies from tarball files.
+#23 8.015 npm error
+#23 8.015 npm error   --allow-git
+#23 8.015 npm error     Limits the ability for npm to fetch dependencies from git references.
+#23 8.015 npm error
+#23 8.015 npm error   --allow-remote
+#23 8.015 npm error     Limits the ability for npm to fetch dependencies from urls.
+#23 8.015 npm error
+#23 8.015 npm error   --allow-scripts
+#23 8.015 npm error     Comma-separated list of packages whose install-time lifecycle scripts
+#23 8.015 npm error
+#23 8.015 npm error   --strict-allow-scripts
+#23 8.015 npm error     If `true`, turn the install-script policy from a warning into a hard
+#23 8.015 npm error
+#23 8.015 npm error   --dangerously-allow-all-scripts
+#23 8.015 npm error     If `true`, bypass the `allowScripts` policy entirely and run every
+#23 8.015 npm error
+#23 8.015 npm error   --audit
+#23 8.015 npm error     When "true" submit audit reports alongside the current npm command to the
+#23 8.015 npm error
+#23 8.015 npm error   --bin-links
+#23 8.015 npm error     Tells npm to create symlinks (or `.cmd` shims on Windows) for package
+#23 8.015 npm error
+#23 8.015 npm error   --fund
+#23 8.015 npm error     When "true" displays the message at the end of each `npm install`
+#23 8.015 npm error
+#23 8.015 npm error   --dry-run
+#23 8.015 npm error     Indicates that you don't want npm to make any changes and that it should
+#23 8.015 npm error
+#23 8.015 npm error   -w|--workspace
+#23 8.015 npm error     Enable running a command in the context of the configured workspaces of the
+#23 8.015 npm error
+#23 8.015 npm error   --workspaces
+#23 8.015 npm error     Set to true to run the command in the context of **all** configured
+#23 8.015 npm error
+#23 8.015 npm error   --include-workspace-root
+#23 8.015 npm error     Include the workspace root when workspaces are enabled for a command.
+#23 8.015 npm error
+#23 8.015 npm error   --install-links
+#23 8.015 npm error     When set file: protocol dependencies will be packed and installed as
+#23 8.015 npm error
+#23 8.015 npm error
+#23 8.015 npm error aliases: clean-install, ic, install-clean, isntall-clean
+#23 8.015 npm error
+#23 8.015 npm error Run "npm help ci" for more info
+#23 8.017 npm notice
+#23 8.017 npm notice New major version of npm available! 11.21.3 -> 12.2.3
+#23 8.017 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+#23 8.017 npm notice To update run: npm install -g npm@12.2.3
+#23 8.017 npm notice
+#23 8.017 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-19T08_07_32_167Z-debug-0.log
+#23 ERROR: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1
+#36 [nginx] exporting to image
+#36 exporting layers 2.1s done
+#36 CANCELED
+#30 [backend builder 5/5] RUN clojure -T:build uber :out ogres-server.jar
+#30 CANCELED
