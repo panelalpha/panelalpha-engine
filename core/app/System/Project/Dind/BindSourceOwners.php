@@ -229,8 +229,9 @@ final class BindSourceOwners
     }
 
     /**
-     * Who an image this file builds runs as, never asking a registry for the tag: the Dockerfile's `USER`,
-     * else the image a previous deploy built, else the base it starts from.
+     * Who an image this file builds runs as, never asking a registry for the tag: the Dockerfile's `USER` (a named
+     * one as the uid the file creates it with while the image is not built yet), else the image a previous deploy
+     * built, else the base it starts from.
      *
      * @param  array<string, mixed>|string  $build
      * @return array{0: ?string, 1: ?string} the user, and the image to read its passwd from
@@ -241,7 +242,10 @@ final class BindSourceOwners
         $from = $dockerfile === null ? ['user' => null, 'base' => null] : WritableProjectBinds::dockerfileUser($dockerfile);
         $present = $image !== null && $this->hasLocalImage($image);
         if ($from['user'] !== null) {
-            return [$from['user'], $present ? $image : null];
+            // A first deploy has no image to read a named user's passwd from; the Dockerfile that creates it says.
+            $uid = $present || $dockerfile === null ? null : WritableProjectBinds::dockerfileUid($dockerfile, $from['user']);
+
+            return $uid === null ? [$from['user'], $present ? $image : null] : [(string) $uid, null];
         }
         if ($present) {
             return [$this->inspectUser($image), $image];

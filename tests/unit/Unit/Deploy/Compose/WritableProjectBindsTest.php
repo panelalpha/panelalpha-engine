@@ -72,6 +72,25 @@ class WritableProjectBindsTest extends TestCase
         );
     }
 
+    public function test_dockerfile_uid_of_a_named_user_is_the_literal_uid_it_is_created_with(): void
+    {
+        $shadow = "FROM python:3.12\nRUN groupadd --gid 10001 telegramail \\\n    && useradd --uid 10001 --gid telegramail --create-home --home-dir /app telegramail\nUSER telegramail\n";
+        $this->assertSame(10001, WritableProjectBinds::dockerfileUid($shadow, 'telegramail'));
+        $this->assertSame(10001, WritableProjectBinds::dockerfileUid($shadow, 'telegramail:telegramail'));
+        $this->assertSame(1001, WritableProjectBinds::dockerfileUid("FROM node:22-alpine\nRUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs\n", 'nextjs'));
+        $this->assertSame(1001, WritableProjectBinds::dockerfileUid("FROM node:22\nRUN adduser --system --uid=1001 nextjs\n", 'nextjs'));
+        $this->assertSame(1500, WritableProjectBinds::dockerfileUid("FROM debian\nRUN useradd -g app -u1500 -m app\n", 'app'));
+    }
+
+    public function test_dockerfile_uid_is_unknown_unless_the_file_creates_that_user_with_a_literal_uid(): void
+    {
+        $this->assertNull(WritableProjectBinds::dockerfileUid("FROM node:22\nUSER node\n", 'node'));
+        $this->assertNull(WritableProjectBinds::dockerfileUid("FROM debian\nARG UID=1000\nRUN useradd -u \$UID app\n", 'app'));
+        $this->assertNull(WritableProjectBinds::dockerfileUid("FROM debian\nRUN useradd -u 1000 -g worker app\n", 'worker'));
+        $this->assertNull(WritableProjectBinds::dockerfileUid("FROM debian\nRUN useradd -u 0 -o admin\n", 'admin'));
+        $this->assertNull(WritableProjectBinds::dockerfileUid("FROM debian\nRUN useradd -u 1000 app\n", '1000'));
+    }
+
     public function test_dockerfile_user_is_unknown_behind_a_variable(): void
     {
         $this->assertSame(['user' => null, 'base' => null], WritableProjectBinds::dockerfileUser("FROM alpine\nUSER \${UID}\n"));

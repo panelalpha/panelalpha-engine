@@ -113,6 +113,38 @@ class BindSourceOwnersBuiltImagesTest extends TestCase
         $this->assertSame(['999:'.self::ACCOUNT_UID], $this->handedTo);
     }
 
+    /** telegramail: `USER telegramail`, created with `useradd --uid 10001`, on a first deploy that has no image yet. */
+    public function test_a_named_user_of_an_image_not_built_yet_is_the_uid_its_dockerfile_creates(): void
+    {
+        file_put_contents($this->project.'/app/Dockerfile', "FROM python:3.12-slim AS runtime\n"
+            ."RUN groupadd --gid 10001 telegramail \\\n    && useradd --uid 10001 --gid telegramail --create-home telegramail\n"
+            ."USER telegramail\n");
+
+        $lines = $this->apply("services:\n  web:\n    build: ./app\n    image: acme/web:latest\n    volumes:\n      - ./data:/app/data\n");
+
+        $this->assertSame(['10001:'.self::ACCOUNT_UID], $this->handedTo);
+        $this->assertContains('Service web runs as uid 10001 and writes to data through a bind mount; handed them to that uid (the account keeps group write)', $lines);
+    }
+
+    public function test_a_named_user_of_a_held_image_is_read_from_its_passwd_not_the_dockerfile(): void
+    {
+        file_put_contents($this->project.'/app/Dockerfile', "FROM node:22\nRUN useradd -u 1234 node\nUSER node\n");
+        $this->held['acme/web:latest'] = ['Config' => ['User' => 'node']];
+
+        $this->apply("services:\n  web:\n    build: ./app\n    image: acme/web:latest\n    volumes:\n      - ./data:/data\n");
+
+        $this->assertSame(['1000:'.self::ACCOUNT_UID], $this->handedTo);
+    }
+
+    public function test_a_named_user_the_dockerfile_does_not_create_hands_nothing_over_before_the_build(): void
+    {
+        file_put_contents($this->project.'/app/Dockerfile', "FROM node:22\nUSER node\n");
+
+        $this->apply("services:\n  web:\n    build: ./app\n    image: acme/web:latest\n    volumes:\n      - ./data:/data\n");
+
+        $this->assertSame([], $this->handedTo);
+    }
+
     public function test_a_base_that_cannot_be_fetched_hands_nothing_over(): void
     {
         file_put_contents($this->project.'/app/Dockerfile', "FROM python:3.12\n");

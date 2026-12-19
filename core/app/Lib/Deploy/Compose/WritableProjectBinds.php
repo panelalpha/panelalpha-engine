@@ -15,6 +15,19 @@ use App\Lib\Deploy\Port\EnvVarDefault;
 final class WritableProjectBinds
 {
     /**
+     * Options of shadow's `useradd`, Debian's `adduser` and BusyBox's `adduser` that take the next word as
+     * their value, so a group or home named like the user is not read as the user.
+     *
+     * @var list<string>
+     */
+    private const USERADD_OPTIONS_WITH_VALUE = [
+        '-g', '--gid', '-G', '--groups', '--ingroup', '--add-extra-groups', '-d', '-h', '--home', '--home-dir',
+        '-s', '--shell', '-c', '--comment', '--gecos', '-k', '--skel', '-K', '--key', '-e', '--expiredate',
+        '-f', '--inactive', '-p', '--password', '-R', '--root', '-P', '--prefix', '-b', '--base-dir',
+        '-Z', '--selinux-user', '--conf', '--firstuid', '--lastuid',
+    ];
+
+    /**
      * @param  array<string, mixed>  $compose  the run file, whose relative paths are relative to $projectDir
      * @return array<string, array{image: ?string, user: ?string, sources: list<string>}> service => what it writes
      */
@@ -71,6 +84,53 @@ final class WritableProjectBinds
         }
 
         return null;
+    }
+
+    /**
+     * The uid a Dockerfile gives the user it names with a literal uid (`useradd --uid 10001 ... telegramail`,
+     * `adduser -S -u 1001 nextjs`), for a `USER telegramail` read before the image exists to read its passwd.
+     * Null for a uid behind a variable, root, or a user the file does not create.
+     */
+    public static function dockerfileUid(string $contents, string $user): ?int
+    {
+        $name = trim(explode(':', trim($user), 2)[0]);
+        if ($name === '' || ctype_digit($name) || str_contains($name, '$')) {
+            return null;
+        }
+        $joined = (string) preg_replace('/\\\\[ \t]*\r?\n/', ' ', DockerfileFinder::withoutHeredocBodies($contents));
+        $uid = null;
+        foreach (preg_split('/\R|&&|\|\||;/', $joined) ?: [] as $command) {
+            if (preg_match('/(?:^|\s)(?:useradd|adduser)\s+(.+)$/', $command, $m) === 1) {
+                $uid = self::createdUid(preg_split('/\s+/', trim($m[1])) ?: [], $name) ?? $uid;
+            }
+        }
+
+        return $uid === 0 ? null : $uid;
+    }
+
+    /**
+     * The literal uid one `useradd`/`adduser` gives $name, which must stand as an operand of its own, not as
+     * the value of an option (`-g app ... app`).
+     *
+     * @param  list<string>  $tokens
+     */
+    private static function createdUid(array $tokens, string $name): ?int
+    {
+        $uid = null;
+        $named = false;
+        for ($i = 0, $n = count($tokens); $i < $n; $i++) {
+            $token = trim($tokens[$i], '"\'');
+            if (preg_match('/^(?:-u|--uid)(?:=?(\S+))?$/', $token, $m) === 1) {
+                $value = ($m[1] ?? '') !== '' ? $m[1] : trim($tokens[++$i] ?? '', '"\'');
+                $uid = ctype_digit($value) ? (int) $value : null;
+            } elseif (in_array($token, self::USERADD_OPTIONS_WITH_VALUE, true)) {
+                $i++;
+            } elseif ($token === $name) {
+                $named = true;
+            }
+        }
+
+        return $named ? $uid : null;
     }
 
     /**
