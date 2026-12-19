@@ -95,6 +95,42 @@ class PhpHostBuildTest extends TestCase
         $this->assertStringContainsString('drupal/action', $runtime);
     }
 
+    /**
+     * A root inline alias in require-dev applies to the whole graph: hiqdev/asset-packagist aliases opis/closure
+     * 3.x-dev as 3.6.x-dev, which yiisoft/composer-config-plugin (a runtime dependency) requires. Dropping it left
+     * the lockless resolve unsolvable.
+     */
+    public function test_the_runtime_manifest_keeps_the_inline_aliases_of_require_dev(): void
+    {
+        $manifest = <<<'JSON'
+        {
+            "name": "hiqdev/asset-packagist",
+            "require": { "hiqdev/hisite": "dev-master" },
+            "require-dev": {
+                "phpunit/phpunit": "^12.0",
+                "opis/closure": "3.x-dev as 3.6.x-dev",
+                "a/fork": "dev-fix#abc123 as 1.2.0",
+                "b/range": "^1.0 || ^2.0"
+            }
+        }
+        JSON;
+
+        $runtime = json_decode((string) PhpHostBuild::runtimeManifest($manifest), true);
+
+        $this->assertSame(
+            ['opis/closure' => '3.x-dev as 3.6.x-dev', 'a/fork' => 'dev-fix#abc123 as 1.2.0'],
+            $runtime['require-dev']
+        );
+        $this->assertSame(['hiqdev/hisite' => 'dev-master'], $runtime['require']);
+
+        // Still no lock to mirror: the rest of require-dev was dropped.
+        $this->assertFalse(PhpHostBuild::mirrorsRuntimeLock($manifest, null));
+
+        // With a lock, require-dev travels whole as before.
+        $locked = json_decode((string) PhpHostBuild::runtimeManifest($manifest, '{"packages": []}'), true);
+        $this->assertCount(4, $locked['require-dev']);
+    }
+
     /** Nothing to drop still gets a manifest -- it carries the allow-plugins -- and nothing else changes. */
     public function test_a_manifest_without_dev_requirements_only_gains_the_allow_plugins(): void
     {

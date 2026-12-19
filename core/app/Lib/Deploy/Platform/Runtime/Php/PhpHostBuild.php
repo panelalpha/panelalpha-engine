@@ -109,8 +109,16 @@ final class PhpHostBuild
     }
 
     /**
+     * A root inline alias (`"3.x-dev as 3.6.x-dev"`), as Composer's RootPackageLoader matches it: only the root
+     * package can declare one, and it applies to the whole graph whichever section it sits in.
+     */
+    private const INLINE_ALIAS = '/^[^,\s#]+(?:#[^ ]+)? +as +[^,\s]+$/';
+
+    /**
      * composer.json with allow-plugins replaced by {@see allowPlugins()}, and without a lock (when `require` exists)
-     * no require-dev, whose advisory-pruned pins block installs; decoded as objects so `{}` and lists round-trip.
+     * no require-dev, whose advisory-pruned pins block installs, except its inline aliases: a runtime package may
+     * need the version one makes up (asset-packagist aliases opis/closure 3.x-dev as the 3.6.x-dev that
+     * yiisoft/composer-config-plugin requires). Decoded as objects so `{}` and lists round-trip.
      */
     public static function runtimeManifest(string $composerJson, ?string $composerLock = null): ?string
     {
@@ -121,7 +129,12 @@ final class PhpHostBuild
 
         $locked = $composerLock !== null && trim($composerLock) !== '';
         if (! $locked && isset($decoded->{'require-dev'}) && isset($decoded->require) && is_object($decoded->require)) {
-            unset($decoded->{'require-dev'});
+            $aliases = self::inlineAliases($decoded->{'require-dev'});
+            if ($aliases === null) {
+                unset($decoded->{'require-dev'});
+            } else {
+                $decoded->{'require-dev'} = $aliases;
+            }
         }
 
         if (! isset($decoded->config) || ! is_object($decoded->config)) {
@@ -135,6 +148,23 @@ final class PhpHostBuild
         );
 
         return $encoded === false ? null : $encoded;
+    }
+
+    /** The require-dev entries that are {@see INLINE_ALIAS}es, or null when there are none. */
+    private static function inlineAliases(mixed $requireDev): ?\stdClass
+    {
+        if (! is_object($requireDev)) {
+            return null;
+        }
+
+        $aliases = new \stdClass;
+        foreach (get_object_vars($requireDev) as $package => $constraint) {
+            if (is_string($constraint) && preg_match(self::INLINE_ALIAS, trim($constraint)) === 1) {
+                $aliases->{$package} = $constraint;
+            }
+        }
+
+        return get_object_vars($aliases) === [] ? null : $aliases;
     }
 
     /**
