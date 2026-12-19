@@ -128,6 +128,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'bun-lockfile-frozen',
             'bun-frozen-install-failed',
             'missing-package-at-runtime',
+            'dependency-version-arg-unset',
             'dependency-not-found',
             'python-non-package-poetry',
             'python-build-backend-unavailable',

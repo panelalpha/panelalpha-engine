@@ -3079,6 +3079,65 @@ OUT;
         $this->assertStringContainsString('build argument TARGET_OS', $match['message']);
     }
 
+    /** aimhubio/aim: docker/Dockerfile runs `pip install aim==$AIM_VERSION`, and only its release script passes the argument. */
+    public function test_a_version_pin_an_unset_build_arg_emptied_is_named(): void
+    {
+        $output = <<<'OUT'
+#6 [3/5] RUN pip install aim==$AIM_VERSION
+#6 2.185 ERROR: Could not find a version that satisfies the requirement aim== (from versions: 2.0.19, 3.29.1)
+#6 2.185 ERROR: No matching distribution found for aim==
+#6 ERROR: process "/bin/sh -c pip install aim==$AIM_VERSION" did not complete successfully: exit code: 1
+Dockerfile:5
+--------------------
+   3 |     ARG AIM_VERSION
+   4 |     RUN pip install Cython==3.0.10
+   5 | >>> RUN pip install aim==$AIM_VERSION
+--------------------
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('dependency-version-arg-unset', $match['rule'] ?? null);
+        $this->assertStringContainsString('build argument AIM_VERSION (`aim==$AIM_VERSION`)', $match['message']);
+        $this->assertStringContainsString('--build-arg AIM_VERSION=...', $match['message']);
+        $this->assertStringContainsString('`build_args` in a panelalpha.yaml', $match['message']);
+    }
+
+    /** The braced form, quoted, with the step's own lines only in the context BuildKit printed under it. */
+    public function test_a_braced_version_argument_is_found_in_the_context(): void
+    {
+        $output = 'ERROR: Could not find a version that satisfies the requirement my-pkg[extra]~= (from versions: 1.0)';
+        $context = $output."\n".'5 | >>> RUN pip install "my-pkg[extra]~=${PKG_VERSION}"';
+
+        $match = DeployFailureExplainer::match($output, $context);
+
+        $this->assertSame('dependency-version-arg-unset', $match['rule'] ?? null);
+        $this->assertStringContainsString('build argument PKG_VERSION', $match['message']);
+    }
+
+    /** A pin the project itself left empty has no argument to name: still a dependency that was not found. */
+    public function test_an_empty_pin_without_a_build_variable_stays_dependency_not_found(): void
+    {
+        $output = <<<'OUT'
+ERROR: Could not find a version that satisfies the requirement aim== (from versions: 3.29.1)
+ERROR: No matching distribution found for aim==
+OUT;
+
+        $this->assertSame('dependency-not-found', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /** saythanks.io: a version that exists, but not for the image's Python, is no build argument. */
+    public function test_a_pinned_version_stays_dependency_not_found(): void
+    {
+        $output = <<<'OUT'
+#15 9.153 ERROR: Could not find a version that satisfies the requirement mailersend==0.6.0 (from versions: 0.1.2, 0.3.5)
+#15 9.153 ERROR: No matching distribution found for mailersend==0.6.0
+#15 ERROR: process "/bin/sh -c python3 -m pip install -r requirements.txt" did not complete successfully: exit code: 1
+OUT;
+
+        $this->assertSame('dependency-not-found', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
     /** A literal platform BuildKit does not know is not a missing argument. */
     public function test_an_unknown_literal_platform_is_not_an_unset_build_arg(): void
     {

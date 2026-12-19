@@ -2845,6 +2845,17 @@ class DeployFailureExplainer
                 static fn (array $m): string => "A required package ({$m[1]}) was missing when the app started. The install step may have been incomplete.",
             ],
 
+            // Ahead of dependency-not-found: `aim==` is no missing package but a version an unset build argument emptied
+            // (aimhubio/aim's docker/Dockerfile runs `pip install aim==$AIM_VERSION`, which only its release script fills in).
+            'dependency-version-arg-unset' => [
+                '/could not find a version that satisfies the requirement ([A-Za-z0-9][A-Za-z0-9._-]*(?:\[[^\]\s]*\])?)(===|==|~=|>=|<=|!=)(?=\s|$)/i',
+                static fn (array $m, string $output = '', string $context = ''): ?string => self::emptiedVersionPin(
+                    $m[1],
+                    $m[2],
+                    $output."\n".$context
+                ),
+            ],
+
             'dependency-not-found' => [
                 '/could not find a version that satisfies the requirement/i',
                 static fn (): string => 'One of the project\'s dependencies could not be found in the package registry.',
@@ -2898,6 +2909,29 @@ class DeployFailureExplainer
                 static fn (array $m): string => 'Install or build failed: '.trim($m[1]),
             ],
         ];
+    }
+
+    /**
+     * pip asked for `<package><operator>` with no version, and the failing step writes that version as a build variable
+     * (`pip install aim==$AIM_VERSION`, `RUN pip install "aim==${AIM_VERSION}"`): the argument had no value, so the package
+     * is in the registry and only the build argument is missing. Null when no variable stands there, so a pin the project
+     * itself left empty stays dependency-not-found.
+     */
+    private static function emptiedVersionPin(string $package, string $operator, string $text): ?string
+    {
+        $pattern = '/(?<![A-Za-z0-9._-])'.preg_quote($package, '/').preg_quote($operator, '/')
+            .'\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/i';
+        if (preg_match_all($pattern, $text, $m) === 0) {
+            return null;
+        }
+
+        $name = $m[1][0];
+
+        return "The project's Dockerfile installs {$package} at the version held in the build argument {$name} "
+            ."(`{$package}{$operator}\${$name}`), which has no default: it only builds when the project's own tooling "
+            ."passes --build-arg {$name}=..., and nothing in the repository supplies it, so pip was asked for an empty "
+            ."version. The package itself is in the registry. Set {$name} under `build_args` in a panelalpha.yaml, or "
+            .'give the argument a default in the Dockerfile.';
     }
 
     /**
