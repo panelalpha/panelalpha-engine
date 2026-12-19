@@ -2,7 +2,9 @@
 
 namespace App\Lib\Vault;
 
+use App\Exceptions\ProblemException;
 use App\Models\SecretVaultEntry;
+use App\Rules\EnvVarValues;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -37,10 +39,16 @@ class RequestVault
     public static function resolve(string $field, mixed $value, ?string $project, string|array|null $type = null): mixed
     {
         $types = (array) ($type ?? $field);
+        if (! is_array($value)) {
+            return self::read($value, $project, $types, $field);
+        }
 
-        return is_array($value)
-            ? array_map(fn (mixed $item) => self::read($item, $project, $types, $field), $value)
-            : self::read($value, $project, $types, $field);
+        $resolved = [];
+        foreach ($value as $key => $item) {
+            $resolved[$key] = self::read($item, $project, $types, $field, $key);
+        }
+
+        return $resolved;
     }
 
     /**
@@ -61,8 +69,11 @@ class RequestVault
         return self::resolve($field, $value, null, $type);
     }
 
-    /** @param  list<string>  $types */
-    private static function read(mixed $value, ?string $project, array $types, string $field): mixed
+    /**
+     * @param  list<string>  $types
+     * @param  int|string|null  $key  the item of an array field (`env_vars`) being read
+     */
+    private static function read(mixed $value, ?string $project, array $types, string $field, int|string|null $key = null): mixed
     {
         if (! self::isReference($value)) {
             return $value;
@@ -82,10 +93,33 @@ class RequestVault
         if ($secret === null || $secret === '') {
             self::fail($field, "Vault entry {$ref} could not be decrypted (APP_KEY rotated?). Create a new one.");
         }
+        if ($key !== null) {
+            self::refuseNulInEnvValue($field, $key, $ref, $secret);
+        }
 
         $entry->increment('use_count', 1, ['last_used_at' => now()]);
 
         return $secret;
+    }
+
+    /**
+     * An `env_vars` value is checked by {@see EnvVarValues} as sent, while it is still `vault:<key>`: the secret is read
+     * later, on create, source change, redeploy and archive deploy. One holding a NUL was written into `.env`, and the
+     * container then refused to start ("invalid environment variable ...: contains nul byte"). Refused here with the
+     * literal's 422, before the entry counts as used.
+     */
+    private static function refuseNulInEnvValue(string $field, int|string $key, string $ref, string $secret): void
+    {
+        if (! str_contains($secret, "\0")) {
+            return;
+        }
+
+        throw ProblemException::one(
+            "{$field}.{$key}",
+            EnvVarValues::CODE,
+            "The secret in vault entry {$ref}, the value of {$key}, contains a NUL byte, which an environment variable cannot hold.",
+            ['expected' => EnvVarValues::EXPECTED],
+        );
     }
 
     /**

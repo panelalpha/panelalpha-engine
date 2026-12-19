@@ -2,8 +2,10 @@
 
 namespace Tests\Integration\Vault;
 
+use App\Exceptions\ProblemException;
 use App\Lib\Vault\RequestVault;
 use App\Models\SecretVaultEntry;
+use App\Rules\EnvVarValues;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -167,6 +169,27 @@ class RequestVaultTest extends VaultTestCase
 
         $this->assertSame(['APP_ENV' => 'production', 'DB_PASSWORD' => 'db-pass'], RequestVault::get('env_vars', 'shop'));
         $this->assertSame('shop', $entry->refresh()->project);
+    }
+
+    /**
+     * A NUL in a literal value is refused by EnvVarValues; one in a vault secret was only seen by runc when the deploy
+     * started the app ("invalid environment variable ...: contains nul byte"), after create, source change, redeploy or
+     * archive deploy had accepted it.
+     */
+    public function test_an_env_var_secret_with_a_nul_byte_is_refused_with_the_literal_code(): void
+    {
+        [$entry] = $this->projectEntry(SecretVaultEntry::TYPE_ENV_VARS, "abc\0def");
+        $this->requestWith(['env_vars' => ['OK' => 'plain', 'NULSEC' => $entry->reference()]]);
+
+        try {
+            RequestVault::get('env_vars', 'shop');
+            $this->fail('A secret an environment variable cannot hold must be refused.');
+        } catch (ProblemException $e) {
+            $this->assertSame('env_vars.NULSEC', $e->problems[0]['field']);
+            $this->assertSame(EnvVarValues::CODE, $e->problems[0]['code']);
+            $this->assertStringContainsString('NUL byte', $e->errors()['env_vars.NULSEC'][0]);
+        }
+        $this->assertSame(0, $entry->refresh()->use_count, 'A refused secret is not counted as used.');
     }
 
     private function assertRefused(string $field, string $says, callable $call): void

@@ -295,6 +295,36 @@ class ProjectRebuildHttpTest extends TestCase
     }
 
     /**
+     * A vault secret with a NUL is the same 422 a literal one is, and nothing is queued or stored: it used to pass, go
+     * into `.env`, and fail the deploy at running ("invalid environment variable ...: contains nul byte").
+     */
+    public function test_an_archive_deploy_refuses_a_vault_env_var_whose_secret_holds_a_nul_byte(): void
+    {
+        $user = $this->dindUser();
+        /** @var SecretVaultEntry $entry */
+        $entry = SecretVaultEntry::create([
+            'ref_hash' => SecretVaultEntry::hashRef('ref' . bin2hex(random_bytes(6))),
+            'type' => SecretVaultEntry::TYPE_ENV_VARS,
+            'scope' => SecretVaultEntry::SCOPE_PROJECT,
+            'project' => $user->username,
+        ]);
+        $entry->setSecret("abc\0def");
+        $entry->save();
+
+        foreach (['deploy-archive' => ['zip_path' => '/project/app.zip'], 'rebuild' => []] as $route => $body) {
+            $response = $this->postJson("/api/projects/{$user->username}/{$route}", $body + [
+                'env_vars' => ['NULSEC' => $entry->reference()],
+            ]);
+
+            $this->assertSame(422, $response->getStatusCode(), $route.': '.(string) $response->getContent());
+            $response->assertJsonPath('problems.0.field', 'env_vars.NULSEC');
+            $response->assertJsonPath('problems.0.code', 'env_vars_nul_byte');
+        }
+        Queue::assertNothingPushed();
+        $this->assertSame(['KEEP' => 'yes'], $user->refresh()->getEnvVars());
+    }
+
+    /**
      * ~/.panelalpha is the account's alone (0700), so the engine's PHP sees nothing there:
      * the archive is looked up as the account, as the import that reads it does.
      */
