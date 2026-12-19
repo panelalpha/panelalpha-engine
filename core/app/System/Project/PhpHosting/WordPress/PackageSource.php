@@ -13,7 +13,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Where a plugin or theme ZIP comes from: an HTTPS URL fetched through the outbound guard, or a file already in the
- * project home, read as the file manager reads a path and removed once the install has read it.
+ * project home, read as the file manager reads a path and removed once it is installed.
  */
 final class PackageSource
 {
@@ -73,7 +73,7 @@ final class PackageSource
         return $temp;
     }
 
-    /** The caller's file is not left in the project once it was read; one that cannot go is logged, not thrown over the install's own answer. */
+    /** The caller's file is not left in the project once it was installed; one that cannot go is logged, not thrown over the install's own answer. */
     public function discard(User $user): void
     {
         if ($this->field !== self::FILE) {

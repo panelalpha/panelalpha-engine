@@ -733,6 +733,7 @@ final class ServiceHardener
         }
 
         $service = self::withoutForbiddenEnvFiles($service, $env, $accountUser, $projectDir);
+        $service = self::withoutForbiddenBuildSources($service, $env, $accountUser, $projectDir);
 
         return self::withoutForbiddenMounts($service, $env, $accountUser, $projectDir);
     }
@@ -812,6 +813,171 @@ final class ServiceHardener
 
         return $path !== null && trim($path) !== ''
             && MountSourcePolicy::isForbiddenSourceIn(MountSourcePolicy::asPath($path), $env, $accountUser, $projectDir);
+    }
+
+    /**
+     * Compose hands the builder a build's context, Dockerfile and additional contexts as files the account reads, so
+     * one outside the project is copied into the image: the same sources a bind may name ({@see MountSourcePolicy}).
+     * A context outside gives way to the checkout, a Dockerfile to the context's own, and an additional context goes.
+     *
+     * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env
+     * @return array<string, mixed>
+     */
+    private static function withoutForbiddenBuildSources(array $service, array $env, ?string $accountUser, ?string $projectDir): array
+    {
+        if (! array_key_exists('build', $service)) {
+            return $service;
+        }
+        [$build, $removed] = self::buildWithoutForbiddenSources($service['build'], $env, $accountUser, $projectDir);
+        if ($removed !== []) {
+            $service['build'] = $build;
+        }
+
+        return $service;
+    }
+
+    /**
+     * The service's build sources {@see withoutEscapes()} removes, as written.
+     *
+     * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env
+     * @return list<string>
+     */
+    public static function forbiddenBuildSources(array $service, array $env = [], ?string $accountUser = null, ?string $projectDir = null): array
+    {
+        return array_key_exists('build', $service)
+            ? self::buildWithoutForbiddenSources($service['build'], $env, $accountUser, $projectDir)[1]
+            : [];
+    }
+
+    /**
+     * @param  array<string, list<?string>|string>  $env
+     * @return array{0: mixed, 1: list<string>} the build, and what was removed from it
+     */
+    private static function buildWithoutForbiddenSources(mixed $build, array $env, ?string $accountUser, ?string $projectDir): array
+    {
+        $tag = $build instanceof TaggedValue ? $build->getTag() : null;
+        $build = self::untagged($build);
+        if (is_string($build)) {
+            $build = ['context' => $build];
+        }
+        if (! is_array($build)) {
+            return [$build, []];
+        }
+        $forbidden = static fn (string $source): bool => self::isForbiddenBuildSource($source, $env, $accountUser, $projectDir);
+        $removed = [];
+
+        $build = self::withoutForbiddenContext($build, $forbidden, $removed);
+        $build = self::withoutForbiddenDockerfile($build, $forbidden, $removed);
+        $build = self::withoutForbiddenAdditionalContexts($build, $forbidden, $removed);
+
+        return [self::retagged($tag, $build), $removed];
+    }
+
+    /**
+     * @param  array<mixed>  $build
+     * @param  \Closure(string): bool  $forbidden
+     * @param  list<string>  $removed
+     * @return array<mixed>
+     */
+    private static function withoutForbiddenContext(array $build, \Closure $forbidden, array &$removed): array
+    {
+        $context = self::untagged($build['context'] ?? null);
+        if (is_string($context) && $forbidden($context)) {
+            $removed[] = "build context {$context}";
+            $build['context'] = '.';
+        }
+
+        return $build;
+    }
+
+    /**
+     * The Dockerfile is read from the context it names, so it is checked against that context; a remote context holds it.
+     *
+     * @param  array<mixed>  $build
+     * @param  \Closure(string): bool  $forbidden
+     * @param  list<string>  $removed
+     * @return array<mixed>
+     */
+    private static function withoutForbiddenDockerfile(array $build, \Closure $forbidden, array &$removed): array
+    {
+        $context = is_string($build['context'] ?? null) && trim($build['context']) !== '' ? trim($build['context']) : '.';
+        $dockerfile = self::untagged($build['dockerfile'] ?? null);
+        if (is_string($dockerfile) && trim($dockerfile) !== '' && ! self::isRemoteBuildSource($context)
+            && $forbidden(self::dockerfileFrom($context, trim($dockerfile)))
+        ) {
+            $removed[] = "build dockerfile {$dockerfile}";
+            unset($build['dockerfile']);
+        }
+
+        return $build;
+    }
+
+    /**
+     * @param  array<mixed>  $build
+     * @param  \Closure(string): bool  $forbidden
+     * @param  list<string>  $removed
+     * @return array<mixed>
+     */
+    private static function withoutForbiddenAdditionalContexts(array $build, \Closure $forbidden, array &$removed): array
+    {
+        $additional = self::untagged($build['additional_contexts'] ?? null);
+        if (! is_array($additional)) {
+            return $build;
+        }
+
+        $kept = [];
+        foreach ($additional as $key => $entry) {
+            $source = is_string($key) ? $entry : (is_string($entry) && str_contains($entry, '=') ? explode('=', $entry, 2)[1] : null);
+            if (is_string($source) && $forbidden($source)) {
+                $removed[] = 'build additional_contexts '.(is_string($key) ? "{$key}={$source}" : $entry);
+
+                continue;
+            }
+            $kept[$key] = $entry;
+        }
+        if (count($kept) === count($additional)) {
+            return $build;
+        }
+        if ($kept === []) {
+            unset($build['additional_contexts']);
+        } else {
+            $build['additional_contexts'] = array_is_list($additional) ? array_values($kept) : $kept;
+        }
+
+        return $build;
+    }
+
+    /**
+     * A git or HTTP URL, an image (`docker-image://`) or another service's image (`service:`) is no path on the host;
+     * an OCI layout is a host directory under a URL and is checked as none.
+     *
+     * @param  array<string, list<?string>|string>  $env
+     */
+    private static function isForbiddenBuildSource(string $source, array $env, ?string $accountUser, ?string $projectDir): bool
+    {
+        $source = trim($source);
+        if (preg_match('#^oci-layout://#i', $source) === 1) {
+            return true;
+        }
+        if ($source === '' || self::isRemoteBuildSource($source)) {
+            return false;
+        }
+
+        return MountSourcePolicy::isForbiddenSourceIn(MountSourcePolicy::asPath($source), $env, $accountUser, $projectDir);
+    }
+
+    private static function isRemoteBuildSource(string $source): bool
+    {
+        return preg_match('#^([a-z][a-z0-9+.-]*://|git@|service:)#i', trim($source)) === 1
+            && preg_match('#^oci-layout://#i', trim($source)) !== 1;
+    }
+
+    /** Compose reads a relative Dockerfile from the context. */
+    private static function dockerfileFrom(string $context, string $dockerfile): string
+    {
+        return str_starts_with($dockerfile, '/') ? $dockerfile : rtrim(MountSourcePolicy::asPath($context), '/').'/'.$dockerfile;
     }
 
     /**

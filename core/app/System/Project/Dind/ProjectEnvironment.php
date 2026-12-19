@@ -673,6 +673,29 @@ class ProjectEnvironment
     }
 
     /**
+     * The env_vars keys the generated run file's app service sets in its `environment:`, as the last deploy or env var
+     * apply wrote them.
+     *
+     * @return list<string>
+     */
+    public static function serviceKeys(User $user): array
+    {
+        return self::keysIn($user, self::SERVICE_KEYS);
+    }
+
+    /**
+     * $replaced with the keys the run file's app service sets: read before the env files are rewritten, which records
+     * the new set, so keys removed with `apply: none` since the last deploy or apply are replaced too.
+     *
+     * @param  list<string>  $replaced
+     * @return list<string>
+     */
+    public static function keysToReplace(User $user, array $replaced): array
+    {
+        return array_values(array_unique([...$replaced, ...self::serviceKeys($user)]));
+    }
+
+    /**
      * The env_vars keys the last deploy or env var apply delivered to the app: merged into .env,
      * or set on its service outside it.
      *

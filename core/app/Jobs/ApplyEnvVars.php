@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Support\JobBudget;
 use App\System;
 use App\System\Project\Dind;
+use App\System\Project\Dind\ProjectEnvironment;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -118,8 +119,9 @@ class ApplyEnvVars implements ShouldQueue
     {
         $api = new ApiAccess($runtime->system());
         $this->logTaskStep('Writing the environment variables');
+        $replaced = ProjectEnvironment::keysToReplace($user, $this->replaced);
         $runtime->applyProjectEnvVars();
-        $runtime->composeWriter()->mergeAccountEnv($user->getEnvVars(), $this->replaced);
+        $runtime->composeWriter()->mergeAccountEnv($user->getEnvVars(), $replaced);
         $apiEnv = $api->envFor($user);
         $runtime->composeWriter()->mergeApiAccessEnv($apiEnv);
 

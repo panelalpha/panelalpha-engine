@@ -125,6 +125,28 @@ class ArchiveSafety
         }
     }
 
+    private const DUPLICATE_MESSAGE = 'Archive contains two members with the same name; unzip would write the last one over the first, '
+        .'so the checks could not see what is extracted. Create the archive again without the duplicate.';
+
+    /**
+     * Two zip members of one name are each listed, but unzip writes the last over the first and `unzip -p` reads both
+     * as one: a link's checked target could be the two targets joined while the second alone is written. A directory
+     * entry repeated, as fat jars carry them, writes nothing over anything.
+     *
+     * @param  list<string>  $names  as `unzip -Z1` lists them
+     */
+    public static function assertZipNamesUnique(array $names): void
+    {
+        $seen = [];
+        foreach ($names as $name) {
+            $path = implode('/', self::components($name));
+            if (isset($seen[$path]) && ! str_ends_with($name, '/')) {
+                throw new \InvalidArgumentException(self::DUPLICATE_MESSAGE);
+            }
+            $seen[$path] = true;
+        }
+    }
+
     /**
      * unzip reads a member name only up to a NUL byte, so `nul\0byte.txt` is listed and written as `nul` and two
      * members can land on one name: the listing {@see assertUnzipKeepsNames()} reads never shows it, and ZipArchive

@@ -891,6 +891,35 @@ class UploadedArchiveTest extends TestCase
         $archive->assertSafeContents($archive->path, $this->listInCLocale(...));
     }
 
+    /**
+     * `unzip -p` prints both members of one name, so the target checked was the two joined and stayed inside, while
+     * extraction writes the second alone: a link out of the project.
+     */
+    public function test_a_zip_storing_one_link_name_twice_is_refused(): void
+    {
+        InfoZip::withLinkList($this->home . '/site.zip', [
+            ['linketc', 'a/b/c/d/e/f/g/h/'],
+            ['linketc', '../../../../../../../../etc'],
+        ], ['index.html' => 'x']);
+        $archive = UploadedArchive::inHome('site.zip', $this->home, self::locate(...));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('two members with the same name');
+
+        $archive->assertSafeContents($archive->path, $this->listInCLocale(...));
+    }
+
+    public function test_a_zip_storing_one_file_name_twice_is_refused(): void
+    {
+        InfoZip::withLinkList($this->home . '/site.zip', [['index.html', 'elsewhere']], ['index.html' => 'x']);
+        $archive = UploadedArchive::inHome('site.zip', $this->home, self::locate(...));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('two members with the same name');
+
+        $archive->assertSafeContents($archive->path, $this->listInCLocale(...));
+    }
+
     /** Core lists in the C locale, where tar prints `x€` as `x\342\202\254`. */
     public function test_a_tarball_link_climbing_out_past_a_non_ascii_directory_is_refused(): void
     {

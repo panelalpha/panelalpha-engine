@@ -1,7 +1,7 @@
 FROM debian:trixie-slim AS php_prod
 
 # Only what core runs: no build headers and no recommended packages (ghostscript, fonts, a compiler), and the lists
-# removed in the same layer.
+# removed in the same layer. openssh-client is only a recommend of git, and deploy keys run ssh-keygen and ssh-keyscan.
 RUN apt-get update -y \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
@@ -14,6 +14,7 @@ RUN apt-get update -y \
         awstats \
         curl \
         git \
+        openssh-client \
         rsync \
         sqlite3 \
         python3 \

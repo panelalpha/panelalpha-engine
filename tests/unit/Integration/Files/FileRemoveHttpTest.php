@@ -121,6 +121,17 @@ class FileRemoveHttpTest extends TestCase
         $this->assertSame(['rm', '-f', $this->tmpRoot . '/home/alice/out'], $this->rmCall());
     }
 
+    /** rm given `SL/` follows the link and empties the folder it points to; only the link goes. */
+    public function test_a_link_to_a_directory_named_with_a_trailing_slash_removes_only_the_link(): void
+    {
+        file_put_contents($this->tmpRoot . '/home/alice/dir/keep.txt', 'x');
+        symlink($this->tmpRoot . '/home/alice/dir', $this->tmpRoot . '/home/alice/SL');
+
+        $this->deleteJson('/api/projects/alice/files/remove?path=SL/&recursive=1')->assertOk();
+
+        $this->assertSame(['rm', '-f', '-r', $this->tmpRoot . '/home/alice/SL'], $this->rmCall());
+    }
+
     /** `x ` next to `x`: trimmed, the path removed `x`, the file nobody asked for, and said so. */
     public function test_a_name_ending_in_a_space_removes_that_file_and_not_its_trimmed_twin(): void
     {

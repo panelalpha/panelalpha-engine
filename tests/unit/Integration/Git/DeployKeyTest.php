@@ -171,6 +171,20 @@ class DeployKeyTest extends DeployHookTestCase
             ->assertJsonPath('problems.0.code', 'host_unreachable');
     }
 
+    /** A server whose image lacks ssh-keygen answers a problem the caller can read, not a bare 500, and stores nothing. */
+    public function test_a_key_ssh_keygen_cannot_make_is_a_503_problem(): void
+    {
+        $user = $this->project();
+        file_put_contents($this->shim . '/ssh-keygen', "#!/bin/sh\necho 'sh: 1: exec: ssh-keygen: not found' >&2\nexit 127\n");
+        chmod($this->shim . '/ssh-keygen', 0755);
+
+        $this->postJson(self::URL . '/deploy-key')
+            ->assertStatus(503)
+            ->assertJsonPath('problems.0.field', 'key')
+            ->assertJsonPath('problems.0.code', 'deploy_key_keygen_failed');
+        $this->assertNull(DeployKey::stored($user->fresh()));
+    }
+
     /**
      * The scan does not run against internal addresses, so a tenant cannot
      * make core open connections to them and time the answer. Numeric IPv4

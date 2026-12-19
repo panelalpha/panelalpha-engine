@@ -202,6 +202,34 @@ class ArchiveSafetyTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
+    /** A fat jar repeats its directory entries; a repeated directory writes nothing over anything. */
+    public function test_a_repeated_zip_directory_entry_is_kept(): void
+    {
+        ArchiveSafety::assertZipNamesUnique(['META-INF/', 'META-INF/MANIFEST.MF', 'META-INF/', 'org/', 'org/a.class', './org/']);
+
+        $this->addToAssertionCount(1);
+    }
+
+    /** @return array<string, array{list<string>}> */
+    public static function repeatedZipFiles(): array
+    {
+        return [
+            'file twice' => [['a/', 'a/b.txt', 'a/b.txt']],
+            'file after a directory of its name' => [['a/', 'a']],
+            'file spelt differently' => [['a/b.txt', './a//b.txt']],
+        ];
+    }
+
+    /** @param  list<string>  $names */
+    #[DataProvider('repeatedZipFiles')]
+    public function test_a_repeated_zip_file_is_refused(array $names): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('two members with the same name');
+
+        ArchiveSafety::assertZipNamesUnique($names);
+    }
+
     /** GNU tar's `escape` style, as core's C locale prints it. */
     public function test_tar_names_are_read_back_to_the_bytes_tar_writes(): void
     {

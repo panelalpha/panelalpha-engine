@@ -20,6 +20,8 @@ class DeployKey
 {
     public const DETAIL = 'git_deploy_key';
 
+    public const KEYGEN_FAILED = 'deploy_key_keygen_failed';
+
     /** Hosts whose published keys ship with the engine. */
     public const SHIPPED_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'];
 
@@ -252,7 +254,7 @@ class DeployKey
             throw new \RuntimeException('Could not create a directory for the deploy key.');
         }
         try {
-            $this->system->exec(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', $comment, '-f', $dir.'/key']);
+            $this->keygen($comment, $dir.'/key');
             $private = (string) @file_get_contents($dir.'/key');
             $public = trim((string) @file_get_contents($dir.'/key.pub'));
         } finally {
@@ -270,6 +272,22 @@ class DeployKey
             'fingerprint' => self::fingerprint($public),
             'known_hosts' => [],
         ];
+    }
+
+    /**
+     * @throws ProblemException when ssh-keygen cannot run here; the caller sent nothing wrong, so it answers 503
+     */
+    private function keygen(string $comment, string $file): void
+    {
+        try {
+            $this->system->exec(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', $comment, '-f', $file]);
+        } catch (\Throwable $e) {
+            report($e);
+            $problem = ProblemException::one('key', self::KEYGEN_FAILED, 'The engine could not create a deploy key: ssh-keygen failed on this server.');
+            $problem->status = 503;
+
+            throw $problem;
+        }
     }
 
     /**

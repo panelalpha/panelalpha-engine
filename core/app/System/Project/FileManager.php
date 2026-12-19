@@ -1124,11 +1124,12 @@ class FileManager
     /**
      * The entry itself may be a link pointing anywhere: rm removes the link, and a link
      * whose target is gone is still there to remove. An entry in a folder the account cannot
-     * write to is refused before rm runs, so nothing inside a directory is removed either.
+     * write to is refused before rm runs, so nothing inside a directory is removed either. A trailing slash is dropped:
+     * with it rm follows a link to a folder and empties the folder.
      */
     public function remove(string $path, bool $recursive = false): void
     {
-        $path = $this->resolvePath($path);
+        $path = rtrim($this->resolvePath($path), '/');
         $this->assertInsideHome([], [$path]);
         $type = $this->assertRemovable($path, $recursive);
         if ($type === 'dir' && $this->removeLeftDomainFolder($path)) {

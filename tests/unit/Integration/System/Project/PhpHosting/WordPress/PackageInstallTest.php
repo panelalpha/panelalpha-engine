@@ -12,8 +12,10 @@ use App\System\Project\PhpHosting\WordPress\ExtensionPackage;
 use App\System\Project\PhpHosting\WordPress\Migration\AccountFileCopy;
 use App\System\Project\PhpHosting\WordPress\PackageHandover;
 use App\System\Project\PhpHosting\WordPress\PackageInstall;
+use App\System\Project\PhpHosting\WordPress\PackageSource;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use Mockery;
+use Tests\Support\LocalRoot;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -147,6 +149,85 @@ class PackageInstallTest extends TestCase
 
         $this->assertSame([], $this->wpCli);
         $this->assertSame([], $this->execs);
+    }
+
+    /** A project file the install refuses, even wp-config.php, stays where it was: only an installed package goes. */
+    public function test_a_project_file_that_is_no_package_is_refused_and_left_in_the_project(): void
+    {
+        $home = $this->projectHome(['wp-config.php' => "<?php\ndefine('DB_NAME', 'wordpress');\n"]);
+        $removed = [];
+
+        try {
+            $this->installFromHome($home, $removed)->install(ExtensionPackage::PLUGIN, PackageSource::file('wp-config.php'), false);
+            $this->fail('a file that is no plugin must be refused');
+        } catch (ProblemException $e) {
+            $this->assertSame('file_not_a_package', $e->problems[0]['code']);
+        }
+
+        $this->assertSame([], $removed);
+        $this->assertSame([], $this->wpCli);
+    }
+
+    public function test_a_project_file_that_installs_is_removed_from_the_project(): void
+    {
+        $this->zipWith(['my-plugin/my-plugin.php' => "<?php\n/* Plugin Name: My Plugin */"]);
+        $home = $this->projectHome(['my-plugin.zip' => (string) file_get_contents($this->zip)]);
+        $this->states = [null, ['version' => '1.0', 'status' => 'inactive']];
+        $removed = [];
+
+        $answer = $this->installFromHome($home, $removed)->install(ExtensionPackage::PLUGIN, PackageSource::file('my-plugin.zip'), false);
+
+        $this->assertSame('installed', $answer['action']);
+        $this->assertSame(['my-plugin.zip'], $removed);
+    }
+
+    /** @param  array<string, string>  $files */
+    private function projectHome(array $files): string
+    {
+        $home = sys_get_temp_dir().'/pa-package-home-'.bin2hex(random_bytes(6));
+        mkdir($home);
+        foreach ($files as $name => $contents) {
+            file_put_contents($home.'/'.$name, $contents);
+        }
+        $this->beforeApplicationDestroyed(static function () use ($home): void {
+            LocalRoot::answerByBroker();
+            exec('rm -rf '.escapeshellarg($home));
+        });
+        LocalRoot::answerLocally();
+
+        return $home;
+    }
+
+    /**
+     * An install on a PHP hosting project whose home is $home, read through the account's file stream as the file
+     * manager reads it; what the file manager is asked to remove is recorded in $removed.
+     *
+     * @param  list<string>  $removed
+     */
+    private function installFromHome(string $home, array &$removed): PackageInstall
+    {
+        $files = Mockery::mock(FileManager::class);
+        $files->shouldReceive('isInsideHomeFile')->andReturn(true);
+        $files->shouldReceive('homeDirPath')->andReturn($home);
+        $files->shouldReceive('accountIds')->andReturn([1001, 1001]);
+        $files->shouldReceive('remove')->andReturnUsing(function (string $path) use (&$removed): void {
+            $removed[] = $path;
+        });
+        $user = Mockery::mock(User::class)->makePartial();
+        $user->username = 'alice';
+        $user->setDetails(['template' => 'default', 'UID' => 1001, 'GID' => 1001]);
+        $project = Mockery::mock(Project::class);
+        $project->shouldReceive('homeDirPath')->andReturn($home);
+        $project->shouldReceive('resolvePath')->andReturnUsing(fn (string $path): string => $home.'/'.ltrim($path, '/'));
+        $project->shouldReceive('fileManager')->andReturn($files);
+        $project->shouldReceive('runWpCli')->andReturnUsing(fn (array $args): array => $this->answer(ExtensionPackage::PLUGIN, $args));
+        $user->shouldReceive('project')->andReturn($project);
+
+        return new PackageInstall(
+            $user,
+            WpCli::for($user, self::SITE),
+            new PackageHandover($user, false, new AccountFileCopy($this->system())),
+        );
     }
 
     private function assertStagedAndRemoved(string $staged): void

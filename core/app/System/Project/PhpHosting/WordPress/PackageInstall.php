@@ -19,6 +19,8 @@ final class PackageInstall
     }
 
     /**
+     * The upload is discarded only once installed: a file refused as no package, even wp-config.php, stays where it was.
+     *
      * @param  ExtensionPackage::PLUGIN|ExtensionPackage::THEME  $kind
      * @return array<string, string|null>
      */
@@ -26,11 +28,13 @@ final class PackageInstall
     {
         $local = $source->copyToTemp($this->user);
         try {
-            return $this->installZip($kind, $local, $source->field, $force);
+            $installed = $this->installZip($kind, $local, $source->field, $force);
         } finally {
             @unlink($local);
-            $source->discard($this->user);
         }
+        $source->discard($this->user);
+
+        return $installed;
     }
 
     /**

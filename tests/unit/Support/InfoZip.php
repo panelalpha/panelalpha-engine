@@ -42,6 +42,24 @@ final class InfoZip
         self::write($path, $members);
     }
 
+    /**
+     * As {@see withLinks()}, in the order given, so one name can be stored twice.
+     *
+     * @param list<array{string, string}> $links name, target
+     * @param array<string, string> $files name => contents
+     */
+    public static function withLinkList(string $path, array $links, array $files = []): void
+    {
+        $members = [];
+        foreach ($files as $name => $contents) {
+            $members[] = [(string) $name, $contents, self::FILE, '', 0];
+        }
+        foreach ($links as [$name, $target]) {
+            $members[] = [$name, $target, self::LINK, '', 0];
+        }
+        self::write($path, $members);
+    }
+
     /** @param list<array{string, string, int, string, int}> $members name, contents, mode, extra, flags */
     private static function write(string $path, array $members): void
     {

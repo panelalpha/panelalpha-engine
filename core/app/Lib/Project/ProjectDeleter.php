@@ -16,6 +16,7 @@ use App\Lib\Backup\BackupUse;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Domains\MainDomainRename;
+use App\Lib\Limits\CreateLock;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
 use App\Lib\Task\ProcessTreeKiller;
 use App\Lib\Task\TaskCanceller;
@@ -26,6 +27,7 @@ use App\Support\JobBudget;
 use App\System;
 use App\System\Project\CrontabLock;
 use App\System\Projects;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 
@@ -79,6 +81,7 @@ class ProjectDeleter
      *
      * @throws ProjectBusyException
      * @throws ProblemException 409 `crontab_busy` when a change of the project's cron jobs does not finish in time
+     * @throws ProjectBusyException when a change of its SFTP accounts does not finish in time
      * @throws BackupContainerReadOnlyException before anything is cancelled or torn down
      */
     public function delete(User $user, bool $keepBackups = false): array
@@ -99,6 +102,7 @@ class ProjectDeleter
 
         try {
             self::waitForCronChangeInFlight($user);
+            self::waitForSftpChangeInFlight($user);
             MainDomainRename::assertNotRunning($user);
             $this->assertIdle($user);
             $user->project()->assertDeletable();
@@ -122,6 +126,21 @@ class ProjectDeleter
     private static function waitForCronChangeInFlight(User $user): void
     {
         CrontabLock::hold($user->username, static fn (): null => null);
+    }
+
+    /**
+     * An SFTP account change writing before the delete lock lands first; one after it is refused, so none writes a login
+     * back once the delete removes them.
+     *
+     * @throws ProjectBusyException when that change does not finish in time, before anything is removed
+     */
+    private static function waitForSftpChangeInFlight(User $user): void
+    {
+        try {
+            CreateLock::block($user, 'sftp_accounts', static fn (): null => null);
+        } catch (LockTimeoutException) {
+            throw ProjectBusyException::sftpChanging($user->username);
+        }
     }
 
     /**

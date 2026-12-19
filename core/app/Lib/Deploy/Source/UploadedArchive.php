@@ -109,6 +109,7 @@ final class UploadedArchive
         $modes = $this->listing($staged, $this->listModesArgv($staged), $run);
         if ($this->isZip) {
             ArchiveSafety::assertUnzipKeepsNames($members);
+            ArchiveSafety::assertZipNamesUnique($members);
             ArchiveSafety::assertZipNamesHaveNoNul($staged);
             ArchiveSafety::assertBackslashesSeparateFolders($modes, $members);
         }

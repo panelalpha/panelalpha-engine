@@ -60,6 +60,22 @@ class ApplyEnvVarsJobTest extends TestCase
         $this->assertSame(Task::STATUS_COMPLETED, $task->status);
     }
 
+    /**
+     * Keys removed with `apply: none` are no longer stored, so the request that applies later names none of them; the
+     * run file still sets what the last apply wrote there, and those are taken out.
+     */
+    public function test_keys_the_last_apply_set_are_taken_out_though_the_request_no_longer_names_them(): void
+    {
+        $user = $this->dindUser([]);
+        $user->setDetails(['env_service_keys' => ['APP_ENV', 'SECRET_TOKEN']]);
+        $user->save();
+        $runtime = $this->runtimeExpecting([], ['APP_ENV', 'SECRET_TOKEN'], 0);
+
+        $task = $this->runJob($user, $runtime, []);
+
+        $this->assertSame(Task::STATUS_COMPLETED, $task->status);
+    }
+
     public function test_a_failed_compose_up_fails_the_task(): void
     {
         $user = $this->dindUser(['FOO' => 'bar']);

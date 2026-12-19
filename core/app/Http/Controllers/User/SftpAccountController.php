@@ -7,13 +7,9 @@ use App\Http\Requests\SftpAccountStoreRequest;
 use App\Http\Requests\SftpAccountUpdateRequest;
 use App\Http\Resources\SftpAccountCollection;
 use App\Http\Resources\SftpAccountResource;
-use App\Lib\Limits\CreateLock;
-use App\Lib\Limits\ResourceLimit;
 use App\Models\SftpAccount;
 use App\Models\User;
 use App\System;
-use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 use Symfony\Component\HttpFoundation\JsonResponse;
 
@@ -76,6 +72,7 @@ class SftpAccountController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'SFTP account created', content: new OA\JsonContent(ref: '#/components/schemas/SftpAccount')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'The project is being deleted (problems code `project_busy`)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
         ],
     )]
     /**
@@ -85,50 +82,17 @@ class SftpAccountController extends Controller
     public function store($username, SftpAccountStoreRequest $request, System $system)
     {
         /** @var ?User */
-        $user = User::query()->withCount('sftpAccounts')->where('username', $username)->first();
+        $user = User::query()->where('username', $username)->first();
         if (! $user) {
             abort(new JsonResponse([
                 'message' => 'Project not found',
             ], 404));
         }
 
-        $this->refuseOverLimit($user, $user->sftp_accounts_count);
-
-        /**
-         * @var array{
-         *   username: string,
-         *   auth_method: string,
-         *   password: ?string,
-         *   public_key: ?string,
-         * }
-         */
+        /** @var array{username: string, auth_method: string, password: ?string, public_key: ?string} $params */
         $params = $request->validated();
-        $params['username'] = $user->qualifySftpAccount($params['username']);
 
-        $this->assertAccountNameFree($params['username']);
-
-        $this->authMethods($params);
-
-        if (! empty($params['password'])) {
-            $params['password'] = $this->hashPassword($params['password']);
-        }
-
-        // Counted again under the lock: a create sent alongside this one has added its row by then.
-        $sftpAccount = CreateLock::hold($user, 'sftp_accounts', function () use ($user, $params): SftpAccount {
-            $this->refuseOverLimit($user, $user->sftpAccounts()->count());
-
-            return $this->createAccount([
-                'user_id' => $user->id,
-                'username' => $params['username'],
-                'auth_method' => $params['auth_method'],
-                'password' => $params['password'] ?? null,
-                'public_key' => $params['public_key'] ?? null,
-            ]);
-        });
-
-        $system->sftp()->rebuildSftpAccounts();
-
-        return new SftpAccountResource($sftpAccount);
+        return new SftpAccountResource($system->sftp()->createAccount($user, $params));
     }
 
     #[OA\Put(
@@ -156,6 +120,7 @@ class SftpAccountController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'SFTP account updated', content: new OA\JsonContent(ref: '#/components/schemas/SftpAccount')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The project is being deleted (problems code `project_busy`)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
         ],
     )]
     /**
@@ -166,36 +131,10 @@ class SftpAccountController extends Controller
     {
         $user = $this->projectOr404($username);
 
-        /**
-         * @var array{
-         *   auth_method: string,
-         *   password: ?string,
-         *   public_key: ?string,
-         * }
-         */
+        /** @var array{auth_method: string, password: ?string, public_key: ?string} $params */
         $params = $request->validated();
 
-        $sftpAccount = $this->accountOr404($user, $sftpUsername);
-
-        [$authPassword, $authKey] = $this->authMethods($params);
-
-        $newParams = ['auth_method' => $params['auth_method']];
-        if ($authPassword) {
-            $newParams['password'] = $this->hashPassword($params['password']);
-        }
-        if ($authKey) {
-            $newParams['public_key'] = $params['public_key'];
-        }
-
-        $sftpAccount->update($newParams);
-
-        $system->sftp()->rebuildSftpAccounts();
-
-        // A session opened with the replaced credential would keep its access until the client disconnects;
-        // ended after the rebuild, so a client that reconnects at once meets the new credential.
-        $system->sftp()->endSessions([$sftpAccount->username]);
-
-        return new SftpAccountResource($sftpAccount);
+        return new SftpAccountResource($system->sftp()->updateAccount($user, $sftpUsername, $params));
     }
 
     #[OA\Delete(
@@ -212,17 +151,14 @@ class SftpAccountController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'SFTP account deleted', content: new OA\JsonContent(ref: '#/components/schemas/SftpAccount')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The project is being deleted (problems code `project_busy`)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
         ],
     )]
     public function destroy(string $username, string $sftpUsername, System $system): SftpAccountResource
     {
         $user = $this->projectOr404($username);
 
-        $sftpAccount = $this->accountOr404($user, $sftpUsername);
-
-        $system->sftp()->deleteAccount($user, $sftpAccount->username);
-
-        return new SftpAccountResource($sftpAccount);
+        return new SftpAccountResource($system->sftp()->deleteAccount($user, $sftpUsername));
     }
 
     #[OA\Post(
@@ -251,7 +187,7 @@ class SftpAccountController extends Controller
     {
         $user = $this->projectOr404($username);
 
-        $sftpAccount = $this->accountOr404($user, $sftpUsername);
+        $sftpAccount = $system->sftp()->accountOr404($user, $sftpUsername);
 
         return new JsonResponse([
             'data' => ['killed' => $system->sftp()->killSessions([$sftpAccount->username])],
@@ -288,113 +224,5 @@ class SftpAccountController extends Controller
         return new JsonResponse([
             'data' => ['killed' => $system->sftp()->killSessions($logins)],
         ]);
-    }
-
-    private function accountOr404(User $user, string $sftpUsername): SftpAccount
-    {
-        /** @var ?SftpAccount */
-        $sftpAccount = SftpAccount::query()
-            ->where('user_id', $user->id)
-            ->where('username', $user->qualifySftpAccount($sftpUsername))
-            ->first();
-
-        if (! $sftpAccount) {
-            abort(new JsonResponse([
-                'message' => 'Account not found',
-            ], 404));
-        }
-
-        return $sftpAccount;
-    }
-
-    private function refuseOverLimit(User $user, int $count): void
-    {
-        $limit = ResourceLimit::reached($user->getSftpAccountsLimit(), $count);
-        if ($limit !== null) {
-            abort(new JsonResponse([
-                'message' => "SFTP accounts limit of {$limit} reached.",
-                'error_type' => 'sftp_accounts_limit_reached',
-            ], 422));
-        }
-    }
-
-    /**
-     * An account name is unique on the host.
-     *
-     * @throws ValidationException
-     */
-    private function assertAccountNameFree(string $name): void
-    {
-        if (SftpAccount::query()->where('username', $name)->exists()) {
-            throw $this->nameTaken();
-        }
-    }
-
-    /**
-     * A concurrent create of the same name passes {@see assertAccountNameFree()} too; the unique index refuses it.
-     *
-     * @param  array<string, mixed>  $row
-     *
-     * @throws ValidationException
-     */
-    private function createAccount(array $row): SftpAccount
-    {
-        try {
-            return SftpAccount::create($row);
-        } catch (UniqueConstraintViolationException) {
-            throw $this->nameTaken();
-        }
-    }
-
-    private function nameTaken(): ValidationException
-    {
-        return ValidationException::withMessages([
-            'username' => 'Username not available',
-        ]);
-    }
-
-    /**
-     * Which of password and public-key auth the comma-separated `auth_method` asks for, each with its secret present.
-     *
-     * @param  array{auth_method: string, password: ?string, public_key: ?string}  $params
-     * @return array{0: bool, 1: bool} password auth, key auth
-     *
-     * @throws ValidationException
-     */
-    private function authMethods(array $params): array
-    {
-        $authPassword = false;
-        $authKey = false;
-        foreach (explode(',', $params['auth_method']) as $authMethod) {
-            if (! in_array($authMethod, ['password', 'public_key'])) {
-                throw ValidationException::withMessages([
-                    'auth_method' => 'Invalid auth_method',
-                ]);
-            }
-            $authPassword = $authPassword || $authMethod == 'password';
-            $authKey = $authKey || $authMethod == 'public_key';
-        }
-
-        if ($authPassword && empty($params['password'])) {
-            throw ValidationException::withMessages([
-                'password' => 'Password is required',
-            ]);
-        }
-
-        if ($authKey && empty($params['public_key'])) {
-            throw ValidationException::withMessages([
-                'public_key' => 'Public key is required',
-            ]);
-        }
-
-        return [$authPassword, $authKey];
-    }
-
-    /** SHA-512 crypt (`$6$`, 5000 rounds) with a random salt. */
-    private function hashPassword(string $password): string
-    {
-        $salt = '$6$rounds=5000$'.bin2hex(random_bytes(16)).'$';
-
-        return crypt($password, $salt);
     }
 }

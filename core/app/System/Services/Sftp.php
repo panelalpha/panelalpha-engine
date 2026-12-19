@@ -2,14 +2,21 @@
 
 namespace App\System\Services;
 
+use App\Exceptions\ProjectBusyException;
+use App\Lib\Limits\CreateLock;
+use App\Lib\Limits\ResourceLimit;
+use App\Lib\Project\ProjectDeleter;
 use App\Models\SftpAccount;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Project\FileLogins;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Host SFTP collaborator — logins.conf and sync into the sftp container.
@@ -88,17 +95,208 @@ class Sftp
     }
 
     /**
+     * Creates an account of $user from the validated request. The limit is counted again under the create lock, which
+     * a create sent alongside has added its row by then; the rebuild stays under it, so a project delete waiting for
+     * the lock never has the login written back.
+     *
+     * @param  array{username: string, auth_method: string, password?: ?string, public_key?: ?string}  $params
+     *
+     * @throws ValidationException
+     * @throws ProjectBusyException while the project is being deleted
+     */
+    public function createAccount(ModelsUser $user, array $params): SftpAccount
+    {
+        $this->refuseOverLimit($user, $user->sftpAccounts()->count());
+
+        $params['username'] = $user->qualifySftpAccount($params['username']);
+        $this->assertAccountNameFree($params['username']);
+        $this->authMethods($params);
+        if (! empty($params['password'])) {
+            $params['password'] = $this->hashPassword($params['password']);
+        }
+
+        return CreateLock::hold($user, 'sftp_accounts', function () use ($user, $params): SftpAccount {
+            ProjectDeleter::assertNotDeleting($user);
+            $this->refuseOverLimit($user, $user->sftpAccounts()->count());
+
+            $sftpAccount = $this->insertAccount([
+                'user_id' => $user->id,
+                'username' => $params['username'],
+                'auth_method' => $params['auth_method'],
+                'password' => $params['password'] ?? null,
+                'public_key' => $params['public_key'] ?? null,
+            ]);
+            $this->rebuildSftpAccounts();
+
+            return $sftpAccount;
+        });
+    }
+
+    /**
+     * Changes the credentials of $user's account $login, then ends its sessions after the rebuild: one opened with the
+     * replaced credential keeps its access until the client disconnects, and one reconnecting meets the new credential.
+     *
+     * @param  array{auth_method: string, password?: ?string, public_key?: ?string}  $params
+     *
+     * @throws ValidationException
+     * @throws ProjectBusyException while the project is being deleted
+     */
+    public function updateAccount(ModelsUser $user, string $login, array $params): SftpAccount
+    {
+        [$authPassword, $authKey] = $this->authMethods($params);
+
+        $newParams = ['auth_method' => $params['auth_method']];
+        if ($authPassword) {
+            $newParams['password'] = $this->hashPassword((string) $params['password']);
+        }
+        if ($authKey) {
+            $newParams['public_key'] = $params['public_key'];
+        }
+
+        $sftpAccount = CreateLock::hold($user, 'sftp_accounts', function () use ($user, $login, $newParams): SftpAccount {
+            ProjectDeleter::assertNotDeleting($user);
+            $sftpAccount = $this->accountOr404($user, $login);
+            $sftpAccount->update($newParams);
+            $this->rebuildSftpAccounts();
+
+            return $sftpAccount;
+        });
+
+        $this->endSessions([$sftpAccount->username]);
+
+        return $sftpAccount;
+    }
+
+    /**
      * Deletes $user's account $login, then ends its sessions once the login is gone, also after a failed rebuild: a client
      * that signed in while the rebuild ran would keep its session. Ending them only logs a failure, so the rebuild's stays.
+     *
+     * @throws ProjectBusyException while the project is being deleted
      */
-    public function deleteAccount(ModelsUser $user, string $login): void
+    public function deleteAccount(ModelsUser $user, string $login): SftpAccount
     {
-        $user->sftpAccounts()->where('username', $login)->delete();
-        try {
-            $this->rebuildSftpAccounts();
-        } finally {
-            $this->endSessions([$login]);
+        return CreateLock::hold($user, 'sftp_accounts', function () use ($user, $login): SftpAccount {
+            ProjectDeleter::assertNotDeleting($user);
+            $sftpAccount = $this->accountOr404($user, $login);
+
+            $user->sftpAccounts()->where('username', $sftpAccount->username)->delete();
+            try {
+                $this->rebuildSftpAccounts();
+            } finally {
+                $this->endSessions([$sftpAccount->username]);
+            }
+
+            return $sftpAccount;
+        });
+    }
+
+    /** $user's account $login, with or without its "<project username>_" prefix; answered 404 when there is none. */
+    public function accountOr404(ModelsUser $user, string $login): SftpAccount
+    {
+        /** @var ?SftpAccount */
+        $sftpAccount = SftpAccount::query()
+            ->where('user_id', $user->id)
+            ->where('username', $user->qualifySftpAccount($login))
+            ->first();
+
+        if (! $sftpAccount) {
+            abort(new JsonResponse([
+                'message' => 'Account not found',
+            ], 404));
         }
+
+        return $sftpAccount;
+    }
+
+    private function refuseOverLimit(ModelsUser $user, int $count): void
+    {
+        $limit = ResourceLimit::reached($user->getSftpAccountsLimit(), $count);
+        if ($limit !== null) {
+            abort(new JsonResponse([
+                'message' => "SFTP accounts limit of {$limit} reached.",
+                'error_type' => 'sftp_accounts_limit_reached',
+            ], 422));
+        }
+    }
+
+    /**
+     * An account name is unique on the host.
+     *
+     * @throws ValidationException
+     */
+    private function assertAccountNameFree(string $name): void
+    {
+        if (SftpAccount::query()->where('username', $name)->exists()) {
+            throw $this->nameTaken();
+        }
+    }
+
+    /**
+     * A concurrent create of the same name passes {@see assertAccountNameFree()} too; the unique index refuses it.
+     *
+     * @param  array<string, mixed>  $row
+     *
+     * @throws ValidationException
+     */
+    private function insertAccount(array $row): SftpAccount
+    {
+        try {
+            return SftpAccount::create($row);
+        } catch (UniqueConstraintViolationException) {
+            throw $this->nameTaken();
+        }
+    }
+
+    private function nameTaken(): ValidationException
+    {
+        return ValidationException::withMessages([
+            'username' => 'Username not available',
+        ]);
+    }
+
+    /**
+     * Which of password and public-key auth the comma-separated `auth_method` asks for, each with its secret present.
+     *
+     * @param  array{auth_method: string, password?: ?string, public_key?: ?string}  $params
+     * @return array{0: bool, 1: bool} password auth, key auth
+     *
+     * @throws ValidationException
+     */
+    private function authMethods(array $params): array
+    {
+        $authPassword = false;
+        $authKey = false;
+        foreach (explode(',', $params['auth_method']) as $authMethod) {
+            if (! in_array($authMethod, ['password', 'public_key'])) {
+                throw ValidationException::withMessages([
+                    'auth_method' => 'Invalid auth_method',
+                ]);
+            }
+            $authPassword = $authPassword || $authMethod == 'password';
+            $authKey = $authKey || $authMethod == 'public_key';
+        }
+
+        if ($authPassword && empty($params['password'])) {
+            throw ValidationException::withMessages([
+                'password' => 'Password is required',
+            ]);
+        }
+
+        if ($authKey && empty($params['public_key'])) {
+            throw ValidationException::withMessages([
+                'public_key' => 'Public key is required',
+            ]);
+        }
+
+        return [$authPassword, $authKey];
+    }
+
+    /** SHA-512 crypt (`$6$`, 5000 rounds) with a random salt. */
+    private function hashPassword(string $password): string
+    {
+        $salt = '$6$rounds=5000$'.bin2hex(random_bytes(16)).'$';
+
+        return crypt($password, $salt);
     }
 
     /**

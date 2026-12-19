@@ -374,6 +374,11 @@ final class ComposeOverride
             if (! array_key_exists($key, $clean) || $value === $clean[$key] || self::tookTheDomain((string) $key, $plain, $clean)) {
                 continue;
             }
+            if ($key === 'build') {
+                $dropped[] = 'build sources outside the project';
+
+                continue;
+            }
             foreach (self::entriesFilteredOut($value, $clean[$key]) as $entry) {
                 $dropped[] = match (true) {
                     $entry === null => (string) $key,
