@@ -1487,13 +1487,18 @@ class UserController extends Controller
         try {
             $system->project($user)->fileLogins()->apply();
         } catch (\Throwable $e) {
-            Log::error("FTP/SFTP logins of {$user->username} could not follow the project: ".$e->getMessage());
-            abort(new JsonResponse([
-                'message' => "{$done}, but its FTP and SFTP logins could not be changed to match: "
-                    .$e->getMessage().' Send the same request again.',
-                'file_logins' => FileLogins::state($user),
-            ], 503));
+            $this->fileLoginsNotApplied($user, $e, $done);
         }
+    }
+
+    private function fileLoginsNotApplied(User $user, \Throwable $e, string $done): never
+    {
+        Log::error("FTP/SFTP logins of {$user->username} could not follow the project: ".$e->getMessage());
+        abort(new JsonResponse([
+            'message' => "{$done}, but its FTP and SFTP logins could not be changed to match: "
+                .$e->getMessage().' Send the same request again.',
+            'file_logins' => FileLogins::state($user),
+        ], 503));
     }
 
     #[OA\Put(
@@ -1535,6 +1540,7 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'File logins off; `file_logins` beside `data` says `off`', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another file logins switch of this project does not finish in time (`file_logins_change_running`); nothing was changed, try again', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the switch is saved and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
@@ -1554,6 +1560,7 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'File logins on; `file_logins` beside `data` says `on`, or `off` while the project is suspended', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another file logins switch of this project does not finish in time (`file_logins_change_running`); nothing was changed, try again', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the switch is saved and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
@@ -1565,9 +1572,10 @@ class UserController extends Controller
     private function switchFileLogins(string $username, bool $on): UserResource
     {
         $user = $this->projectOr404($username);
-        $system = app(System::class);
-        $system->project($user)->fileLogins()->turn($on);
-        $this->applyFileLogins($system, $user, 'The switch is saved');
+        $failure = app(System::class)->project($user)->fileLogins()->switchTo($on);
+        if ($failure !== null) {
+            $this->fileLoginsNotApplied($user, $failure, 'The switch is saved');
+        }
 
         return (new UserResource($user))->additional(['file_logins' => FileLogins::state($user)]);
     }

@@ -220,11 +220,7 @@ class SftpAccountController extends Controller
 
         $sftpAccount = $this->accountOr404($user, $sftpUsername);
 
-        $system->sftp()->endSessions([$sftpAccount->username]);
-
-        $user->sftpAccounts()->where('username', $sftpAccount->username)->delete();
-
-        $system->sftp()->rebuildSftpAccounts();
+        $system->sftp()->deleteAccount($user, $sftpAccount->username);
 
         return new SftpAccountResource($sftpAccount);
     }

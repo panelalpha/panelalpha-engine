@@ -441,7 +441,7 @@ class Cron
             return $this->jobLines($crontab).PHP_EOL;
         }
 
-        (new CronRunner($this->project))->install();
+        $this->installRunner();
         foreach ($crontab->getJobs() as $job) {
             if (AccountCron::parse($job->getCommand()) === null) {
                 $this->logThroughTheRunner($job);
@@ -449,6 +449,22 @@ class Cron
         }
 
         return self::MAIL_OFF.PHP_EOL.$this->jobLines($crontab).PHP_EOL;
+    }
+
+    /**
+     * A suspended project's jobs are written as comments, which need no runner: the account can make the runner's log
+     * directory unusable, and that must not keep its jobs running through a suspension.
+     */
+    private function installRunner(): void
+    {
+        try {
+            (new CronRunner($this->project))->install();
+        } catch (Exception $e) {
+            if (! $this->project->model()->isSuspended()) {
+                throw $e;
+            }
+            Log::warning("{$this->project->username()}: the cron runner could not be installed, the suspended jobs are written as comments anyway: ".$e->getMessage());
+        }
     }
 
     /** The jobs as cron reads them, each behind {@see SUSPENDED} while the project is suspended. */

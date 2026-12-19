@@ -32,6 +32,11 @@ class Sftp
 
     public function rebuild(): void
     {
+        $this->project->system()->sftp()->holdingLogins(fn () => $this->rebuildNow());
+    }
+
+    private function rebuildNow(): void
+    {
         $config = '';
         foreach ($this->usersWithSftpAccounts() as $user) {
             /** @var ModelsUser $user */

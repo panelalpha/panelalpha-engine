@@ -12,10 +12,9 @@ use Tests\TestCase;
 
 /**
  * The two kill-sessions endpoints answer how many sessions were open and hand
- * the service the logins the route is about; deleting an account ends its
- * sessions before the logins rebuild, so the session cannot outlive the row,
- * and updating one ends them after the rebuild, so a session cannot outlive
- * the credential it was opened with.
+ * the service the logins the route is about; deleting or updating an account
+ * ends its sessions after the logins rebuild, so no session outlives the login
+ * or the credential it was opened with.
  */
 class SftpSessionKillHttpTest extends TestCase
 {
@@ -98,14 +97,18 @@ class SftpSessionKillHttpTest extends TestCase
         $this->assertSame([], $this->events->getArrayCopy());
     }
 
-    public function test_deleting_an_account_kills_its_sessions_before_the_rebuild(): void
+    /**
+     * A client that signs in while the rebuild runs still has a valid login until it ends; its sessions are ended
+     * only after the rebuild has removed the login, or one opened in between keeps uploading after the delete.
+     */
+    public function test_deleting_an_account_kills_its_sessions_after_the_rebuild(): void
     {
         $user = $this->user('alice');
         $this->sftpAccount($user, 'alice_backup');
 
         $this->deleteJson('/api/projects/alice/sftp-accounts/alice_backup')->assertOk();
 
-        $this->assertSame([['kill', ['alice_backup']], ['rebuild']], $this->events->getArrayCopy());
+        $this->assertSame([['rebuild'], ['kill', ['alice_backup']]], $this->events->getArrayCopy());
         $this->assertSame(0, SftpAccount::query()->where('username', 'alice_backup')->count());
     }
 
@@ -117,8 +120,20 @@ class SftpSessionKillHttpTest extends TestCase
 
         $this->deleteJson('/api/projects/alice/sftp-accounts/alice_backup')->assertOk();
 
-        $this->assertSame([['kill', ['alice_backup']], ['rebuild']], $this->events->getArrayCopy());
+        $this->assertSame([['rebuild'], ['kill', ['alice_backup']]], $this->events->getArrayCopy());
         $this->assertSame(0, SftpAccount::query()->where('username', 'alice_backup')->count());
+    }
+
+    /** A rebuild that fails leaves the login in place, so the sessions are still ended. */
+    public function test_a_delete_whose_rebuild_fails_still_ends_the_sessions(): void
+    {
+        $user = $this->user('alice');
+        $this->sftpAccount($user, 'alice_backup');
+        $this->app->instance(System::class, $this->recordingSystem(throwOnRebuild: true));
+
+        $this->deleteJson('/api/projects/alice/sftp-accounts/alice_backup')->assertServerError();
+
+        $this->assertSame([['rebuild'], ['kill', ['alice_backup']]], $this->events->getArrayCopy());
     }
 
     /** A session opened with the old key or password must not keep writing after a rotation. */
@@ -175,23 +190,25 @@ class SftpSessionKillHttpTest extends TestCase
         return $account;
     }
 
-    private function recordingSystem(int $answer = 5, bool $throwOnKill = false): System
+    private function recordingSystem(int $answer = 5, bool $throwOnKill = false, bool $throwOnRebuild = false): System
     {
-        return new class ($answer, $throwOnKill, $this->events) extends System {
+        return new class ($answer, $throwOnKill, $throwOnRebuild, $this->events) extends System {
             public function __construct(
                 private int $answer,
                 private bool $throwOnKill,
+                private bool $throwOnRebuild,
                 private \ArrayObject $events,
             ) {
             }
 
             public function sftp(): Sftp
             {
-                return new class ($this, $this->answer, $this->throwOnKill, $this->events) extends Sftp {
+                return new class ($this, $this->answer, $this->throwOnKill, $this->throwOnRebuild, $this->events) extends Sftp {
                     public function __construct(
                         System $system,
                         private int $answer,
                         private bool $throwOnKill,
+                        private bool $throwOnRebuild,
                         private \ArrayObject $events,
                     ) {
                         parent::__construct($system);
@@ -210,6 +227,9 @@ class SftpSessionKillHttpTest extends TestCase
                     public function rebuildSftpAccounts(): void
                     {
                         $this->events->append(['rebuild']);
+                        if ($this->throwOnRebuild) {
+                            throw new \RuntimeException('the sftp container is not running');
+                        }
                     }
                 };
             }

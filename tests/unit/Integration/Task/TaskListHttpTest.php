@@ -4,6 +4,7 @@ namespace Tests\Integration\Task;
 
 use App\Auth\TokenAbilities;
 use App\Http\Middleware\Authenticate;
+use App\Http\Middleware\EnsureTokenMayUseApi;
 use App\Models\Admin;
 use App\Models\PersonalAccessToken;
 use App\Models\Task;
@@ -207,6 +208,33 @@ class TaskListHttpTest extends SqliteTaskTestCase
         $response = $this->getJson('/api/tasks?scope=all');
 
         $response->assertStatus(403);
+    }
+
+    /**
+     * A token limited to some MCP commands counted as unrestricted on the task routes, so it listed every task and
+     * read and cancelled other tokens' tasks. It is limited there like a token limited to some REST routes.
+     */
+    public function test_a_command_limited_token_is_limited_on_the_task_routes(): void
+    {
+        // Its tool calls reach these routes through MCP; the REST surface check is not what is tested here.
+        $this->withoutMiddleware(EnsureTokenMayUseApi::class);
+        $mine = $this->task('alice', Task::STATUS_COMPLETED, tokenId: self::TOKEN_A);
+        $theirs = $this->task('bob', Task::STATUS_QUEUED, tokenId: self::TOKEN_B);
+        $engine = $this->task('alice', Task::STATUS_COMPLETED);
+
+        $this->actingAsToken(self::TOKEN_A, TokenAbilities::build(
+            api: false,
+            mcp: true,
+            commands: ['task_list', 'task_get', 'task_log_list', 'task_cancel'],
+        ));
+
+        $this->getJson('/api/tasks?scope=all')->assertStatus(403);
+        $this->assertEqualsCanonicalizing([$mine->id, $engine->id], $this->ids($this->getJson('/api/tasks?scope=mine')->json('data')));
+        $this->getJson("/api/tasks/{$theirs->id}")->assertStatus(404);
+        $this->getJson("/api/tasks/{$theirs->id}/logs")->assertStatus(404);
+        $this->postJson("/api/tasks/{$theirs->id}/cancel")->assertStatus(404);
+        $this->assertSame(Task::STATUS_QUEUED, $theirs->fresh()?->status);
+        $this->getJson("/api/tasks/{$mine->id}")->assertOk()->assertJsonPath('data.id', $mine->id);
     }
 
     public function test_scope_all_is_refused_for_a_project_scoped_token(): void

@@ -7,6 +7,8 @@ use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Project\FileLogins;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -15,6 +17,14 @@ use Illuminate\Support\Facades\Log;
 class Sftp
 {
     public const LOGINS_MODE = '0600';
+
+    public const LOGINS_LOCK = 'sftp-logins';
+
+    /** How long the lock lives if its holder dies; longer than a rebuild with its sync. */
+    public const LOGINS_LOCK_SECONDS = 300;
+
+    /** How long a rebuild waits for the one before it; tests shorten it with config `limits.create_lock_wait_seconds`. */
+    public const LOGINS_LOCK_WAIT_SECONDS = 120;
 
     public function __construct(
         private EngineSystem $system,
@@ -78,6 +88,20 @@ class Sftp
     }
 
     /**
+     * Deletes $user's account $login, then ends its sessions once the login is gone, also after a failed rebuild: a client
+     * that signed in while the rebuild ran would keep its session. Ending them only logs a failure, so the rebuild's stays.
+     */
+    public function deleteAccount(ModelsUser $user, string $login): void
+    {
+        $user->sftpAccounts()->where('username', $login)->delete();
+        try {
+            $this->rebuildSftpAccounts();
+        } finally {
+            $this->endSessions([$login]);
+        }
+    }
+
+    /**
      * @param  list<string>  $logins
      * @return list<string>
      */
@@ -92,9 +116,36 @@ class Sftp
     }
 
     /**
+     * Runs $work, which reads the accounts and writes logins.conf from them, while no other rebuild does. Every project
+     * shares the file: two rebuilds side by side could each write the rows they read, and the later write put back a
+     * login the other had just locked or removed. The last rebuild to run reads every change saved before it.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     *
+     * @throws \RuntimeException when the rebuild before this one does not finish in time
+     */
+    public function holdingLogins(callable $work): mixed
+    {
+        try {
+            return Cache::lock(self::LOGINS_LOCK, self::LOGINS_LOCK_SECONDS)
+                ->block((int) config('limits.create_lock_wait_seconds', self::LOGINS_LOCK_WAIT_SECONDS), $work);
+        } catch (LockTimeoutException) {
+            throw new \RuntimeException('Another change to the SFTP logins is still running; try again.');
+        }
+    }
+
+    /**
      * A suspended or switched-off project's logins stay locked ({@see loginLine()}) until it is unsuspended or switched on.
      */
     public function rebuildSftpAccounts(): void
+    {
+        $this->holdingLogins(fn () => $this->rebuildSftpAccountsNow());
+    }
+
+    private function rebuildSftpAccountsNow(): void
     {
         $config = '';
         $users = ModelsUser::with('sftpAccounts')

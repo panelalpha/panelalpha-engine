@@ -6,6 +6,8 @@ use App\Models\FtpAccount;
 use App\Models\SftpAccount;
 use App\Models\User;
 use App\System\Privileged;
+use App\System\Services\Sftp;
+use Illuminate\Support\Facades\Cache;
 use Tests\Support\FileLoginsSystem;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
@@ -116,6 +118,57 @@ class FileLoginsTest extends TestCase
         $this->system->sftp()->rebuildSftpAccounts();
 
         $this->assertSame($this->line('!'.self::HASH, ''), $this->system->loginsConf);
+    }
+
+    /**
+     * A switch read the project, saved it and applied what it had read: one saved just before by another request was
+     * undone on the FTP side. The apply follows the row as it is saved.
+     */
+    public function test_the_apply_follows_the_saved_switch_not_the_model_it_was_given(): void
+    {
+        $stale = User::query()->findOrFail($this->alice->id);
+        $this->alice->project($this->system)->fileLogins()->turn(false);
+
+        $stale->project($this->system)->fileLogins()->apply();
+
+        $this->assertSame($this->line('!'.self::HASH, ''), $this->system->loginsConf);
+        $services = Privileged::engineServices($this->system->composeFilePath());
+        $this->assertContains($services->ftpLockLogins(true, ['ftp@alice.test']), $this->system->commands);
+        $this->assertNotContains($services->ftpLockLogins(false, ['ftp@alice.test']), $this->system->commands);
+        $this->assertContains($services->sftpKillSessions(['alice_sftp']), $this->system->commands);
+        $this->assertContains($services->ftpKillSessions(1001), $this->system->commands);
+    }
+
+    /**
+     * Every project shares logins.conf: two rebuilds side by side each wrote the rows they had read, and the later
+     * write put back a login the other had just locked. A rebuild waits for the one running.
+     */
+    public function test_a_rebuild_of_logins_conf_waits_for_the_one_running(): void
+    {
+        config(['limits.create_lock_wait_seconds' => 0]);
+        $running = Cache::lock(Sftp::LOGINS_LOCK, 30);
+        $this->assertTrue($running->get());
+
+        try {
+            foreach ([
+                fn () => $this->system->sftp()->rebuildSftpAccounts(),
+                fn () => $this->alice->project($this->system)->sftp()->rebuild(),
+            ] as $rebuild) {
+                try {
+                    $rebuild();
+                    $this->fail('A rebuild ran beside another one.');
+                } catch (\RuntimeException $e) {
+                    $this->assertStringContainsString('still running', $e->getMessage());
+                }
+            }
+        } finally {
+            $running->release();
+        }
+
+        $this->assertNull($this->system->loginsConf);
+
+        $this->system->sftp()->rebuildSftpAccounts();
+        $this->assertSame($this->line(self::HASH, self::KEY), $this->system->loginsConf);
     }
 
     /** pure-pw writes a new or changed login unlocked. */

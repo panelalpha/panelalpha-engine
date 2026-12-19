@@ -202,6 +202,15 @@ class TokenAbilitiesTest extends TestCase
         $this->assertTrue(TokenAbilities::fromList(TokenAbilities::build(api: false, mcp: true))->isUnrestricted());
     }
 
+    public function test_a_command_limited_token_is_not_unrestricted(): void
+    {
+        $limited = TokenAbilities::fromList(TokenAbilities::build(api: false, mcp: true, commands: ['task_list', 'task_cancel']));
+
+        $this->assertFalse($limited->isUnrestricted());
+        $this->assertFalse(TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: true, commands: ['task_list']))->isUnrestricted());
+        $this->assertTrue(TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: true))->isUnrestricted());
+    }
+
     public function test_a_project_scope_hides_the_tools_of_refused_global_routes(): void
     {
         $names = $this->toolNamesOf(TokenAbilities::build(api: false, mcp: true, projects: ['alice']));

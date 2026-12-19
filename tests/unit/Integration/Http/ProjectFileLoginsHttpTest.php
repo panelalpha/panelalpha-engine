@@ -10,6 +10,8 @@ use App\Models\SftpAccount;
 use App\Models\User;
 use App\System;
 use App\System\Privileged;
+use App\System\Project\FileLogins;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\FileLoginsSystem;
@@ -133,6 +135,33 @@ class ProjectFileLoginsHttpTest extends TestCase
         $failing->ftpDown = false;
         $failing->commands = [];
         $this->putJson('/api/projects/alice/suspend')->assertOk()->assertJsonPath('file_logins', 'off');
+        $this->assertLocked(true);
+    }
+
+    /**
+     * A disable and an enable sent together each saved the switch and then applied it, so the one saved last could be
+     * applied first: the API answered off while the SFTP login still worked. A switch waits for the one running.
+     */
+    public function test_a_switch_sent_while_another_runs_waits_for_it_and_changes_nothing_when_it_times_out(): void
+    {
+        config(['limits.create_lock_wait_seconds' => 0]);
+        $alice = User::findByUsername('alice');
+        $running = Cache::lock(FileLogins::lockKey($alice), 30);
+        $this->assertTrue($running->get());
+
+        try {
+            $this->putJson('/api/projects/alice/file-logins/disable')
+                ->assertStatus(409)
+                ->assertJsonPath('problems.0.code', FileLogins::BUSY);
+        } finally {
+            $running->release();
+        }
+
+        $this->assertFalse(FileLogins::switchedOff(User::findByUsername('alice')));
+        $this->assertNull($this->system->loginsConf);
+        $this->assertSame([], $this->system->commands);
+
+        $this->putJson('/api/projects/alice/file-logins/disable')->assertOk()->assertJsonPath('file_logins', 'off');
         $this->assertLocked(true);
     }
 

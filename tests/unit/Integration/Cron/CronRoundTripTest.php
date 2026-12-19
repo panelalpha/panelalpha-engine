@@ -9,6 +9,7 @@ use App\Lib\Helpers\CronSchedule;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem;
+use App\System\Privileged;
 use App\System\Project\Cron;
 use App\System\Project\CronRunner;
 use App\System\Project\Dind\AccountCron;
@@ -30,6 +31,9 @@ class CronRoundTripTest extends TestCase
 
     /** @var list<array<int, string>> what the projects {@see cron()} made were asked to run */
     private array $calls = [];
+
+    /** @var array<int, string>|null a command the broker refuses, as it refuses to follow a link */
+    private ?array $refused = null;
 
     protected function setUp(): void
     {
@@ -317,6 +321,49 @@ class CronRoundTripTest extends TestCase
         $this->assertSame($running, file_get_contents($this->crontab()));
     }
 
+    /**
+     * The account can make its cron log directory a link, which the broker refuses to follow. A suspend wrote nothing
+     * then and its jobs kept running; the jobs are commented out all the same, since a suspended job needs no runner.
+     */
+    public function test_a_suspend_comments_the_jobs_out_even_when_the_log_directory_is_refused(): void
+    {
+        $this->cron()->create($this->schedule('echo a'));
+        $this->cron()->create($this->schedule('echo b'));
+        $this->refused = Privileged::files()->changeOwner('1500:1501', $this->logDir());
+
+        $this->cron('suspended')->rewrite();
+
+        $jobLines = array_values(array_filter(
+            explode("\n", (string) file_get_contents($this->crontab())),
+            static fn (string $line): bool => str_contains($line, 'echo') || str_contains($line, CronRunner::RUNNER),
+        ));
+        $this->assertCount(2, $jobLines);
+        foreach ($jobLines as $line) {
+            $this->assertStringStartsWith('#', $line, 'cron would run a suspended project\'s job');
+        }
+    }
+
+    /** Not suspended, a refused log directory still refuses the write and leaves the crontab as it was. */
+    public function test_an_active_projects_rewrite_still_refuses_a_log_directory_the_broker_refuses(): void
+    {
+        $this->cron()->create($this->schedule('echo a'));
+        $before = file_get_contents($this->crontab());
+        $this->refused = Privileged::files()->changeOwner('1500:1501', $this->logDir());
+
+        try {
+            $this->cron()->rewrite();
+            $this->fail('A refused log directory was taken.');
+        } catch (ProblemException $e) {
+            $this->assertSame(CronRunner::LOG_DIR_REFUSED, $e->problems[0]['code']);
+        }
+        $this->assertSame($before, file_get_contents($this->crontab()));
+    }
+
+    private function logDir(): string
+    {
+        return dirname($this->root . '/home/alice/' . CronRunner::LOG);
+    }
+
     /** The runner's lock file per command in ~/.panelalpha/cron is removed with the last job that runs that command. */
     public function test_a_lock_goes_with_the_last_job_that_takes_it(): void
     {
@@ -416,6 +463,9 @@ class CronRoundTripTest extends TestCase
         $user->setDetails(['template' => 'default', 'UID' => 1500, 'GID' => 1501]);
         $record = function (array $cmd): void {
             $this->calls[] = $cmd;
+            if ($cmd === $this->refused) {
+                throw new \RuntimeException("pa-root: refused: '{$this->logDir()}' is a symlink");
+            }
         };
 
         $system = new class ($this->root, $record) extends System {

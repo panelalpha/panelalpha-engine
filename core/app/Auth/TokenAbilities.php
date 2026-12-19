@@ -276,12 +276,13 @@ class TokenAbilities
     }
 
     /**
-     * A token that neither limits operations nor limits projects. Only such a
-     * token may ask for every project's tasks at once.
+     * A token that limits neither operations (REST routes or MCP commands) nor
+     * projects. Only such a token may ask for every project's tasks at once.
      */
     public function isUnrestricted(): bool
     {
-        return $this->isLegacy() || ($this->routes() === null && $this->projects() === null);
+        return $this->isLegacy()
+            || ($this->routes() === null && $this->commands() === null && $this->projects() === null);
     }
 
     /**

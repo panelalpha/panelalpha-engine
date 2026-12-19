@@ -9,7 +9,7 @@ use App\System\Filesystem;
 use App\System\Project;
 use App\System\Project\Sftp;
 use Illuminate\Support\Collection;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
 use Tests\Support\HostCommand;
 use Tests\Support\LocalRoot;
 
