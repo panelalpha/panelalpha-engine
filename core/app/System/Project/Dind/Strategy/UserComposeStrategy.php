@@ -14,6 +14,7 @@ use App\Lib\Deploy\Compose\ComposePlaceholders;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\EmptyPortEntries;
 use App\Lib\Deploy\Compose\GatedDependencies;
+use App\Lib\Deploy\Compose\LinkedSource;
 use App\Lib\Deploy\Compose\LocalImageBuilds;
 use App\Lib\Deploy\Compose\LocalImageEvidence;
 use App\Lib\Deploy\Compose\MovedImages;
@@ -134,7 +135,7 @@ class UserComposeStrategy
         [$parsed, $included] = $this->readCompose($raw, $composePath, $projectDir, $system, $logger);
         if (! isset($parsed['services']) || ! is_array($parsed['services'])) {
             $this->assertNoMissingDockerfile($missing);
-            $this->writeClientOverride($projectDir, $chown, $logger, $replaced, $env, []);
+            $this->writeClientOverride($projectDir, $chown, $logger, $replaced, $env, [], []);
             $system->filesystem()->writeFileReplacingPath(
                 $runPath,
                 $included === [] ? $raw : ComposeYaml::dump($parsed, $raw, 6, 2, ...$included),
@@ -219,7 +220,7 @@ class UserComposeStrategy
     private function flattenIncludes(array $parsed, string $projectDir, ?DeployLogger $logger): array
     {
         $read = fn (string $relative): ?string => $this->dind->projectTree()->read(rtrim($projectDir, '/').'/'.$relative);
-        $flattened = ComposeInclude::flatten($parsed, $read);
+        $flattened = ComposeInclude::flatten($parsed, LinkedSource::readingInsideCheckout($read, $projectDir));
         $logger?->info('Merged the files this compose file includes into the run file');
 
         return $flattened;
@@ -241,7 +242,7 @@ class UserComposeStrategy
 
                 return $fs->fileExists($path) ? $fs->fileGetContents($path) : null;
             };
-            $parsed = ComposeExtends::resolve($parsed, $read);
+            $parsed = ComposeExtends::resolve($parsed, LinkedSource::readingInsideCheckout($read, $projectDir));
         }
 
         return $parsed;
@@ -395,7 +396,7 @@ class UserComposeStrategy
     ): array {
         $services = $parsed['services'];
         $parsed = $this->withoutHostIngress($parsed, $logger);
-        $this->writeClientOverride($projectDir, $chown, $logger, $replaced, $env, $this->droppedServices($services, $parsed));
+        $this->writeClientOverride($projectDir, $chown, $logger, $replaced, $env, $this->droppedServices($services, $parsed), array_map('strval', array_keys($parsed['services'])));
         $parsed = $this->withGatedDependencies($parsed, $env, $logger);
         $parsed = $this->withoutPortEntriesNamingNoPort($parsed, $env, $logger);
         $parsed = $this->withWorkers($parsed, $logger);
@@ -773,8 +774,9 @@ class UserComposeStrategy
      *
      * @param  array<string, list<?string>>  $env
      * @param  list<string>  $droppedServices  services the run file no longer has
+     * @param  list<string>  $defined  services the run file has
      */
-    private function writeClientOverride(string $projectDir, ?string $chown, ?DeployLogger $logger, bool $replaced, array $env, array $droppedServices): void
+    private function writeClientOverride(string $projectDir, ?string $chown, ?DeployLogger $logger, bool $replaced, array $env, array $droppedServices, array $defined): void
     {
         $fs = $this->dind->system()->filesystem();
         $source = rtrim($projectDir, '/').'/'.Paths::CLIENT_OVERRIDE_FILENAME;
@@ -793,7 +795,7 @@ class UserComposeStrategy
             return;
         }
 
-        $this->writeHardenedOverride($fs, $projectDir, $copy, $contents, $chown, $logger, $env, $droppedServices);
+        $this->writeHardenedOverride($fs, $projectDir, $copy, $contents, $chown, $logger, $env, $droppedServices, $defined);
     }
 
     /**
@@ -833,6 +835,7 @@ class UserComposeStrategy
     /**
      * @param  array<string, list<?string>>  $env
      * @param  list<string>  $droppedServices
+     * @param  list<string>  $defined
      */
     private function writeHardenedOverride(
         Filesystem $fs,
@@ -842,11 +845,25 @@ class UserComposeStrategy
         ?string $chown,
         ?DeployLogger $logger,
         array $env,
-        array $droppedServices
+        array $droppedServices,
+        array $defined
     ): void {
-        $read = fn (string $relative): ?string => $this->dind->projectTree()->read(rtrim($projectDir, '/').'/'.$relative);
+        $read = LinkedSource::readingInsideCheckout(
+            fn (string $relative): ?string => $this->dind->projectTree()->read(rtrim($projectDir, '/').'/'.$relative),
+            $projectDir
+        );
         ['yaml' => $contents, 'dropped' => $gone] = ComposeOverride::withoutServices($contents, $droppedServices);
-        $hardened = ComposeOverride::harden($contents, $read, $env, $this->dind->userModel()->username, $this->dind->userAppDirPath());
+        $user = $this->dind->userModel();
+        $hardened = ComposeOverride::harden(
+            $contents,
+            $read,
+            $env,
+            $user->username,
+            $this->dind->userAppDirPath(),
+            $user->effectiveMemoryLimit(),
+            $defined,
+            $user->isSystem()
+        );
         if ($hardened['yaml'] === null) {
             throw new \InvalidArgumentException(
                 'The compose override in this project ('.Paths::CLIENT_OVERRIDE_FILENAME.') could not be read as YAML.'

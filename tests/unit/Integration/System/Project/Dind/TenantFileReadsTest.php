@@ -104,13 +104,14 @@ class TenantFileReadsTest extends TestCase
         $this->assertStringContainsString('nginx:alpine', (string) file_get_contents($this->projectDir.'/'.EngineArtifacts::RUN_COMPOSE));
     }
 
+    /** The compose link check can refuse before the filesystem guard does. */
     private function assertRefused(\Closure $deploy): void
     {
         try {
             $deploy();
             $this->fail('The engine read a file out of the account home.');
-        } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('Refusing to read', $e->getMessage());
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            $this->assertMatchesRegularExpression('/Refusing to read|a link that leads outside the project/', $e->getMessage());
         }
     }
 

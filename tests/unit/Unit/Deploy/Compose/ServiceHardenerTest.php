@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Deploy\Compose;
 
+use App\Lib\Deploy\Compose\LinkedSource;
 use App\Lib\Deploy\Compose\ServiceHardener;
 use App\Lib\Host\HostCpus;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -58,6 +59,26 @@ class ServiceHardenerTest extends TestCase
         ]);
 
         $this->assertSame(['image' => 'acme/app'], $service);
+    }
+
+    /** `gpus:` asks the daemon for the host's GPUs or CDI devices, like `devices:`; a merge key hid it no better. */
+    public function test_a_request_for_the_hosts_gpus_is_stripped(): void
+    {
+        $compose = Yaml::parse(<<<'YAML'
+        x-gpu: &gpu
+          gpus: all
+        services:
+          web:
+            image: acme/app
+            gpus: [{driver: nvidia, count: all}]
+          worker:
+            <<: *gpu
+            image: acme/worker
+        YAML);
+
+        $this->assertSame(['image' => 'acme/app'], ServiceHardener::withoutEscapes($compose['services']['web']));
+        $this->assertSame(['image' => 'acme/worker'], ServiceHardener::withoutEscapes($compose['services']['worker']));
+        $this->assertArrayNotHasKey('gpus', ServiceHardener::harden('web', $compose['services']['web']));
     }
 
     public function test_binds_of_the_account_containers_own_filesystem_are_removed(): void
@@ -170,8 +191,7 @@ class ServiceHardenerTest extends TestCase
     /**
      * A relative `../.panelalpha/...` source is kept even when the engine's own
      * process cannot read into ~/.panelalpha to rule out a symlink (private,
-     * 0700, same as a real account): it is trusted exactly
-     * like the absolute form above, not run past LinkedSource at all.
+     * 0700, same as a real account): root is asked instead, and says none is one.
      */
     public function test_a_relative_panelalpha_bind_is_kept_even_when_panelalpha_is_unreadable(): void
     {
@@ -185,6 +205,7 @@ class ServiceHardenerTest extends TestCase
         // so 0700 would still let it search the directory. 0000 is how
         // LinkedSourceTest reproduces "the caller cannot search this" too.
         mkdir($home . '/.panelalpha', 0000, true);
+        LinkedSource::checkLinksAsRootWith(static fn (string $path): bool => false);
         try {
             $service = ServiceHardener::withoutEscapes([
                 'image' => 'acme/app',
@@ -199,6 +220,7 @@ class ServiceHardenerTest extends TestCase
                 '../.panelalpha:/state',
             ], $service['volumes']);
         } finally {
+            LinkedSource::checkLinksAsRootWith(null);
             exec('rm -rf ' . escapeshellarg($root));
         }
     }
@@ -216,6 +238,7 @@ class ServiceHardenerTest extends TestCase
         $home = $root . '/acct';
         mkdir($home . '/project', 0755, true);
         mkdir($home . '/.panelalpha', 0000, true);
+        LinkedSource::checkLinksAsRootWith(static fn (string $path): bool => false);
         try {
             $service = ServiceHardener::withoutEscapes([
                 'image' => 'acme/app',
@@ -231,6 +254,7 @@ class ServiceHardenerTest extends TestCase
                 '${CRAFTY_DATA}/config:/crafty/app/config',
             ], $service['volumes']);
         } finally {
+            LinkedSource::checkLinksAsRootWith(null);
             exec('rm -rf ' . escapeshellarg($root));
         }
     }

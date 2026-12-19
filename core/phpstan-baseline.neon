@@ -787,12 +787,6 @@ parameters:
 			path: app/Lib/Deploy/EnvFile.php
 
 		-
-			message: '#^Strict comparison using \=\=\= between string\|false and true will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Lib/Deploy/EnvFile.php
-
-		-
 			message: '#^Call to function is_array\(\) with array\<mixed, mixed\> will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 1

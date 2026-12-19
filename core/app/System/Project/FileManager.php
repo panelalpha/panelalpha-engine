@@ -985,32 +985,12 @@ class FileManager
         $system = $this->project->system();
         try {
             if ($isZip || $isTar) {
-                $members = UploadedArchive::confinedForExtract($zipPath, $isZip)
+                UploadedArchive::confinedForExtract($zipPath, $isZip)
                     ->assertSafeContents($staged, fn (array $argv): string => $system->exec($argv, [], 120));
-                self::assertUtf8Names($members);
             }
             self::assertUnpackedSizeWithin($zipPath, $staged, $isZip, $this->unzipMaxBytes);
         } catch (\InvalidArgumentException|\RuntimeException $e) {
             throw ValidationException::withMessages(['zip_path' => $e->getMessage()]);
-        }
-    }
-
-    /**
-     * A member whose name is not UTF-8 (a legacy zip's `caf\xe9.txt`) was unpacked into a file the file manager lists
-     * with U+FFFD and can then never open, rename or delete: the name it shows is not the name on disk.
-     * The archive is refused before anything is unpacked, as a name the account types that is not UTF-8 is.
-     *
-     * @param  list<string>  $members
-     */
-    private static function assertUtf8Names(array $members): void
-    {
-        foreach ($members as $member) {
-            if (! mb_check_encoding($member, 'UTF-8')) {
-                throw new \InvalidArgumentException(
-                    'Archive contains a file name that is not UTF-8 text ('.mb_scrub($member, 'UTF-8').'); '
-                    .'the file manager could not open, rename or delete it. Unpack it over FTP or SSH, or rename it and archive it again.'
-                );
-            }
         }
     }
 

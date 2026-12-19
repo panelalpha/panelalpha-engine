@@ -1015,7 +1015,7 @@ class ProjectEnvironment
             $rows[] = $row;
         }
 
-        return $dropped === [] ? [$envContents, []] : [EnvFile::serialise($rows), $dropped];
+        return $dropped === [] ? [$envContents, []] : [EnvFile::serialise($rows, EnvFile::lineEnding($envContents)), $dropped];
     }
 
     /**
@@ -1170,7 +1170,7 @@ class ProjectEnvironment
             $rows[] = $row;
         }
 
-        return $blanks === [] ? [$contents, []] : [EnvFile::serialise($rows), $blanks];
+        return $blanks === [] ? [$contents, []] : [EnvFile::serialise($rows, EnvFile::lineEnding($contents)), $blanks];
     }
 
     private static function isTemplateBlank(string $key, string $value): bool
@@ -1226,7 +1226,7 @@ class ProjectEnvironment
             $rows[] = $row;
         }
 
-        return $filled === [] ? [$contents, []] : [EnvFile::serialise($rows), $filled];
+        return $filled === [] ? [$contents, []] : [EnvFile::serialise($rows, EnvFile::lineEnding($contents)), $filled];
     }
 
     /**
@@ -1432,6 +1432,6 @@ class ProjectEnvironment
             }
         }
 
-        return $changed === [] ? [$contents, []] : [EnvFile::serialise($rows), array_keys($changed)];
+        return $changed === [] ? [$contents, []] : [EnvFile::serialise($rows, EnvFile::lineEnding($contents)), array_keys($changed)];
     }
 }

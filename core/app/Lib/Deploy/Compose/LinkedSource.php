@@ -2,6 +2,9 @@
 
 namespace App\Lib\Deploy\Compose;
 
+use App\System;
+use App\System\Privileged;
+
 /**
  * Where a bind source in the account's home really leads, since dockerd follows a committed symlink
  * (`data -> /var/run`). Core sees the home at the account's path; a target outside it is never followed.
@@ -13,11 +16,52 @@ final class LinkedSource
 
     private const PANELALPHA_DIR = '.panelalpha';
 
+    /** Whether a path in the account's ~/.panelalpha, which core may not search, is a link (null: root could not tell). */
+    private static ?\Closure $isLinkAsRoot = null;
+
     /**
      * Whether $source (relative to $projectDir, or absolute as the account sees it) leaves the home, goes
      * through a link ending outside ~/project and ~/.panelalpha, or cannot be inspected. No link: the text checks own it.
      */
     public static function escapes(string $source, string $projectDir): bool
+    {
+        return self::endsOutside($source, $projectDir, [self::PANELALPHA_DIR]);
+    }
+
+    /**
+     * Whether $path, relative to $projectDir, goes through a link ending outside ~/project, or cannot be inspected:
+     * core reads an included or extended compose file itself, so a link to the rest of the home must not reach it.
+     */
+    public static function leavesCheckout(string $path, string $projectDir): bool
+    {
+        return self::endsOutside($path, $projectDir, []);
+    }
+
+    /**
+     * $read, refusing a path {@see leavesCheckout()}.
+     *
+     * @param  callable(string): ?string  $read  project-relative path => contents
+     * @return \Closure(string): ?string
+     */
+    public static function readingInsideCheckout(callable $read, string $projectDir): \Closure
+    {
+        return static function (string $path) use ($read, $projectDir): ?string {
+            if (self::leavesCheckout($path, $projectDir)) {
+                throw new \InvalidArgumentException("The compose file reads {$path}, a link that leads outside the project.");
+            }
+
+            return $read($path);
+        };
+    }
+
+    /** Test seam for the root check of a link in ~/.panelalpha (true, false, or null when root could not tell), null restores it. */
+    public static function checkLinksAsRootWith(?\Closure $isLink): void
+    {
+        self::$isLinkAsRoot = $isLink;
+    }
+
+    /** @param  list<string>  $alsoAllowed  home entries besides the checkout a link may end in */
+    private static function endsOutside(string $source, string $projectDir, array $alsoAllowed): bool
     {
         $projectDir = rtrim($projectDir, '/');
         $home = dirname($projectDir);
@@ -42,7 +86,7 @@ final class LinkedSource
             return false;
         }
 
-        return ! in_array($walk['segments'][0] ?? null, [$project, self::PANELALPHA_DIR], true);
+        return ! in_array($walk['segments'][0] ?? null, [$project, ...$alsoAllowed], true);
     }
 
     /**
@@ -122,7 +166,7 @@ final class LinkedSource
         if (! is_link($path)) {
             if (@lstat($path) === false) {
                 if (! is_executable($parent)) {
-                    return null;
+                    return self::inPanelalphaCoreCannotSearch($walk, $path);
                 }
                 $walk['missing'] = 1;
             }
@@ -133,6 +177,33 @@ final class LinkedSource
         array_pop($walk['segments']);
 
         return self::throughLink($walk, $path, $accountHome);
+    }
+
+    /**
+     * ~/.panelalpha is the account's 0700, so core cannot see a link the account made in it: root says whether
+     * $path is one, and a link or no answer is refused (the engine makes none there). Anywhere else, an unsearchable directory is.
+     *
+     * @param  array{segments: list<string>, pending: list<string>, missing: int, followed: int}  $walk
+     * @return array{segments: list<string>, pending: list<string>, missing: int, followed: int}|null
+     */
+    private static function inPanelalphaCoreCannotSearch(array $walk, string $path): ?array
+    {
+        if (($walk['segments'][0] ?? null) !== self::PANELALPHA_DIR) {
+            return null;
+        }
+        $isLink = self::$isLinkAsRoot ?? self::isLinkAsRoot(...);
+
+        return $isLink($path) === false ? $walk : null;
+    }
+
+    /** `test -L` as root: exit 0 is a link, 1 is not, anything else (refused, broker down) is no answer. */
+    private static function isLinkAsRoot(string $path): ?bool
+    {
+        return match ((new System)->runProcess(Privileged::files()->isSymlink($path))->getExitCode()) {
+            0 => true,
+            1 => false,
+            default => null,
+        };
     }
 
     /**

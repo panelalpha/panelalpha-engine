@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Compose;
 
+use Symfony\Component\Yaml\Tag\TaggedValue;
+
 /**
  * Which host paths a service's mounts, secrets and configs may bind: the checkout and the account's
  * ~/.panelalpha, never the Docker socket, checking every value an interpolated source can take.
@@ -27,10 +29,13 @@ final class MountSourcePolicy
     private const HOME_REFERENCE = '#^(~|\$HOME\b|\$\{HOME\})#';
 
     /**
+     * An override's `- !override /var/run/docker.sock:/s` is the same mount to compose.
+     *
      * @param  array<string, list<?string>|string>  $env
      */
     public static function isForbiddenMount(mixed $volume, array $env = [], ?string $accountUser = null, ?string $projectDir = null): bool
     {
+        $volume = self::untagged($volume);
         if (is_string($volume)) {
             return self::isForbiddenShortMount($volume, $env, $accountUser, $projectDir);
         }
@@ -115,8 +120,9 @@ final class MountSourcePolicy
      */
     private static function isForbiddenLongMount(array $volume, array $env, ?string $accountUser, ?string $projectDir): bool
     {
-        $source = (string) ($volume['source'] ?? '');
-        $target = (string) ($volume['target'] ?? '');
+        $volume = array_map(self::untagged(...), $volume);
+        $source = is_scalar($volume['source'] ?? null) ? (string) $volume['source'] : '';
+        $target = is_scalar($volume['target'] ?? null) ? (string) $volume['target'] : '';
         if (($volume['type'] ?? null) === 'bind') {
             $source = self::asPath($source);
         }
@@ -134,7 +140,7 @@ final class MountSourcePolicy
     private static function isForbiddenSource(string $source, ?string $accountUser = null, ?string $projectDir = null): bool
     {
         $source = trim($source);
-        if (self::escapesThroughSymlink($source, $accountUser, $projectDir)) {
+        if (self::escapesThroughSymlink($source, $projectDir)) {
             return true;
         }
         if (preg_match(self::HOME_REFERENCE, $source) === 1) {
@@ -151,22 +157,13 @@ final class MountSourcePolicy
     }
 
     /**
-     * Docker follows symlinks in a bind source, and a checkout keeps them. Safely skipped in the account-owned
-     * ~/.panelalpha, whose 0700 would make {@see LinkedSource::escapes()} refuse an allowed bind.
+     * Docker follows symlinks in a bind source, and a checkout keeps them. The account owns ~/.panelalpha too and
+     * can link from it to the socket, so it is walked as well ({@see LinkedSource} asks root where core cannot look).
      */
-    private static function escapesThroughSymlink(string $source, ?string $accountUser, ?string $projectDir): bool
+    private static function escapesThroughSymlink(string $source, ?string $projectDir): bool
     {
         return $projectDir !== null && str_starts_with($projectDir, '/') && preg_match('#^[./]#', $source) === 1
-            && ! self::isInOwnPanelalpha($source, $accountUser)
             && LinkedSource::escapes($source, $projectDir);
-    }
-
-    /** Whether $source, relative or absolute, resolves into the account's ~/.panelalpha. */
-    private static function isInOwnPanelalpha(string $source, ?string $accountUser): bool
-    {
-        return str_starts_with($source, '/')
-            ? self::isOwnPanelalpha(self::normalisedAbsolute($source), $accountUser)
-            : self::relativeFirstSegment($source) === self::PANELALPHA_DIR;
     }
 
     /**
@@ -206,6 +203,11 @@ final class MountSourcePolicy
         $keep = "/home/{$accountUser}/.panelalpha";
 
         return $source === $keep || str_starts_with($source, $keep.'/');
+    }
+
+    private static function untagged(mixed $value): mixed
+    {
+        return $value instanceof TaggedValue ? $value->getValue() : $value;
     }
 
     private static function normalisedAbsolute(string $source): string

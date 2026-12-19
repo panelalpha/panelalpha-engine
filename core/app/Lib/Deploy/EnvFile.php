@@ -28,14 +28,17 @@ class EnvFile
     }
 
     /**
-     * @return array<int, array<string, string>>
+     * A quoted value may run over several lines, as Compose's dotenv reads it.
+     *
+     * @return array<int, array<string, string|true>>
      */
     public static function parse(string $contents): array
     {
         $rows = [];
         $lines = preg_split("/\r\n|\n|\r/", $contents) ?: [];
         $lastIndex = count($lines) - 1;
-        foreach ($lines as $index => $line) {
+        for ($index = 0; $index <= $lastIndex; $index++) {
+            $line = $lines[$index];
             $trimmed = ltrim($line);
             if ($trimmed === '') {
                 if ($index === $lastIndex) {
@@ -50,9 +53,11 @@ class EnvFile
 
                 continue;
             }
-            $row = self::variableRow($line);
+            $closing = self::closingLineOfQuotedValue($lines, $index);
+            $row = self::variableRow($closing === null ? $line : implode("\n", array_slice($lines, $index, $closing - $index + 1)));
             if ($row !== null) {
                 $rows[] = $row;
+                $index = $closing ?? $index;
 
                 continue;
             }
@@ -60,6 +65,37 @@ class EnvFile
         }
 
         return $rows;
+    }
+
+    /**
+     * The index of the line that closes a quoted value opened on line $index and left open there; null when the
+     * value closes on its own line, or never does, which Compose refuses and so is read line by line as before.
+     *
+     * @param  list<string>  $lines
+     */
+    private static function closingLineOfQuotedValue(array $lines, int $index): ?int
+    {
+        if (preg_match('/^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=[ \t]*([\'"])(.*)$/s', $lines[$index], $m) !== 1
+            || self::closesQuote($m[2], $m[1])) {
+            return null;
+        }
+        $text = $m[2];
+        for ($next = $index + 1; $next < count($lines); $next++) {
+            $text .= "\n".$lines[$next];
+            if (self::closesQuote($text, $m[1])) {
+                return $next;
+            }
+        }
+
+        return null;
+    }
+
+    /** Whether $text, the part of a value after its opening quote, holds the closing one. */
+    private static function closesQuote(string $text, string $quote): bool
+    {
+        return $quote === "'"
+            ? str_contains($text, "'")
+            : preg_match('/^(?:\\\\.|[^"\\\\])*"/s', $text) === 1;
     }
 
     /**
@@ -79,6 +115,9 @@ class EnvFile
         ];
         if (self::isSingleQuoted($m[2])) {
             $row['literal'] = true;
+        }
+        if (preg_match('/^\s*export\s/', $line) === 1) {
+            $row['export'] = true;
         }
 
         return $row;
@@ -129,9 +168,10 @@ class EnvFile
     }
 
     /**
-     * @param  array<int, array<string, string>>  $rows
+     * @param  array<int, array<string, string|true>>  $rows
+     * @param  string  $eol  the line end of the file the rows came from ({@see lineEnding()})
      */
-    public static function serialise(array $rows): string
+    public static function serialise(array $rows, string $eol = "\n"): string
     {
         $lines = [];
         foreach ($rows as $row) {
@@ -141,7 +181,8 @@ class EnvFile
                     if ($key === '') {
                         continue 2;
                     }
-                    $lines[] = $key.'='.self::quote((string) ($row['value'] ?? ''), ($row['literal'] ?? false) === true);
+                    $lines[] = (($row['export'] ?? false) === true ? 'export ' : '')
+                        .$key.'='.self::quote((string) ($row['value'] ?? ''), ($row['literal'] ?? false) === true);
                     break;
                 case 'comment':
                     $lines[] = (string) ($row['text'] ?? '');
@@ -152,7 +193,15 @@ class EnvFile
             }
         }
 
-        return $lines === [] ? '' : implode("\n", $lines)."\n";
+        return $lines === [] ? '' : implode($eol, $lines).$eol;
+    }
+
+    /** `\r\n` when $contents ends its first line so, a file written on Windows; `\n` otherwise. */
+    public static function lineEnding(string $contents): string
+    {
+        $end = strpos($contents, "\n");
+
+        return $end !== false && $end > 0 && $contents[$end - 1] === "\r" ? "\r\n" : "\n";
     }
 
     /**
@@ -193,7 +242,7 @@ class EnvFile
             }
         }
 
-        return self::serialise($rows);
+        return self::serialise($rows, self::lineEnding($baseContents));
     }
 
     /**
@@ -282,7 +331,7 @@ class EnvFile
             return '';
         }
         if ($literal && str_contains($value, '$')) {
-            if (preg_match("/['\n\r]/", $value) !== 1) {
+            if (preg_match("/['\r]/", $value) !== 1) {
                 return "'".$value."'";
             }
             $escaped = str_replace(['\\', '"', "\n", "\r", "\t", '$'], ['\\\\', '\\"', '\\n', '\\r', '\\t', '$$'], $value);

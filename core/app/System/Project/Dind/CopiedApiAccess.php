@@ -49,6 +49,6 @@ final class CopiedApiAccess
             static fn (array $row): bool => ! in_array($row['key'] ?? null, ApiAccess::ENV_KEYS, true)
         );
 
-        return EnvFile::serialise(array_values($rows));
+        return EnvFile::serialise(array_values($rows), EnvFile::lineEnding($contents));
     }
 }

@@ -235,7 +235,7 @@ class EnvFileTest extends TestCase
                 ['type' => 'comment', 'text' => '# a comment'],
                 ['type' => 'blank'],
                 ['type' => 'variable', 'key' => 'APP_ENV', 'value' => 'production'],
-                ['type' => 'variable', 'key' => 'TOKEN', 'value' => 'abc'],
+                ['type' => 'variable', 'key' => 'TOKEN', 'value' => 'abc', 'export' => true],
                 ['type' => 'comment', 'text' => 'not a variable'],
             ],
             $rows
@@ -323,6 +323,39 @@ class EnvFileTest extends TestCase
         ]);
 
         $this->assertSame("MULTI=\"a\\nb\"\nHASH=\"a#b\"\n", $out);
+    }
+
+    /** Compose reads a quoted value over several lines; read line by line, its second line became a comment. */
+    public function test_merge_keeps_a_quoted_value_that_runs_over_several_lines(): void
+    {
+        $base = "MULTILINE=\"line1\nline2\"\nKEY='-----BEGIN KEY-----\nabc\$def\n-----END KEY-----'\nAFTER=1\n";
+
+        $merged = EnvFile::merge($base, ['NEWVAR' => 'x']);
+
+        $this->assertSame(
+            [
+                'MULTILINE' => "line1\nline2",
+                'KEY' => "-----BEGIN KEY-----\nabc\$def\n-----END KEY-----",
+                'AFTER' => '1',
+                'NEWVAR' => 'x',
+            ],
+            EnvFile::variables($merged)
+        );
+        $this->assertStringNotContainsString('#', $merged);
+    }
+
+    public function test_merge_keeps_export_prefixes_and_crlf_line_ends(): void
+    {
+        $merged = EnvFile::merge("export EXPORTED=one\r\nPLAIN=two\r\n", ['NEWVAR' => 'x']);
+
+        $this->assertSame("export EXPORTED=one\r\nPLAIN=two\r\nNEWVAR=x\r\n", $merged);
+    }
+
+    public function test_a_quoted_value_left_open_is_still_read_line_by_line(): void
+    {
+        $rows = EnvFile::parse("A=\"open\nB=2\n");
+
+        $this->assertSame(['A' => '"open', 'B' => '2'], array_column($rows, 'value', 'key'));
     }
 
     public function test_merge_overrides_in_place_and_appends_new_keys(): void

@@ -382,6 +382,28 @@ class ProjectFileManagerTest extends TestCase
         $this->assertSame([], glob($this->homeDir . '/.unzip-stage/*') ?: [], 'the staged copy is removed');
     }
 
+    /** Every file route refuses a path with a control character, so such a member would be a file no route can open. */
+    public function test_unzip_refuses_a_member_whose_name_holds_a_control_character_and_unpacks_nothing(): void
+    {
+        $this->requireCommand('tar');
+        $files = $this->fileManager();
+        mkdir($this->homeDir . '/src');
+        file_put_contents($this->homeDir . "/src/tab\tname.txt", 'tab');
+        file_put_contents($this->homeDir . '/src/ok.txt', 'fine');
+        exec('LC_ALL=C tar -czf ' . escapeshellarg($this->homeDir . '/tabs.tar.gz') . ' -C ' . escapeshellarg($this->homeDir . '/src') . ' .');
+        mkdir($this->homeDir . '/out');
+
+        try {
+            $files->unzip('tabs.tar.gz', 'out');
+            $this->fail('an archive with a control character in a name was unpacked');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('control character', $e->getMessage());
+        }
+
+        $this->assertSame([], array_values(array_diff(scandir($this->homeDir . '/out'), ['.', '..'])));
+        $this->assertSame([], glob($this->homeDir . '/.unzip-stage/*') ?: [], 'the staged copy is removed');
+    }
+
     /** A zip unzip cannot list, and a .gz gzip cannot open, are refused by the archive's own name. */
     public function test_unzip_names_an_archive_it_cannot_read(): void
     {

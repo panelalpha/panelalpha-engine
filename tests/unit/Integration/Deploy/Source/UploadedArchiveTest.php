@@ -545,6 +545,87 @@ class UploadedArchiveTest extends TestCase
         $archive->assertSafeContents($archive->path, self::listAsTheEngineDoes(...));
     }
 
+    /**
+     * A deploy unwraps the archive's only folder into ~/project, so `wrap/sub/l -> ../../x` stays inside the archive
+     * yet points out of ~/project once unwrapped; unpacking into a folder keeps the archive's root.
+     */
+    public function test_a_link_leaving_the_only_folder_a_deploy_unwraps_is_refused(): void
+    {
+        $this->tarballOf(['wrap/index.html' => 'hi', 'wrap/ok.txt' => 'ok'], ['wrap/sub/l' => '../../home-escape.txt']);
+
+        $extract = UploadedArchive::confinedForExtract($this->home . '/app.tar.gz', false);
+        $this->assertContains('wrap/sub/l', $extract->assertSafeContents($extract->path, self::listAsTheEngineDoes(...)));
+
+        $deploy = UploadedArchive::inHome('app.tar.gz', $this->home, self::locate(...));
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Archive contains a symbolic link, which could redirect extraction outside the project directory.');
+        $deploy->assertSafeContents($deploy->path, self::listAsTheEngineDoes(...));
+    }
+
+    public function test_a_link_inside_the_only_folder_a_deploy_unwraps_is_kept(): void
+    {
+        $this->tarballOf(['wrap/index.html' => 'hi'], ['wrap/sub/l' => '../index.html']);
+        $deploy = UploadedArchive::inHome('app.tar.gz', $this->home, self::locate(...));
+
+        $this->assertContains('wrap/sub/l', $deploy->assertSafeContents($deploy->path, self::listAsTheEngineDoes(...)));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function namesTheFileManagerCannotOpen(): iterable
+    {
+        yield 'not UTF-8' => ["caf\xe9.txt"];
+        yield 'a tab' => ["tab\tname.txt"];
+        yield 'a line break' => ["nl\nname.txt"];
+        yield 'an escape' => ["esc\x1bname.txt"];
+        yield 'a delete' => ["del\x7fname.txt"];
+    }
+
+    /** Every file route refuses such a path, so a file unpacked into the home could never be opened, renamed or deleted. */
+    #[DataProvider('namesTheFileManagerCannotOpen')]
+    public function test_a_name_the_file_manager_cannot_open_is_refused_when_unpacking(string $name): void
+    {
+        $this->tarballOf(['index.html' => 'hi', $name => 'x']);
+        $archive = UploadedArchive::confinedForExtract($this->home . '/app.tar.gz', false);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('the file manager could not open, rename or delete it');
+        $archive->assertSafeContents($archive->path, self::listAsTheEngineDoes(...));
+    }
+
+    /** macOS Finder writes `Icon\r` into a folder with a custom icon. */
+    public function test_a_deploy_archive_holding_a_macos_folder_icon_is_accepted(): void
+    {
+        $this->tarballOf(['site/index.html' => 'hi', "site/Icon\r" => '']);
+        $deploy = UploadedArchive::inHome('app.tar.gz', $this->home, self::locate(...));
+
+        $this->assertContains("site/Icon\r", $deploy->assertSafeContents($deploy->path, self::listAsTheEngineDoes(...)));
+    }
+
+    /**
+     * app.tar.gz in the home, of $files and $links, made from a folder removed again. Members are named `wrap/...`,
+     * not `./wrap/...`, as the deploy and its callers list them.
+     *
+     * @param  array<string, string>  $files  name => contents
+     * @param  array<string, string>  $links  name => target
+     */
+    private function tarballOf(array $files, array $links = []): void
+    {
+        $src = $this->home . '/src-' . bin2hex(random_bytes(4));
+        foreach ($files as $name => $contents) {
+            @mkdir(dirname($src . '/' . $name), 0777, true);
+            file_put_contents($src . '/' . $name, $contents);
+        }
+        foreach ($links as $name => $target) {
+            @mkdir(dirname($src . '/' . $name), 0777, true);
+            symlink($target, $src . '/' . $name);
+        }
+        $top = array_values(array_diff(scandir($src) ?: [], ['.', '..']));
+        $process = new \Symfony\Component\Process\Process(['tar', '-czf', $this->home . '/app.tar.gz', '-C', $src, '--', ...$top], null, ['LC_ALL' => 'C']);
+        $process->run();
+        $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
+        $this->runOk(['rm', '-rf', $src]);
+    }
+
     /** What the broker relays: unzip named the archive by the descriptor the broker opened it as. */
     public function test_a_warning_and_a_failure_name_the_archive_not_the_brokers_descriptor(): void
     {

@@ -415,6 +415,7 @@ class UserComposeStrategyTest extends TestCase
         $this->assertSame(['services' => []], Yaml::parse($this->copiedTo[$copy]));
     }
 
+    /** A service the override adds gets the run file's limits too. */
     public function test_services_the_clients_override_includes_are_hardened_in_the_copy(): void
     {
         $clientPath = self::PROJECT_DIR . '/docker-compose.yml';
@@ -430,7 +431,12 @@ class UserComposeStrategyTest extends TestCase
 
         $copy = Yaml::parse($this->copiedTo[self::PROJECT_DIR . '/' . EngineArtifacts::RUN_CLIENT_OVERRIDE]);
         $this->assertArrayNotHasKey('include', $copy);
-        $this->assertSame(['image' => 'alpine'], $copy['services']['x']);
+        $service = $copy['services']['x'];
+        $this->assertSame('alpine', $service['image']);
+        $this->assertArrayNotHasKey('privileged', $service);
+        $this->assertArrayNotHasKey('volumes', $service);
+        $this->assertArrayHasKey('mem_limit', $service);
+        $this->assertArrayHasKey('pids_limit', $service);
     }
 
     /**

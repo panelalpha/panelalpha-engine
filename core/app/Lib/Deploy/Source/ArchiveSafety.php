@@ -85,6 +85,32 @@ class ArchiveSafety
     }
 
     /**
+     * A name that is not UTF-8 (a legacy zip's `caf\xe9.txt`) or holds a control character (a tar's tab or line break)
+     * is unpacked into a file the file manager lists and can then never open, rename or delete, as every path holding
+     * one is refused there: such an archive is refused before anything is unpacked.
+     *
+     * @param  list<string>  $names  as the extractor writes them ({@see unescapeTarNames()} for tar)
+     */
+    public static function assertNamesTheFileManagerOpens(array $names): void
+    {
+        foreach ($names as $name) {
+            if (! mb_check_encoding($name, 'UTF-8')) {
+                throw new \InvalidArgumentException(
+                    'Archive contains a file name that is not UTF-8 text ('.mb_scrub($name, 'UTF-8').'); '
+                    .'the file manager could not open, rename or delete it. Rename it and create the archive again.'
+                );
+            }
+            if (preg_match('/[\x00-\x1f\x7f]/', $name) === 1) {
+                throw new \InvalidArgumentException(
+                    'Archive contains a file name with a control character such as a tab or a line break ('
+                    .addcslashes($name, "\0..\37\177").'); the file manager could not open, rename or delete it. '
+                    .'Rename it and create the archive again.'
+                );
+            }
+        }
+    }
+
+    /**
      * unzip writes a name without its control bytes, 0x7f, 0xff and a trailing `;<digits>` (a VMS
      * version), which `unzip -Z1` all lists. It lists a control byte as `^X`, so a literal `^X` goes too.
      *

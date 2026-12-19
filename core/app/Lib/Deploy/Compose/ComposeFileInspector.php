@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\Compose;
 
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Detect\DockerfileFinder;
+use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Port\EnvVarDefault;
 use App\Lib\Deploy\Port\PortMapping;
@@ -360,17 +361,16 @@ class ComposeFileInspector
     }
 
     /**
-     * COMPOSE_PROFILES as the repository's committed `.env` sets it.
+     * COMPOSE_PROFILES as the repository's committed `.env` sets it, read as compose reads it: `export ` and
+     * quotes allowed, the last assignment winning.
      *
      * @return list<string>
      */
     public static function profilesFromEnvFile(?string $env): array
     {
-        if ($env === null || preg_match('/^\s*COMPOSE_PROFILES\s*=\s*["\']?([^"\'\n#]*)/m', $env, $m) !== 1) {
-            return [];
-        }
+        $profiles = $env === null ? '' : (EnvFile::variables($env)['COMPOSE_PROFILES'] ?? '');
 
-        return array_values(array_filter(array_map('trim', explode(',', $m[1]))));
+        return array_values(array_filter(array_map('trim', explode(',', $profiles))));
     }
 
     /**

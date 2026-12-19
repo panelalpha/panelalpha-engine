@@ -20,6 +20,7 @@ final class ServiceHardener
     /**
      * Escapes and cgroup/runtime/OOM opt-outs, denied so new keys survive; `privileged`: its caps go singly.
      * An `extends` here skipped the file reader and merges unhardened; `storage_opt` fails off xfs+pquota.
+     * `gpus` hands the host's GPUs (or CDI devices) over like `devices`.
      *
      * @see MountSourcePolicy bind sources, an allowlist
      * @see withSafeCapabilities() `cap_add`, an allowlist
@@ -33,6 +34,7 @@ final class ServiceHardener
         'ipc',
         'uts',
         'devices',
+        'gpus',
         'security_opt',
         'userns_mode',
         'cgroup_parent',
@@ -184,6 +186,29 @@ final class ServiceHardener
         $service = self::withBoundedStopGrace($service);
 
         return self::isDatabase($name, $service) ? $service : self::withThreadPoolsSizedToCpus($service);
+    }
+
+    /**
+     * What an override sets on a service the run file hardened, held as {@see harden()} holds it: Compose's merge puts
+     * each key the override sets in place of the run file's. A key it leaves out keeps the run file's value, so no
+     * default is added here.
+     *
+     * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env
+     * @return array<string, mixed>
+     */
+    public static function withinBounds(array $service, ?int $accountMemoryMb = null, array $env = []): array
+    {
+        if (($service['restart'] ?? null) === 'always') {
+            $service['restart'] = 'unless-stopped';
+        }
+        if (array_key_exists('logging', $service)) {
+            $service = self::withLogRotation($service);
+        }
+        $service = self::withMemoryHeldToAccount(self::withoutDeployResources($service), $accountMemoryMb, $env);
+        $service = self::withCpusWithinHost(self::withoutQuotaBesideCpus(self::withCpuQuotaAsCpus($service)));
+
+        return self::withBoundedStopGrace($service);
     }
 
     /**
@@ -775,7 +800,7 @@ final class ServiceHardener
     private static function envFilePath(mixed $entry): ?string
     {
         $entry = self::untagged($entry);
-        $path = is_array($entry) ? ($entry['path'] ?? null) : $entry;
+        $path = self::untagged(is_array($entry) ? ($entry['path'] ?? null) : $entry);
 
         return is_string($path) ? $path : null;
     }
@@ -868,6 +893,7 @@ final class ServiceHardener
         $forbidden = [];
         foreach (is_array($service['volumes'] ?? null) ? $service['volumes'] : [] as $volume) {
             if (MountSourcePolicy::isForbiddenMount($volume, $env, $accountUser, $projectDir)) {
+                $volume = self::untagged($volume);
                 $forbidden[] = is_string($volume) ? $volume : (string) json_encode($volume, JSON_UNESCAPED_SLASHES);
             }
         }
@@ -927,11 +953,11 @@ final class ServiceHardener
         return [$compose, $removed];
     }
 
-    /** A secret's or config's `file:`, or null when it names none. */
+    /** A secret's or config's `file:`, or null when it names none; `file: !override /x` is still /x. */
     private static function fileOfEntry(mixed $entry): ?string
     {
         $entry = self::untagged($entry);
-        $file = is_array($entry) ? ($entry['file'] ?? null) : null;
+        $file = self::untagged(is_array($entry) ? ($entry['file'] ?? null) : null);
 
         return is_string($file) ? $file : null;
     }

@@ -105,6 +105,7 @@ final class UploadedArchive
         $members = $this->isZip ? $listed : ArchiveSafety::unescapeTarNames($listed);
         $this->assertHoldsAFile($members);
         ArchiveSafety::assertSafeNames($members, backslashSeparates: $this->isZip);
+        $this->assertUnpackedNamesTheFileManagerOpens($members);
         $modes = $this->listing($staged, $this->listModesArgv($staged), $run);
         if ($this->isZip) {
             ArchiveSafety::assertUnzipKeepsNames($members);
@@ -115,10 +116,47 @@ final class UploadedArchive
             ArchiveSafety::assertTarHardLinksStayInside($modes, $listed);
         }
         ArchiveSafety::assertRegularMembersOnly($modes, hardLinksChecked: ! $this->isZip);
-        ArchiveSafety::assertLinksStayInside($this->linkTargets($staged, $modes, $listed, $run), $members);
+        $links = $this->linkTargets($staged, $modes, $listed, $run);
+        ArchiveSafety::assertLinksStayInside($links, $members);
+        $this->assertLinksStayInsideTheDeployedFolder($links, $members);
         ArchiveSafety::assertUncompressedSizeWithin($modes, archiveBytes: (int) @filesize($staged));
 
         return $members;
+    }
+
+    /**
+     * Unpacked into the home, a name the file manager refuses could never be opened or removed there. A deploy keeps
+     * such names, as macOS writes `Icon\r` into a folder with a custom icon.
+     *
+     * @param  list<string>  $members
+     */
+    private function assertUnpackedNamesTheFileManagerOpens(array $members): void
+    {
+        if (! $this->forDeploy) {
+            ArchiveSafety::assertNamesTheFileManagerOpens($members);
+        }
+    }
+
+    /**
+     * A deploy unwraps an archive's only folder into ~/project ({@see ProjectArchive}), one level up from where the
+     * archive's own root put it, so a link must also stay inside that folder or it points out of ~/project.
+     *
+     * @param  array<string, string>  $links
+     * @param  list<string>  $members
+     */
+    private function assertLinksStayInsideTheDeployedFolder(array $links, array $members): void
+    {
+        $folder = $this->forDeploy && $links !== [] ? ProjectArchive::singleFolderOf($members) : null;
+        if ($folder === null) {
+            return;
+        }
+        $targets = [];
+        foreach ($links as $link => $target) {
+            foreach (ProjectArchive::below($folder, [(string) $link]) as $relative) {
+                $targets[$relative] = $target;
+            }
+        }
+        ArchiveSafety::assertLinksStayInside($targets, ProjectArchive::below($folder, $members));
     }
 
     /**

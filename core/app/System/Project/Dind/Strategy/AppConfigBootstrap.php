@@ -100,7 +100,15 @@ class AppConfigBootstrap
         System $system,
         Filesystem $fs
     ): void {
-        $hardened = ComposeOverride::harden($content, null, $this->dind->environment()->forInterpolation(), $this->dind->userModel()->username, $this->dind->userAppDirPath());
+        $user = $this->dind->userModel();
+        $hardened = ComposeOverride::harden(
+            $content,
+            null,
+            $this->dind->environment()->forInterpolation(),
+            $user->username,
+            $this->dind->userAppDirPath(),
+            $user->effectiveMemoryLimit(),
+        );
         if ($hardened['yaml'] === null) {
             throw new \InvalidArgumentException('The app config\'s compose override could not be read as YAML.');
         }
