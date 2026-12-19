@@ -86,14 +86,11 @@ final class ShellOperations
         } catch (\Throwable $e) {
             return null;
         }
-        if ($logger === null || $logger->isRunning()) {
-            return $logger;
-        }
-        if ($this->isWindingDownAfterCancel($logger)) {
-            return $logger;
+        if ($logger === null || (! $logger->isRunning() && ! $this->isWindingDownAfterCancel($logger))) {
+            return null;
         }
 
-        return null;
+        return $logger;
     }
 
     /** A cancelled deploy makes every command throw until it has finished or its process is gone. */

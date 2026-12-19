@@ -26,8 +26,8 @@ server {
         default_type text/plain;
     }
 @endif
-    # Never served: the per-domain PHP settings, and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
-    location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
+    # Never served: the per-domain PHP settings, .htaccess/.htpasswd (nginx does not read them, so nothing else denies them), and logs, database dumps, backups, editor leftovers, .env files and VCS folders left in the document root.
+    location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.ht[^/]*|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
         return 404;
     }
     location ^~ /phpmyadmin {
@@ -131,7 +131,7 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
-        location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
+        location ~* (?:\.(?:log|sql|bak|save|orig|swp|swo)|\.sql\.[^/]+|/wp-config\.php[^/]+|[^/]~|/\.user\.ini|/\.ht[^/]*|/\.env(?:[._-][^/]*)?|/\.(?:git|svn|hg)(?:/.*)?)\.*$ {
             return 404;
         }
         location ^~ /phpmyadmin {

@@ -34,8 +34,9 @@ final class ProjectFiles
     }
 
     /**
-     * Access-control directives the webserver of the project's PHP sites will ignore in the `.htaccess` at $path, as
-     * warnings for the write that stored them; empty for any other file or webserver.
+     * Directives in the `.htaccess` at $path that the webserver of the project's PHP sites ignores (access control on
+     * OpenLiteSpeed) or fails on (mod_php's on Apache), as warnings for the write that stored them; empty for any
+     * other file or webserver.
      *
      * @return list<string>
      */
@@ -52,7 +53,10 @@ final class ProjectFiles
             return [];
         }
 
-        return HtaccessAccessControl::warnings($user, $path, $contents, $webserver);
+        return [
+            ...HtaccessAccessControl::warnings($user, $path, $contents, $webserver),
+            ...HtaccessPhpDirectives::warnings($user, $path, $contents, $webserver),
+        ];
     }
 
     /**

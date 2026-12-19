@@ -435,6 +435,7 @@ abstract class ApiTool extends Tool
     /**
      * For a tool that pages by `limit`: a page size that fits, sized from this
      * one, and the `after_id` cursor to send again, since nothing of this page was.
+     * Sized from the rows the page held: scaled from a limit above them, it would not fit either.
      * Null when the page cannot get smaller.
      *
      * @param array<string, mixed> $input
@@ -445,7 +446,6 @@ abstract class ApiTool extends Tool
             return null;
         }
         $limit = is_numeric($input[self::PAGE_LIMIT] ?? null) ? (int) $input[self::PAGE_LIMIT] : null;
-        // Sized from the rows the page held: scaled from a limit above them, the suggestion would not fit either.
         $rows = self::rowsReturned($body);
         $held = $limit === null || $rows === null ? $limit : min($limit, $rows);
         if ($held !== null && $held <= 1) {
@@ -817,6 +817,7 @@ abstract class ApiTool extends Tool
      * REMOTE_ADDR is the caller's, not 127.0.0.1: the firewall checks a deny against it.
      * The scheme and host are the ones the MCP call came in on, so the links and
      * `meta.path` an endpoint answers with are the ones REST gives, not http://localhost.
+     * Blanks and whitespace reach the endpoint as REST gives them, so its rules do not skip them.
      *
      * @param array<string, mixed> $input
      * @param array<string, mixed> $files
@@ -838,7 +839,6 @@ abstract class ApiTool extends Tool
             $sub->setJson($sub->request);
         }
 
-        // The endpoint reads `""` and whitespace as REST gives them, where a blank skips its `integer` and `array` rules.
         return BlankArguments::inRequest($sub);
     }
 

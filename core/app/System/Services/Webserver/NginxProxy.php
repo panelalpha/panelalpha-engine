@@ -1143,7 +1143,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             'id' => $rule['id'],
             'listen_port' => $rule['listen_port'],
             'listen_ip' => $rule['listen_ip'],
-            'server_names' => [$rule['server_name'] ?? '_'],
+            'server_names' => [($rule['server_name'] ?? '') ?: '_'],
             'upstream_host' => $rule['upstream_host'],
             'upstream_port' => $rule['upstream_port'],
             'upstream_protocol' => $rule['upstream_protocol'],

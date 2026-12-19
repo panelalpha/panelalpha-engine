@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\BlanksAsRestSendsThem;
 use App\Rules\ListenIp;
 use App\Rules\ProxyServerName;
 use App\Rules\UpstreamHost;
@@ -11,9 +12,20 @@ use Illuminate\Validation\Rule;
 
 class ProxyRuleStoreRequest extends FormRequest
 {
+    use BlanksAsRestSendsThem;
+
     public function authorize(): bool
     {
         return true;
+    }
+
+    /**
+     * A blank server_name must be null, rendered `server_name _;`: as `""` it renders `server_name ;`, which nginx
+     * refuses for every site on the host.
+     */
+    protected function prepareForValidation(): void
+    {
+        $this->blanksAsRestSendsThem('owner_scope', 'username', 'transport', 'listen_ip', 'server_name', 'upstream_host', 'upstream_protocol');
     }
 
     /**

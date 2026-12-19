@@ -2,15 +2,24 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\BlanksAsRestSendsThem;
 use App\Rules\UpstreamHost;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class ProxyRuleUpdateRequest extends FormRequest
 {
+    use BlanksAsRestSendsThem;
+
     public function authorize(): bool
     {
         return true;
+    }
+
+    /** A blank upstream_host must be null, which keeps the rule's own; as `""` it would be stored and rendered. */
+    protected function prepareForValidation(): void
+    {
+        $this->blanksAsRestSendsThem('upstream_host', 'upstream_protocol');
     }
 
     /**

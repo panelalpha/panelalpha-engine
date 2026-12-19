@@ -29,9 +29,9 @@ class PagedSearchTools extends SearchTools
         ];
     }
 
+    /** Blanks are read as omitted: `integer` skips a blank limit, and (int) reads it as a page of no tools that "has more". */
     public function handle(Request $request): Response
     {
-        // `integer` skips a blank limit, which (int) reads as 0: a page of no tools that "has more" at the same offset.
         $request = new Request(BlankArguments::asNull($request->all()), $request->meta(), $request->uri());
         $request->validate([
             'query' => ['nullable', 'string', 'max:4096'],

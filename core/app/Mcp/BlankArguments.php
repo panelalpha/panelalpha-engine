@@ -15,6 +15,8 @@ use Illuminate\Support\Str;
 final class BlankArguments
 {
     /**
+     * A string holding a NUL is left as it is, as TrimStrings leaves it, so a rule refuses it instead of storing it cut.
+     *
      * @param  array<array-key, mixed>  $arguments
      * @return array<array-key, mixed>
      */
@@ -24,7 +26,6 @@ final class BlankArguments
             if (is_array($value)) {
                 $arguments[$key] = self::asNull($value);
             } elseif (is_string($value) && ! str_contains($value, "\0")) {
-                // A NUL is left in, as TrimStrings leaves it, so a rule refuses the value instead of storing it cut.
                 $trimmed = Str::trim($value);
                 $arguments[$key] = $trimmed === '' ? null : $trimmed;
             }

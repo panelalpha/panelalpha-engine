@@ -744,7 +744,6 @@ abstract class AbstractWebserver implements WebserverInterface
 
     public function deleteDomainLogsDir(string $domainName): void
     {
-        // For a blank or path-like name the tree is the logs folder of every domain, or one outside it.
         if (! self::isOneDomainName($domainName)) {
             Log::warning('Not removing the webserver logs of a domain named '.json_encode($domainName).': it is no single folder name.');
 
@@ -755,6 +754,7 @@ abstract class AbstractWebserver implements WebserverInterface
         $this->system->runProcess(Privileged::files()->removeTree("{$dir}/{$domainName}"));
     }
 
+    /** A blank or path-like name would make the tree the logs folder of every domain, or one outside it. */
     private static function isOneDomainName(string $name): bool
     {
         return trim($name) !== '' && $name !== '.' && $name !== '..' && strpbrk($name, "/\\\0") === false;

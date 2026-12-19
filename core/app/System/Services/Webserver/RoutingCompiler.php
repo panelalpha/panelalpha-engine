@@ -232,15 +232,20 @@ class RoutingCompiler
         return $filteredHttpRules;
     }
 
-    /** @psalm-return HttpRule */
+    /**
+     * A blank server name or listen address (a `""` stored through MCP) is none: written as is it renders
+     * `server_name ;` or `listen :port;`, and nginx refuses the configuration of every site on the host.
+     *
+     * @psalm-return HttpRule
+     */
     private function persistedHttpRule(ProxyRule $persistedRule): array
     {
         return [
             'id' => $persistedRule->id,
             'transport' => $persistedRule->transport,
-            'listen_ip' => $persistedRule->listen_ip ?? '*',
+            'listen_ip' => $persistedRule->listen_ip ?: '*',
             'listen_port' => $persistedRule->listen_port,
-            'server_name' => $persistedRule->server_name ?? '_',
+            'server_name' => $persistedRule->server_name ?: '_',
             'server_names' => [],
             'upstream_host' => $persistedRule->upstream_host,
             'upstream_port' => $persistedRule->upstream_port,
@@ -251,7 +256,7 @@ class RoutingCompiler
             'user' => $persistedRule->username ?? '',
             'domain' => $persistedRule->user?->domain ?? '',
             'is_generated' => $persistedRule->is_generated,
-            'conflict_key' => $this->buildConflictKey($persistedRule->transport, $persistedRule->listen_ip ?? '*', $persistedRule->listen_port, null),
+            'conflict_key' => $this->buildConflictKey($persistedRule->transport, $persistedRule->listen_ip ?: '*', $persistedRule->listen_port, null),
         ];
     }
 
@@ -261,7 +266,7 @@ class RoutingCompiler
         return [
             'id' => $persistedRule->id,
             'transport' => $persistedRule->transport,
-            'listen_ip' => $persistedRule->listen_ip ?? '*',
+            'listen_ip' => $persistedRule->listen_ip ?: '*',
             'listen_port' => $persistedRule->listen_port,
             'upstream_host' => $persistedRule->upstream_host,
             'upstream_port' => $persistedRule->upstream_port,

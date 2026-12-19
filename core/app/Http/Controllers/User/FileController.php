@@ -720,9 +720,9 @@ class FileController extends Controller
             ),
         )),
         responses: [
-            new OA\Response(response: 200, description: 'File uploaded. A .htaccess on a host whose PHP sites OpenLiteSpeed serves also answers warnings: its access-control directives (AuthType, Require, Order/Deny/Allow, Satisfy) are ignored there, so they protect nothing.', content: new OA\JsonContent(properties: [
+            new OA\Response(response: 200, description: 'File uploaded. A .htaccess on a host whose PHP sites OpenLiteSpeed serves also answers warnings: its access-control directives (AuthType, Require, Order/Deny/Allow, Satisfy) are ignored there, so they protect nothing. Where Apache serves them, a .htaccess with php_value, php_flag, php_admin_value or php_admin_flag answers warnings too: Apache runs PHP through PHP-FPM, so those lines give the site HTTP 500.', content: new OA\JsonContent(properties: [
                 new OA\Property(property: 'success', type: 'boolean', example: true),
-                new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when the stored .htaccess holds directives the webserver ignores.'),
+                new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when the stored .htaccess holds directives the webserver ignores or cannot run.'),
             ])),
             new OA\Response(response: 422, description: 'The project cannot write to path, or the part\'s file name has a folder part (problems[].code file_name_changed) or is not UTF-8 (file_name_not_utf8)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
@@ -877,9 +877,9 @@ class FileController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'File written. A .htaccess on a host whose PHP sites OpenLiteSpeed serves also answers warnings: its access-control directives (AuthType, Require, Order/Deny/Allow, Satisfy) are ignored there, so they protect nothing.', content: new OA\JsonContent(properties: [
+            new OA\Response(response: 200, description: 'File written. A .htaccess on a host whose PHP sites OpenLiteSpeed serves also answers warnings: its access-control directives (AuthType, Require, Order/Deny/Allow, Satisfy) are ignored there, so they protect nothing. Where Apache serves them, a .htaccess with php_value, php_flag, php_admin_value or php_admin_flag answers warnings too: Apache runs PHP through PHP-FPM, so those lines give the site HTTP 500.', content: new OA\JsonContent(properties: [
                 new OA\Property(property: 'success', type: 'boolean', example: true),
-                new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when the stored .htaccess holds directives the webserver ignores.'),
+                new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when the stored .htaccess holds directives the webserver ignores or cannot run.'),
             ])),
             new OA\Response(response: 422, description: 'The project cannot write to the folder of path, or a folder of path is missing and cannot be created (problems[].code folder_missing, naming it in folder)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],

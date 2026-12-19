@@ -351,8 +351,9 @@ php_site_probe() {
     for vhost in "$ENGINE_DIR"/webserver-config/nginx-proxy/vhosts/*.conf; do
         [ -f "$vhost" ] || continue
         grep -qF "$upstream" "$vhost" || continue
-        # A suspended account's page answers 503 on purpose.
+        # A suspended account's page, and a site in maintenance mode, answer 503 on purpose.
         grep -q 'account-suspended' "$vhost" && continue
+        grep -qF 'set $pa_maintenance_block 1;' "$vhost" && continue
         printf '%s %s\n' "$(basename "$vhost" .conf)" \
             "$(sed -n 's/^[[:space:]]*listen[[:space:]]\{1,\}\([0-9.]\{7,\}\):80[;[:space:]].*/\1/p' "$vhost" | head -n1)"
         return 0

@@ -89,6 +89,22 @@ class NeverServedRuleTest extends TestCase
         }
     }
 
+    /** nginx reads no .htaccess, and nothing else in its vhost denies it, so the rule must: the others deny .ht* themselves. */
+    public function test_nginx_never_serves_htaccess_or_htpasswd(): void
+    {
+        $patterns = self::patternsIn('virtualHost-nginx.blade.php');
+        $this->assertCount(2, $patterns, 'the plain and the TLS server both carry the rule');
+
+        foreach ($patterns as $pattern) {
+            foreach (['/.htaccess', '/.htpasswd', '/.htgroups', '/blog/.htaccess', '/.HTACCESS', '/.htaccess.', '/protected/.htpasswd'] as $path) {
+                $this->assertSame(1, preg_match($pattern, $path), "{$pattern} serves {$path}");
+            }
+            foreach (['/index.html', '/page.htm', '/html/', '/htaccess-guide/', '/docs/ht.txt', '/.well-known/acme-challenge/ht-token'] as $path) {
+                $this->assertSame(0, preg_match($pattern, $path), "{$pattern} refuses {$path}");
+            }
+        }
+    }
+
     /** @return list<string> each never-served rule of $template, as a case-insensitive PCRE */
     private static function patternsIn(string $template): array
     {
