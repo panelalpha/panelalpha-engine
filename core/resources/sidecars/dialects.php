@@ -104,8 +104,10 @@ return [
                 'timeout' => '5s',
                 'retries' => 15,
                 // The app waits for `healthy`, so a first boot
-                // that initialises the datadir must not be counted as failing.
-                'start_period' => '60s',
+                // that initialises the datadir and runs the repository's
+                // init scripts must not be counted as failing
+                // (as ServiceHardener gives a datastore).
+                'start_period' => '300s',
             ],
         ],
         'aliases' => [

@@ -504,7 +504,8 @@ class UserComposeStrategy
                 $logger?->info("Removed ulimits.memlock from service {$name}: an account cannot raise its locked-memory limit");
             }
             if (is_array($service) && ServiceHardener::needsStartPeriodUnderCap($service)) {
-                $logger?->info("Gave {$name}'s healthcheck a 60s start period: its CPU is capped and the check allows no slow start");
+                $period = ServiceHardener::startPeriodUnderCap((string) $name, $service);
+                $logger?->info("Gave {$name}'s healthcheck a {$period} start period: its CPU is capped and the check allows no slow start");
             }
             if (is_array($service) && MysqlPingOverTcp::test($service['healthcheck']['test'] ?? null) !== null) {
                 $logger?->info("Made {$name}'s healthcheck ping the database over TCP: the socket also answers the temporary server MySQL runs while it initialises");

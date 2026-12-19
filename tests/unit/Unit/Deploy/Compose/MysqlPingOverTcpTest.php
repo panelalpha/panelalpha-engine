@@ -92,7 +92,7 @@ class MysqlPingOverTcpTest extends TestCase
         $this->assertSame(['healthcheck' => ['disable' => true]], MysqlPingOverTcp::apply(['healthcheck' => ['disable' => true]]));
     }
 
-    /** The hardened myfin `db`: TCP ping, and the start period it got before is still there. */
+    /** The hardened myfin `db`: TCP ping, and a start period long enough for MySQL's first boot under the cap. */
     public function test_the_hardener_pings_myfin_s_database_over_tcp(): void
     {
         $db = ServiceHardener::harden('db', [
@@ -101,6 +101,6 @@ class MysqlPingOverTcpTest extends TestCase
         ]);
 
         $this->assertSame(['CMD', 'mysqladmin', '-h'.TestNetwork::LOOPBACK, 'ping', '--silent'], $db['healthcheck']['test']);
-        $this->assertSame('60s', $db['healthcheck']['start_period']);
+        $this->assertSame('300s', $db['healthcheck']['start_period']);
     }
 }

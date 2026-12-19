@@ -112,6 +112,14 @@ final class ServiceHardener
     /** Grace a CPU-capped service's own healthcheck gets when its author gave none. */
     private const CAPPED_START_PERIOD = '60s';
 
+    /**
+     * The same grace for a datastore, whose first boot initialises its data directory and runs the repository's init
+     * scripts on a temporary server the TCP check ({@see MysqlPingOverTcp}) rightly ignores. Under the 0.5 CPU cap on
+     * slow storage that took over 100 s for a MySQL 8.0 with a 790 KB schema (freeitsm), past 60 s and the retries
+     * after it. A check that passes earlier still ends the start period at once, so a healthy start waits no longer.
+     */
+    private const DATASTORE_START_PERIOD = '300s';
+
     /** `localhost` as the host of a URL: `http://localhost:7700/health`, never `localhost.localdomain`. */
     private const LOCALHOST_URL_HOST = '#(?<=://)localhost(?=[:/?\s]|$)#i';
 
@@ -1692,7 +1700,7 @@ final class ServiceHardener
         $service = self::withCpuQuotaAsCpus($service);
         if (! $systemProject && ! isset($service['cpus']) && ! isset($service['cpu_count'])) {
             if (self::needsStartPeriodUnderCap($service)) {
-                $service['healthcheck']['start_period'] = self::CAPPED_START_PERIOD;
+                $service['healthcheck']['start_period'] = self::startPeriodUnderCap($name, $service);
             }
             $service['cpus'] = self::isDatabase($name, $service) ? self::DATABASE_CPUS : self::APPLICATION_CPUS;
         }
@@ -1796,6 +1804,16 @@ final class ServiceHardener
         $test = $check['test'] ?? null;
 
         return ! empty($test) && strtoupper(is_array($test) ? (string) ($test[0] ?? '') : (string) $test) !== 'NONE';
+    }
+
+    /**
+     * The start period {@see needsStartPeriodUnderCap()} gives the service: a datastore's covers its first boot.
+     *
+     * @param  array<string, mixed>  $service
+     */
+    public static function startPeriodUnderCap(string $name, array $service): string
+    {
+        return self::isDatabase($name, $service) ? self::DATASTORE_START_PERIOD : self::CAPPED_START_PERIOD;
     }
 
     /**

@@ -802,8 +802,13 @@ class ServiceHardenerTest extends TestCase
         $check = ['test' => ['CMD', 'nc', '-z', 'localhost', '5672'], 'interval' => '5s', 'timeout' => '15s', 'retries' => 1];
         $rabbit = ServiceHardener::harden('rabbitmq', ['image' => 'chat21/chat21-rabbitmq', 'ports' => ['5672:5672'], 'healthcheck' => $check]);
         $this->assertSame('0.50', $rabbit['cpus']);
-        $this->assertSame('60s', $rabbit['healthcheck']['start_period']);
+        $this->assertSame('300s', $rabbit['healthcheck']['start_period']);
         $this->assertSame(1, $rabbit['healthcheck']['retries']);
+
+        // An application gets 60 s; only a datastore's first boot (data directory, init scripts) needs 300.
+        $app = ServiceHardener::harden('api', ['image' => 'acme/api', 'healthcheck' => $check]);
+        $this->assertSame('0.75', $app['cpus']);
+        $this->assertSame('60s', $app['healthcheck']['start_period']);
 
         // The author's own start period, CPU setting or disabled check is left alone.
         $own = ServiceHardener::harden('mongo', ['image' => 'mongo:7', 'healthcheck' => $check + ['start_period' => '20s']]);
