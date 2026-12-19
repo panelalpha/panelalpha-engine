@@ -262,7 +262,9 @@ final class MailDnsRecords
 
         return match ($spf->includes($domain, $include)) {
             true => self::outcome('ok', $found, null),
-            false => self::outcome('wrong', $found, "The record does not include:{$include}, so mail through the relay fails SPF."),
+            false => self::outcome('wrong', $found, $spf->reason() === ''
+                ? "The record does not include:{$include}, so mail through the relay fails SPF."
+                : "Mail through the relay does not pass SPF: {$spf->reason()}."),
             null => self::outcome('unknown', $found, 'A lookup for one of the records it includes failed.'),
         };
     }
@@ -286,7 +288,8 @@ final class MailDnsRecords
             return self::outcome('missing', [], "{$host} publishes no DKIM key.");
         }
         foreach ($found as $value) {
-            if (preg_match('/(?:^|;)\s*p=([^;\s]+)/', $value) === 1) {
+            // RFC 6376 3.2 allows whitespace around the = of a tag.
+            if (preg_match('/(?:^|;)\s*p\s*=\s*([^;\s]+)/', $value) === 1) {
                 return self::outcome('ok', $found, null);
             }
         }
@@ -320,6 +323,10 @@ final class MailDnsRecords
             }
             if (count($found) > 1) {
                 return self::outcome('wrong', $found, "_dmarc.{$name} publishes more than one DMARC record, so receivers ignore them all.");
+            }
+            // RFC 7489 6.3: p= is required; without a valid one receivers apply no policy.
+            if (preg_match('/;\s*p\s*=\s*(none|quarantine|reject)\s*(;|$)/i', $found[0]) !== 1) {
+                return self::outcome('wrong', $found, "_dmarc.{$name} has no valid policy tag (p=none, quarantine or reject), so receivers apply no DMARC policy.");
             }
 
             return self::outcome('ok', $found, null);

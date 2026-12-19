@@ -247,6 +247,17 @@ final class RootEngineServices
         return $this->root(__FUNCTION__, [$email]);
     }
 
+    /**
+     * `getent ahosts $host` in the mail container: what Exim, on the host's network and with the host's /etc/hosts,
+     * connects to for that name.
+     *
+     * @return list<string>
+     */
+    public function eximResolveHost(string $host): array
+    {
+        return $this->root(__FUNCTION__, [$host]);
+    }
+
     /** @return list<string> */
     public function sftpSyncLogins(): array
     {

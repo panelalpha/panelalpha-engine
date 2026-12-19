@@ -210,7 +210,7 @@ class EximConfigInputTest extends TestCase
         $needs = [
             'sendgrid' => ['sendgrid_api_token' => 'sg-token'],
             'mailchannels' => ['mailchannels_username' => 'acct', 'mailchannels_password' => 'secret'],
-            'amazon_ses' => ['amazon_ses_smtp_endpoint' => 'email-smtp.eu-west-1.amazonaws.com', 'amazon_ses_smtp_username' => 'AKIA', 'amazon_ses_smtp_password' => 'secret'],
+            'amazon_ses' => ['amazon_ses_smtp_endpoint' => 'email-smtp.eu-west-1.amazonaws.com', 'amazon_ses_starttls_port' => '587', 'amazon_ses_smtp_username' => 'AKIA', 'amazon_ses_smtp_password' => 'secret'],
         ];
         foreach ([...MailDnsRecords::RELAYS, '', null] as $provider) {
             $errors = $this->putJson('/api/system/exim-config', ['smarthost_provider' => $provider, ...($needs[(string) $provider] ?? []), 'smtp_implicit_tls' => 'not a boolean'])
@@ -309,7 +309,7 @@ class EximConfigInputTest extends TestCase
     {
         Setting::set('exim', '{"smarthost_provider":"sendgrid","sendgrid_api_token":"stored-token"}');
         foreach ([
-            ['smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.com'],
+            ['smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.com', 'smtp_port' => '587'],
             ['smarthost_provider' => 'sendgrid'],
             ['smarthost_provider' => ''],
         ] as $body) {
@@ -384,14 +384,15 @@ class EximConfigInputTest extends TestCase
         $data = $answer->invoke(null, [
             'smarthost_provider' => 'smtp',
             'smtp_username' => 'resolved-user',
-            'smtp_password' => 'resolved-secret',
+            'smtp_password' => null,
+            'smtp_password_set' => true,
         ], [
             'smtp_username' => 'plain-user',
             'smtp_password' => 'vault:12',
         ]);
 
-        $this->assertSame(['smarthost_provider' => 'smtp', 'smtp_username' => 'plain-user', 'smtp_password' => 'vault:12'], $data);
-        $this->assertStringNotContainsString('resolved-secret', (string) json_encode($data));
+        $this->assertSame(['smarthost_provider' => 'smtp', 'smtp_username' => 'plain-user', 'smtp_password' => 'vault:12', 'smtp_password_set' => true], $data);
+        $this->assertStringNotContainsString('resolved-user', (string) json_encode($data));
     }
 
     /** @return array<string, array{string}> */

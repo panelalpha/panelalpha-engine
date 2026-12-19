@@ -41,15 +41,16 @@ trait ValidatesEximConfig
 
     /**
      * What each relay cannot send without: the smarthost route and passwd.client are built from these
-     * ({@see Exim::smarthostRoute()}, `smarthostLogin()`).
+     * ({@see Exim::smarthostRoute()}, `smarthostLogin()`). The route always carries a port, so one left out gave Exim
+     * `host::` and every message deferred.
      *
      * @var array<string, list<string>>
      */
     private const RELAY_NEEDS = [
         'sendgrid' => ['sendgrid_api_token'],
         'mailchannels' => ['mailchannels_username', 'mailchannels_password'],
-        'amazon_ses' => ['amazon_ses_smtp_endpoint', 'amazon_ses_smtp_username', 'amazon_ses_smtp_password'],
-        'smtp' => ['smtp_host'],
+        'amazon_ses' => ['amazon_ses_smtp_endpoint', 'amazon_ses_starttls_port', 'amazon_ses_smtp_username', 'amazon_ses_smtp_password'],
+        'smtp' => ['smtp_host', 'smtp_port'],
     ];
 
     /**

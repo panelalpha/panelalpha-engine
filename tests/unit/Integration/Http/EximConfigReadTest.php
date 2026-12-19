@@ -25,6 +25,7 @@ class EximConfigReadTest extends TestCase
         Setting::set('exim', json_encode([
             'smarthost_provider' => 'smtp',
             'smtp_host' => 'smtp.example.com',
+            'smtp_port' => '587',
             'smtp_username' => 'mailer',
             'smtp_password' => 'hunter2',
             'mailchannels_password' => 'mc-secret',
@@ -127,6 +128,16 @@ class EximConfigReadTest extends TestCase
         $saved = $this->putJson('/api/system/exim-config', ['clear_secrets' => ['smtp_password']])->assertOk()->json('data');
 
         $this->assertSame(['smtp_password' => null], $saved);
+    }
+
+    /** Stored as "1" or "", the flag was answered as that string though the API documents a nullable boolean. */
+    public function test_implicit_tls_is_answered_as_a_boolean_by_the_read_and_the_save(): void
+    {
+        $this->assertFalse($this->getJson('/api/system/exim-config')->json('data.smtp_implicit_tls'));
+
+        $this->withoutRebuildingExim();
+        $this->assertTrue($this->putJson('/api/system/exim-config', ['smtp_implicit_tls' => true])->assertOk()->json('data.smtp_implicit_tls'));
+        $this->assertTrue($this->getJson('/api/system/exim-config')->json('data.smtp_implicit_tls'));
     }
 
     private function withoutRebuildingExim(): void

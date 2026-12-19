@@ -1047,7 +1047,7 @@ class SystemController extends Controller
         path: '/system/exim-config',
         summary: 'Get Exim mail server configuration',
         description: 'A stored password or API token (sendgrid_api_token, mailchannels_password, amazon_ses_smtp_password, smtp_password) is never returned: '
-            .'it is null, and `<field>_set` says whether one is stored. Sending this answer back to PUT keeps them; PUT `clear_secrets` clears one.',
+            .'it is null, and `<field>_set` says whether one is stored. Sending this answer back to PUT keeps them; PUT `clear_secrets` clears one. smtp_implicit_tls is a boolean.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
         responses: [
@@ -1089,6 +1089,10 @@ class SystemController extends Controller
                 new OA\Property(property: 'smtp_password', type: 'string', nullable: true),
                 new OA\Property(property: 'smtp_implicit_tls', type: 'boolean', nullable: true),
                 new OA\Property(property: 'sender_domain', type: 'string', nullable: true),
+                new OA\Property(property: 'sendgrid_api_token_set', type: 'boolean', nullable: true, description: 'Ignored: the flag GET answers, accepted so that answer can be sent back as it is.'),
+                new OA\Property(property: 'mailchannels_password_set', type: 'boolean', nullable: true, description: 'Ignored: the flag GET answers, accepted so that answer can be sent back as it is.'),
+                new OA\Property(property: 'amazon_ses_smtp_password_set', type: 'boolean', nullable: true, description: 'Ignored: the flag GET answers, accepted so that answer can be sent back as it is.'),
+                new OA\Property(property: 'smtp_password_set', type: 'boolean', nullable: true, description: 'Ignored: the flag GET answers, accepted so that answer can be sent back as it is.'),
                 new OA\Property(
                     property: 'clear_secrets',
                     type: 'array',
@@ -1099,43 +1103,39 @@ class SystemController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'Config updated', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'Config updated: the saved fields as stored. A save with no field (`{}`) changes nothing and answers the whole stored config, as GET does', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
             new OA\Response(response: 409, description: 'exim_config_busy: another mail configuration change was still being applied after 30 seconds; nothing was saved', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error: a host that is not a hostname or an IP, a relay host on loopback, link-local or the unspecified address, a port that is not 1-65535 or is one of the engine\'s own, a `vault:` reference for a username', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error: a host that is not a hostname or an IP, a relay host on loopback, link-local or the unspecified address, a port that is not 1-65535 or is one of the engine\'s own, a `vault:` reference for a username or a username with a colon', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function updateEximConfig(EximConfigUpdateRequest $request, System $system): JsonResponse
     {
-        $params = $request->config();
-
-        $system->exim()->updateEximConfig($params);
+        $saved = $system->exim()->updateEximConfig($request->config());
 
         return new JsonResponse([
-            'data' => self::eximConfigAnswer($params, $request->sentCredentials()),
+            'data' => self::eximConfigAnswer($saved, $request->sentCredentials()),
         ]);
     }
 
     /**
-     * The saved fields as stored, which is what GET answers, with each credential as the caller sent it,
-     * so a `vault:<key>` is answered as the reference and never as its secret.
+     * The saved fields as stored, with each credential as the caller sent it, so a `vault:<key>` is answered as the
+     * reference and never as its secret.
      *
-     * @param  array<string, mixed>  $saved
+     * @param  array<string, mixed>  $stored
      * @param  array<string, mixed>  $sent
      * @return array<string, mixed>
      */
-    private static function eximConfigAnswer(array $saved, array $sent): array
+    private static function eximConfigAnswer(array $stored, array $sent): array
     {
-        $stored = array_intersect_key(EximConfigSecrets::masked(Setting::getEximConfig()), $saved);
-
-        return array_replace($stored, array_intersect_key($sent, $saved));
+        return array_replace($stored, array_intersect_key($sent, $stored));
     }
 
     #[OA\Post(
         path: '/system/exim-send-test-email',
         summary: 'Send a test email via Exim',
-        description: 'exit_code 0 only means Exim accepted the message. status says what happened to it: delivered, discarded (dropped on purpose, as mail to the name the engine sends as is: nobody received it), deferred (still queued; Exim retries it), failed (bounced), not_sent (Exim did not take it) or unknown; reason is the Exim log line for a discard, a deferral or a bounce. '
+        description: 'exit_code 0 only means Exim accepted the message. status says what happened to it: delivered, delivered_unencrypted (delivered in plain text after STARTTLS to the relay failed, the TLS failure in reason), discarded (dropped on purpose, as mail to the name the engine sends as is: nobody received it), deferred (still queued; Exim retries it), failed (bounced, or the relay refused the login: reason is its 5xx answer), not_sent (Exim did not take it) or unknown; reason is the Exim log line for a discard, a deferral or a bounce. '
             .'A `config` is used for this send only: it is merged over the stored mail config and applied for the send, and the stored config is applied again afterwards; nothing is saved. Omit it to test the settings already stored. '
             .'A relay on loopback, link-local or the unspecified address, or on one of the engine\'s own ports, is refused, and a peer that does not answer as an SMTP server is not quoted.',
         security: [['bearerAuth' => []]],

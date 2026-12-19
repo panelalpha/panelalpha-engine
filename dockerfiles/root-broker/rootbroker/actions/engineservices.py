@@ -273,6 +273,8 @@ def operand_matching(pattern, kind):
 
 
 email = operand_matching(r'\S+@[^\s@]+', 'email address')
+# A name or address getent may resolve: hostname characters, never an option.
+host_name = operand_matching(r'[A-Za-z0-9_:\[\]](?:[A-Za-z0-9_.:\[\]-]{0,251}[A-Za-z0-9_.:\]])?', 'host name')
 url = operand_matching(r'https?://\S+', 'URL')
 
 
@@ -555,6 +557,8 @@ ACTIONS = {
     'eximUpdateConfig': fixed(MAIL, 'update-exim4.conf'),
     'eximRestart': fixed(MAIL, 'sh', '-c', EXIM_RESTART_SCRIPT),
     'eximSendTestEmail': in_service(MAIL, email, test_email),
+    # The mail container is on the host's network with the host's /etc/hosts, which core does not see.
+    'eximResolveHost': in_service(MAIL, host_name, lambda context, host: ['getent', 'ahosts', host]),
     'sftpSyncLogins': fixed(SFTP, 'bash', '/etc/sftp/sync-logins.sh'),
     'sftpKillSessions': in_service(SFTP, rest(sftp_login), sftp_kill),
     'ftpTouchPasswordFile': fixed(FTP, 'touch', '/etc/pureftpd/pureftpd.passwd'),

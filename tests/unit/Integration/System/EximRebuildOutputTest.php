@@ -91,7 +91,7 @@ class EximRebuildOutputTest extends TestCase
                 'smarthost',
                 'relay.example.net::465',
                 "*:relay:pw\n",
-                '1',
+                "REMOTE_SMTP_SMARTHOST_PROTOCOL = smtps\n",
             ],
             'unknown provider' => [
                 ['smarthost_provider' => 'postmark', 'smtp_username' => 'ignored', 'sender_domain' => 'example.com'],
@@ -110,7 +110,7 @@ class EximRebuildOutputTest extends TestCase
         string $type,
         string $smarthost,
         string $passwd,
-        string $implicitTls,
+        string $transport,
     ): void {
         $system = $this->system();
         $config = $this->config($config);
@@ -175,10 +175,7 @@ class EximRebuildOutputTest extends TestCase
             file_get_contents(dirname(base_path()) . '/templates/config/exim/panelalpha/acl-data'),
             file_get_contents("{$exim}/panelalpha/acl-data")
         );
-        $this->assertSame(
-            $implicitTls !== '' ? "REMOTE_SMTP_SMARTHOST_PROTOCOL = smtps\n" : '',
-            file_get_contents("{$exim}/transport.conf")
-        );
+        $this->assertSame($transport, file_get_contents("{$exim}/transport.conf"));
         $this->assertSame('', file_get_contents("{$exim}/router.conf"), 'no name under panelalpha.direct: no router');
         $this->assertSame(
             file_get_contents(dirname(base_path()) . '/templates/config/exim/main.conf'),

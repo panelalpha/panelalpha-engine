@@ -87,6 +87,7 @@
 {"name":"eximUpdateConfig","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","compose.eximUpdateConfig","--","/opt/panelalpha/shared-hosting/docker-compose.yml"]},
 {"name":"eximRestart","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","compose.eximRestart","--","/opt/panelalpha/shared-hosting/docker-compose.yml"]},
 {"name":"eximSendTestEmail","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","compose.eximSendTestEmail","--","/opt/panelalpha/shared-hosting/docker-compose.yml","o'brien+test@example.com"]},
+{"name":"eximResolveHost","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","compose.eximResolveHost","--","/opt/panelalpha/shared-hosting/docker-compose.yml","smtp.example.com"]},
 {"name":"sftpSyncLogins","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","compose.sftpSyncLogins","--","/opt/panelalpha/shared-hosting/docker-compose.yml"]},
 {"name":"sftpKillSessions","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","compose.sftpKillSessions","--","/opt/panelalpha/shared-hosting/docker-compose.yml","alice","bob_2"]},
 {"name":"ftpTouchPasswordFile","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","compose.ftpTouchPasswordFile","--","/opt/panelalpha/shared-hosting/docker-compose.yml"]},

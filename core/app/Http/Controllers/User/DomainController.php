@@ -7,6 +7,7 @@ use App\Exceptions\ProblemException;
 use App\Exceptions\WebserverConfigRejectedException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DomainInstallSslCertRequest;
+use App\Http\Requests\DomainMailDnsRequest;
 use App\Http\Requests\DomainRequestSslCertRequest;
 use App\Http\Requests\DomainStoreRequest;
 use App\Http\Requests\DomainUpdateRequest;
@@ -219,32 +220,15 @@ class DomainController extends Controller
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function mailDns(string $username, string $domain, Request $request): JsonResponse
+    public function mailDns(string $username, string $domain, DomainMailDnsRequest $request): JsonResponse
     {
         $user = $this->projectOr404($username);
 
         $name = $this->mailDomainOr404($user, $domain);
 
-        $selector = $this->dkimSelector($request);
-        $check = $request->query('check');
-        if ($check !== null && (! is_string($check) || filter_var($check, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === null)) {
-            throw ProblemException::one('check', 'check_boolean', 'The check field must be true or false.');
-        }
-        $check = $request->boolean('check');
-
         return new JsonResponse([
-            'data' => $this->mailDnsRecords($name, $selector, $check),
+            'data' => $this->mailDnsRecords($name, $request->dkimSelector(), $request->checked()),
         ]);
-    }
-
-    private function dkimSelector(Request $request): ?string
-    {
-        /** @var array{dkim_selector?: ?string} $params */
-        $params = $request->validate([
-            'dkim_selector' => ['sometimes', 'nullable', 'string', 'max:63', 'regex:/^[a-z0-9_]([a-z0-9_-]*[a-z0-9])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9])?)*$/iD'],
-        ]);
-
-        return isset($params['dkim_selector']) && $params['dkim_selector'] !== '' ? strtolower($params['dkim_selector']) : null;
     }
 
     /**

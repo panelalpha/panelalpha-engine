@@ -16,7 +16,8 @@ final class EximConfigSecrets
     ];
 
     /**
-     * The config with each hidden secret as null and a `<field>_set` flag saying whether one is stored.
+     * The config as a read answers it: each hidden secret as null and a `<field>_set` flag saying whether one is
+     * stored, and `smtp_implicit_tls` as the boolean the API documents (the settings store it as "1" or "").
      *
      * @param  array<string, string>  $config
      * @return array<string, mixed>
@@ -26,6 +27,9 @@ final class EximConfigSecrets
         foreach (self::HIDDEN_FIELDS as $field) {
             $config[$field.'_set'] = ($config[$field] ?? '') !== '';
             $config[$field] = null;
+        }
+        if (array_key_exists('smtp_implicit_tls', $config)) {
+            $config['smtp_implicit_tls'] = filter_var($config['smtp_implicit_tls'], FILTER_VALIDATE_BOOLEAN);
         }
 
         return $config;

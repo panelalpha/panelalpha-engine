@@ -296,6 +296,7 @@ class ExecTest(Scratch):
             ('compose.ftpAddUser', 'web@example.com', '1001', '1001', '/etc', ''),
             ('compose.ftpAddUser', 'web@example.com', '1001', '1001', '/home/ftpuser/../root', ''),
             ('compose.eximSendTestEmail', '-be@example.com'), ('compose.eximSendTestEmail', 'a@b.c\nBcc: x@y.z'),
+            ('compose.eximResolveHost', '-s'), ('compose.eximResolveHost', 'a b'), ('compose.eximResolveHost', 'a;id'),
             ('compose.lighthouseAudit', '--help', '', 'MAP a.test 1.2.3.4'),
             ('compose.lighthouseAudit', 'https://a.test/', '', 'MAP a.test 1.2.3.4" --x'), ('compose.lighthouseAudit', 'file:///etc/passwd', '', 'MAP a.test 1.2.3.4'),
             ('compose.modsecurityApacheCheck', '/etc'),

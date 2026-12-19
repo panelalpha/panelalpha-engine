@@ -37,4 +37,12 @@ class EximConfigSecretsTest extends TestCase
 
         $this->assertSame(['mailchannels_password' => 'new-secret', 'smtp_host' => ''], $kept);
     }
+
+    /** The settings store the flag as "1" or "", which a read answered as a string though the API documents a boolean. */
+    public function test_a_read_answers_implicit_tls_as_a_boolean(): void
+    {
+        $this->assertTrue(EximConfigSecrets::masked(['smtp_implicit_tls' => '1'])['smtp_implicit_tls']);
+        $this->assertFalse(EximConfigSecrets::masked(['smtp_implicit_tls' => ''])['smtp_implicit_tls']);
+        $this->assertArrayNotHasKey('smtp_implicit_tls', EximConfigSecrets::masked(['smtp_host' => 'smtp.example.com']));
+    }
 }

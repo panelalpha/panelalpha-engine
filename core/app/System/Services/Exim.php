@@ -7,6 +7,7 @@ use App\Lib\Deploy\Compose\ComposeEnvironment;
 use App\Lib\Deploy\Dind\TenantNetwork;
 use App\Lib\Domains\DomainAllocator;
 use App\Lib\Domains\DomainPlan;
+use App\Lib\Mail\EximConfigSecrets;
 use App\Lib\Mail\MailDnsRecords;
 use App\Lib\Mail\SenderDomainGate;
 use App\Models\Ipv4NatMap;
@@ -142,6 +143,11 @@ class Exim
      */
     private const FOREIGN_REPLY = '[not shown: the peer did not answer as an SMTP server]';
 
+    /** An item of Exim's `cmdlog:` line that is an SMTP command it sent or a reply code, with its pipelining mark. */
+    private const CMDLOG_ITEM = '/\A(?:\d{3}-?|EHLO|HELO|LHLO|STARTTLS|AUTH|MAIL|RCPT|DATA|BDAT|QUIT|RSET|NOOP|\.)[|+]?\z/';
+
+    private const CMDLOG_FOREIGN = '[not shown]';
+
     /** What Exim logs as the address of a message a router dropped on purpose. */
     private const BLACKHOLE = ':blackhole:';
 
@@ -156,16 +162,34 @@ class Exim
      * Stores the changed mail settings and applies them as one step, so what is stored is what Exim runs: a change
      * stored while another was being applied could otherwise be left unapplied, or merged over a value just replaced.
      *
+     * A save with no field writes nothing and answers the whole stored config.
+     *
      * @param  array<string, mixed>  $config
+     * @return array<string, mixed> the saved fields as stored, secrets masked
      *
      * @throws ProblemException 409 when another change holds the lock for longer than {@see CONFIG_LOCK_WAIT_SECONDS}
      */
-    public function updateEximConfig(array $config): void
+    public function updateEximConfig(array $config): array
     {
-        $this->whileConfigLocked(function () use ($config): void {
-            Setting::updateEximConfig($config);
-            $this->writeEximConfig();
-        });
+        if ($config !== []) {
+            $this->whileConfigLocked(function () use ($config): void {
+                Setting::updateEximConfig($config);
+                $this->writeEximConfig();
+            });
+        }
+
+        return self::storedFields($config);
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    private static function storedFields(array $config): array
+    {
+        $stored = EximConfigSecrets::masked(Setting::getEximConfig());
+
+        return $config === [] ? $stored : array_intersect_key($stored, $config);
     }
 
     /**
@@ -182,7 +206,12 @@ class Exim
     private function whileConfigLocked(callable $work): void
     {
         try {
-            Cache::lock(self::CONFIG_LOCK, self::CONFIG_LOCK_SECONDS)->block(self::CONFIG_LOCK_WAIT_SECONDS, $work);
+            Cache::lock(self::CONFIG_LOCK, self::CONFIG_LOCK_SECONDS)->block(self::CONFIG_LOCK_WAIT_SECONDS, function () use ($work): void {
+                // The settings this process read before it waited (the request's validation reads them) can predate
+                // the change that held the lock: merged over or written from, that copy undid the change.
+                Setting::flushCache();
+                $work();
+            });
         } catch (LockTimeoutException) {
             throw ProblemException::conflict('config', self::CONFIG_BUSY,
                 'Another change to the mail configuration is still being applied. Try again when it has finished.');
@@ -345,16 +374,22 @@ class Exim
      */
     private function writeTransportConf(array $config): bool
     {
-        $transportPath = $this->system->engineDirPath().'/config/exim/transport.conf';
-        $transportTemplatePath = $this->system->engineDirPath().'/templates/config/exim-transport.blade.php';
-        $transportTemplate = $this->system->filesystem()->fileGetContents($transportTemplatePath);
+        return $this->installIfChanged($this->system->engineDirPath().'/config/exim/transport.conf', $this->transportConf($config));
+    }
 
-        $templateVars = [
-            'smtp_implicit_tls' => ! empty($config['smtp_implicit_tls']),
-        ];
-        $transport = Blade::render($transportTemplate, $templateVars);
+    /**
+     * The smarthost transport's options for $config (conf.d/transport/20_panelalpha_transport). Implicit TLS belongs to
+     * the smtp relay only: applied to SendGrid, MailChannels or SES it sent a TLS handshake to their STARTTLS port.
+     *
+     * @param  array<string, string>  $config
+     */
+    public function transportConf(array $config): string
+    {
+        $template = $this->system->filesystem()->fileGetContents($this->system->engineDirPath().'/templates/config/exim-transport.blade.php');
 
-        return $this->installIfChanged($transportPath, $transport);
+        return Blade::render($template, [
+            'smtp_implicit_tls' => $config['smarthost_provider'] === 'smtp' && ! empty($config['smtp_implicit_tls']),
+        ]);
     }
 
     /**
@@ -759,6 +794,29 @@ class Exim
             : null;
     }
 
+    /**
+     * The addresses $host resolves to in the mail container, which is on the host's network and reads the host's
+     * /etc/hosts: where Exim connects for that name. None when it does not resolve or cannot be asked.
+     *
+     * @return list<string>
+     */
+    public function mailServerAddresses(string $host): array
+    {
+        $process = $this->system->runProcess(Privileged::engineServices($this->system->composeFilePath())->eximResolveHost($host), [], 30);
+        if ($process->getExitCode() !== 0) {
+            return [];
+        }
+        $addresses = [];
+        foreach (preg_split('/\R/', $process->getOutput()) ?: [] as $line) {
+            $address = strtok(trim($line), " \t");
+            if (is_string($address) && filter_var($address, FILTER_VALIDATE_IP) !== false) {
+                $addresses[$address] = $address;
+            }
+        }
+
+        return array_values($addresses);
+    }
+
     private function senderMapPath(): string
     {
         return $this->system->engineDirPath().'/'.self::SENDER_MAP_DIR.'/'.self::SENDER_MAP_FILE;
@@ -766,11 +824,16 @@ class Exim
 
     /**
      * `dc_smarthost` for one host: `<host>::<port>`. Exim reads it as a colon-separated list, so an IPv6
-     * address goes in brackets with its colons doubled; written plain, `2001:db8::25` became host `2001`.
+     * address goes in brackets with its colons doubled; written plain, `2001:db8::25` became host `2001`. One written
+     * with a dotted IPv4 tail is written in hex groups: Exim could not parse `::ffff:0:192.0.2.5` and panicked.
      */
     public static function smarthost(string $host, string $port): string
     {
         if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            if (str_contains($host, '.')) {
+                $groups = unpack('n8', (string) inet_pton($host)) ?: [];
+                $host = implode(':', array_map('dechex', $groups));
+            }
             $host = '['.str_replace(':', '::', $host).']';
         }
 
@@ -1131,8 +1194,17 @@ class Exim
     private static function withoutForeignReplies(string $output): string
     {
         $output = (string) preg_replace('/^(\h*SMTP<<\h*+)(?!\d{3}(?:[ -]|$)).+$/m', '$1'.self::FOREIGN_REPLY, $output);
+        $output = (string) preg_replace('/(Malformed SMTP reply[^:\n]*):[^\n]*/', '$1: '.self::FOREIGN_REPLY, $output);
 
-        return (string) preg_replace('/(Malformed SMTP reply[^:\n]*):[^\n]*/', '$1: '.self::FOREIGN_REPLY, $output);
+        // Exim's `cmdlog:` line logs the first bytes of each reply too ('SSH-', 'HTTP'): only commands and codes are kept.
+        return (string) preg_replace_callback(
+            "/^(\\h*cmdlog: ')([^'\\n]*)'/m",
+            static fn (array $m): string => $m[1].implode(':', array_map(
+                static fn (string $item): string => preg_match(self::CMDLOG_ITEM, $item) === 1 ? $item : self::CMDLOG_FOREIGN,
+                explode(':', $m[2])
+            ))."'",
+            $output
+        );
     }
 
     private function testEmailResult(Process $process): array
@@ -1152,7 +1224,9 @@ class Exim
     /**
      * What happened to the message, read from the log lines `exim -v` prints. Exit code 0 only says exim
      * accepted it: a deferral (`==`) leaves it on the queue for a retry, and a bounce (`**`) exits 0 as well.
-     * A discard is logged as a delivery to `:blackhole:`, so it is told apart by that address.
+     * A discard is logged as a delivery to `:blackhole:`, so it is told apart by that address. A delivery after a failed
+     * STARTTLS that Exim retried in plain text is `delivered_unencrypted`, with the TLS failure as its reason, and a
+     * deferral after the relay refused the login with a 5xx is `failed`, with that refusal as its reason.
      *
      * @return array{status: string, delivered: bool, reason: ?string}
      */
@@ -1174,17 +1248,29 @@ class Exim
             $first[$flag] ??= trim($rest);
         }
 
+        $delivered = isset($first['=>']) || isset($first['->']);
+        $tls = [];
+        $login = [];
+        // Exim logs a failed STARTTLS it retried in plain text before the delivery line, which then looks clean.
+        $unencrypted = $delivered && preg_match('/^.*?(TLS session: .*delivering unencrypted to .*)$/m', $output, $tls) === 1;
+
+        // A relay that refuses the login (535) is often left by closing the connection when Exim tries its next
+        // authenticator, so the deferral names only the closed connection; the refusal is the earlier line.
+        $refusedLogin = preg_match('/^\h*(?:\d{4}-\d\d-\d\d [\d:.]+ (?:\[\d+\] )?(?:[\w-]+ )?)?(\w+ authenticator failed .*?\h5\d\d(?:[ -].*)?)$/m', $output, $login) === 1;
+
         [$status, $reason] = match (true) {
             isset($first['**']) => ['failed', $first['**']],
+            isset($first['==']) && $refusedLogin => ['failed', trim($login[1])],
             isset($first['==']) => ['deferred', $first['==']],
-            isset($first['=>']) || isset($first['->']) => ['delivered', null],
+            $unencrypted => ['delivered_unencrypted', trim($tls[1])],
+            $delivered => ['delivered', null],
             isset($first[self::BLACKHOLE]) => ['discarded', $first[self::BLACKHOLE]],
             default => [$exitCode === 0 ? 'unknown' : 'not_sent', null],
         };
 
         return [
             'status' => $status,
-            'delivered' => $status === 'delivered',
+            'delivered' => $status === 'delivered' || $status === 'delivered_unencrypted',
             'reason' => $reason,
         ];
     }

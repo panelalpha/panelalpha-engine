@@ -160,6 +160,7 @@ final class DockerBrokerCases
         yield 'eximUpdateConfig' => [fn () => $s()->eximUpdateConfig(), false];
         yield 'eximRestart' => [fn () => $s()->eximRestart(), false];
         yield 'eximSendTestEmail' => [fn () => $s()->eximSendTestEmail("o'brien+test@example.com"), false];
+        yield 'eximResolveHost' => [fn () => $s()->eximResolveHost('smtp.example.com'), false];
         yield 'sftpSyncLogins' => [fn () => $s()->sftpSyncLogins(), false];
         yield 'sftpKillSessions' => [fn () => $s()->sftpKillSessions($logins), false];
         yield 'ftpTouchPasswordFile' => [fn () => $s()->ftpTouchPasswordFile(), false];

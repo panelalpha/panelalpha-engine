@@ -60,43 +60,102 @@ final class SpfCheck
         return $this->reason;
     }
 
-    /** Whether the record at $domain reaches include:$target, through includes and redirects too; null when a lookup failed. */
+    /**
+     * Whether mail from $target's servers passes $domain's record through include:$target, reached through plain
+     * includes and redirects; null when a lookup failed. False leaves the why in reason() unless the include is
+     * simply absent. Lookups count up to the term that decides, where a receiver stops for the relay's mail; the
+     * relay's own record counts as its one include.
+     */
     public function includes(string $domain, string $target): ?bool
     {
         $this->lookups = 0;
+        $this->reason = '';
+        $domain = strtolower($domain);
+        $found = $this->reaches($domain, strtolower($target));
+        if ($found !== 'temperror' && $this->lookups > self::MAX_LOOKUPS) {
+            $this->tooManyLookups($domain);
 
-        return $this->reaches(strtolower($domain), strtolower($target));
-    }
-
-    private function reaches(string $domain, string $target): ?bool
-    {
-        $records = $this->records($domain);
-        if ($records === false) {
-            return null;
-        }
-        if (count($records) !== 1) {
             return false;
         }
 
-        foreach (self::terms($records[0]) as $term) {
-            if (preg_match('/^[+?~-]?include:(.+)$/i', $term, $m) !== 1
-                && preg_match('/^redirect=(.+)$/i', $term, $m) !== 1) {
-                continue;
-            }
-            $next = strtolower(rtrim($m[1], '.'));
-            if ($next === $target) {
-                return true;
-            }
-            if (++$this->lookups > self::MAX_LOOKUPS || str_contains($next, '%')) {
-                continue;
-            }
-            $found = $this->reaches($next, $target);
-            if ($found !== false) {
-                return $found;
-            }
+        return match ($found) {
+            'pass' => true,
+            'temperror' => null,
+            default => false,
+        };
+    }
+
+    /**
+     * Counts the DNS-querying terms up to the one that decides in $this->lookups, which includes() checks afterwards.
+     * Nothing after all is evaluated, and a redirect next to it is ignored (RFC 7208 6.1).
+     *
+     * @phpstan-impure
+     *
+     * @return 'pass'|'other'|'none'|'temperror' pass, reached without pass, not reached, or a failed lookup
+     */
+    private function reaches(string $domain, string $target): string
+    {
+        if ($this->lookups > self::MAX_LOOKUPS) {
+            return 'none';
+        }
+        $records = $this->records($domain);
+        if ($records === false) {
+            return 'temperror';
+        }
+        if (count($records) !== 1) {
+            return 'none';
         }
 
-        return false;
+        $found = 'none';
+        $redirect = null;
+        foreach (self::terms($records[0]) as $term) {
+            if (preg_match('/^redirect=(.+)$/i', $term, $m) === 1) {
+                $redirect = strtolower(rtrim($m[1], '.'));
+
+                continue;
+            }
+            if (preg_match('#^([+?~-]?)(all|include|a|mx|ptr|exists)(?::([^/]*))?(/.*)?$#i', $term, $m) !== 1) {
+                continue;
+            }
+            if (strtolower($m[2]) === 'all') {
+                $redirect = null;
+
+                break;
+            }
+            $this->lookups++;
+            if (strtolower($m[2]) !== 'include') {
+                continue;
+            }
+            $next = strtolower(rtrim($m[3] ?? '', '.'));
+            $sub = match (true) {
+                $next === $target => 'pass',
+                $next === '' || str_contains($next, '%') => 'none',
+                default => $this->reaches($next, $target),
+            };
+            $found = $this->qualified($sub, $m[1], $domain, $term, $target);
+            if ($found !== 'none') {
+                break;
+            }
+        }
+        if ($redirect !== null && $found === 'none') {
+            $this->lookups++;
+
+            return $this->reaches($redirect, $target);
+        }
+
+        return $found;
+    }
+
+    /** What reaching the relay through $term gives: a qualifier other than + turns its pass into a fail or neutral. */
+    private function qualified(string $sub, string $qualifier, string $domain, string $term, string $target): string
+    {
+        if ($sub !== 'pass' || in_array($qualifier, ['', '+'], true)) {
+            return $sub;
+        }
+        $result = ['-' => 'fail', '~' => 'softfail', '?' => 'neutral'][$qualifier];
+        $this->reason = "{$domain}'s SPF record reaches include:{$target} only through {$term}, so the relay's mail gets {$result}, not pass";
+
+        return 'other';
     }
 
     private function checkHost(string $domain, string $ip): string
@@ -163,6 +222,13 @@ final class SpfCheck
         }
         if (preg_match('#^(all|include|a|mx|ptr|ip4|ip6|exists)(?::([^/]+))?(?:/(\d+))?(?://(\d+))?$#i', $term, $m) !== 1) {
             $this->reason = "{$domain}'s SPF record has a term it cannot use: {$term}";
+
+            return 'permerror';
+        }
+        // A prefix longer than the address makes the record invalid (RFC 7208 5.6), not a match on the whole address.
+        $max4 = strtolower($m[1]) === 'ip6' ? 128 : 32;
+        if ((($m[3] ?? '') !== '' && (int) $m[3] > $max4) || (($m[4] ?? '') !== '' && (int) $m[4] > 128)) {
+            $this->reason = "{$domain}'s SPF record has a prefix length that does not fit the address: {$term}";
 
             return 'permerror';
         }
@@ -257,10 +323,19 @@ final class SpfCheck
         $hosts = [$target];
         if ($name === 'mx') {
             $mx = ($this->resolve)($target, DNS_MX);
-            $hosts = array_slice(array_map(static fn (array $rr): string => (string) ($rr['target'] ?? ''), $mx ?: []), 0, 10);
+            if ($mx === false) {
+                return $this->lookupFailed("the MX lookup for {$target} failed");
+            }
+            // A null MX (RFC 7505) names no host to look up.
+            $targets = array_map(static fn (array $rr): string => rtrim((string) ($rr['target'] ?? ''), '.'), $mx);
+            $hosts = array_slice(array_values(array_filter($targets, static fn (string $host): bool => $host !== '')), 0, 10);
         }
         foreach ($hosts as $host) {
-            foreach (($this->resolve)($host, $v6 ? DNS_AAAA : DNS_A) ?: [] as $rr) {
+            $addresses = ($this->resolve)($host, $v6 ? DNS_AAAA : DNS_A);
+            if ($addresses === false) {
+                return $this->lookupFailed('the '.($v6 ? 'AAAA' : 'A')." lookup for {$host} failed");
+            }
+            foreach ($addresses as $rr) {
                 $address = (string) ($rr[$v6 ? 'ipv6' : 'ip'] ?? '');
                 if ($address !== '' && self::inCidr($ip, $address, $prefix)) {
                     return true;
@@ -269,6 +344,14 @@ final class SpfCheck
         }
 
         return false;
+    }
+
+    /** A lookup that failed (not one that found nothing) leaves the result unknown: RFC 7208 5 makes it a temperror. */
+    private function lookupFailed(string $reason): string
+    {
+        $this->reason = $reason;
+
+        return 'temperror';
     }
 
     private function tooManyLookups(string $domain): string

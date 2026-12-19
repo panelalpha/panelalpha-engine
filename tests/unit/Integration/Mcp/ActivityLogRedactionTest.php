@@ -266,6 +266,18 @@ class ActivityLogRedactionTest extends TestCase
      * ones included, and look for credential words anywhere in a name rather
      * than reuse the suffixes the guard matches: `dbpass` ended in none.
      */
+    /** system_exim_config_set takes back the `<secret>_set` booleans the config read answers: they are kept, anything else in them is not. */
+    public function test_a_secret_set_flag_keeps_a_boolean_and_redacts_anything_else(): void
+    {
+        $this->assertSame(
+            ['smtp_password_set' => true, 'sendgrid_api_token_set' => false, 'smtp_host' => 'smtp.example.com'],
+            McpActivityLog::redact(['smtp_password_set' => true, 'sendgrid_api_token_set' => false, 'smtp_host' => 'smtp.example.com'])
+        );
+        $this->assertSame(McpActivityLog::REDACTED, McpActivityLog::redact(['smtp_password_set' => 'hunter2'])['smtp_password_set']);
+        $this->assertSame(McpActivityLog::REDACTED, McpActivityLog::redact(['config' => ['Mailchannels_Password_Set' => ['x']]])['config']['Mailchannels_Password_Set']);
+        $this->assertSame('x', McpActivityLog::redact(['maintenance_set' => 'x'])['maintenance_set'], 'not a secret name');
+    }
+
     public function test_every_credential_argument_a_tool_declares_is_covered(): void
     {
         $uncovered = [];

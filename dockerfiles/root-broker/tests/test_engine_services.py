@@ -183,6 +183,7 @@ EXECS = [
     ('eximUpdateConfig', 'file', [], False, 'mail', ['update-exim4.conf'], [], ()),
     ('eximRestart', 'file', [], False, 'mail', ['sh', '-c', EXIM_RESTART], [], ()),
     ('eximSendTestEmail', 'file', [EMAIL], False, 'mail', list(TEST_EMAIL), [], ()),
+    ('eximResolveHost', 'file', ['smtp.example.com'], False, 'mail', ['getent', 'ahosts', 'smtp.example.com'], [], ()),
     ('sftpSyncLogins', 'file', [], False, 'sftp', ['bash', '/etc/sftp/sync-logins.sh'], [], ()),
     ('sftpKillSessions', 'file', LOGINS, False, 'sftp', ['sh', '-c', SFTP_KILL], [], ()),
     ('ftpTouchPasswordFile', 'file', [], False, 'ftp', ['touch', '/etc/pureftpd/pureftpd.passwd'], [], ()),

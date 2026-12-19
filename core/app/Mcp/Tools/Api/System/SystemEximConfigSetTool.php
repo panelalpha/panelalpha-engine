@@ -51,6 +51,10 @@ class SystemEximConfigSetTool extends ApiTool
             'smtp_password',
             'smtp_implicit_tls',
             'sender_domain',
+            'sendgrid_api_token_set',
+            'mailchannels_password_set',
+            'amazon_ses_smtp_password_set',
+            'smtp_password_set',
             'clear_secrets',
         ];
     }
@@ -75,6 +79,10 @@ class SystemEximConfigSetTool extends ApiTool
             'smtp_password' => $schema->string(),
             'smtp_implicit_tls' => $schema->boolean(),
             'sender_domain' => $schema->string(),
+            'sendgrid_api_token_set' => $schema->boolean()->description('Ignored: the flag GET answers, accepted so that answer can be sent back as it is.'),
+            'mailchannels_password_set' => $schema->boolean()->description('Ignored: the flag GET answers, accepted so that answer can be sent back as it is.'),
+            'amazon_ses_smtp_password_set' => $schema->boolean()->description('Ignored: the flag GET answers, accepted so that answer can be sent back as it is.'),
+            'smtp_password_set' => $schema->boolean()->description('Ignored: the flag GET answers, accepted so that answer can be sent back as it is.'),
             'clear_secrets' => $schema->array()->description('Stored passwords or API tokens to clear.'),
         ];
     }
