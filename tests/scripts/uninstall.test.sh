@@ -23,7 +23,7 @@ export STUB_DIR
 # they read are the script's defaults, pointed at this temporary root.
 for fn in has_panel compose_down uninstall_firewall remove_fail2ban_jail engine_dir_since remove_engine_anonymous_volumes uninstall_sysbox_if_requested engine_core_running collect_engine_usernames \
     delete_engine_user_via_artisan delete_engine_user_manually uninstall_engine_users deconfigure_engine \
-    uninstall_engine_stack collect_engine_images clean_engine_sidecars remove_shared_installer_files remove_empty_backup_stores remove_engine_state remove_docker_network \
+    uninstall_engine_stack collect_engine_volumes project_data_volumes remove_engine_volumes collect_engine_images clean_engine_sidecars remove_shared_installer_files remove_empty_backup_stores remove_engine_state remove_docker_network \
     remove_boot_units remove_units engine_image_refs purge_engine_images_if_requested remove_engine_daemon_json warn_leftovers \
     remove_daemon_json_backups report_kept; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/uninstall.sh" >>"$TMP/funcs.sh"
@@ -54,6 +54,7 @@ BUILD_NETWORK_NAME="panelalpha-build"
 REGISTRY_MIRROR_URL="http://$TN_LOOPBACK:5001"
 eval "$(grep '^ENGINE_IMAGE_PATTERN=' "$SCRIPT_DIR/uninstall.sh")"
 ENGINE_IMAGES=()
+ENGINE_VOLUMES=()
 # shellcheck source=/dev/null
 source "$TMP/funcs.sh"
 
@@ -90,6 +91,9 @@ case "$args" in
 "compose "*" exec -T core "*)
     [ -f "$STUB_DIR/core-delete-fails" ] && exit 1
     ;;
+"compose "*" config --format json")
+    cat "$STUB_DIR/compose-config.json" 2>/dev/null
+    ;;
 "network inspect "*)
     grep -qxF -- "${args#network inspect }" "$STUB_DIR/networks" 2>/dev/null || exit 1
     ;;
@@ -108,6 +112,12 @@ case "$args" in
 "volume inspect --format "*)
     # <name> <created> per line in volume-dates
     awk -v v="${args##* }" '$1 == v { print $2 }' "$STUB_DIR/volume-dates"
+    ;;
+"volume inspect "*)
+    grep -qxF -- "${args#volume inspect }" "$STUB_DIR/volumes" 2>/dev/null || exit 1
+    ;;
+"volume rm "*)
+    sed -i "\#^${args#volume rm }\$#d" "$STUB_DIR/volumes"
     ;;
 esac
 exit 0
@@ -156,7 +166,8 @@ reset() {
     : >"$STUB_DIR/containers"
     : >"$STUB_DIR/volumes"
     : >"$STUB_DIR/volume-dates"
-    rm -f "$STUB_DIR/core-running" "$STUB_DIR/core-delete-fails"
+    rm -f "$STUB_DIR/core-running" "$STUB_DIR/core-delete-fails" "$STUB_DIR/compose-config.json"
+    ENGINE_VOLUMES=()
 }
 
 # An engine tree with one account, the two scripts an uninstall runs, and core up.
@@ -178,8 +189,10 @@ KEEP_PROJECTS=0
 REMOVE_FIREWALL=0
 uninstall_engine_stack >/dev/null
 check "the accounts go through the engine, before the runtime that stops every container" \
-    "firewall --unhook|docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml ps --status running --services|docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:delete --all --force|docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml down -v --remove-orphans|sysbox --uninstall" \
-    "$(paste -sd'|' <<<"$(calls)")"
+    "firewall --unhook|docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml ps --status running --services|docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:delete --all --force|docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml --profile * down -v --remove-orphans|sysbox --uninstall" \
+    "$(paste -sd'|' <<<"$(calls | grep -v ' config --format json$')")"
+check "the stack goes down with every profile, so a service the host's profiles leave out goes too" "yes" \
+    "$(logged 'docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml --profile * down -v --remove-orphans')"
 check "the engine directory is gone" "no" "$(there "$ENGINE_DIR")"
 
 reset
@@ -322,6 +335,7 @@ check "a container or volume left behind is named" "yes yes" \
 check "so is a home directory" "yes" "$(grep -qF "$HOME_DIR/alice" <<<"$out" && echo yes || echo no)"
 KEEP_PROJECTS=1
 check "kept projects are not reported as leftovers" "no" "$(warn_leftovers 2>&1 | grep -qF 'Home directories' && echo yes || echo no)"
+KEEP_PROJECTS=0
 
 # What the engine set up on the host goes with it.
 reset
@@ -413,6 +427,70 @@ check "what was removed is not listed" "0 0 0" \
 rm -f "$BIN/sysbox-runc" "$BIN/ufw"
 REMOVE_SYSBOX=0
 REMOVE_FIREWALL=0
+
+# down -v leaves a declared volume without Compose labels (an older install made it); only the engine's go.
+reset
+printf '%s\n' shared-hosting_database-core-data shared-hosting_database-pgsql-data other_data >"$STUB_DIR/volumes"
+ENGINE_VOLUMES=(shared-hosting_core-storage shared-hosting_database-core-data shared-hosting_database-pgsql-data)
+out=$(remove_engine_volumes)
+check "a declared volume down -v left without labels goes" "yes" "$(logged 'docker volume rm shared-hosting_database-core-data')"
+check "  and so does the profiled pgsql service's" "yes" "$(logged 'docker volume rm shared-hosting_database-pgsql-data')"
+check "  one already gone is not removed again" "no" "$(logged 'docker volume rm shared-hosting_core-storage')"
+check "  a volume the engine does not declare stays" "no other_data" \
+    "$(logged 'docker volume rm other_data') $(paste -sd' ' "$STUB_DIR/volumes")"
+check "  and it says which" \
+    "info:Removed the engine's Docker volumes compose left: shared-hosting_database-core-data shared-hosting_database-pgsql-data" "$out"
+check "  the foreign one is still listed as a leftover" "yes" \
+    "$(KEEP_PROJECTS=1 warn_leftovers 2>&1 | grep -qxF other_data && echo yes || echo no)"
+
+if command -v jq >/dev/null 2>&1; then
+    reset
+    stack
+    cat >"$STUB_DIR/compose-config.json" <<'JSON'
+{"name": "shared-hosting", "volumes": {
+  "core-storage": {"name": "shared-hosting_core-storage"},
+  "database-core-data": {"name": "shared-hosting_database-core-data"},
+  "database-pgsql-data": {"name": "shared-hosting_database-pgsql-data"},
+  "operator-data": {"name": "operator-data", "external": true}}}
+JSON
+    check "the declared volumes are read with every profile, external ones left out" \
+        "shared-hosting_core-storage shared-hosting_database-core-data shared-hosting_database-pgsql-data" \
+        "$(collect_engine_volumes | LC_ALL=C sort | paste -sd' ')"
+    check "  from the engine's compose file" "yes" \
+        "$(logged 'docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml --profile * config --format json')"
+
+    reset
+    stack
+    cat >"$STUB_DIR/compose-config.json" <<'JSON'
+{"name": "shared-hosting", "volumes": {
+  "database-core-data": {"name": "shared-hosting_database-core-data"},
+  "database-pgsql-data": {"name": "shared-hosting_database-pgsql-data"},
+  "operator-data": {"name": "operator-data", "external": true}}}
+JSON
+    printf '%s\n' shared-hosting_database-core-data shared-hosting_database-pgsql-data operator-data other_data >"$STUB_DIR/volumes"
+    uninstall_engine_stack >/dev/null
+    check "an uninstall removes the engine's database volumes compose left" "yes yes" \
+        "$(logged 'docker volume rm shared-hosting_database-core-data') $(logged 'docker volume rm shared-hosting_database-pgsql-data')"
+    check "  and keeps an external one and a foreign one" "operator-data other_data" "$(paste -sd' ' "$STUB_DIR/volumes")"
+
+    reset
+    stack
+    cat >"$STUB_DIR/compose-config.json" <<'JSON'
+{"name": "shared-hosting", "volumes": {
+  "database-core-data": {"name": "shared-hosting_database-core-data"},
+  "database-users-data": {"name": "shared-hosting_database-users-data"},
+  "database-pgsql-data": {"name": "shared-hosting_database-pgsql-data"}}}
+JSON
+    printf '%s\n' shared-hosting_database-core-data shared-hosting_database-users-data shared-hosting_database-pgsql-data >"$STUB_DIR/volumes"
+    KEEP_PROJECTS=1
+    uninstall_engine_stack >/dev/null
+    KEEP_PROJECTS=0
+    check "with --keep-projects the stack goes down without -v" "yes no" \
+        "$(logged 'docker compose -f ROOT/opt/panelalpha/shared-hosting/docker-compose.yml --profile * down --remove-orphans') $(calls | grep -q ' down -v' && echo yes || echo no)"
+    check "  the engine's own volumes still go by name" "yes" "$(logged 'docker volume rm shared-hosting_database-core-data')"
+    check "  and the projects' databases stay" "shared-hosting_database-users-data shared-hosting_database-pgsql-data" \
+        "$(paste -sd' ' "$STUB_DIR/volumes")"
+fi
 
 reset
 mkdir -p "$ENGINE_DIR"

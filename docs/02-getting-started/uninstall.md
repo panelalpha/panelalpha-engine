@@ -20,6 +20,7 @@ What else it takes with it:
 
 - the files the installer left in `/opt/panelalpha`: its own script, and, when no panel is installed on the VPS, the wrapper that downloaded it, the install id and the lock file, which the panel's installer reads too;
 - the engine's logs and the directories it uses while unpacking archives and restoring backups (`/home/.panelalpha-*-stage`), and its build caches in `/var/cache`;
+- the engine's own Docker volumes, its databases' included, whichever of its services were turned on and whichever version made them, so an install after it starts on empty databases;
 - the three Docker networks it made;
 - the Docker Hub mirror entry it added to `/etc/docker/daemon.json`, and only that entry. A running Docker keeps using it until it restarts, which the restart below does for you. The `daemon.json.bak.*` copies the runtime's setup kept go too;
 - the firewall rules the engine opened (the API on 2011, FTP and its passive ports, SFTP, 80 and 443, the Admin Area's port and every extra route's port) and the bans of its fail2ban jail, with the jail, its filters and its trusted address lists. The rule that lets SSH in stays, and so do the rules you added yourself, so the VPS stays reachable and `ufw` stays on.

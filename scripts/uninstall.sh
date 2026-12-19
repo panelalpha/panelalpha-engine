@@ -60,6 +60,7 @@ REGISTRY_MIRROR_URL="http://127.0.0.1:5001"
 # and Railpack's, which only its deploys run. Anything else on the host is left alone.
 ENGINE_IMAGE_PATTERN='^(ghcr\.io/panelalpha/|panelalpha/|127\.0\.0\.1:5000/|moby/buildkit:|ghcr\.io/regclient/regctl:|certbot/certbot:|ghcr\.io/railwayapp/railpack-)'
 ENGINE_IMAGES=()
+ENGINE_VOLUMES=()
 
 DEBUG_MODE=0
 ASSUME_YES=0
@@ -227,8 +228,11 @@ confirm_uninstall() {
     esac
 }
 
-compose_down() {
-    local compose_file="$1"
+# With KEEP_VOLUMES=1 the stack goes down without -v and its volumes stay.
+compose_down() { # <compose file> [compose options...]
+    local compose_file="$1" volumes=(-v)
+    shift
+    [ "${KEEP_VOLUMES:-0}" != 1 ] || volumes=()
     if [ ! -f "$compose_file" ]; then
         echo_warning "Compose file not found: $compose_file"
         return 0
@@ -237,7 +241,7 @@ compose_down() {
         echo_warning "Docker is not installed, skipping compose down for $compose_file"
         return 0
     fi
-    docker compose -f "$compose_file" down -v --remove-orphans || true
+    docker compose -f "$compose_file" "$@" down "${volumes[@]+"${volumes[@]}"}" --remove-orphans || true
 }
 
 # The firewall's hooks call scripts under $ENGINE_DIR, and while its Docker hook
@@ -414,10 +418,11 @@ uninstall_engine_stack() {
     uninstall_engine_users
     deconfigure_engine
     mapfile -t ENGINE_IMAGES < <(collect_engine_images | sort -u)
+    mapfile -t ENGINE_VOLUMES < <(collect_engine_volumes | sort -u)
 
     echo_info "Stopping and removing PanelAlpha engine stack..."
-    compose_down "$ENGINE_DIR/docker-compose.yml"
-    # `down -v` only knows the volumes the current compose file declares.
+    KEEP_VOLUMES=$KEEP_PROJECTS compose_down "$ENGINE_DIR/docker-compose.yml" --profile '*'
+    remove_engine_volumes
     if [ -f "$ENGINE_DIR/scripts/retire-dockerhub-mirror.sh" ]; then
         bash "$ENGINE_DIR/scripts/retire-dockerhub-mirror.sh" || true
     fi
@@ -452,6 +457,47 @@ remove_engine_anonymous_volumes() {
         docker volume rm "$volume" >/dev/null 2>&1 && removed=$((removed + 1))
     done < <(docker volume ls -q --filter dangling=true --filter label=com.docker.volume.anonymous 2>/dev/null || true)
     [ "$removed" = 0 ] || echo_info "Removed ${removed} anonymous Docker volumes the engine left"
+}
+
+# The Docker names of the volumes the engine's compose file declares, read while the tree is still there.
+# An external one belongs to whoever made it; with --keep-projects so do the projects' databases.
+collect_engine_volumes() {
+    local compose_file="$ENGINE_DIR/docker-compose.yml"
+    [ -f "$compose_file" ] || return 0
+    command -v docker >/dev/null 2>&1 || return 0
+    if ! command -v jq >/dev/null 2>&1; then
+        echo_warning "jq is missing; volumes the engine's databases leave are only listed." >&2
+        return 0
+    fi
+    docker compose -f "$compose_file" --profile '*' config --format json 2>/dev/null |
+        jq -r --argjson kept "$(project_data_volumes)" \
+            '(.volumes // {}) | to_entries[] | select(.value.external != true) | select(.key | IN($kept[]) | not) | .value.name // empty' \
+            2>/dev/null || true
+}
+
+# The compose keys of the volumes that hold the projects' databases, as a JSON array; empty unless --keep-projects.
+project_data_volumes() {
+    if [ "$KEEP_PROJECTS" = 1 ]; then
+        echo '["database-users-data","database-pgsql-data"]'
+    else
+        echo '[]'
+    fi
+}
+
+# `down -v` removes only the volumes Compose labelled, and one an older install made has no labels. The
+# reinstall writes new database passwords to a new .env, and a database started on the old data rejects them.
+remove_engine_volumes() {
+    local volume removed=()
+    command -v docker >/dev/null 2>&1 || return 0
+    for volume in "${ENGINE_VOLUMES[@]+"${ENGINE_VOLUMES[@]}"}"; do
+        docker volume inspect "$volume" >/dev/null 2>&1 || continue
+        if docker volume rm "$volume" >/dev/null 2>&1; then
+            removed+=("$volume")
+        else
+            echo_warning "Could not remove Docker volume $volume (it may still be in use)."
+        fi
+    done
+    [ ${#removed[@]} -eq 0 ] || echo_info "Removed the engine's Docker volumes compose left: ${removed[*]}"
 }
 
 # The images the engine's compose files name, read while the tree is still there.
