@@ -1,5 +1,6 @@
 FROM {{ ruby_image }} AS base
 {{^ prebuilt }}
+{{ apt_archive }}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends {{ system_packages }} \
  && rm -rf /var/lib/apt/lists/*
@@ -14,6 +15,10 @@ WORKDIR /app
 COPY Gemfile ./
 COPY Gemfile.lock* ./
 COPY .ruby-version* .tool-versions* ./
+{{# bundler_version }}
+RUN gem install bundler -v {{ bundler_version }} --no-document \
+ || echo "PANELALPHA: could not install bundler {{ bundler_version }} on this Ruby; bundle install uses the image's own"
+{{/ bundler_version }}
 RUN bundle install --jobs 4 --retry 3 \
  && rm -rf ~/.bundle /usr/local/bundle/ruby/*/cache
 

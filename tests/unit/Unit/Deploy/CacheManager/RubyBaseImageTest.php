@@ -75,5 +75,16 @@ class RubyBaseImageTest extends TestCase
         $this->assertStringContainsString('FROM ruby:3.3.6-slim-bookworm', $dockerfile);
         $this->assertStringContainsString('install -y --no-install-recommends git libpq-dev', $dockerfile);
         $this->assertStringContainsString('panelalpha.base="ruby"', $dockerfile);
+        $this->assertStringNotContainsString('archive.debian.org', $dockerfile);
+    }
+
+    /** bullseye and buster are past end of life: the host build installs from the Debian archive. */
+    public function test_an_older_debian_base_installs_from_the_archive(): void
+    {
+        $dockerfile = (string) RubyBaseImage::dockerfile('ruby:2.6.6-slim-buster', ['libpq-dev']);
+
+        $this->assertStringContainsString('FROM ruby:2.6.6-slim-buster', $dockerfile);
+        $this->assertStringContainsString("'deb http://archive.debian.org/debian-security buster/updates main'", $dockerfile);
+        $this->assertLessThan(strpos($dockerfile, 'apt-get update'), strpos($dockerfile, 'archive.debian.org'));
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\CacheManager;
 
+use App\Lib\Deploy\Platform\Dockerfile\ArchivedDebianSources;
 use App\Lib\Deploy\Template\Template;
 use App\System\Privileged\Arguments;
 
@@ -20,6 +21,7 @@ final class RuntimeBaseRecipe implements HostImageRecipe
         return Template::named('dockerfile/'.$this->runtime.'-base')->render([
             $this->runtime.'_image' => Arguments::image($this->image),
             'packages' => implode(' ', array_map(Arguments::aptPackage(...), $this->packages)),
+            'apt_archive' => ArchivedDebianSources::runLine($this->image),
         ]);
     }
 }

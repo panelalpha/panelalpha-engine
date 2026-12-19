@@ -435,6 +435,75 @@ class RubyDockerfileTest extends TestCase
         $this->assertStringContainsString('BUNDLE_PATH=/usr/local/bundle', $prebuilt);
     }
 
+    /**
+     * An old Ruby runs on bullseye or buster, both past end of life: their mirrors no longer serve the packages,
+     * so apt is pointed at the archive before the first `apt-get update`.
+     */
+    public function test_an_old_ruby_installs_its_packages_from_the_debian_archive(): void
+    {
+        $dir = $this->projectDir([
+            'Gemfile' => "source 'https://rubygems.org'\ngem 'sinatra'\ngem 'pg'\n",
+            '.ruby-version' => "2.7.7\n",
+            'config.ru' => "run Sinatra::Application\n",
+        ]);
+
+        $dockerfile = RubyDockerfile::generate($dir, ['gemfile' => true, 'config.ru' => true], 3000);
+
+        $this->assertStringContainsString('FROM ruby:2.7.7-slim-bullseye AS base', $dockerfile);
+        $this->assertStringContainsString("'deb http://archive.debian.org/debian-security bullseye-security main' > /etc/apt/sources.list", $dockerfile);
+        $this->assertLessThan(strpos($dockerfile, 'apt-get update'), strpos($dockerfile, 'archive.debian.org'));
+    }
+
+    /**
+     * Before RubyGems 3.3 (Ruby 3.1) nothing switches to the lockfile's Bundler: Ruby 2.6 stops with "Could not
+     * find 'bundler' (2.4.12) required by your Gemfile.lock" (ekylibre), 2.7's 2.1.4 picks ffi's musl prebuild
+     * (metaflop). Installing the locked one first makes both bundle.
+     */
+    public function test_an_old_ruby_installs_the_bundler_its_lockfile_names(): void
+    {
+        $dir = $this->projectDir([
+            'Gemfile' => "source 'https://rubygems.org'\ngem 'sinatra'\n",
+            'Gemfile.lock' => "GEM\n  specs:\n\nPLATFORMS\n  ruby\n\nBUNDLED WITH\n   2.4.21\n",
+            '.ruby-version' => "2.7.7\n",
+            'config.ru' => "run Sinatra::Application\n",
+        ]);
+
+        $dockerfile = RubyDockerfile::generate($dir, ['gemfile' => true, 'gemfile.lock' => true, 'config.ru' => true], 3000);
+
+        $this->assertStringContainsString('RUN gem install bundler -v 2.4.21 --no-document', $dockerfile);
+        $this->assertLessThan(strpos($dockerfile, 'RUN bundle install'), strpos($dockerfile, 'gem install bundler'));
+    }
+
+    public function test_a_current_ruby_lets_rubygems_pick_the_locked_bundler(): void
+    {
+        $dir = $this->projectDir([
+            'Gemfile' => "source 'https://rubygems.org'\ngem 'sinatra'\n",
+            'Gemfile.lock' => "GEM\n  specs:\n\nBUNDLED WITH\n   2.6.9\n",
+            '.ruby-version' => "3.3.6\n",
+            'config.ru' => "run Sinatra::Application\n",
+        ]);
+
+        $dockerfile = RubyDockerfile::generate($dir, ['gemfile' => true, 'gemfile.lock' => true, 'config.ru' => true], 3000);
+
+        $this->assertStringNotContainsString('gem install bundler', $dockerfile);
+    }
+
+    public function test_a_current_ruby_keeps_the_images_own_apt_sources(): void
+    {
+        $dir = $this->projectDir([
+            'Gemfile' => "source 'https://rubygems.org'\ngem 'sinatra'\n",
+            '.ruby-version' => "3.3.6\n",
+            'config.ru' => "run Sinatra::Application\n",
+        ]);
+        $files = ['gemfile' => true, 'config.ru' => true];
+
+        $this->assertStringNotContainsString('archive.debian.org', RubyDockerfile::generate($dir, $files, 3000));
+        $this->assertStringNotContainsString(
+            'archive.debian.org',
+            RubyDockerfile::generate($dir, $files, 3000, 'panelalpha/ruby:2.7.7-slim-bullseye-pa1234abcd')
+        );
+    }
+
     private function projectDir(array $files): string
     {
         $dir = sys_get_temp_dir() . '/pa-rails-' . bin2hex(random_bytes(6));

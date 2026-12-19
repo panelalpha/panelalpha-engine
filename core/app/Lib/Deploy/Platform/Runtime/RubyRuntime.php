@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Runtime;
 
+use App\Lib\Deploy\Platform\Dockerfile\ArchivedDebianSources;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\Ruby\Gemfile;
 
@@ -133,12 +134,85 @@ final class RubyRuntime implements Runtime
         return $since !== null && ($version === $minor || version_compare($version, $since, '>='));
     }
 
-    /** The official image for a Ruby version, in the variant the engine serves with. */
+    /**
+     * Minor => its first release with a bookworm image. Every later minor has one; the minors before 3.1 have none.
+     *
+     * @var array<string, string>
+     */
+    private const IMAGE_VARIANT_SINCE = ['3.1' => '3.1.4', '3.2' => '3.2.2'];
+
+    /**
+     * For a Ruby with no bookworm image: the older Debian variants, newest first, and per minor the first and last
+     * release Docker Hub publishes in each (read from its tag list on 2026-12-19). Both releases are past end of
+     * life, so the image's apt sources are pointed at the archive ({@see ArchivedDebianSources}).
+     *
+     * @var array<string, array<string, array{0: string, 1: string}>>
+     */
+    private const OLDER_VARIANTS = [
+        'slim-bullseye' => [
+            '2.6' => ['2.6.8', '2.6.10'], '2.7' => ['2.7.4', '2.7.8'], '3.0' => ['3.0.2', '3.0.7'],
+            '3.1' => ['3.1.0', '3.1.7'], '3.2' => ['3.2.0', '3.2.9'],
+        ],
+        'slim-buster' => [
+            '2.4' => ['2.4.6', '2.4.10'], '2.5' => ['2.5.5', '2.5.9'], '2.6' => ['2.6.3', '2.6.10'],
+            '2.7' => ['2.7.0', '2.7.8'], '3.0' => ['3.0.0', '3.0.7'], '3.1' => ['3.1.0', '3.1.4'], '3.2' => ['3.2.0', '3.2.2'],
+        ],
+    ];
+
+    /**
+     * The image for a Ruby version: the catalogue's `from` (`ruby:{version}-slim-bookworm` as shipped), or, for a
+     * Ruby released before bookworm images existed (2.x, 3.0, 3.1.0-3.1.3, 3.2.0-3.2.1), the official tag of the
+     * newest older variant that has it.
+     */
     public static function imageTag(string $version): string
     {
-        $spec = RuntimeImageCatalog::spec('ruby', $version);
+        $stock = 'ruby:'.$version.'-'.self::IMAGE_VARIANT;
+        $from = RuntimeImageCatalog::spec('ruby', $version)?->from ?? $stock;
 
-        return $spec?->from ?? 'ruby:'.$version.'-'.self::IMAGE_VARIANT;
+        // Only the official bookworm tag moves; an image the operator configured is theirs.
+        return $from === $stock ? 'ruby:'.$version.'-'.self::variantFor($version) : $from;
+    }
+
+    /** IMAGE_VARIANT unless Docker Hub has no bookworm image of $version but an older variant does. */
+    public static function variantFor(string $version): string
+    {
+        if (preg_match('/^(\d+\.\d+)(?:\.\d+)?$/', $version, $m) !== 1 || self::hasImageVariant($version, $m[1])) {
+            return self::IMAGE_VARIANT;
+        }
+        foreach (self::OLDER_VARIANTS as $variant => $published) {
+            [$first, $last] = $published[$m[1]] ?? [null, null];
+            if ($first !== null && ($version === $m[1]
+                || (version_compare($version, $first, '>=') && version_compare($version, $last, '<=')))) {
+                return $variant;
+            }
+        }
+
+        return self::IMAGE_VARIANT;
+    }
+
+    private static function hasImageVariant(string $version, string $minor): bool
+    {
+        if (version_compare($minor, '3.1', '<')) {
+            return false;
+        }
+        $since = self::IMAGE_VARIANT_SINCE[$minor] ?? null;
+
+        return $since === null || $version === $minor || version_compare($version, $since, '>=');
+    }
+
+    /**
+     * The Bundler a build on this Ruby has to install for $gemfile, or null when the image's own will do. RubyGems
+     * switches to the lockfile's `BUNDLED WITH` by itself from 3.3 (Ruby 3.1) on; before that Ruby 2.6 refuses
+     * to run a Bundler older than the lock's, and 2.7's 2.1.4 resolves a lock from a newer one wrongly (it takes
+     * ffi's musl prebuild, which needs Ruby 3.0).
+     */
+    public static function lockedBundler(string $version, Gemfile $gemfile): ?string
+    {
+        if (preg_match('/^\d+(?:\.\d+){0,2}$/', $version) !== 1 || version_compare($version, '3.1', '>=')) {
+            return null;
+        }
+
+        return $gemfile->bundledWith();
     }
 
     /** What a project that names no version gets. */
@@ -284,7 +358,7 @@ final class RubyRuntime implements Runtime
      * The version this project gets, Gemfile constraint included, sharing `statedVersion()` with `resolve()`
      * so recipe and deploy agree; unlike resolve() it answers for a project that is not Ruby.
      */
-    private static function versionFor(ProjectContext $context): string
+    public static function versionFor(ProjectContext $context): string
     {
         [$version] = self::statedVersion($context);
         $constraints = Gemfile::of($context)->rubyConstraints();

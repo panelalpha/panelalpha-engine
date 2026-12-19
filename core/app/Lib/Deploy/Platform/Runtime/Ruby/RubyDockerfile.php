@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Runtime\Ruby;
 
+use App\Lib\Deploy\Platform\Dockerfile\ArchivedDebianSources;
 use App\Lib\Deploy\Platform\Dockerfile\EnvironmentLines;
 use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Platform\Runtime\RubyRuntime;
@@ -45,11 +46,18 @@ final class RubyDockerfile
      */
     public function render(): string
     {
+        $image = $this->baseImage();
+
         return Template::named('dockerfile/ruby')->render([
-            'ruby_image' => $this->baseImage(),
+            'ruby_image' => $image,
             'prebuilt' => $this->prebuilt,
+            'apt_archive' => $this->prebuilt ? '' : ArchivedDebianSources::runLine($image),
             'system_packages' => implode(' ', SystemPackages::for($this->app->gemfile())),
             'bundle_deployment' => $this->app->hasLockfile(),
+            'bundler_version' => RubyRuntime::lockedBundler(
+                RubyRuntime::versionFor($this->app->project),
+                $this->app->gemfile()
+            ),
             'environment' => EnvironmentLines::of(RubyEnvironment::for($this->app)),
             'frontend_stage' => $frontend = FrontendStage::render($this->app),
             'js_bundling' => $frontend !== '' && FrontendStage::bundlesIntoAssets($this->app),

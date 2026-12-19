@@ -51,6 +51,12 @@ final class Gemfile
         return end($versions);
     }
 
+    /** The Bundler version Gemfile.lock was written with (`BUNDLED WITH`), or null. */
+    public function bundledWith(): ?string
+    {
+        return preg_match('/^BUNDLED WITH\R\s+(\d+\.\d+(?:\.\d+)*)\s*$/m', $this->lock, $m) === 1 ? $m[1] : null;
+    }
+
     public function requires(string $gem): bool
     {
         $pattern = "/^\s*gem\s+['\"]".preg_quote($gem, '/')."['\"]/m";

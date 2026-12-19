@@ -5,8 +5,11 @@ namespace Tests\Integration\Deploy\Platform\Runtime;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
+use App\Lib\Deploy\Platform\Runtime\Ruby\Gemfile;
 use App\Lib\Deploy\Platform\Runtime\RubyRuntime;
+use App\Lib\Deploy\Platform\Runtime\RuntimeImageCatalog;
 use App\Lib\Deploy\Platform\Strategies;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -272,7 +275,98 @@ class RubyRuntimeTest extends TestCase
         $this->write('.ruby-version', "3.1.3\n");
 
         $this->assertNotContains('3.1', RubyRuntime::minors());
-        $this->assertSame('ruby:3.1.3-slim-bookworm', RubyRuntime::imageFor($this->context()));
+        // Docker Hub has bookworm images from 3.1.4 on; 3.1.3 is published on bullseye.
+        $this->assertSame('ruby:3.1.3-slim-bullseye', RubyRuntime::imageFor($this->context()));
+    }
+
+    /**
+     * Docker Hub publishes no bookworm image of a Ruby released before bookworm existed, so `<version>-slim-bookworm`
+     * is a 404 for every 2.x and 3.0 and for 3.1 before 3.1.4 and 3.2 before 3.2.2: the deploy failed at its first
+     * FROM although the version is published on an older Debian.
+     *
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function publishedVariants(): array
+    {
+        return [
+            'ekylibre: 2.6.6, not on bullseye' => ['2.6.6', 'ruby:2.6.6-slim-buster'],
+            'metaflop: 2.7.7' => ['2.7.7', 'ruby:2.7.7-slim-bullseye'],
+            '2.6.10, on both' => ['2.6.10', 'ruby:2.6.10-slim-bullseye'],
+            '2.5.9' => ['2.5.9', 'ruby:2.5.9-slim-buster'],
+            '3.0.5' => ['3.0.5', 'ruby:3.0.5-slim-bullseye'],
+            '3.0.1, buster only' => ['3.0.1', 'ruby:3.0.1-slim-buster'],
+            '3.1.3' => ['3.1.3', 'ruby:3.1.3-slim-bullseye'],
+            '3.1.4, the first bookworm 3.1' => ['3.1.4', 'ruby:3.1.4-slim-bookworm'],
+            '3.2.1' => ['3.2.1', 'ruby:3.2.1-slim-bullseye'],
+            '3.2.2, the first bookworm 3.2' => ['3.2.2', 'ruby:3.2.2-slim-bookworm'],
+            'a 2.7 minor tag' => ['2.7', 'ruby:2.7-slim-bullseye'],
+            'a 2.5 minor tag' => ['2.5', 'ruby:2.5-slim-buster'],
+            'a 3.1 minor tag tracks bookworm' => ['3.1', 'ruby:3.1-slim-bookworm'],
+            'current Ruby is unchanged' => ['3.3.6', 'ruby:3.3.6-slim-bookworm'],
+            'a future minor is unchanged' => ['3.5.0', 'ruby:3.5.0-slim-bookworm'],
+            'Ruby 4 is unchanged' => ['4.0.1', 'ruby:4.0.1-slim-bookworm'],
+            'a major alone is unchanged' => ['3', 'ruby:3-slim-bookworm'],
+            'stretch only: no older variant we serve' => ['2.3.8', 'ruby:2.3.8-slim-bookworm'],
+            'a release never published' => ['2.7.9', 'ruby:2.7.9-slim-bookworm'],
+            'a preview is left alone' => ['3.4.0-preview1', 'ruby:3.4.0-preview1-slim-bookworm'],
+        ];
+    }
+
+    #[DataProvider('publishedVariants')]
+    public function test_a_ruby_without_a_bookworm_image_gets_the_newest_variant_that_has_it(string $version, string $image): void
+    {
+        $this->assertSame($image, RubyRuntime::imageTag($version));
+        $this->assertSame($image, $this->runtime->image(new Requirement('ruby', $version, '', 'test')));
+    }
+
+    public function test_an_old_ruby_version_file_reaches_the_deploy_image(): void
+    {
+        $this->write('Gemfile', "source 'https://rubygems.org'\n");
+        $this->write('.ruby-version', "2.6.6\n");
+
+        $this->assertSame('ruby:2.6.6-slim-buster', RubyRuntime::imageFor($this->context()));
+    }
+
+    /** An operator who points the catalogue at their own Ruby image gets it, old version or not. */
+    public function test_an_image_the_operator_configured_is_not_moved_to_an_older_variant(): void
+    {
+        $catalogue = tempnam(sys_get_temp_dir(), 'pa-images-');
+        file_put_contents($catalogue, "runtimes:\n  ruby:\n    image:\n      from: \"registry.example/ruby:{version}\"\n");
+        RuntimeImageCatalog::flush();
+        RuntimeImageCatalog::useConfig($catalogue);
+        try {
+            $this->assertSame('registry.example/ruby:2.7.7', RubyRuntime::imageTag('2.7.7'));
+        } finally {
+            RuntimeImageCatalog::useConfig(null);
+            RuntimeImageCatalog::flush();
+            unlink($catalogue);
+        }
+    }
+
+    public function test_the_lockfiles_bundler_version_is_read(): void
+    {
+        $this->assertSame('2.4.21', Gemfile::fromContents('', "GEM\n  specs:\n\nBUNDLED WITH\n   2.4.21\n")->bundledWith());
+        $this->assertSame('2.1.4', Gemfile::fromContents('', "RUBY VERSION\n   ruby 2.7.7p221\n\nBUNDLED WITH\n  2.1.4")->bundledWith());
+        $this->assertNull(Gemfile::fromContents('', "GEM\n  specs:\n")->bundledWith());
+        $this->assertNull(Gemfile::fromContents('', "BUNDLED WITH\n   2.4; rm -rf /\n")->bundledWith());
+    }
+
+    public function test_only_a_ruby_before_3_1_installs_the_locked_bundler(): void
+    {
+        $gemfile = Gemfile::fromContents("source 'x'\n", "GEM\n\nBUNDLED WITH\n   2.4.12\n");
+
+        $this->assertSame('2.4.12', RubyRuntime::lockedBundler('2.6.6', $gemfile));
+        $this->assertSame('2.4.12', RubyRuntime::lockedBundler('3.0', $gemfile));
+        $this->assertNull(RubyRuntime::lockedBundler('3.1.3', $gemfile));
+        $this->assertNull(RubyRuntime::lockedBundler('3.3.6', $gemfile));
+        $this->assertNull(RubyRuntime::lockedBundler('2.7.7', Gemfile::fromContents("source 'x'\n")));
+    }
+
+    /** Only bookworm has a trixie twin to swap to; an older variant is kept. */
+    public function test_an_older_variant_is_never_swapped_for_trixie(): void
+    {
+        $this->assertNull(RubyRuntime::newerGlibcImage('ruby:2.7.7-slim-bullseye'));
+        $this->assertNull(RubyRuntime::newerGlibcImage('ruby:2.6.6-slim-buster'));
     }
 
     public function test_a_project_stating_nothing_gets_the_configured_default(): void
