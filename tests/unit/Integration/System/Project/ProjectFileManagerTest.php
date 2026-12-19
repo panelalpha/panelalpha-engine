@@ -1191,6 +1191,32 @@ class ProjectFileManagerTest extends TestCase
         $this->assertGreaterThanOrEqual(3, $files->diskUsage('/'));
     }
 
+    /**
+     * A folder is moved to a new parent only by an owner who may write it: a tar's 0000 or 0444 folder made the move
+     * fail, answered as an entry that appeared in the destination, with the destination left empty.
+     */
+    public function test_unzip_of_a_tar_with_a_folder_nobody_may_write_moves_it_in_with_the_owners_access(): void
+    {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('root moves any folder');
+        }
+        $files = $this->fileManager();
+        foreach (['0000', '0444'] as $mode) {
+            $src = $this->homeDir . '/src-' . $mode;
+            mkdir($src . '/ro', 0777, true);
+            file_put_contents($src . '/ro/a.txt', 'a');
+            $tar = $this->homeDir . '/closed-' . $mode . '.tar';
+            exec('tar -cf ' . escapeshellarg($tar) . ' -C ' . escapeshellarg($src) . ' ro/a.txt');
+            exec('tar --mode=' . $mode . ' --no-recursion -rf ' . escapeshellarg($tar) . ' -C ' . escapeshellarg($src) . ' ro');
+            exec('gzip -n ' . escapeshellarg($tar));
+
+            $files->unzip('closed-' . $mode . '.tar.gz', 'out-' . $mode);
+
+            $this->assertSame('a', file_get_contents($this->homeDir . '/out-' . $mode . '/ro/a.txt'), $mode);
+            $this->assertSame(0700, fileperms($this->homeDir . '/out-' . $mode . '/ro') & 0700, $mode);
+        }
+    }
+
     private function plantLinkAroundEachRename(string $target, bool $removedAfter): void
     {
         $this->plantAroundEachRename('ln -s ' . escapeshellarg($target) . ' "$last"', $removedAfter);

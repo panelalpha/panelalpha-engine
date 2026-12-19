@@ -34,6 +34,12 @@ final class AccountGit
     }
 
     /** @return list<string> */
+    public function repositoryDirs(string $checkout): array
+    {
+        return $this->inCheckout(__FUNCTION__, $checkout);
+    }
+
+    /** @return list<string> */
     public function headCommit(string $checkout): array
     {
         return $this->inCheckout(__FUNCTION__, $checkout);

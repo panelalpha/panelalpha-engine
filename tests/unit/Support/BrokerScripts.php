@@ -23,6 +23,11 @@ final class BrokerScripts
         return LocalRoot::script(self::files()->removeEntry('/home/u/x', true));
     }
 
+    public static function writeCopy(): string
+    {
+        return LocalRoot::script(self::files()->writeCopy('/home/u/x', '/home/u/y', '/home/u'));
+    }
+
     public static function resolvedFile(): string
     {
         return LocalRoot::script(self::files()->resolvedFile('/home/u/x'));

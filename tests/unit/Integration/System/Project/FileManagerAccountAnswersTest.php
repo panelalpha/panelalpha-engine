@@ -179,7 +179,7 @@ class FileManagerAccountAnswersTest extends TestCase
         } catch (ProblemException $e) {
             $this->assertStringContainsString('/locked is not a folder', json_encode($e->problems, JSON_UNESCAPED_SLASHES));
         }
-        $this->assertSame([$source, self::HOME . '/locked/a.txt'], array_slice(LocalRoot::values($this->asked('account.writeCopy')), 2));
+        $this->assertSame([$source, self::HOME . '/locked/a.txt', self::HOME], array_slice(LocalRoot::values($this->asked('account.writeCopy')), 2));
     }
 
     public function test_an_upload_that_cannot_be_staged_writes_nothing(): void
@@ -209,8 +209,8 @@ class FileManagerAccountAnswersTest extends TestCase
         $this->files()->mv('/a.txt', '/b.txt');
         $this->files()->cp('/b.txt', '/c/../d.txt');
 
-        $this->assertSame([self::HOME . '/a.txt', self::HOME . '/b.txt'], array_slice(LocalRoot::values($this->asked('account.moveEntry')), 2));
-        $this->assertSame([self::HOME . '/b.txt', self::HOME . '/d.txt'], array_slice(LocalRoot::values($this->asked('account.copyEntry')), 2));
+        $this->assertSame([self::HOME . '/a.txt', self::HOME . '/b.txt', self::HOME], array_slice(LocalRoot::values($this->asked('account.moveEntry')), 2));
+        $this->assertSame([self::HOME . '/b.txt', self::HOME . '/d.txt', self::HOME], array_slice(LocalRoot::values($this->asked('account.copyEntry')), 2));
     }
 
     public function test_a_failed_move_names_the_commands_error(): void

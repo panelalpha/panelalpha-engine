@@ -25,8 +25,9 @@ class WriteCopyScriptTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root)
 
-    def write(self, source, target):
-        return subprocess.run(['sh', '-c', scripts.WRITE_AS_USER_SCRIPT, 'sh', source, target], capture_output=True)
+    def write(self, source, target, home=None):
+        return subprocess.run(['sh', '-c', scripts.WRITE_AS_USER_SCRIPT, 'sh', source, target, home or self.root],
+                              capture_output=True)
 
     def test_a_write_lands_with_mode_644(self):
         target = os.path.join(self.root, 'home', 'a.txt')
@@ -78,6 +79,37 @@ class WriteCopyScriptTest(unittest.TestCase):
             self.assertEqual(os.listdir(locked), [])
         finally:
             os.chmod(locked, 0o755)
+
+    def test_a_folder_that_is_a_link_out_of_the_home_is_refused_with_exit_3_in_the_same_call(self):
+        home, outside = self.home_and_outside()
+        os.symlink(outside, os.path.join(home, 'race'))
+        for target in ('race/a.txt', 'race/new/a.txt'):
+            with self.subTest(target=target):
+                result = self.write(self.source, os.path.join(home, target), home)
+                self.assertEqual(result.returncode, 3)
+                self.assertIn(b'resolves outside the project home', result.stderr)
+                self.assertEqual(os.listdir(outside), [])
+
+    def test_a_target_that_is_a_link_out_of_the_home_is_refused(self):
+        home, outside = self.home_and_outside()
+        os.symlink(os.path.join(outside, 'a.txt'), os.path.join(home, 'a.txt'))
+        self.assertEqual(self.write(self.source, os.path.join(home, 'a.txt'), home).returncode, 3)
+        self.assertEqual(os.listdir(outside), [])
+
+    def test_a_link_that_stays_in_the_home_is_still_followed(self):
+        home, _ = self.home_and_outside()
+        os.mkdir(os.path.join(home, 'real'))
+        os.symlink(os.path.join(home, 'real'), os.path.join(home, 'alias'))
+        self.assertEqual(self.write(self.source, os.path.join(home, 'alias', 'a.txt'), home).returncode, 0)
+        with open(os.path.join(home, 'real', 'a.txt')) as f:
+            self.assertEqual(f.read(), 'payload')
+
+    def home_and_outside(self):
+        home = os.path.join(self.root, 'home')
+        outside = os.path.join(self.root, 'outside')
+        os.mkdir(home)
+        os.mkdir(outside)
+        return home, outside
 
 
 if __name__ == '__main__':

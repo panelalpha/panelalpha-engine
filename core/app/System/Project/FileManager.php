@@ -62,6 +62,12 @@ class FileManager
     /** The code of a write the account's disk or inode quota stopped; the write script then leaves no file behind. */
     public const QUOTA_EXCEEDED = 'disk_quota_exceeded';
 
+    /** Lines of a command's refusal kept in the answer. */
+    private const REFUSAL_LINES = 5;
+
+    /** Characters kept of each line of a command's refusal. */
+    private const REFUSAL_LINE_CHARS = 400;
+
     /** The move script's exit code for entries the destination already holds. */
     private const MOVE_TAKEN_EXIT_CODE = 4;
 
@@ -171,7 +177,7 @@ class FileManager
         try {
             $this->writeAsUser($source, $partial);
             $this->chmod($partial, $mode);
-            $this->assertSucceeded($this->runAsAccount($this->commands()->renameOver($partial, $path)));
+            $this->assertSucceeded($this->runAsAccount($this->commands()->renameOver($partial, $path, $this->homeDirPath())));
         } finally {
             $this->runAsAccount($this->commands()->removeFile($partial));
         }
@@ -181,7 +187,7 @@ class FileManager
     {
         $path = $this->resolvePath($path);
         $this->assertInsideHome([$path]);
-        $process = $this->runAsAccount($this->commands()->makeFolder($path, $parents));
+        $process = $this->runAsAccount($this->commands()->makeFolder($path, $parents, $this->homeDirPath()));
         $missing = $process->getExitCode() !== 0 && ! $parents ? $this->firstMissingFolder($path) : null;
         if ($missing !== null) {
             throw $this->missingFolder($path, 'created', $missing, 'Create it first, or send parents: true to create the missing folders too.');
@@ -278,7 +284,7 @@ class FileManager
         }
         $this->assertInsideHome([$target]);
         @chmod($source, 0644);
-        $process = $this->runAsAccount($this->commands()->writeCopy($source, $target));
+        $process = $this->runAsAccount($this->commands()->writeCopy($source, $target, $this->homeDirPath()));
         if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
             $missing = $this->firstMissingFolder($target);
             throw $missing === null
@@ -291,6 +297,9 @@ class FileManager
         }
         if (! $process->isSuccessful() && self::ranIntoTheQuota($process)) {
             throw ProblemException::one('path', self::QUOTA_EXCEEDED, "The project has reached its disk space or file limit, so the file was not written: free some space or raise the project's limits.");
+        }
+        if (self::refusedOutsideHome($process)) {
+            throw $this->outsideHome($field, $process);
         }
         try {
             $this->assertSucceeded($process);
@@ -672,7 +681,7 @@ class FileManager
         $this->refuseMoveIntoItself($sourcePath, $destPath);
         $this->assertInsideHome([$destPath], [$sourcePath]);
         $this->refuseMissingMoveSource($sourcePath);
-        $this->assertSucceeded($this->runAsAccount($this->commands()->moveEntry($sourcePath, $destPath)));
+        $this->assertSucceeded($this->runAsAccount($this->commands()->moveEntry($sourcePath, $destPath, $this->homeDirPath())));
     }
 
     /** mv's own refusal quotes the shell line; a dangling link is still an entry mv moves. */
@@ -689,7 +698,7 @@ class FileManager
         $destPath = $this->resolvePath($destPath);
         $this->refuseCopyIntoItself($sourcePath, $destPath);
         $this->assertInsideHome([$destPath], [$sourcePath]);
-        $this->assertSucceeded($this->runAsAccount($this->commands()->copyEntry($sourcePath, $destPath)));
+        $this->assertSucceeded($this->runAsAccount($this->commands()->copyEntry($sourcePath, $destPath, $this->homeDirPath())));
     }
 
     /** mv refuses a move onto itself or into a folder below itself only after it ran, with its shell line. */
@@ -828,7 +837,7 @@ class FileManager
 
     private function placeArchive(string $partial, string $zipPath): void
     {
-        $rename = $this->runAsAccount($this->commands()->renameOver($partial, $zipPath));
+        $rename = $this->runAsAccount($this->commands()->renameOver($partial, $zipPath, $this->homeDirPath()));
         if ($rename->isSuccessful()) {
             return;
         }
@@ -1251,7 +1260,11 @@ class FileManager
         }
         $this->refuseMoveContentsOfAFile($sourceDir);
 
-        $this->assertSucceeded($this->runAsAccount($this->commands()->moveEntriesInto($sourceDir, $destDir, $override)));
+        $process = $this->runAsAccount($this->commands()->moveEntriesInto($sourceDir, $destDir, $override, $this->homeDirPath()));
+        if (! $process->isSuccessful() && self::ranIntoTheQuota($process)) {
+            throw ProblemException::one('dest_path', self::QUOTA_EXCEEDED, "The project has reached its disk space or file limit, so nothing was moved: free some space or raise the project's limits.");
+        }
+        $this->assertSucceeded($process);
     }
 
     /**
@@ -1310,7 +1323,7 @@ class FileManager
         $partial = $dir.'/.pa-fetch-'.bin2hex(random_bytes(6)).'.part';
         try {
             $this->download($url, $partial);
-            $this->assertSucceeded($this->runAsAccount($this->commands()->renameOver($partial, $dir.'/'.$filename)));
+            $this->assertSucceeded($this->runAsAccount($this->commands()->renameOver($partial, $dir.'/'.$filename, $this->homeDirPath())));
         } finally {
             $this->runAsAccount($this->commands()->removeFile($partial));
         }
@@ -1336,7 +1349,10 @@ class FileManager
         for ($hop = 0; $hop <= OutboundUrl::MAX_REDIRECTS; $hop++) {
             $this->assertOutboundAllowed($current);
 
-            $process = $this->runAsAccount($this->commands()->download($current, $destination, $this->fetchMaxBytes, $this->outboundPin($current)));
+            $process = $this->runAsAccount($this->commands()->download($current, $destination, $this->fetchMaxBytes, $this->outboundPin($current), $this->homeDirPath()));
+            if (self::refusedOutsideHome($process)) {
+                throw $this->outsideHome('path', $process);
+            }
             $status = (int) trim($process->getOutput());
 
             if ($this->isRedirect($status)) {
@@ -1462,6 +1478,16 @@ class FileManager
         $this->assertInsideHome([$path], [], $field);
     }
 
+    /**
+     * The write, mkdir, move, copy, rename and download scripts enter the folder they work in from the home and refuse,
+     * as the confinement check does, one a link took out of it since that check.
+     */
+    private static function refusedOutsideHome(Process $process): bool
+    {
+        return $process->getExitCode() === self::CONFINE_OUTSIDE_EXIT_CODE
+            && str_contains($process->getErrorOutput(), 'resolves outside the project home');
+    }
+
     /** What the script that refused the path said of it. */
     private function outsideHome(string $field, Process $refusal): ProblemException
     {
@@ -1513,9 +1539,30 @@ class FileManager
         if (in_array($code, $allowedExitCodes, true)) {
             return;
         }
+        if (self::refusedOutsideHome($process)) {
+            throw $this->outsideHome('path', $process);
+        }
 
-        $message = ($process->getErrorOutput() ?: $process->getOutput())." (exit code {$code})";
-        throw new \Exception($this->withHomeRelativePaths($message));
+        $message = self::briefly($this->withHomeRelativePaths($process->getErrorOutput() ?: $process->getOutput()));
+        throw new \Exception("{$message} (exit code {$code})");
+    }
+
+    /**
+     * A refusal cut to its first lines, each of bounded length: mv or cp print a line for every entry they failed on,
+     * and a path in one can be 4 KB long.
+     */
+    private static function briefly(string $message): string
+    {
+        $lines = preg_split('/\R/', trim($message)) ?: [];
+        $kept = array_map(
+            static fn (string $line): string => mb_strlen($line) > self::REFUSAL_LINE_CHARS
+                ? mb_substr($line, 0, intdiv(self::REFUSAL_LINE_CHARS, 2)).' … '.mb_substr($line, -intdiv(self::REFUSAL_LINE_CHARS, 2))
+                : $line,
+            array_slice($lines, 0, self::REFUSAL_LINES),
+        );
+        $more = count($lines) - count($kept);
+
+        return implode("\n", $kept).($more > 0 ? "\n… and {$more} more lines" : '');
     }
 
     /**

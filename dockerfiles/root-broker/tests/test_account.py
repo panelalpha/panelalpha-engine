@@ -46,7 +46,7 @@ class CasesTest(unittest.TestCase):
             if '-c' in sudo and sudo[sudo.index('-c') - 1] in ('sh', 'bash'):
                 self.assertIn(sudo[sudo.index('-c') + 1], known, case['method'])
                 seen.add(sudo[sudo.index('-c') + 1])
-        self.assertEqual(seen, known - {scripts.ENTRY_FIELDS})
+        self.assertEqual(seen, known - {scripts.ENTRY_FIELDS, scripts.ENTER_FOLDER})
 
     @unittest.skipUnless(os.path.isdir(PRIVILEGED), 'needs the engine checkout around the broker')
     def test_every_gateway_method_has_an_action_and_a_case(self):
@@ -134,8 +134,8 @@ class AccountCheckTest(support.Serving):
         self.refused('account.confine', U, G, self.home, 'F:' + self.theirs)
         self.refused('account.confine', U, G, self.other, 'F:' + self.theirs)
         self.refused('account.removeEntry', U, G, self.theirs, '1')
-        self.refused('account.writeCopy', U, G, self.mine, self.path('homes', 'u', 'copy'))
-        self.refused('account.download', U, G, 'file:///etc/passwd', self.path('homes', 'u', 'x'), '10', '')
+        self.refused('account.writeCopy', U, G, self.mine, self.path('homes', 'u', 'copy'), self.home)
+        self.refused('account.download', U, G, 'file:///etc/passwd', self.path('homes', 'u', 'x'), '10', '', self.home)
         self.refused('account.zipFrom', U, G, self.home, self.path('homes', 'u', 'a.zip'), '-T', '', '')
         self.assertTrue(os.path.exists(self.theirs))
 

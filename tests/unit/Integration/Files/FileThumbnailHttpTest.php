@@ -281,6 +281,41 @@ class FileThumbnailHttpTest extends TestCase
         $this->assertSame('', (string) $second->getContent());
     }
 
+    public function test_a_linked_image_whose_target_was_replaced_is_rendered_again(): void
+    {
+        $home = $this->home();
+        $this->writeBytes($home . '/real.png', 'png');
+        symlink('real.png', $home . '/link.png');
+        $url = $this->url(['path' => 'link.png']);
+        $etag = (string) $this->get($url)->assertOk()->headers->get('ETag');
+
+        $this->writeBytes($home . '/next.png', 'jpeg');
+        rename($home . '/next.png', $home . '/real.png');
+        $again = $this->get($url, ['If-None-Match' => $etag]);
+
+        $again->assertOk();
+        $this->assertNotSame($etag, (string) $again->headers->get('ETag'));
+        $this->assertWebp((string) $again->getContent());
+    }
+
+    public function test_any_etag_does_not_answer_not_modified_for_an_svg(): void
+    {
+        $response = $this->getJson($this->url(['path' => 'drawing.png']), ['If-None-Match' => '*']);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('problems.0.code', 'unsupported_image');
+    }
+
+    public function test_any_etag_does_not_answer_not_modified_for_a_file_the_account_cannot_read(): void
+    {
+        $this->writeBytes($this->home() . '/private.png', 'png');
+        chmod($this->home() . '/private.png', 0600);
+
+        $response = $this->getJson($this->url(['path' => 'private.png']), ['If-None-Match' => '*']);
+
+        $response->assertStatus(404);
+    }
+
     /**
      * @param array<string, string|int> $query
      */

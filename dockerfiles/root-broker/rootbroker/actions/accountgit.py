@@ -167,6 +167,7 @@ CHECKOUT_PATHS = every(values.relative_path)
 
 ACTIONS = {
     'isInsideWorkTree': local(lambda: ['rev-parse', '--is-inside-work-tree']),
+    'repositoryDirs': local(lambda: ['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir']),
     'headCommit': local(lambda: ['rev-parse', 'HEAD']),
     'verifyHead': local(lambda: ['rev-parse', '--verify', 'HEAD']),
     'isShallow': local(lambda: ['rev-parse', '--is-shallow-repository']),

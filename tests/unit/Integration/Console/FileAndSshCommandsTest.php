@@ -82,7 +82,7 @@ class FileAndSshCommandsTest extends TestCase
         $this->shimLog = $this->shimDir . '/calls.log';
         file_put_contents($this->shimDir . '/sudo', <<<'SH'
             #!/bin/sh
-            { for a in "$@"; do printf '%s\037' "$a"; done; printf '\n'; } >> "$SHIM_LOG"
+            { for a in "$@"; do printf '%s\037' "$a"; done; printf '\036'; } >> "$SHIM_LOG"
             for c in $SHIM_EXEC; do
               if [ "$1" = "$c" ]; then exec "$@"; fi
             done
@@ -386,15 +386,7 @@ class FileAndSshCommandsTest extends TestCase
         $this->assertStringStartsWith(Exchange::directory() . '/pa-put-', $staged);
         $this->assertSame([
             $this->confined('F:' . $this->home() . '/up/' . basename($local)),
-            [
-                'sh', '-c', 'dir=$(dirname -- "$2"); mkdir -p -- "$dir" 2>/dev/null; '
-                    . 't=$(realpath -m -- "$2") || exit 1; [ -d "$t" ] && exit 7; d=$(dirname -- "$t"); '
-                    . 'if [ -d "$d" ] && [ -w "$d" ]; then tmp=$(mktemp -- "$d/.panelalpha-XXXXXXXXXX") || exit 1; '
-                    . 'trap \'rm -f -- "$tmp"\' EXIT; cat -- "$1" > "$tmp" && '
-                    . 'if [ -f "$t" ]; then chmod --reference="$t" -- "$tmp"; else chmod 644 -- "$tmp"; fi && mv -fT -- "$tmp" "$t"; '
-                    . 'elif [ -w "$2" ]; then cat -- "$1" > "$2"; else exit 6; fi',
-                'sh', $staged, $this->home() . '/up/' . basename($local),
-            ],
+            ['sh', '-c', BrokerScripts::writeCopy(), 'sh', $staged, $this->home() . '/up/' . basename($local), $this->home()],
         ], $calls);
         $this->assertFileDoesNotExist($staged);
     }
@@ -687,7 +679,7 @@ class FileAndSshCommandsTest extends TestCase
             return [];
         }
         $calls = [];
-        foreach (explode("\n", rtrim((string) file_get_contents($this->shimLog), "\n")) as $line) {
+        foreach (explode("\x1e", rtrim((string) file_get_contents($this->shimLog), "\x1e")) as $line) {
             $calls[] = explode("\x1f", rtrim($line, "\x1f"));
         }
 

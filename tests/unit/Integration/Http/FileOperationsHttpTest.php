@@ -4,9 +4,6 @@ namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
 use App\Lib\Http\OutboundUrl;
-use App\Lib\Project\FileThumbnail;
-use App\Models\User;
-use App\System;
 use App\System\Services\Webserver;
 use App\System\Project\FileManager;
 use Illuminate\Http\UploadedFile;
@@ -106,7 +103,7 @@ class FileOperationsHttpTest extends TestCase
         $this->postJson('/api/projects/alice/files/mkdir', ['path' => 'e/f', 'parents' => true])->assertOk();
 
         $this->assertSame(
-            [['1001', '1001', self::HOME . '/d', '0'], ['1001', '1001', self::HOME . '/e/f', '1']],
+            [['1001', '1001', self::HOME . '/d', '0', self::HOME], ['1001', '1001', self::HOME . '/e/f', '1', self::HOME]],
             $this->broker->valuesOf('account.makeFolder'),
         );
     }
@@ -138,7 +135,7 @@ class FileOperationsHttpTest extends TestCase
     {
         $this->postJson('/api/projects/alice/files/mkdir', ['path' => 'docs/', 'name' => 'new'])->assertOk();
 
-        $this->assertSame([['1001', '1001', self::HOME . '/docs/new', '0']], $this->broker->valuesOf('account.makeFolder'));
+        $this->assertSame([['1001', '1001', self::HOME . '/docs/new', '0', self::HOME]], $this->broker->valuesOf('account.makeFolder'));
     }
 
     /** @return iterable<string, array{mixed}> */
@@ -258,7 +255,7 @@ class FileOperationsHttpTest extends TestCase
         $this->broker->answer('account.entryType', "file\n");
         $this->putJson('/api/projects/alice/files/mv', ['source_path' => '.htaccess', 'dest_path' => 'old/.htaccess'])->assertOk();
         $this->assertSame(
-            [['1001', '1001', self::HOME . '/.htaccess', self::HOME . '/old/.htaccess']],
+            [['1001', '1001', self::HOME . '/.htaccess', self::HOME . '/old/.htaccess', self::HOME]],
             $this->broker->valuesOf('account.moveEntry'),
         );
 
@@ -271,7 +268,7 @@ class FileOperationsHttpTest extends TestCase
     public function test_cp_copies_the_entry_and_a_refusal_is_a_400(): void
     {
         $this->putJson('/api/projects/alice/files/cp', ['source_path' => 'a', 'dest_path' => '.htaccess'])->assertOk();
-        $this->assertSame([['1001', '1001', self::HOME . '/a', self::HOME . '/.htaccess']], $this->broker->valuesOf('account.copyEntry'));
+        $this->assertSame([['1001', '1001', self::HOME . '/a', self::HOME . '/.htaccess', self::HOME]], $this->broker->valuesOf('account.copyEntry'));
 
         $this->broker->answer('account.copyEntry', '', 1, 'No space left');
         $this->putJson('/api/projects/alice/files/cp', ['source_path' => 'a', 'dest_path' => 'b'])->assertStatus(400);
@@ -458,15 +455,6 @@ class FileOperationsHttpTest extends TestCase
         $this->assertContains('account.fileStream', $this->broker->actions());
     }
 
-    public function test_a_thumbnail_the_client_already_holds_is_not_rendered_again(): void
-    {
-        $this->thumbnailSource();
-        $etag = (new FileThumbnail(new System()))->etag(User::findByUsernameOrFail('alice'), self::HOME . '/a.png', 176, 176, 'cover');
-
-        $this->getThumbnail(['If-None-Match' => '"' . $etag . '"'])->assertStatus(304);
-        $this->assertNotContains('account.fileStream', $this->broker->actions());
-    }
-
     public function test_put_contents_writes_the_file_and_a_refusal_is_a_400(): void
     {
         $this->putJson('/api/projects/alice/files/put-contents', ['path' => '.htaccess', 'contents' => 'Deny from all'])
@@ -554,7 +542,7 @@ class FileOperationsHttpTest extends TestCase
             ->assertOk()
             ->assertExactJson(['success' => true]);
 
-        $this->assertSame(self::HOME . '/docs/a.zip', end($this->broker->valuesOf('account.renameOver')[0]));
+        $this->assertSame(self::HOME . '/docs/a.zip', $this->broker->valuesOf('account.renameOver')[0][3]);
     }
 
     public function test_a_fetch_into_a_missing_directory_is_a_400(): void
@@ -567,10 +555,9 @@ class FileOperationsHttpTest extends TestCase
             ->assertExactJson(['message' => 'Destination directory does not exist']);
     }
 
-    /** @param array<string, string> $headers */
-    private function getThumbnail(array $headers = []): TestResponse
+    private function getThumbnail(): TestResponse
     {
-        return $this->get('/api/projects/alice/files/thumbnail?path=a.png', $headers);
+        return $this->get('/api/projects/alice/files/thumbnail?path=a.png');
     }
 
     private function thumbnailSource(): void

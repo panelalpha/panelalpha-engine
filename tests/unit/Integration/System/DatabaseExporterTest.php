@@ -87,7 +87,7 @@ class DatabaseExporterTest extends TestCase
         $this->assertStringStartsWith($host->exchange.'/pa-db-export-', $staged);
         $this->assertSame('/home/alice/exports', dirname($partial));
         $this->assertStringEndsWith('.part', $partial);
-        $this->assertSame([['4242', '4242', $partial, $result->path]], $host->valuesOf('account.renameOver'));
+        $this->assertSame([['4242', '4242', $partial, $result->path, '/home/alice']], $host->valuesOf('account.renameOver'));
         $this->assertFileDoesNotExist($staged, 'the staged copy is removed once installed');
     }
 
@@ -99,7 +99,7 @@ class DatabaseExporterTest extends TestCase
 
         $partial = $host->valuesOf('account.writeCopy')[0][3];
         $this->assertLessThan(
-            $this->position($host, 'account.renameOver', ['4242', '4242', $partial, $result->path]),
+            $this->position($host, 'account.renameOver', ['4242', '4242', $partial, $result->path, '/home/alice']),
             $this->position($host, 'account.setMode', ['4242', '4242', $partial, '0600']),
         );
     }

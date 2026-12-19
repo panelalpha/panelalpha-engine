@@ -4,6 +4,8 @@ Paths lie under the account's `home` and `account-engine` roots, plus the engine
 exchange directory. AccountFileManager paths are `as-given`, since the file manager follows links on purpose.
 """
 
+import posixpath
+
 from .. import values
 from ..paths import (AS_GIVEN, CREATE, CREATE_PRIVATE, ENTRY, EXISTING, MOVE_TARGET, NOFOLLOW, PARENTS, RESOLVE,
                      ROOT_ITSELF, TAGGED)
@@ -60,6 +62,13 @@ def zip_command(zip_path, entry, level, from_date):
 
 def resolve(pin):
     return ['--resolve', pin] if pin else []
+
+
+def in_folder_of(home, path, command):
+    """`command(name)` run in the folder `path` is in, entered from `home` one name at a time and checked to stay in
+    it, with `./<name>` for `path`."""
+    folder, name = posixpath.split(path.rstrip('/'))
+    return script(scripts.IN_FOLDER_SCRIPT)(home, folder or '/', command('./' + name))
 
 
 ACCOUNT_FILES = {
@@ -151,11 +160,10 @@ ACCOUNT_COMMANDS = {
 }
 
 ACCOUNT_FILE_MANAGER = {
-    'makeFolder': as_account(
-        (given(HOME), plain(values.flag)),
-        lambda p, parents: script(scripts.MKDIR_SCRIPT)(p, ['-p', '--'] if parents == '1' else ['--'], p),
+    'makeFolder': as_account((given(HOME), plain(values.flag), path(ROOT_ITSELF, HOME)), script(scripts.MKDIR_SCRIPT)),
+    'writeCopy': as_account(
+        (given(EXCHANGE), given(HOME), path(ROOT_ITSELF, HOME)), script(scripts.WRITE_AS_USER_SCRIPT),
     ),
-    'writeCopy': as_account((given(EXCHANGE), given(HOME)), script(scripts.WRITE_AS_USER_SCRIPT)),
     'exists': as_account((given(HOME),), lambda p: ['test', '-e', p]),
     'isFile': as_account((given(HOME),), lambda p: ['test', '-f', p]),
     'resolvedFile': as_account((Param(values.path_to_resolve, RESOLVE, HOME),), script(scripts.RESOLVED_FILE_SCRIPT)),
@@ -169,8 +177,14 @@ ACCOUNT_FILE_MANAGER = {
     'subdirectoryParents': as_account(
         (given(HOME),), lambda d: ['find', d, '-mindepth', '2', '-maxdepth', '2', '-type', 'd', '-printf', '%h\\0'],
     ),
-    'moveEntry': as_account((given(HOME), given(HOME)), lambda a, b: ['mv', a, b]),
-    'copyEntry': as_account((given(HOME), given(HOME)), lambda a, b: ['cp', '-a', a, b]),
+    'moveEntry': as_account(
+        (given(HOME), given(HOME), path(ROOT_ITSELF, HOME)),
+        lambda a, b, h: script(scripts.MOVE_OR_COPY_SCRIPT)(a, b, 'mv', h),
+    ),
+    'copyEntry': as_account(
+        (given(HOME), given(HOME), path(ROOT_ITSELF, HOME)),
+        lambda a, b, h: script(scripts.MOVE_OR_COPY_SCRIPT)(a, b, 'cp', h),
+    ),
     'zip': as_account(
         (given(HOME), given(HOME), plain(values.optional(values.count)), plain(values.optional(values.operand))),
         lambda zip_path, *rest: script(scripts.ZIP_INTO_SCRIPT)(zip_path, zip_command(zip_path, *rest)),
@@ -191,25 +205,28 @@ ACCOUNT_FILE_MANAGER = {
     ),
     'removeEntry': as_account(
         (given(HOME), plain(values.flag)),
-        lambda p, recursive: script(scripts.REMOVE_ENTRY_SCRIPT)(p, ['-f', *(['-r'] if recursive == '1' else []), p]),
+        lambda p, recursive: script(scripts.REMOVE_ENTRY_SCRIPT)(
+            p, recursive, ['-f', *(['-r'] if recursive == '1' else []), p],
+        ),
     ),
     'diskUsageExcluding': as_account(
         (given(HOME), plain(values.path)), lambda p, ex: ['du', '-shm', '--exclude=' + ex, p],
     ),
     'moveEntriesInto': as_account(
-        (given(HOME), given(HOME), plain(values.flag)),
-        lambda a, b, override: [
-            'find', a, '-mindepth', '1', '-maxdepth', '1',
-            '-exec', 'mv', '--force' if override == '1' else '--no-clobber', '-t', b, '--', '{}', '+',
-        ],
+        (given(HOME), given(HOME), plain(values.flag), path(ROOT_ITSELF, HOME)),
+        lambda a, b, override, h: script(scripts.MOVE_ENTRIES_SCRIPT, 'bash')(h, b, a, override),
     ),
-    'renameOver': as_account((given(HOME), given(HOME)), lambda a, b: ['mv', '-fT', '--', a, b]),
+    'renameOver': as_account(
+        (given(HOME), given(HOME), path(ROOT_ITSELF, HOME)),
+        lambda a, b, h: in_folder_of(h, b, lambda name: ['mv', '-fT', '--', a, name]),
+    ),
     'removeFile': as_account((given(HOME),), lambda p: ['rm', '-f', '--', p]),
     'download': as_account(
-        (plain(values.url), given(HOME), plain(values.count), plain(values.optional(values.operand))),
-        lambda url, d, limit, pin: [
-            'curl', '-fsS', '--max-filesize', limit, '-o', d, '-w', '%{http_code}', *resolve(pin), url,
-        ],
+        (plain(values.url), given(HOME), plain(values.count), plain(values.optional(values.operand)),
+         path(ROOT_ITSELF, HOME)),
+        lambda url, d, limit, pin, h: in_folder_of(h, d, lambda name: [
+            'curl', '-fsS', '--max-filesize', limit, '-o', name, '-w', '%{http_code}', *resolve(pin), url,
+        ]),
     ),
     'redirectLocation': as_account(
         (plain(values.url), plain(values.optional(values.operand))),

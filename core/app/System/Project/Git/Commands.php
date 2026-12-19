@@ -31,6 +31,15 @@ final class Commands
         return $this->local(['rev-parse', '--is-inside-work-tree'], fn (AccountGit $git) => $git->isInsideWorkTree($this->checkout));
     }
 
+    /** The checkout's git directory and the one it shares with other work trees, absolute and with links resolved. */
+    public function repositoryDirs(): GitCommand
+    {
+        return $this->local(
+            ['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'],
+            fn (AccountGit $git) => $git->repositoryDirs($this->checkout),
+        );
+    }
+
     public function headCommit(): GitCommand
     {
         return $this->local(['rev-parse', 'HEAD'], fn (AccountGit $git) => $git->headCommit($this->checkout));

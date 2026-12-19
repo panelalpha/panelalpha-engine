@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\EnsureProjectNotSuspended;
 use App\Http\Requests\Git\GitChangeBranchRequest;
 use App\Http\Requests\Git\GitCommitsRequest;
 use App\Http\Requests\Git\GitConnectRequest;
@@ -13,6 +14,7 @@ use App\Http\Requests\Git\GitRevertRequest;
 use App\Http\Requests\Git\GitStatusRequest;
 use App\Http\Requests\Git\GitUpdateCredentialsRequest;
 use App\Http\Resources\TaskResource;
+use App\Http\Responses\Refusal;
 use App\Lib\Git\DeployKey;
 use App\Lib\Git\GitActions;
 use App\Lib\Project\ProjectRebuild;
@@ -94,6 +96,7 @@ class GitController extends Controller
                 ],
             )),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The project is suspended and `fetch` was asked for: a suspended project\'s checkout is not fetched (`project_suspended`)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 503, description: self::COULD_NOT_RUN_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
@@ -156,6 +159,7 @@ class GitController extends Controller
                 properties: [new OA\Property(property: 'data', type: 'array', items: new OA\Items(type: 'object'))],
             )),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The project is suspended and the branch is not in its checkout: a suspended project\'s checkout is not fetched, and its listing never deepens the history (`project_suspended`)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -611,6 +615,9 @@ class GitController extends Controller
     /** A 409 names the deploy it waits for, as a busy rebuild's does: null when that is no task. */
     private static function refusal(GitException $e): JsonResponse
     {
+        if ($e->problemCode === EnsureProjectNotSuspended::CODE) {
+            return Refusal::json($e->httpStatus, 'project', EnsureProjectNotSuspended::CODE, $e->getMessage(), null);
+        }
         $body = ['message' => $e->getMessage()];
         if ($e->httpStatus === 409) {
             $body['task_id'] = $e->taskId;

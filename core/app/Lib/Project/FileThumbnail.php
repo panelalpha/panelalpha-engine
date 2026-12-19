@@ -38,21 +38,41 @@ final class FileThumbnail
     /** A read named with a scene spec decodes only that frame of an animated GIF or WebP. */
     private const FIRST_FRAME_ONLY = 'source[0]';
 
+    /** Enough of the file to tell its format by sniffFormat(). */
+    private const MAGIC_BYTES = 12;
+
     public function __construct(private readonly ?System $system = null) {}
 
-    /** The ETag of this thumbnail, or null when the account has no such readable file. */
+    /**
+     * The ETag of this thumbnail, or null when the account has no such readable file. It is taken from the opened
+     * file itself, so a link follows its target, and a file that is no image is refused here, not answered 304.
+     */
     public function etag(User $user, string $path, int $width, int $height, string $fit): ?string
     {
-        $source = $this->source($user, $path);
-        if ($source === null) {
+        $handle = $this->open($user, $path);
+        if ($handle === null) {
             return null;
         }
-        self::assertSourceSize((int) $source['stat']['size']);
+        try {
+            $stat = self::regularFileStat($handle);
+            if ($stat === null) {
+                return null;
+            }
+            $head = fread($handle, self::MAGIC_BYTES);
+        } finally {
+            fclose($handle);
+        }
+        if ($head === false || self::sniffFormat($head) === null) {
+            throw self::unsupported();
+        }
 
         return sha1(implode("\n", [
-            $source['stat']['path'],
-            $source['stat']['mtime'],
-            $source['stat']['size'],
+            $path,
+            $stat['dev'],
+            $stat['ino'],
+            $stat['mtime'],
+            $stat['ctime'],
+            $stat['size'],
             $width,
             $height,
             $fit,
@@ -62,12 +82,15 @@ final class FileThumbnail
     /** The webp bytes, or null when the account has no such readable file. */
     public function render(User $user, string $path, int $width, int $height, string $fit): ?string
     {
-        $source = $this->source($user, $path);
-        if ($source === null) {
+        $handle = $this->open($user, $path);
+        if ($handle === null) {
             return null;
         }
-
-        $bytes = $this->readSource($source);
+        try {
+            $bytes = self::regularFileStat($handle) === null ? null : $this->readSource($handle);
+        } finally {
+            fclose($handle);
+        }
         if ($bytes === null) {
             return null;
         }
@@ -87,35 +110,47 @@ final class FileThumbnail
     }
 
     /**
-     * The readable stream and the account's own stat, or null when there is no
-     * such file the account can read.
+     * The file opened as the account, or null when there is no such file the account can read.
      *
-     * @return array{stream: string, stat: array<string, mixed>}|null
+     * @return resource|null
      */
-    private function source(User $user, string $path): ?array
+    private function open(User $user, string $path)
     {
         $stream = ProjectFiles::readablePath($user, $path, $this->system);
         if ($stream === null) {
             return null;
         }
+        $handle = @fopen($stream, 'rb');
 
-        return [
-            'stream' => $stream,
-            'stat' => $user->project($this->system)->fileManager()->stat($path),
-        ];
+        return $handle === false ? null : $handle;
+    }
+
+    /**
+     * The stat of the opened file, refused when too large, or null when it is no regular file.
+     *
+     * @param  resource  $handle
+     * @return array<string, int>|null
+     */
+    private static function regularFileStat($handle): ?array
+    {
+        $stat = fstat($handle);
+        if ($stat === false || ($stat['mode'] & 0o170000) !== 0o100000) {
+            return null;
+        }
+        self::assertSourceSize((int) $stat['size']);
+
+        return $stat;
     }
 
     /**
      * The source bytes, capped: a file that grew since the stat is refused
      * rather than read whole.
      *
-     * @param  array{stream: string, stat: array<string, mixed>}  $source
+     * @param  resource  $handle
      */
-    private function readSource(array $source): ?string
+    private function readSource($handle): ?string
     {
-        self::assertSourceSize((int) $source['stat']['size']);
-
-        $bytes = @file_get_contents($source['stream'], false, null, 0, self::MAX_SOURCE_BYTES + 1);
+        $bytes = @stream_get_contents($handle, self::MAX_SOURCE_BYTES + 1);
         if ($bytes === false) {
             return null;
         }

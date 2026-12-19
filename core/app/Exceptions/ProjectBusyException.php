@@ -123,6 +123,12 @@ class ProjectBusyException extends \RuntimeException
         return new self("Project '{$project}' is busy: a staging copy is running.", self::WAIT);
     }
 
+    /** A suspend waited for the project's file manager writes, and some still run. */
+    public static function fileWritesRunning(string $project): self
+    {
+        return new self("Project '{$project}' is busy: file manager writes to it are still running.", 'Try again once they have finished.');
+    }
+
     /**
      * A project a restore-into is still making has no account yet: a command run as its owner then runs with an empty
      * uid and gid, which the root broker refuses with its own guard text. Null once the restore has ended.

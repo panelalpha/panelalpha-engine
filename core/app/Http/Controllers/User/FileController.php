@@ -326,7 +326,7 @@ class FileController extends Controller
         )),
         responses: [
             new OA\Response(response: 200, description: 'Children moved', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
-            new OA\Response(response: 422, description: 'The path resolves outside the project home (problems[].code outside_home), dest_path is source_path or inside it (destination_inside_source), or source_path is a file (source_not_a_directory); nothing was moved', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The path resolves outside the project home (problems[].code outside_home), dest_path is source_path or inside it (destination_inside_source), source_path is a file (source_not_a_directory), or the disk limit of the project stops the move (disk_quota_exceeded); nothing was moved', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function moveContents(string $username, MoveContentsRequest $request): JsonResponse

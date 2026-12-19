@@ -21,6 +21,9 @@ class CouldNotRun extends Exception
     public const INTERRUPTED_MESSAGE = 'Git was interrupted: the connection to the host closed while it ran, which '
         .'happens when the host restarts. Deploy again to retry.';
 
+    /** pa-root finding no root broker to hand the command to. */
+    private const BROKER_UNREACHABLE = '/\bpa-root: the root broker is not reachable\b/i';
+
     public static function inContainer(string $dockerError, bool $notRunning): self
     {
         $why = $notRunning
@@ -28,6 +31,14 @@ class CouldNotRun extends Exception
             : 'docker would not run it in the project\'s container';
 
         return new self('Git could not run: '.$why.' ('.trim($dockerError).')', 503);
+    }
+
+    /** A failed command's output that says pa-root found no root broker; null for any other. */
+    public static function brokerUnreachable(string $output): ?self
+    {
+        return preg_match(self::BROKER_UNREACHABLE, $output) === 1
+            ? new self('Git could not run: the host\'s root broker is not reachable. Try again once it is back.', 503)
+            : null;
     }
 
     /** A failed command's output that is docker's, not git's; null when git ran and failed. */

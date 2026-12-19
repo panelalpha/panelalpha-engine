@@ -18,9 +18,9 @@ use ReflectionProperty;
 use Tests\TestCase;
 
 /**
- * What a thumbnail decides before any pixel is decoded: its ETag from the account's own stat, nothing for a file the
- * account has not, and a refusal for a file too large or not an image. The confined stream is replaced by one that
- * serves bytes from memory, so no helper process runs.
+ * What a thumbnail decides before any pixel is decoded: its ETag from the stat of the file the account opened, nothing
+ * for a file the account has not, and a refusal for a file too large or not an image. The confined stream is replaced
+ * by one that serves bytes from memory, so no helper process runs.
  */
 class FileThumbnailSourceTest extends TestCase
 {
@@ -31,10 +31,18 @@ class FileThumbnailSourceTest extends TestCase
     /** The bytes the stand-in stream serves, by path; a path not here fails to open. */
     public static array $served = [];
 
+    /** A size the stand-in stream claims instead of its bytes', by path. */
+    public static array $sizes = [];
+
+    /** The mtime the stand-in stream claims. */
+    public static int $mtime = 1700000000;
+
     protected function setUp(): void
     {
         parent::setUp();
         self::$served = [];
+        self::$sizes = [];
+        self::$mtime = 1700000000;
         $this->files = Mockery::mock(FileManager::class);
         $this->files->allows('homeDirPath')->andReturn('/home/shop');
         $this->files->allows('accountIds')->andReturn([1001, 1001]);
@@ -46,6 +54,8 @@ class FileThumbnailSourceTest extends TestCase
 
             private string $bytes = '';
 
+            private string $key = '';
+
             private int $at = 0;
 
             public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
@@ -55,6 +65,7 @@ class FileThumbnailSourceTest extends TestCase
                     return false;
                 }
                 $this->bytes = FileThumbnailSourceTest::$served[$key];
+                $this->key = $key;
 
                 return true;
             }
@@ -74,7 +85,11 @@ class FileThumbnailSourceTest extends TestCase
 
             public function stream_stat(): array
             {
-                return ['size' => strlen($this->bytes)];
+                return [
+                    'mode' => 0o100644,
+                    'size' => FileThumbnailSourceTest::$sizes[$this->key] ?? strlen($this->bytes),
+                    'mtime' => FileThumbnailSourceTest::$mtime,
+                ];
             }
 
             public function stream_seek(int $offset, int $whence = SEEK_SET): bool
@@ -97,14 +112,16 @@ class FileThumbnailSourceTest extends TestCase
     public function test_the_etag_follows_the_file_and_the_thumbnail_asked_for(): void
     {
         $this->insideHome(true);
-        $this->files->allows('stat')->with(self::PATH)->andReturn(['path' => self::PATH, 'mtime' => 1700000000, 'size' => 2048]);
+        self::$served[self::PATH] = "\x89PNG\r\n\x1a\n".str_repeat("\x00", 2040);
         $thumbnail = new FileThumbnail;
 
         $etag = $thumbnail->etag($this->user(), self::PATH, 200, 200, 'cover');
 
-        $this->assertSame(sha1(implode("\n", [self::PATH, 1700000000, 2048, 200, 200, 'cover'])), $etag);
+        $this->assertSame(sha1(implode("\n", [self::PATH, 0, 0, 1700000000, 0, 2048, 200, 200, 'cover'])), $etag);
         $this->assertNotSame($etag, $thumbnail->etag($this->user(), self::PATH, 200, 200, 'contain'));
         $this->assertNotSame($etag, $thumbnail->etag($this->user(), self::PATH, 100, 200, 'cover'));
+        self::$mtime++;
+        $this->assertNotSame($etag, $thumbnail->etag($this->user(), self::PATH, 200, 200, 'cover'));
     }
 
     public function test_a_file_outside_the_home_has_no_thumbnail(): void
@@ -119,7 +136,8 @@ class FileThumbnailSourceTest extends TestCase
     public function test_a_source_over_the_size_limit_is_refused_from_its_stat(): void
     {
         $this->insideHome(true);
-        $this->files->allows('stat')->andReturn(['path' => self::PATH, 'mtime' => 1, 'size' => FileThumbnail::MAX_SOURCE_BYTES + 1]);
+        self::$served[self::PATH] = "\x89PNG\r\n\x1a\n";
+        self::$sizes[self::PATH] = FileThumbnail::MAX_SOURCE_BYTES + 1;
 
         $this->assertSame('image_too_large', $this->problemOf(fn () => (new FileThumbnail)->etag($this->user(), self::PATH, 200, 200, 'cover'))['code']);
         $this->assertSame('image_too_large', $this->problemOf(fn () => (new FileThumbnail)->render($this->user(), self::PATH, 200, 200, 'cover'))['code']);
@@ -128,7 +146,6 @@ class FileThumbnailSourceTest extends TestCase
     public function test_a_file_the_account_cannot_open_has_no_thumbnail(): void
     {
         $this->insideHome(true);
-        $this->files->allows('stat')->andReturn(['path' => self::PATH, 'mtime' => 1, 'size' => 10]);
 
         $this->assertNull(@(new FileThumbnail)->render($this->user(), self::PATH, 200, 200, 'cover'));
     }
@@ -146,7 +163,6 @@ class FileThumbnailSourceTest extends TestCase
     public function test_bytes_that_are_not_a_supported_image_are_refused_by_their_magic(string $bytes): void
     {
         $this->insideHome(true);
-        $this->files->allows('stat')->andReturn(['path' => self::PATH, 'mtime' => 1, 'size' => strlen($bytes)]);
         self::$served[self::PATH] = $bytes;
 
         $problem = $this->problemOf(fn () => (new FileThumbnail)->render($this->user(), self::PATH, 200, 200, 'cover'));

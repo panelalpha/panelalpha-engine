@@ -10,16 +10,24 @@ final class AccountFileManager
 
     public function __construct(private readonly int $uid, private readonly int $gid) {}
 
-    /** @return list<string> */
-    public function makeFolder(string $path, bool $parents): array
+    /**
+     * The folders above $path are entered from $home, each checked to stay in it, in the same call that makes $path.
+     *
+     * @return list<string>
+     */
+    public function makeFolder(string $path, bool $parents, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$path, self::flag($parents)]);
+        return $this->asAccount(__FUNCTION__, [$path, self::flag($parents), $home]);
     }
 
-    /** @return list<string> */
-    public function writeCopy(string $source, string $target): array
+    /**
+     * $target's folder is entered from $home, each step checked to stay in it, in the same call that writes it.
+     *
+     * @return list<string>
+     */
+    public function writeCopy(string $source, string $target, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$source, $target]);
+        return $this->asAccount(__FUNCTION__, [$source, $target, $home]);
     }
 
     /** @return list<string> */
@@ -59,15 +67,15 @@ final class AccountFileManager
     }
 
     /** @return list<string> */
-    public function moveEntry(string $from, string $to): array
+    public function moveEntry(string $from, string $to, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$from, $to]);
+        return $this->asAccount(__FUNCTION__, [$from, $to, $home]);
     }
 
     /** @return list<string> */
-    public function copyEntry(string $from, string $to): array
+    public function copyEntry(string $from, string $to, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$from, $to]);
+        return $this->asAccount(__FUNCTION__, [$from, $to, $home]);
     }
 
     /** @return list<string> */
@@ -137,15 +145,15 @@ final class AccountFileManager
      *
      * @return list<string>
      */
-    public function moveEntriesInto(string $from, string $to, bool $override): array
+    public function moveEntriesInto(string $from, string $to, bool $override, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$from, $to, self::flag($override)]);
+        return $this->asAccount(__FUNCTION__, [$from, $to, self::flag($override), $home]);
     }
 
     /** @return list<string> */
-    public function renameOver(string $from, string $to): array
+    public function renameOver(string $from, string $to, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$from, $to]);
+        return $this->asAccount(__FUNCTION__, [$from, $to, $home]);
     }
 
     /** @return list<string> */
@@ -155,13 +163,14 @@ final class AccountFileManager
     }
 
     /**
-     * Prints the HTTP status. $pin is curl's `--resolve` entry.
+     * Prints the HTTP status. $pin is curl's `--resolve` entry. Like the moves, copies and renames, it runs in the
+     * destination's folder, entered from $home and checked to stay in it in the same call.
      *
      * @return list<string>
      */
-    public function download(string $url, string $destination, int $maxBytes, ?string $pin): array
+    public function download(string $url, string $destination, int $maxBytes, ?string $pin, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$url, $destination, (string) $maxBytes, $pin ?? '']);
+        return $this->asAccount(__FUNCTION__, [$url, $destination, (string) $maxBytes, $pin ?? '', $home]);
     }
 
     /** @return list<string> */

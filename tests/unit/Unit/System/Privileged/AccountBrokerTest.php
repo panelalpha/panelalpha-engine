@@ -187,16 +187,16 @@ final class AccountBrokerTest extends TestCase
             self::asked('selfSignedCertificate', '/opt/panelalpha/shared-hosting/users/u/ssl-certs/a.com.key', '/opt/panelalpha/shared-hosting/users/u/ssl-certs/a.com.crt', '/C=US/O=PanelAlpha/CN=a.com', 'a.com', 'www.a.com', '*.b.a.com'),
         ];
         yield 'makeFolder' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->makeFolder('/home/u/my dir/new', true),
-            self::asked('makeFolder', '1004', '1005', '/home/u/my dir/new', '1'),
+            fn () => Privileged::accountFileManager(1004, 1005)->makeFolder('/home/u/my dir/new', true, '/home/u'),
+            self::asked('makeFolder', '1004', '1005', '/home/u/my dir/new', '1', '/home/u'),
         ];
         yield 'makeFolder, 2' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->makeFolder('/home/u/my dir/new/', false),
-            self::asked('makeFolder', '1004', '1005', '/home/u/my dir/new/', '0'),
+            fn () => Privileged::accountFileManager(1004, 1005)->makeFolder('/home/u/my dir/new/', false, '/home/u'),
+            self::asked('makeFolder', '1004', '1005', '/home/u/my dir/new/', '0', '/home/u'),
         ];
         yield 'writeCopy' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->writeCopy('/tmp/pa-put-abc', '/home/u/my dir/a.txt'),
-            self::asked('writeCopy', '1004', '1005', '/tmp/pa-put-abc', '/home/u/my dir/a.txt'),
+            fn () => Privileged::accountFileManager(1004, 1005)->writeCopy('/tmp/pa-put-abc', '/home/u/my dir/a.txt', '/home/u'),
+            self::asked('writeCopy', '1004', '1005', '/tmp/pa-put-abc', '/home/u/my dir/a.txt', '/home/u'),
         ];
         yield 'exists' => [
             fn () => Privileged::accountFileManager(1004, 1005)->exists('/home/u/my dir/link'),
@@ -227,12 +227,12 @@ final class AccountBrokerTest extends TestCase
             self::asked('subdirectoryParents', '1004', '1005', '/home/u/my dir/'),
         ];
         yield 'moveEntry' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->moveEntry('/home/u/my dir/a.txt', '/home/u/other dir/'),
-            self::asked('moveEntry', '1004', '1005', '/home/u/my dir/a.txt', '/home/u/other dir/'),
+            fn () => Privileged::accountFileManager(1004, 1005)->moveEntry('/home/u/my dir/a.txt', '/home/u/other dir/', '/home/u'),
+            self::asked('moveEntry', '1004', '1005', '/home/u/my dir/a.txt', '/home/u/other dir/', '/home/u'),
         ];
         yield 'copyEntry' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->copyEntry('/home/u/my dir', '/home/u/my dir copy'),
-            self::asked('copyEntry', '1004', '1005', '/home/u/my dir', '/home/u/my dir copy'),
+            fn () => Privileged::accountFileManager(1004, 1005)->copyEntry('/home/u/my dir', '/home/u/my dir copy', '/home/u'),
+            self::asked('copyEntry', '1004', '1005', '/home/u/my dir', '/home/u/my dir copy', '/home/u'),
         ];
         yield 'zip' => [
             fn () => Privileged::accountFileManager(1004, 1005)->zip('/home/u/my.zip', '/home/u/my dir', null, null),
@@ -279,24 +279,24 @@ final class AccountBrokerTest extends TestCase
             self::asked('diskUsageExcluding', '1004', '1005', '/home/u/', '/home/u/docker'),
         ];
         yield 'moveEntriesInto' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->moveEntriesInto('/home/u/my dir', '/home/u/other dir', true),
-            self::asked('moveEntriesInto', '1004', '1005', '/home/u/my dir', '/home/u/other dir', '1'),
+            fn () => Privileged::accountFileManager(1004, 1005)->moveEntriesInto('/home/u/my dir', '/home/u/other dir', true, '/home/u'),
+            self::asked('moveEntriesInto', '1004', '1005', '/home/u/my dir', '/home/u/other dir', '1', '/home/u'),
         ];
         yield 'moveEntriesInto, 2' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->moveEntriesInto('/home/u/my dir', '/home/u/other dir', false),
-            self::asked('moveEntriesInto', '1004', '1005', '/home/u/my dir', '/home/u/other dir', '0'),
+            fn () => Privileged::accountFileManager(1004, 1005)->moveEntriesInto('/home/u/my dir', '/home/u/other dir', false, '/home/u'),
+            self::asked('moveEntriesInto', '1004', '1005', '/home/u/my dir', '/home/u/other dir', '0', '/home/u'),
         ];
         yield 'renameOver' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->renameOver('/home/u/my dir/.pa-fetch-ab.part', '/home/u/my dir/a b.zip'),
-            self::asked('renameOver', '1004', '1005', '/home/u/my dir/.pa-fetch-ab.part', '/home/u/my dir/a b.zip'),
+            fn () => Privileged::accountFileManager(1004, 1005)->renameOver('/home/u/my dir/.pa-fetch-ab.part', '/home/u/my dir/a b.zip', '/home/u'),
+            self::asked('renameOver', '1004', '1005', '/home/u/my dir/.pa-fetch-ab.part', '/home/u/my dir/a b.zip', '/home/u'),
         ];
         yield 'removeFile' => [
             fn () => Privileged::accountFileManager(1004, 1005)->removeFile('/home/u/my dir/.pa-fetch-ab.part'),
             self::asked('removeFile', '1004', '1005', '/home/u/my dir/.pa-fetch-ab.part'),
         ];
         yield 'download' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->download('https://example.com/a%20b.zip', '/home/u/my dir/.pa-fetch-ab.part', 1048576, 'example.com:443:'.TestNetwork::routable(34)),
-            self::asked('download', '1004', '1005', 'https://example.com/a%20b.zip', '/home/u/my dir/.pa-fetch-ab.part', '1048576', 'example.com:443:'.TestNetwork::routable(34)),
+            fn () => Privileged::accountFileManager(1004, 1005)->download('https://example.com/a%20b.zip', '/home/u/my dir/.pa-fetch-ab.part', 1048576, 'example.com:443:'.TestNetwork::routable(34), '/home/u'),
+            self::asked('download', '1004', '1005', 'https://example.com/a%20b.zip', '/home/u/my dir/.pa-fetch-ab.part', '1048576', 'example.com:443:'.TestNetwork::routable(34), '/home/u'),
         ];
         yield 'redirectLocation' => [
             fn () => Privileged::accountFileManager(1004, 1005)->redirectLocation('https://example.com/x', null),

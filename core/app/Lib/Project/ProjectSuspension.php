@@ -25,9 +25,13 @@ class ProjectSuspension
     public function change(User $user, string $status): bool
     {
         $since = (int) now()->getTimestampMs();
-        $user->status = $status;
-        $user->setDetails([self::PENDING => $since]);
-        $user->save();
+        // a suspend saves once no file manager write runs, so none goes on writing into the suspended project
+        $save = static function () use ($user, $status, $since): void {
+            $user->status = $status;
+            $user->setDetails([self::PENDING => $since]);
+            $user->save();
+        };
+        $status === 'suspended' ? ProjectFileWrites::afterRunningOnes($user, $save) : $save();
 
         return $this->apply($user, $since);
     }

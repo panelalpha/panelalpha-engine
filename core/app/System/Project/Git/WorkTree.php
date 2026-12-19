@@ -62,6 +62,9 @@ abstract class WorkTree
     /** What a remote the credentials cannot read leaves of a pull or a branch change: it is refused before either starts. */
     private const string NOTHING_CHANGED = 'Nothing was changed.';
 
+    /** The problem code of a checkout whose `.git` leads to a repository outside the home. */
+    public const string OUTSIDE_HOME_CODE = 'git_dir_outside_home';
+
     private const string STORED_TOKEN_KEPT = 'The token was not stored; the one stored before is kept.';
 
     protected string $absolutePath;
@@ -69,6 +72,9 @@ abstract class WorkTree
     protected string $pathKey;
 
     private bool $quiet = false;
+
+    /** Set once {@see assertRepositoryInHome()} found the repository the checkout uses inside the home. */
+    private bool $repositoryChecked = false;
 
     /** HEAD's commit before the pull or push under way; null while HEAD has none. */
     private ?string $headBackup = null;
@@ -460,6 +466,8 @@ abstract class WorkTree
     }
 
     /**
+     * A suspended project's checkout takes no fetch: its status is what the checkout has.
+     *
      * @return array<string, mixed>
      */
     private function readStatus(bool $fetch): array
@@ -470,7 +478,7 @@ abstract class WorkTree
             return $this->missingRepositoryStatus($connected);
         }
 
-        if ($fetch) {
+        if ($fetch && ! $this->user()->isSuspended()) {
             $this->fetchConnectedBranch($connected);
         }
 
@@ -524,7 +532,7 @@ abstract class WorkTree
     }
 
     /**
-     * False when git answers that this is no work tree.
+     * False when git answers that this is no work tree; a repository outside the home is refused, not answered as none.
      *
      * @throws CouldNotRun when git could not run at all, which says nothing about the checkout
      */
@@ -535,7 +543,11 @@ abstract class WorkTree
                 return trim($this->git($this->commands()->isInsideWorkTree())) === 'true';
             } catch (CouldNotRun $e) {
                 throw $e;
-            } catch (GitException) {
+            } catch (GitException $e) {
+                if ($e->problemCode === self::OUTSIDE_HOME_CODE) {
+                    throw $e;
+                }
+
                 return false;
             }
         });
@@ -690,13 +702,13 @@ abstract class WorkTree
 
     /**
      * The checkout is a depth-1 clone, so its log ends at the tip: the history the listing asks for is fetched first.
-     * Best-effort: a remote that cannot be reached lists what the checkout has.
+     * Best-effort: a remote that cannot be reached, or a suspended project, lists what the checkout has.
      */
     private function deepenedFor(int $missing, ?string $revision): bool
     {
         $siteGit = $this->user()->getSiteGit($this->pathKey);
         $deployManaged = $this->isDeployManaged();
-        if (($siteGit === null && ! $deployManaged) || ! $this->isShallowRepository()) {
+        if (($siteGit === null && ! $deployManaged) || $this->user()->isSuspended() || ! $this->isShallowRepository()) {
             return false;
         }
         $token = $siteGit['token'] ?? ($deployManaged ? $this->user()->getGitToken() : null);
@@ -770,6 +782,7 @@ abstract class WorkTree
      */
     private function fetchedBranchRevision(string $branch): string
     {
+        $this->refuseFetchWhileSuspended("The branch '{$branch}' is not in the checkout, so it cannot be listed until then.");
         $siteGit = $this->user()->getSiteGit($this->pathKey);
         $token = $siteGit['token'] ?? null;
 
@@ -786,6 +799,25 @@ abstract class WorkTree
         }
 
         throw $this->branchNotFound($branch, $token);
+    }
+
+    /**
+     * A fetch rewrites the checkout's .git (FETCH_HEAD, refs, the shallow file), and a suspended project takes no
+     * writes; a read that would fetch is refused as a write to it is.
+     *
+     * @throws GitException
+     */
+    private function refuseFetchWhileSuspended(string $hint): void
+    {
+        if (! $this->user()->isSuspended()) {
+            return;
+        }
+
+        throw new GitException(
+            "Project '{$this->user()->username}' is suspended: its checkout is not fetched until it is unsuspended. {$hint}",
+            409,
+            'project_suspended',
+        );
     }
 
     private static function branchNotFetched(string $branch, GitException $e): GitException
@@ -2275,6 +2307,7 @@ abstract class WorkTree
      */
     protected function execute(GitCommand $command, ?string $token = null, int $timeout = 600): string
     {
+        $this->assertRepositoryInHome();
         $system = $this->system();
         $key = null;
 
@@ -2294,6 +2327,87 @@ abstract class WorkTree
         } catch (\Throwable $e) {
             throw self::failure(GitUrl::sanitize($e->getMessage()), $key !== null);
         }
+    }
+
+    /**
+     * A `.git` link or `gitdir:` file in a checkout inside the home takes every command to the repository it names,
+     * which may be another project's, the engine's own ~/.panelalpha or /tmp: the path checks see only the checkout.
+     * So git is asked where the repository is, links resolved, before the first command, and one outside the home is
+     * refused. On the host only: there git runs with the account's reach over the server, not in its own container.
+     * With no repository yet, what makes one must not go through a link either.
+     *
+     * @throws GitException
+     * @throws CouldNotRun when the broker could not run git at all
+     */
+    private function assertRepositoryInHome(): void
+    {
+        if ($this->repositoryChecked || ! $this->runsOnHost()) {
+            return;
+        }
+        $command = $this->commands()->repositoryDirs();
+        try {
+            $dirs = $this->runGit($command, null, [], $command->argv(), 60);
+        } catch (\Throwable $e) {
+            self::throwWhenNotRun($e);
+            $this->refuseLinkedGitEntry();
+            $this->repositoryChecked = true;
+
+            return;
+        }
+        foreach (preg_split('/\R/', trim($dirs)) ?: [] as $dir) {
+            if ($dir !== '' && ! $this->isRepositoryDirInHome($dir)) {
+                throw self::repositoryOutsideHome();
+            }
+        }
+        $this->repositoryChecked = true;
+    }
+
+    /** @throws CouldNotRun when $e says git never ran, which says nothing about the checkout */
+    private static function throwWhenNotRun(\Throwable $e): void
+    {
+        if ($e instanceof CouldNotRun) {
+            throw $e;
+        }
+        $notRun = CouldNotRun::fromOutput($e->getMessage()) ?? CouldNotRun::brokerUnreachable($e->getMessage());
+        if ($notRun !== null) {
+            throw $notRun;
+        }
+    }
+
+    /** Below the home, links resolved as git resolved them, and not in the engine's own .panelalpha. */
+    private function isRepositoryDirInHome(string $dir): bool
+    {
+        $home = rtrim($this->homeDirPath(), '/');
+        foreach (array_unique([$home, rtrim((string) (@realpath($home) ?: $home), '/')]) as $root) {
+            if (str_starts_with($dir.'/', $root.'/') && ! str_starts_with($dir.'/', $root.'/.panelalpha/')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @throws GitException when the checkout's `.git` is a link or a file git could not read as a repository */
+    private function refuseLinkedGitEntry(): void
+    {
+        [$uid, $gid] = $this->user()->linuxIds();
+        $entry = rtrim($this->absolutePath, '/').'/.git';
+        $system = $this->system();
+        if ($system->runProcess(Privileged::accountFiles($uid, $gid)->isSymlink($entry))->isSuccessful()
+            || $system->runProcess(Privileged::accountFileManager($uid, $gid)->isFile($entry))->isSuccessful()) {
+            throw self::repositoryOutsideHome();
+        }
+    }
+
+    private static function repositoryOutsideHome(): GitException
+    {
+        return new GitException(
+            "The checkout's .git is a link or a gitdir file that leads to a repository outside the project's home, or into "
+                ."the engine's own .panelalpha folder. Git works only on a repository inside the project, so nothing was run: "
+                .'replace .git with the repository itself, or remove it and connect again.',
+            422,
+            self::OUTSIDE_HOME_CODE,
+        );
     }
 
     /**

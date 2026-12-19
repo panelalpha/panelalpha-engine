@@ -201,17 +201,21 @@ class FileRemoveHttpTest extends TestCase
         $this->assertSame(['rm', '-f', '-r', $this->tmpRoot . '/home/alice/dir'], $this->rmCall());
     }
 
-    /** @return list<string> the rm the broker runs as the account */
+    /**
+     * The rm the broker runs as the account, after the confinement check and the question what is there. The script
+     * takes the path and the recursive flag first, then shifts them off and passes the rest to rm.
+     *
+     * @return list<string>
+     */
     private function rmCall(): array
     {
-        // The confinement check runs first, then what is there is asked, then rm.
         $this->assertSame(['confine', 'entry-type', 'rm'], $this->ran());
         $request = $this->system->processJournal[2];
         $this->assertSame('account.removeEntry', LocalRoot::action($request));
         $plain = LocalRoot::plain($request);
         $this->assertSame(BrokerScripts::removeEntry(), $plain[2]);
 
-        return ['rm', ...array_slice($plain, 5)];
+        return ['rm', ...array_slice($plain, 6)];
     }
 
     /** @return list<string> */
