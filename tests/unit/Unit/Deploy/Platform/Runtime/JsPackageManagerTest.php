@@ -670,7 +670,7 @@ class JsPackageManagerTest extends TestCase
             JsPackageManager::turboFilteredCommand('npm', 'build', 'web', 'turbo build')
         );
         $this->assertSame(
-            'dotenv -c npx turbo build --filter=web...',
+            'node_modules/.bin/dotenv -c npx turbo build --filter=web...',
             JsPackageManager::turboFilteredCommand('npm', 'build', 'web', 'dotenv -c turbo build')
         );
         $this->assertSame(
@@ -684,6 +684,22 @@ class JsPackageManagerTest extends TestCase
         $this->assertSame(
             'yarn exec turbo build --filter=web...',
             JsPackageManager::turboFilteredCommand('yarn', 'build', 'web', 'turbo build')
+        );
+    }
+
+    /**
+     * github.com/bountydotnew/bounty.new: the root `build` is `dotenv -- turbo build`, and the filtered command runs in a plain
+     * shell, where node_modules/.bin is not on PATH. A bare `dotenv` failed with `sh: 1: dotenv: not found` (exit 127).
+     */
+    public function test_turbo_filtered_command_calls_the_dotenv_wrapper_from_the_projects_own_bin(): void
+    {
+        $this->assertSame(
+            'node_modules/.bin/dotenv -- bunx turbo build --filter=web...',
+            JsPackageManager::turboFilteredCommand('bun', 'build', 'web', 'dotenv -- turbo build')
+        );
+        $this->assertSame(
+            'node_modules/.bin/dotenv -- pnpm exec turbo run build --filter=web...',
+            JsPackageManager::turboFilteredCommand('pnpm', 'build', 'web', 'dotenv -- turbo run build')
         );
     }
 

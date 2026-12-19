@@ -1008,7 +1008,10 @@ class JsPackageManager
 
     /**
      * Run turbo for one workspace package, keeping a leading `dotenv`/`dotenv -c`
-     * wrapper when the original script had one.
+     * wrapper when the original script had one. The command runs in a plain shell, not as a package script, so
+     * node_modules/.bin is not on PATH: the wrapper is called by its path there (bounty.new's `dotenv -- turbo build`
+     * failed with `sh: 1: dotenv: not found` although dotenv-cli was installed). Not through the runner: `bunx`
+     * drops the `--` that ends dotenv's own options, and dotenv then takes turbo's `--filter=` for one of its own.
      */
     public static function turboFilteredCommand(
         string $pm,
@@ -1024,7 +1027,7 @@ class JsPackageManager
 
         $prefix = '';
         if (preg_match('/^(dotenv(?:\s+-c)?(?:\s+--)?)\s+/', trim($originalBody), $m) === 1) {
-            $prefix = $m[1].' ';
+            $prefix = self::LOCAL_BIN.$m[1].' ';
         }
 
         return $prefix.self::execRunner($pm).$turbo;
@@ -1039,6 +1042,9 @@ class JsPackageManager
     {
         return self::execRunner($pm).'turbo run build --filter='.escapeshellarg($filter);
     }
+
+    /** Where an install links the project's own binaries, relative to the package it ran in. */
+    private const LOCAL_BIN = 'node_modules/.bin/';
 
     /** The way each manager runs a binary from the project's own node_modules/.bin. */
     private static function execRunner(string $pm): string
