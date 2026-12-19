@@ -3,6 +3,7 @@
 namespace Tests\Integration\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Runtime\GradleRuntimeClasspath;
 use App\Lib\Deploy\Platform\Runtime\JavaRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use PHPUnit\Framework\TestCase;
@@ -64,6 +65,15 @@ class JavaRuntimeTest extends TestCase
         $this->assertSame('./backend/target/app.jar', $this->jarChosenIn([
             'backend/target/app.jar' => 40000,
             'backend/target/dependency/spring-core.jar' => 900000,
+        ]));
+    }
+
+    /** The runtime classpath a Gradle build copied for its thin jar is a dependency too, however large. */
+    public function test_a_copied_gradle_runtime_classpath_never_outranks_the_application_jar(): void
+    {
+        $this->assertSame('./server/build/libs/app.jar', $this->jarChosenIn([
+            'server/build/libs/app.jar' => 40000,
+            'build/panelalpha-runtime/lib/000-spring-core.jar' => 900000,
         ]));
     }
 
@@ -307,17 +317,18 @@ class JavaRuntimeTest extends TestCase
     {
         $dir = $this->gradleProject('9.7.0');
 
-        $this->assertStringContainsString('./gradlew --no-daemon assemble', JavaRuntime::gradleBuildCommand($dir));
+        $this->assertStringContainsString('./gradlew --init-script '.GradleRuntimeClasspath::INIT_SCRIPT.' --no-daemon assemble', JavaRuntime::gradleBuildCommand($dir));
         $this->assertSame('9.7.0', JavaRuntime::gradleWrapperVersion($dir));
     }
 
     public function test_without_a_complete_wrapper_the_images_gradle_builds(): void
     {
-        $this->assertSame('gradle --no-daemon assemble', JavaRuntime::gradleBuildCommand($this->project(['build.gradle' => ''])));
+        $images = GradleRuntimeClasspath::writeCommand().' && gradle --init-script '.GradleRuntimeClasspath::INIT_SCRIPT.' --no-daemon assemble';
+        $this->assertSame($images, JavaRuntime::gradleBuildCommand($this->project(['build.gradle' => ''])));
 
         // gradlew without its jar cannot run.
         $dir = $this->project(['build.gradle' => '', 'gradlew' => '#!/bin/sh']);
-        $this->assertSame('gradle --no-daemon assemble', JavaRuntime::gradleBuildCommand($dir));
+        $this->assertSame($images, JavaRuntime::gradleBuildCommand($dir));
     }
 
     /**
@@ -335,6 +346,78 @@ class JavaRuntimeTest extends TestCase
 
         $manifest = (string) file_get_contents(__DIR__.'/../../../../../../core/resources/platforms/java-gradle.yaml');
         $this->assertStringContainsString("run: 'gradle ".JavaRuntime::GRADLE_BUILD_ARGS."'", $manifest);
+    }
+
+    /**
+     * FitNesse's `assemble` builds only its thin jar, whose dependencies are in a `standaloneJar` task it does not run:
+     * `java -jar` on it ended in NoClassDefFoundError: org/apache/commons/lang3/StringUtils.
+     */
+    public function test_a_gradle_thin_jar_runs_on_the_runtime_classpath_its_build_copied(): void
+    {
+        $this->assertSame(
+            'java -cp build/libs/fitnesse-20261217.jar:build/panelalpha-runtime/lib/000-commons-lang3-3.21.0.jar:build/panelalpha-runtime/lib/001-json.jar fitnesseMain.FitNesseMain',
+            $this->gradleStartIn('build/libs/fitnesse-20261217.jar'),
+        );
+    }
+
+    /** A Boot or shadow jar is not the thin one the build named, so it keeps `java -jar`. */
+    public function test_a_gradle_jar_other_than_the_thin_one_still_runs_with_java_jar(): void
+    {
+        $this->assertSame('java -jar build/libs/app-all.jar', $this->gradleStartIn('build/libs/app.jar', ['build/libs/app-all.jar' => 9000]));
+    }
+
+    public function test_a_gradle_build_that_named_no_thin_jar_runs_it_with_java_jar(): void
+    {
+        $this->assertSame('java -jar build/libs/fitnesse-20261217.jar', $this->gradleStartIn(null));
+    }
+
+    /** The build writes the init script exactly, through the shell that runs it. */
+    public function test_the_gradle_build_writes_the_init_script_it_names(): void
+    {
+        $file = sys_get_temp_dir() . '/gradle-init-' . bin2hex(random_bytes(6)) . '.gradle';
+        $command = str_replace(GradleRuntimeClasspath::INIT_SCRIPT, $file, GradleRuntimeClasspath::writeCommand());
+
+        $process = Process::fromShellCommandline($command);
+        $process->run();
+        $written = (string) @file_get_contents($file);
+        @unlink($file);
+
+        $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
+        $this->assertSame(GradleRuntimeClasspath::script(), $written);
+        $this->assertStringContainsString('tasks.named("assemble") { finalizedBy runtime }', $written);
+    }
+
+    /**
+     * The Gradle start command run against a build/libs tree, with a `java` that prints what it was asked to run.
+     * With $thin it also holds what the init script leaves ({@see GradleRuntimeClasspath::DIR}), written out by hand.
+     *
+     * @param ?string $thin the jar the build named as thin, null when it named none
+     * @param array<string, int> $more other jars, path => size
+     */
+    private function gradleStartIn(?string $thin, array $more = []): string
+    {
+        $root = sys_get_temp_dir() . '/gradle-start-' . bin2hex(random_bytes(6));
+        $this->dirs[] = $root;
+        mkdir($root . '/bin', 0o777, true);
+        file_put_contents($root . '/bin/java', "#!/bin/sh\nprintf 'java %s' \"\$*\"\n");
+        chmod($root . '/bin/java', 0o755);
+        mkdir($root . '/build/libs', 0o777, true);
+        $this->writeJar($root . '/build/libs/fitnesse-20261217.jar', 3000, true);
+        foreach ($more as $path => $size) {
+            $this->writeJar($root . '/' . $path, $size, true);
+        }
+        if ($thin !== null) {
+            $dir = $root . '/build/panelalpha-runtime';
+            mkdir($dir . '/lib', 0o777, true);
+            file_put_contents($dir . '/jar', $thin);
+            file_put_contents($dir . '/main', 'fitnesseMain.FitNesseMain');
+            file_put_contents($dir . '/classpath', 'build/panelalpha-runtime/lib/000-commons-lang3-3.21.0.jar:build/panelalpha-runtime/lib/001-json.jar');
+        }
+
+        $process = Process::fromShellCommandline(JavaRuntime::startCommand(true), $root, ['PATH' => $root . '/bin:' . getenv('PATH')]);
+        $process->run();
+
+        return trim($process->getOutput());
     }
 
     private function gradleProject(string $wrapper): string

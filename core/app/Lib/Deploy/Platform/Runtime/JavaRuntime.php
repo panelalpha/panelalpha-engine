@@ -444,16 +444,18 @@ final class JavaRuntime implements Runtime
      * it pins the Gradle its scripts need, where the image's Gradle 8 fails 7.x and 9.x builds.
      *
      * `assemble`, not `build`: a deploy needs the artifacts only, and `build` adds `check` and whatever a project
-     * hangs on it (test tasks, tasks needing host tools such as docker).
+     * hangs on it (test tasks, tasks needing host tools such as docker). The init script leaves a thin jar its runtime
+     * classpath ({@see GradleRuntimeClasspath}).
      */
     public static function gradleBuildCommand(string $projectDir): string
     {
-        $args = self::GRADLE_BUILD_ARGS;
+        $args = '--init-script '.GradleRuntimeClasspath::INIT_SCRIPT.' '.self::GRADLE_BUILD_ARGS;
+        $write = GradleRuntimeClasspath::writeCommand();
         if (! self::hasGradleWrapper($projectDir)) {
-            return 'gradle '.$args;
+            return $write.' && gradle '.$args;
         }
 
-        return 'chmod +x ./gradlew && ./gradlew '.$args;
+        return $write.' && chmod +x ./gradlew && ./gradlew '.$args;
     }
 
     /** @return array<string, string> */
@@ -498,7 +500,8 @@ final class JavaRuntime implements Runtime
 
     /**
      * Starts Quarkus's launcher, else the largest runnable jar in the output dir, else the shallowest below,
-     * skipping `-plain`/`-sources`/`-javadoc`, wrapper and copied jars and any jar without a Main-Class.
+     * skipping `-plain`/`-sources`/`-javadoc`, wrapper and copied jars and any jar without a Main-Class. A Gradle
+     * build's thin jar runs on the classpath its build copied ({@see GradleRuntimeClasspath}).
      */
     public static function startCommand(bool $gradle): string
     {
@@ -523,6 +526,7 @@ final class JavaRuntime implements Runtime
             .' -not -path "./gradle/*"'
             .' -not -path "./.mvn/*"'
             .' -not -path "*/dependency/*"'
+            .' -not -path "./'.GradleRuntimeClasspath::DIR.'/*"'
             .' -not -name "*-wrapper.jar"'
             .' -printf "%d %s %p\n" 2>/dev/null'
             .' | grep -v -- "-plain\.jar$"'
@@ -530,6 +534,7 @@ final class JavaRuntime implements Runtime
             .' | grep -v -- "-javadoc\.jar$"'
             .' | sort -k1,1n -k2,2nr | cut -d" " -f3- | runnable)";'
             .' [ -n "$jar" ] || { echo "PANELALPHA: no runnable jar in '.$dir.'"; exit 1; };'
+            .($gradle ? GradleRuntimeClasspath::startFragment() : '')
             .' exec java -jar "$jar"';
     }
 
