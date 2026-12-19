@@ -2771,7 +2771,7 @@ class DeployFailureExplainer
                     .'|command not found: ([\w.+-]+)'
                     .'|env: [\'"]([\w.+-]+)[\'"]: No such file or directory'
                     .'|Executable not found in \$PATH:\s*["\']([^"\']+)["\']/m',
-                static function (array $m, string $output = ''): ?string {
+                static function (array $m, string $output = '', string $context = ''): ?string {
                     if (self::isReleaseFailure($output) || self::isInstallScriptFailure($output)) {
                         return null;
                     }
@@ -2784,6 +2784,11 @@ class DeployFailureExplainer
                     }
                     $named = $bin === '' ? 'a program it needs' : "`{$bin}`";
 
+                    $file = self::repositoryBuildFile($output, $context);
+                    if ($file !== null) {
+                        return self::repositoryBuildCommandMissing($file, $bin, $named, $output, $context);
+                    }
+
                     return 'The build calls '.$named.' and the image it was built in does not have it, so the '
                         .'build stopped there (exit code 127). Either stop that step from running — a '
                         ."monorepo's single `build` runs every workspace member, including the ones this "
@@ -2791,6 +2796,69 @@ class DeployFailureExplainer
                 },
             ],
         ];
+    }
+
+    /** The programs the official Node.js images used to carry, by the major that dropped them. */
+    private const NODE_IMAGE_DROPPED = ['corepack' => 25, 'yarn' => 26];
+
+    /**
+     * A program missing in a step of the repository's own Dockerfile: the image is that file's FROM line, so neither a
+     * panelalpha.yaml image nor the engine can supply it. corepack and Yarn get their own sentence: the official Node.js
+     * images dropped them (corepack with Node 25, Yarn with Node 26), so a stage FROM a floating tag (`node:lts`,
+     * `node:alpine`) that built for years fails once the tag moves (lrc-maker's `corepack enable`, terraboard's `yarn
+     * install`, both FROM node:lts in December 2026). Compose prints only the failed step, never its stage's FROM line,
+     * so without it the sentence says when it applies; a stage known to be FROM another image gets the general one.
+     */
+    private static function repositoryBuildCommandMissing(string $file, string $bin, string $named, string $output, string $context): string
+    {
+        $generic = "The project's {$file} runs {$named} in an image that does not have it, so the build stopped there "
+            .'(exit code 127).';
+        $dropped = self::NODE_IMAGE_DROPPED[$bin] ?? null;
+        $image = self::failedStageImage($output."\n".$context);
+        if ($dropped !== null) {
+            $install = $bin === 'corepack' ? '`RUN npm install -g corepack` before `corepack enable`' : '`RUN npm install -g yarn` before the step that calls it';
+            $fix = " Only a change to the {$file} fixes it: add {$install}, or build that stage FROM node:24.";
+            if ($image === null) {
+                return $generic.' If that stage is built FROM a Node.js image: the official ones no longer ship corepack since '
+                    .'Node 25 nor Yarn since Node 26, and the floating tags (node:lts, node:latest, node:alpine) now point '
+                    .'at such a release.'.$fix;
+            }
+            if (preg_match('#^(?:docker\.io/)?(?:library/)?node(?::([\w.-]+))?$#', $image, $tag) === 1) {
+                $version = $tag[1] ?? 'latest';
+                $major = preg_match('/^(\d+)/', $version, $d) === 1 ? (int) $d[1] : null;
+                if ($major === null || $major >= $dropped) {
+                    return "The project's {$file} runs {$named} in a stage built FROM node:{$version}, and that image does not "
+                        ."have it, so the build stopped there (exit code 127). The official Node.js images no longer ship {$bin} "
+                        ."since Node {$dropped}".($major === null ? ", and the `{$version}` tag now points at such a release" : '')
+                        .'.'.$fix;
+                }
+            }
+        }
+
+        return $generic." That image is the one the {$file}'s FROM line names, not one the engine chooses: install "
+            ."{$named} in the {$file} before the step that calls it, or build that stage FROM an image that carries it.";
+    }
+
+    /**
+     * The image the failed BuildKit step's stage starts FROM, when the output still has that stage's `[<stage> 1/6] FROM
+     * <ref>@<digest>` line. The stage is read from the failed step: its `> [<stage> 4/6] RUN …:` header, else the
+     * `#11 [<stage> 4/6] RUN` line of the step whose `#11 ERROR:` follows. An unnamed single stage prints no name and
+     * pads the step number (`[ 1/12]`).
+     */
+    private static function failedStageImage(string $text): ?string
+    {
+        $step = '\[\s*(?:([\w.-]+) )?\d+\/\d+\] RUN ';
+        if (preg_match('/^\s*> '.$step.'/m', $text, $failed) !== 1
+            && (preg_match('/^#(\d+) ERROR: /m', $text, $error) !== 1
+                || preg_match('/^#'.$error[1].' '.$step.'/m', $text, $failed) !== 1)) {
+            return null;
+        }
+        $stage = ($failed[1] ?? '') === '' ? '' : preg_quote($failed[1], '/').' ';
+        if (preg_match('/^(?:#\d+ )?\[\s*'.$stage.'1\/\d+\] FROM (?:--platform=\S+ )?([^\s@]+)/m', $text, $from) !== 1) {
+            return null;
+        }
+
+        return $from[1];
     }
 
     /**

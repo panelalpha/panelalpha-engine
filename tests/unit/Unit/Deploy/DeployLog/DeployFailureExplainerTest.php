@@ -5,6 +5,7 @@ namespace Tests\Unit\Deploy\DeployLog;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\Platform\DockerfileBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
@@ -4577,6 +4578,99 @@ OUT;
             'env shebang' => ["@acfs/web build: env: 'node': No such file or directory", 'node'],
             'bun exec' => ['error: Executable not found in $PATH: "make"', 'make'],
         ];
+    }
+
+    /**
+     * github.com/magic-akari/lrc-maker, Engine 2.5.3, December 2026: the repository's own Dockerfile runs `corepack enable` in a
+     * stage FROM node:lts, which moved to Node 26, and the official images ship corepack only up to Node 24. A panelalpha.yaml
+     * image cannot change what that FROM line pulls. Monitoring: rule build-command-missing, fingerprint 4e32a937.
+     */
+    public function test_corepack_missing_in_a_repository_dockerfile_on_a_floating_node_tag_names_the_dropped_tool(): void
+    {
+        $output = "#11 [builder 4/6] RUN corepack enable\n"
+            ."#11 0.462 /bin/sh: 1: corepack: not found\n"
+            ."#11 ERROR: process \"/bin/sh -c corepack enable\" did not complete successfully: exit code: 127\n"
+            ."------\n"
+            ." > [builder 4/6] RUN corepack enable:\n"
+            ."0.462 /bin/sh: 1: corepack: not found\n"
+            ."------\n"
+            ."Dockerfile:5\n";
+        $context = "#7 [builder 1/6] FROM docker.io/library/node:lts@sha256:0123abcd\n"
+            ."#5 [stage-1 1/3] FROM docker.io/library/nginx:alpine@sha256:4567ef01\n"
+            .$output;
+
+        $match = DeployFailureExplainer::match($output, $context);
+
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString("The project's Dockerfile runs `corepack` in a stage built FROM node:lts", $match['message']);
+        $this->assertStringContainsString('no longer ship corepack since Node 25, and the `lts` tag now points at such a release', $match['message']);
+        $this->assertStringContainsString('`RUN npm install -g corepack` before `corepack enable`', $match['message']);
+        $this->assertStringNotContainsString('panelalpha.yaml', $match['message']);
+    }
+
+    /**
+     * github.com/camptocamp/terraboard (compose), same night: `yarn install` in the `node-builder` stage FROM node:lts, while a Go
+     * stage was still building. The Go stage's FROM must not be read as the failed step's image.
+     */
+    public function test_yarn_missing_in_a_named_node_stage_of_a_compose_build_names_node_26(): void
+    {
+        $output = "#14 [node-builder 5/6] RUN yarn install\n"
+            ."#14 0.810 /bin/sh: 1: yarn: not found\n"
+            ."#14 ERROR: process \"/bin/sh -c yarn install\" did not complete successfully: exit code: 127\n"
+            ."------\n"
+            ."> [node-builder 5/6] RUN yarn install:\n"
+            ."0.810 /bin/sh: 1: yarn: not found\n"
+            ."------\n"
+            ."Dockerfile:10\n";
+        $context = "#6 [builder 1/4] FROM docker.io/library/golang:1.21@sha256:89abcdef\n"
+            ."#7 [node-builder 1/6] FROM docker.io/library/node:lts@sha256:0123abcd\n"
+            .$output;
+
+        $message = DeployFailureExplainer::match($output, $context)['message'] ?? '';
+
+        $this->assertStringContainsString('in a stage built FROM node:lts', $message);
+        $this->assertStringContainsString('no longer ship yarn since Node 26', $message);
+        $this->assertStringContainsString('`RUN npm install -g yarn`', $message);
+        $this->assertStringContainsString('FROM node:24', $message);
+    }
+
+    /** A Node major that still ships the tool is not the dropped-tool case: the generic Dockerfile sentence stays. */
+    public function test_a_node_major_that_still_ships_yarn_gets_the_generic_dockerfile_sentence(): void
+    {
+        $output = "> [2/4] RUN yarn install:\n0.810 /bin/sh: 1: yarn: not found\n------\nDockerfile:3\n";
+        $context = "#4 [1/4] FROM docker.io/library/node:22-alpine@sha256:0123abcd\n".$output;
+
+        $message = DeployFailureExplainer::match($output, $context)['message'] ?? '';
+
+        $this->assertStringContainsString("The project's Dockerfile runs `yarn` in an image that does not have it", $message);
+        $this->assertStringNotContainsString('Node 26', $message);
+    }
+
+    /**
+     * Any other program missing in the repository's Dockerfile: the image comes from its FROM line, so the advice is the
+     * Dockerfile, never a panelalpha.yaml image.
+     */
+    public function test_a_program_missing_in_a_repository_dockerfile_points_at_its_from_line(): void
+    {
+        $output = "> [app 3/5] RUN pip install -r requirements.txt:\n0.300 /bin/sh: 1: pip: not found\n------\nContainerfile:7\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString("The project's Containerfile runs `pip` in an image that does not have it", $match['message']);
+        $this->assertStringContainsString("the Containerfile's FROM line", $match['message']);
+        $this->assertStringNotContainsString('panelalpha.yaml', $match['message']);
+    }
+
+    /** The engine's own generated Dockerfile keeps the panelalpha.yaml advice: there the engine chose the image. */
+    public function test_a_program_missing_in_the_engines_generated_dockerfile_keeps_the_image_advice(): void
+    {
+        $output = "> [stage-0 7/9] RUN bun run build:\n1.000 /bin/sh: 1: dotenv: not found\n------\n".DockerfileBuilder::FILENAME.":13\n";
+
+        $message = DeployFailureExplainer::match($output)['message'] ?? '';
+
+        $this->assertStringContainsString('The build calls `dotenv`', $message);
+        $this->assertStringContainsString('panelalpha.yaml', $message);
     }
 
     /** git keeps its own sentence: it is the one the engine can pre-empt by choosing an image. */

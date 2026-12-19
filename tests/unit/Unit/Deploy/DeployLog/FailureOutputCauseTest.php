@@ -261,4 +261,85 @@ OUT;
         $this->assertStringStartsWith('#18 164.2 [UNLOADABLE_DEPENDENCY]', $region);
         $this->assertSame('vite-unloadable-dependency', DeployFailureExplainer::match($region)['rule'] ?? null);
     }
+
+    /**
+     * github.com/magic-akari/lrc-maker, Engine 2.5.3, the log as Monitoring kept it: the region is the failed step's, the stage's
+     * `FROM node:lts` and `Dockerfile:5` are only in the whole output, and the sentence has to name the dropped corepack.
+     */
+    public function test_corepack_missing_in_a_repository_dockerfile_is_explained_from_the_whole_build_output(): void
+    {
+        $output = <<<'OUT'
+#7 [builder 1/6] FROM docker.io/library/node:lts@sha256:0123abcd
+#7 DONE 16.1s
+#8 [stage-1 2/3] RUN apk update && apk upgrade
+#8 1.974 OK: 59.7 MiB in 72 packages
+#8 DONE 2.1s
+#9 [builder 2/6] WORKDIR /app
+#9 DONE 0.1s
+#10 [builder 3/6] COPY . .
+#10 DONE 0.1s
+#11 [builder 4/6] RUN corepack enable
+#11 0.462 /bin/sh: 1: corepack: not found
+#11 ERROR: process "/bin/sh -c corepack enable" did not complete successfully: exit code: 127
+------
+ > [builder 4/6] RUN corepack enable:
+0.462 /bin/sh: 1: corepack: not found
+------
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:5
+--------------------
+   3 |     WORKDIR /app
+   4 |     COPY . .
+   5 | >>> RUN corepack enable
+   6 |     RUN pnpm install --frozen-lockfile --strict-peer-dependencies
+   7 |     RUN pnpm run build
+--------------------
+failed to solve: process "/bin/sh -c corepack enable" did not complete successfully: exit code: 127
+OUT;
+
+        $match = DeployFailureExplainer::match(FailureOutput::select($output), $output);
+
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringStartsWith("The project's Dockerfile runs `corepack` in a stage built FROM node:lts", $match['message']);
+        $this->assertStringContainsString('since Node 25', $match['message']);
+    }
+
+    /**
+     * The same deploy as the engine explains it (2.5.3 on a pa-vm VM): Compose prints only the failed step, so the region is the
+     * shell's line and the context has `Dockerfile:5` but no FROM line. The sentence says when the Node.js cause applies.
+     */
+    public function test_corepack_missing_in_a_compose_build_without_its_from_line_names_the_node_cause_conditionally(): void
+    {
+        $context = <<<'OUT'
+#11 [builder 4/6] RUN corepack enable
+#11 0.581 /bin/sh: 1: corepack: not found
+#11 ERROR: process "/bin/sh -c corepack enable" did not complete successfully: exit code: 127
+ Image project-app Building 
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+
+Dockerfile:5
+
+--------------------
+
+   3 |     WORKDIR /app
+
+   4 |     COPY . .
+
+   5 | >>> RUN corepack enable
+
+--------------------
+
+failed to solve: process "/bin/sh -c corepack enable" did not complete successfully: exit code: 127
+OUT;
+
+        $region = FailureOutput::select($context);
+        $match = DeployFailureExplainer::match($region, $context);
+
+        $this->assertSame('#11 0.581 /bin/sh: 1: corepack: not found', $region);
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringStartsWith("The project's Dockerfile runs `corepack` in an image that does not have it", $match['message']);
+        $this->assertStringContainsString('If that stage is built FROM a Node.js image', $match['message']);
+        $this->assertStringContainsString('`RUN npm install -g corepack` before `corepack enable`', $match['message']);
+        $this->assertStringNotContainsString('panelalpha.yaml', $match['message']);
+    }
 }
