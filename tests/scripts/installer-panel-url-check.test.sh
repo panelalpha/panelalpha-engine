@@ -15,7 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in is_ip_address this_host_addresses check_panel_url_host ensure_panel_url_domain panel_has_main_domain; do
+for fn in is_ip_address public_ipv4 this_host_addresses check_panel_url_host ensure_panel_url_domain panel_has_main_domain; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null

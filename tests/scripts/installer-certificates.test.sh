@@ -14,7 +14,9 @@ ADDRESS=$(tn_host PUBLIC 7)
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-sed -n "/^request_certificates() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >"$TMP/funcs.sh"
+for fn in request_certificates route_source_ipv4 public_ipv4; do
+    sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
+done
 # shellcheck source=/dev/null
 source "$TMP/funcs.sh"
 

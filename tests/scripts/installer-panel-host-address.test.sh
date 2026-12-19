@@ -14,7 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in panel_host_address panel_route_address panel_public_address address_leads_here tls_fingerprint \
+for fn in panel_host_address route_source_ipv4 public_ipv4 address_leads_here tls_fingerprint \
     panel_move_command panel_address_note panel_default_url; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done

@@ -17,7 +17,7 @@ trap 'rm -rf "$W"' EXIT
 # installer.sh installs an engine when sourced, so cut out the functions the record needs.
 : >"$W/funcs.sh"
 for fn in die installer_error_message installer_signal_name record_run record_run_outcome start_shell_run_record \
-    finish_shell_run_record stop_update update_progress; do
+    finish_shell_run_record stop_update update_progress have_deploy_target; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -46,7 +46,7 @@ fresh() {
     rm -rf "$W/log"
     mkdir -p "$W/log"
     LOG_DIR="$W/log" RUN_DIR='' SHELL_RUN_DIR='' ENGINE_OP=update UPDATE_NOTE='' ENGINE_ROLLBACK='' ENGINE_ROLLBACK_RESULT=''
-    INSTALLER_ERROR='' DEPLOY_REPO='' DEPLOY_ONLY=0 INSTALLER_PHASE=engine
+    INSTALLER_ERROR='' DEPLOY_REPO='' DEPLOY_IMAGE='' DEPLOY_ONLY=0 INSTALLER_PHASE=engine
 }
 # An earlier update the API started, finished a day ago.
 api_run() {

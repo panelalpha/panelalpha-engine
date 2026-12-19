@@ -844,6 +844,39 @@ is_ip_address() { # <host>
     esac
 }
 
+# The source address of the default route.
+route_source_ipv4() {
+    ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}'
+}
+
+# The address the internet sees this host as; fails when icanhazip.com does not answer within 10 seconds.
+public_ipv4() {
+    local seen
+    seen=$(curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null) || return 1
+    seen=${seen//[[:space:]]/}
+    [ -n "$seen" ] || return 1
+    printf '%s' "$seen"
+}
+
+# HOST_IPV4: the default route's source, or with --no-local-ip behind a private one, the address the internet sees.
+# With 'warn', a public address that cannot be read keeps the route's source and only warns.
+resolve_host_ipv4() { # [warn]
+    local route
+    route=$(route_source_ipv4)
+    HOST_IPV4=$route
+    ipcalc "$HOST_IPV4" | grep -q 'Private Internet' && [ "$NO_LOCAL_IP" = 1 ] || return 0
+    HOST_IPV4=$(public_ipv4) && return 0
+    HOST_IPV4=$route
+    [ "${1:-}" = warn ] ||
+        echo_error "Could not read this host's public address from icanhazip.com, which --no-local-ip needs"
+    echo_warning "Could not read this host's public address from icanhazip.com; using ${route} for this run"
+}
+
+# An update, or an engine whose .env-core already holds APP_URL, has its address and does not stop on the lookup.
+engine_has_address() {
+    [ "${ENGINE_OP:-}" = update ] || grep -q '^APP_URL=.' /opt/panelalpha/shared-hosting/.env-core 2>/dev/null
+}
+
 # Every tag of a public GHCR repository (panelalpha/single-server-pro), one per line. The
 # registry pages the list and wants an anonymous token even for public images.
 ghcr_tags() { # <repository path>
@@ -1421,9 +1454,9 @@ set_installer_phase() {
 
 update_progress() {
     local raw="$1" msg="$2" pct="$1"
-    # With --repo on a full install/update, compress engine work into 0–50% and
-    # leave 50–100% for deploy so the bar matches the two-step TUI.
-    if [ -n "$DEPLOY_REPO" ] && [ "${DEPLOY_ONLY:-0}" != 1 ]; then
+    # With a repository or an image to deploy on a full install/update, compress engine work into 0–50% and
+    # leave 50–100% for the deploy, so the bar never runs backwards.
+    if have_deploy_target && [ "${DEPLOY_ONLY:-0}" != 1 ]; then
         case "${INSTALLER_PHASE:-engine}" in
         deploy)
             if [ "$raw" -lt 50 ]; then
@@ -1981,7 +2014,7 @@ get_hostname() {
         if [ "$PANELALPHA_HOST" = "" ]; then
             PANELALPHA_HOST=$(hostname 2>/dev/null)
             if [ "$PANELALPHA_HOST" = "" ]; then
-                PANELALPHA_HOST=$(curl --proto '=https' --http1.1 -s https://icanhazip.com)
+                PANELALPHA_HOST=$(public_ipv4) || PANELALPHA_HOST=''
             fi
         fi
     fi
@@ -2630,10 +2663,8 @@ generate_ssl_cert() {
         echo "SSL certificate already exists."
         return 0
     fi
-    CERT_IP=$(ip route get 8.8.8.8 | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
-    if ipcalc "$CERT_IP" | grep -q 'Private Internet' && [ "$NO_LOCAL_IP" = 1 ]; then
-        CERT_IP=$(curl --proto '=https' -s4 https://icanhazip.com)
-    fi
+    resolve_host_ipv4
+    CERT_IP=$HOST_IPV4
     # The address has to appear in the SAN list, not just the CN: Node (so Claude
     # Code) and Go both verify the URL host against the SAN and reject a cert
     # that names it only in the CN. Without this, no client can reach the engine
@@ -2672,10 +2703,8 @@ set_default_ip() {
     if docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:exists default_ipv4; then
         echo "Default IPv4 already set"
     else
-        IPV4=$(ip route get 8.8.8.8 | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
-        if ipcalc $IPV4 | grep -q 'Private Internet' && [ "$NO_LOCAL_IP" = 1 ]; then
-            IPV4=$(curl --proto '=https' -s4 https://icanhazip.com)
-        fi
+        resolve_host_ipv4
+        IPV4=$HOST_IPV4
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:set default_ipv4 "${IPV4}"
     fi
 
@@ -3687,10 +3716,8 @@ refresh_project_configuration() {
 
 install_panelalpha_engine() {
 
-    PUBLIC_HOST=$(ip route get 8.8.8.8 | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
-    if ipcalc "$PUBLIC_HOST" | grep -q 'Private Internet' && [ "$NO_LOCAL_IP" = 1 ]; then
-        PUBLIC_HOST=$(curl --proto '=https' -s4 https://icanhazip.com)
-    fi
+    if engine_has_address; then resolve_host_ipv4 warn; else resolve_host_ipv4; fi
+    PUBLIC_HOST=$HOST_IPV4
     CORE_URL="https://${PUBLIC_HOST}:2011"
     API_URL="${CORE_URL}/api"
     # The MCP server is mounted at the root, not under /api - see routes/mcp.php.
@@ -3925,12 +3952,12 @@ request_certificates() {
     # $IPV4, and an unset one tests as public. A private address means Let's
     # Encrypt cannot reach :80 -- unless --no-local-ip says the public one
     # forwards here, or the administrator named a domain that does.
-    IPV4=$(ip route get 8.8.8.8 | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
+    IPV4=$(route_source_ipv4)
     local private=0
     if [ -z "$IPV4" ] || ipcalc "$IPV4" | grep -q 'Private Internet'; then
         private=1
         if [ "$NO_LOCAL_IP" = 1 ]; then
-            IPV4=$(curl --proto '=https' -s4 --max-time 10 https://icanhazip.com || true)
+            IPV4=$(public_ipv4) || IPV4=''
             [ -n "$IPV4" ] && ! ipcalc "$IPV4" | grep -q 'Private Internet' && private=0
         fi
     fi
@@ -4478,24 +4505,14 @@ panel_adopt_domain() {
 # starts no session for an origin browsers do not use. Empty when none is read.
 panel_host_address() {
     local ip public
-    ip=$(panel_route_address)
+    ip=$(route_source_ipv4)
     if [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; then
-        public=$(panel_public_address)
+        public=$(public_ipv4) || public=''
         if [ -n "$public" ] && { [ "${NO_LOCAL_IP:-0}" = 1 ] || [ -z "$ip" ] || address_leads_here "$public"; }; then
             ip=$public
         fi
     fi
     printf '%s' "$ip"
-}
-
-# The source address of the default route.
-panel_route_address() {
-    ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}'
-}
-
-# The address the internet sees this host as.
-panel_public_address() {
-    curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true
 }
 
 # Whether <address> reaches this host: bound on one of its interfaces, or
@@ -4529,13 +4546,13 @@ panel_move_command() { # <url>
 panel_address_note() { # <address chosen>
     local chosen="$1" route public
     [ -n "$chosen" ] || return 0
-    route=$(panel_route_address)
+    route=$(route_source_ipv4)
     [ -n "$route" ] && ! ipcalc "$route" 2>/dev/null | grep -q 'Private Internet' && return 0
     if [ "$chosen" != "$route" ]; then
         echo_info "The panel answers on ${chosen}, the public address this host is reached at (its own is ${route:-unknown})."
         return 0
     fi
-    public=$(panel_public_address)
+    public=$(public_ipv4) || public=''
     if [ -n "$public" ] && [ "$public" != "$chosen" ]; then
         echo_info "The panel answers on ${chosen}, this host's own address: ${public}, the address its network is seen at from the internet, does not lead back to this host (NAT with no forward of 443)."
     else
@@ -4564,7 +4581,7 @@ panel_default_url() {
 # This host's addresses: its own (hostname -I) and the one the internet sees.
 this_host_addresses() {
     hostname -I 2>/dev/null | tr ' ' '\n'
-    curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true
+    public_ipv4 || true
     echo
 }
 

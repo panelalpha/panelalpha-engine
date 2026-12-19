@@ -16,7 +16,7 @@ DASHED=${ADDRESS//./-}
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in generate_ssl_cert is_ip_address; do
+for fn in generate_ssl_cert is_ip_address resolve_host_ipv4 route_source_ipv4 public_ipv4; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # The function names its certificate directory itself; point it at the test's own.
