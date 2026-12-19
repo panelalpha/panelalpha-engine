@@ -546,6 +546,38 @@ class Network
      */
     public function interfaceHasAddress(string $ip, int $mask, int $family, ?string $interface = null): bool
     {
+        foreach ($this->interfaceAddresses($family, $interface) as [$address, $prefix]) {
+            if (self::sameAddress($address, $ip) && $prefix === $mask) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The addresses the default route's interface carries, whatever their prefix length, and that route's gateway:
+     * none of them is free for a project.
+     *
+     * @return list<string>
+     *
+     * @throws Exception when the interface cannot be inspected
+     */
+    public function addressesHeldByHost(int $family): array
+    {
+        $held = array_map(static fn (array $address): string => $address[0], $this->interfaceAddresses($family, null));
+        $held[] = $this->defaultRoute($family)['gateway'];
+
+        return $held;
+    }
+
+    /**
+     * @return list<array{0: string, 1: int}> address and prefix length
+     *
+     * @throws Exception when the interface cannot be inspected
+     */
+    private function interfaceAddresses(int $family, ?string $interface): array
+    {
         $interface ??= $this->defaultRoute($family)['interface'];
 
         $process = $this->system->runProcessOnHost(Privileged::network()->interfaceAddresses($interface));
@@ -556,17 +588,14 @@ class Network
             );
         }
 
+        $addresses = [];
         foreach (explode("\n", $process->getOutput()) as $line) {
-            if (! preg_match('/\binet6?\s+([0-9a-fA-F:.]+)\/(\d+)/', $line, $matches)) {
-                continue;
-            }
-
-            if (self::sameAddress($matches[1], $ip) && (int) $matches[2] === $mask) {
-                return true;
+            if (preg_match('/\binet6?\s+([0-9a-fA-F:.]+)\/(\d+)/', $line, $matches)) {
+                $addresses[] = [$matches[1], (int) $matches[2]];
             }
         }
 
-        return false;
+        return $addresses;
     }
 
     /** The kernel prints the canonical form, so `2001:db8:0:0::5` and `2001:db8::5` are one address. */

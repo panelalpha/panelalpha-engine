@@ -994,6 +994,7 @@ class User extends Authenticatable
         return $this->hasMany(DeployHook::class);
     }
 
+    /** @return HasMany<IpAssigned, $this> */
     public function assignedIpAddresses(): HasMany
     {
         return $this->hasMany(IpAssigned::class);
@@ -1443,14 +1444,16 @@ class User extends Authenticatable
         return ProjectIpAddresses::defaultBindIpAddresses();
     }
 
-    public function assignFreeDedicatedIpv4(): bool
+    /** @param  list<string>  $heldByHost */
+    public function assignFreeDedicatedIpv4(array $heldByHost = []): ?IpAssigned
     {
-        return $this->ipAddresses()->assignFreeDedicatedIpv4();
+        return $this->ipAddresses()->assignFreeDedicatedIpv4($heldByHost);
     }
 
-    public function assignFreeDedicatedIpv6(): bool
+    /** @param  list<string>  $heldByHost */
+    public function assignFreeDedicatedIpv6(array $heldByHost = []): ?IpAssigned
     {
-        return $this->ipAddresses()->assignFreeDedicatedIpv6();
+        return $this->ipAddresses()->assignFreeDedicatedIpv6($heldByHost);
     }
 
     public function getTemplate(): ?string
@@ -1930,9 +1933,23 @@ class User extends Authenticatable
         return ($this->getDetails()['app_stopped_by_request'] ?? null) === true;
     }
 
+    /** @var ?Collection<int, IpAssigned> */
+    private ?Collection $releasedIpAddresses = null;
+
     public function delete()
     {
+        $this->releasedIpAddresses = $this->assignedIpAddresses()->with('ipSubnet')->get();
         $this->assignedIpAddresses()->delete();
         parent::delete();
+    }
+
+    /**
+     * The address rows the last delete() removed, whose addresses the host may still carry.
+     *
+     * @return Collection<int, IpAssigned>
+     */
+    public function releasedIpAddresses(): Collection
+    {
+        return $this->releasedIpAddresses ?? new Collection;
     }
 }

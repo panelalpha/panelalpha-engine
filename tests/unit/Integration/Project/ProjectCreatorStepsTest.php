@@ -14,6 +14,7 @@ use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
 use App\Models\Domain;
+use App\Models\IpAssigned;
 use App\Models\Setting;
 use App\Models\Tunnel;
 use App\Models\User;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\Log;
 use Mockery;
 use ReflectionMethod;
 use RuntimeException;
+use Tests\Support\FakeIpHost;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingSystem;
 use Tests\Support\TestNetwork;
@@ -154,6 +156,7 @@ class ProjectCreatorStepsTest extends TestCase
 
     public function test_a_dedicated_address_lost_to_a_race_is_recorded_as_none(): void
     {
+        $this->app->instance(System::class, new FakeIpHost);
         $user = $this->withoutFreeAddresses($this->makeUser('shop', ['dedicated_ipv4' => true, 'dedicated_ipv6' => true]));
         Log::spy();
 
@@ -233,14 +236,14 @@ class ProjectCreatorStepsTest extends TestCase
         $taken = new class extends User {
             protected $table = 'users';
 
-            public function assignFreeDedicatedIpv4(): bool
+            public function assignFreeDedicatedIpv4(array $heldByHost = []): ?IpAssigned
             {
-                return false;
+                return null;
             }
 
-            public function assignFreeDedicatedIpv6(): bool
+            public function assignFreeDedicatedIpv6(array $heldByHost = []): ?IpAssigned
             {
-                return false;
+                return null;
             }
         };
         $taken->setRawAttributes($user->getAttributes(), true);

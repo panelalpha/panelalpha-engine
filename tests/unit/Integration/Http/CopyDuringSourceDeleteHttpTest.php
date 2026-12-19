@@ -120,11 +120,11 @@ class CopyDuringSourceDeleteHttpTest extends TestCase
         {
             public function __construct(private readonly CopyDuringSourceDeleteHttpTest $test) {}
 
-            public function prepare(User $source, ?string $name, ?string $domain): User
+            public function prepare(User $source, ?string $name, ?string $domain, bool $copyDatabases = true): User
             {
                 $this->test->deleteBegins($source->username);
 
-                return parent::prepare($source, $name, $domain);
+                return parent::prepare($source, $name, $domain, $copyDatabases);
             }
 
             public function discard(int $copyId): void

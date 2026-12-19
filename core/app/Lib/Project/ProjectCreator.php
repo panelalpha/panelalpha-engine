@@ -29,6 +29,9 @@ use App\Lib\Domains\DomainPlan;
 use App\Lib\Domains\NewDomain;
 use App\Lib\Git\DeployKey;
 use App\Lib\Helper;
+use App\Lib\Ip\HostIpAddress;
+use App\Lib\Ip\HostIpAddressNotAdded;
+use App\Lib\Ip\IpAssignLock;
 use App\Lib\Project\Create\CreateFollowUp;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Lib\Task\TaskTrigger;
@@ -36,6 +39,7 @@ use App\Lib\Vault\RequestVault;
 use App\Lib\Vault\UnclaimedVaultEntries;
 use App\Lib\Vault\VaultDeployKeys;
 use App\Models\Domain;
+use App\Models\IpAssigned;
 use App\Models\Task;
 use App\Models\Tunnel;
 use App\Models\User;
@@ -755,12 +759,54 @@ class ProjectCreator
      */
     private static function assignDedicatedIps(User $user, array $params): void
     {
-        if (! empty($params['dedicated_ipv4']) && ! $user->assignFreeDedicatedIpv4()) {
-            self::dropUnassignedDedicatedIp($user, 'dedicated_ipv4');
+        foreach ([4 => 'dedicated_ipv4', 6 => 'dedicated_ipv6'] as $family => $key) {
+            if (empty($params[$key])) {
+                continue;
+            }
+            try {
+                $assigned = self::assignFreeDedicatedIp($user, $family);
+            } catch (\Exception $e) {
+                self::dropUnassignedDedicatedIp($user, $key, "No address for {$key} of {$user->username}: {$e->getMessage()}");
+
+                continue;
+            }
+            self::putDedicatedIpOnHost($user, $key, $assigned);
+        }
+    }
+
+    /**
+     * The pick and its row hold {@see IpAssignLock}, so a parallel assign or create cannot take the same address. An
+     * address the host already uses is never picked: deleting the project would take it off the host.
+     */
+    private static function assignFreeDedicatedIp(User $user, int $family): ?IpAssigned
+    {
+        return IpAssignLock::run(static function () use ($user, $family): ?IpAssigned {
+            $held = app(System::class)->network()->addressesHeldByHost($family);
+
+            return $family === 6 ? $user->assignFreeDedicatedIpv6($held) : $user->assignFreeDedicatedIpv4($held);
+        });
+    }
+
+    /**
+     * The deploy binds the project's sites to the address, which the webserver refuses for one the host interface
+     * lacks. An address the host does not take is rolled back, and the project is created without one.
+     */
+    private static function putDedicatedIpOnHost(User $user, string $key, ?IpAssigned $assigned): void
+    {
+        $subnet = $assigned?->ipSubnet;
+        if ($assigned === null || $subnet === null) {
+            $assigned?->delete();
+            self::dropUnassignedDedicatedIp($user, $key, "No free address left for {$key} of {$user->username}");
+
+            return;
         }
 
-        if (! empty($params['dedicated_ipv6']) && ! $user->assignFreeDedicatedIpv6()) {
-            self::dropUnassignedDedicatedIp($user, 'dedicated_ipv6');
+        try {
+            app(HostIpAddress::class)->addOrRollBack($assigned, $subnet);
+        } catch (HostIpAddressNotAdded $e) {
+            self::dropUnassignedDedicatedIp($user, $key, "No address for {$key} of {$user->username}: {$e->getMessage()}");
+        } finally {
+            $user->unsetRelation('assignedIpAddresses');
         }
     }
 
@@ -832,15 +878,15 @@ class ProjectCreator
     }
 
     /**
-     * ProvisionChecks refused a create with no free address, so only a race
+     * ProvisionChecks refused a create with no free address, so only a race or a host that would not take the address
      * lands here: record that the project has none rather than report one.
      */
-    private static function dropUnassignedDedicatedIp(User $user, string $key): void
+    private static function dropUnassignedDedicatedIp(User $user, string $key, string $reason): void
     {
         $details = $user->getDetails();
         $details[$key] = false;
         $user->details = $details;
         $user->save();
-        Log::warning("No free address left for {$key} of {$user->username}; created without one");
+        Log::warning("{$reason}; created without one");
     }
 }

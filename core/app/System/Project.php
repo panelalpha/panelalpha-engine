@@ -15,11 +15,14 @@ use App\Lib\DeployHook\DeployHooks;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
 use App\Lib\HttpAcmeChallengeStore;
+use App\Lib\Ip\HostIpCleanup;
+use App\Lib\Ip\IpAssignLock;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\ApiAccess;
 use App\Models\Backup as BackupRecord;
 use App\Models\CertificateAttempt;
 use App\Models\Domain as DomainModel;
+use App\Models\IpAssigned;
 use App\Models\ProxyRule;
 use App\Models\User as ModelsUser;
 use App\Support\JobDeadline;
@@ -55,6 +58,7 @@ use App\System\Project\Sftp;
 use App\System\Project\Snapshots;
 use App\System\Project\StoredLimits;
 use App\System\Services\Webserver\VhostLock;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
@@ -690,7 +694,8 @@ class Project
      * the reload when sites-http is not running), so a down proxy cannot keep the row.
      * Backups kept from it are detached in the same transaction that deletes it.
      *
-     * The proxy keeps routing the removed vhosts until it reloads, so a rebuild that fails here is queued again.
+     * The proxy keeps routing the removed vhosts until it reloads, so a rebuild that fails here is queued again, and
+     * the project's addresses stay on the host while the config may still bind them.
      * The project's own vhosts went with its domains ({@see deleteDomains()}), so the
      * other projects' are not written again.
      *
@@ -698,19 +703,41 @@ class Project
      */
     public function deleteAccountRow(ModelsUser $user, ?KeptBackups $kept = null): bool
     {
-        if ($kept === null) {
-            $user->delete();
-        } else {
-            $kept->detachDeleting($user);
-        }
+        IpAssignLock::run(static function () use ($user, $kept): void {
+            if ($kept === null) {
+                $user->delete();
+            } else {
+                $kept->detachDeleting($user);
+            }
+        });
         $this->deleteLeftoverDomains();
         try {
-            return $this->system->rebuildAfterDomainsRemoved();
+            $reloaded = $this->system->rebuildAfterDomainsRemoved();
         } catch (\Throwable $e) {
             Log::warning("Webserver rebuild after deleting '{$user->username}' failed, queued again: ".$e->getMessage());
             $this->queueRebuildAfterDelete($user->username);
 
             return false;
+        }
+        $this->removeReleasedAddresses($user->releasedIpAddresses());
+
+        return $reloaded;
+    }
+
+    /**
+     * The project's addresses come off the host interface as an unassign takes them off, once the rebuilt config no
+     * longer listens on them: a dedicated one left there answers for no project. Only an address the engine put on the
+     * host comes off; one the host carried before is the host's own. Best-effort, as there.
+     *
+     * @param  Collection<int, IpAssigned>  $addresses
+     */
+    private function removeReleasedAddresses(Collection $addresses): void
+    {
+        $cleanup = new HostIpCleanup($this->system);
+        foreach ($addresses as $address) {
+            if ($address->ipSubnet !== null && $address->added_to_host) {
+                $cleanup->removeUnusedAddress($address, $address->ipSubnet);
+            }
         }
     }
 

@@ -16,8 +16,8 @@ class IpAssignedResource extends JsonResource
         return [
             'id' => $ip->id,
             'user_id' => $ip->user_id,
-            'username' => $ip->user->username,
-            'domain_names' => $ip->user->listAllDomainNames(),
+            'username' => $ip->user?->username,
+            'domain_names' => $ip->user?->listAllDomainNames() ?? [],
             'ip_subnet_id' => $ip->ip_subnet_id,
             'ip_address' => $ip->ip_address,
             'created_at' => $ip->created_at,

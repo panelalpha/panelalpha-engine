@@ -193,59 +193,48 @@ final class ProjectIpAddresses
         return array_values(array_unique($mapped));
     }
 
-    public function assignFreeDedicatedIpv4(): bool
+    /**
+     * Only the row: the caller puts the address on the host.
+     *
+     * @param  list<string>  $heldByHost  addresses the host already uses, which are never picked
+     */
+    public function assignFreeDedicatedIpv4(array $heldByHost = []): ?IpAssigned
     {
-        /** @var Collection<array-key, IpSubnet> */
-        $subnets = IpSubnet::query()
-            ->where('family', 4)
-            ->where('is_shared', 0)
-            ->get();
-        /** @var array<IpSubnet> */
-        $subnets = $subnets->all();
-
-        /** @var string */
-        $defaultIpv4 = Setting::get('default_ipv4');
-
-        foreach ($subnets as $subnet) {
-            if ($freeIp = $subnet->findFreeIp([$defaultIpv4])) {
-                IpAssigned::create([
-                    'user_id' => $this->user->id,
-                    'ip_subnet_id' => $subnet->id,
-                    'ip_address' => $freeIp,
-                ]);
-
-                return true;
-            }
-        }
-
-        return false;
+        return $this->assignFreeDedicatedIp(4, [(string) Setting::get('default_ipv4'), ...$heldByHost]);
     }
 
-    public function assignFreeDedicatedIpv6(): bool
+    /**
+     * Only the row: the caller puts the address on the host.
+     *
+     * @param  list<string>  $heldByHost  addresses the host already uses, which are never picked
+     */
+    public function assignFreeDedicatedIpv6(array $heldByHost = []): ?IpAssigned
+    {
+        return $this->assignFreeDedicatedIp(6, [(string) Setting::get('default_ipv6'), ...$heldByHost]);
+    }
+
+    /** @param  list<string>  $reserved */
+    private function assignFreeDedicatedIp(int $family, array $reserved): ?IpAssigned
     {
         /** @var Collection<array-key, IpSubnet> */
         $subnets = IpSubnet::query()
-            ->where('family', 6)
+            ->where('family', $family)
             ->where('is_shared', 0)
             ->get();
-        /** @var array<IpSubnet> */
-        $subnets = $subnets->all();
-
-        /** @var string */
-        $defaultIpv6 = Setting::get('default_ipv6');
 
         foreach ($subnets as $subnet) {
-            if ($freeIp = $subnet->findFreeIp([$defaultIpv6])) {
-                IpAssigned::create([
+            if ($freeIp = $subnet->findFreeIp($reserved)) {
+                $assigned = IpAssigned::create([
                     'user_id' => $this->user->id,
                     'ip_subnet_id' => $subnet->id,
                     'ip_address' => $freeIp,
                 ]);
+                $assigned->setRelation('ipSubnet', $subnet);
 
-                return true;
+                return $assigned;
             }
         }
 
-        return false;
+        return null;
     }
 }

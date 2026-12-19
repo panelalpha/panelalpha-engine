@@ -48,7 +48,8 @@ class DatabaseImporter
     private const COUNT_SECONDS = 30.0;
 
     /**
-     * The queued import: the project and its database are looked up again, since either may be gone by now.
+     * The queued import: the project and its database are looked up again, since either may be gone by now. A project
+     * suspended after the import was queued is refused, so nothing writes into it.
      *
      * @param  ?callable(string, string): void  $log  a task log line and its level
      */
@@ -56,8 +57,6 @@ class DatabaseImporter
     {
         $user = User::findByUsername($username)
             ?? throw new NotFoundException("Project '{$username}' not found.", User::class);
-        // A suspend refuses while an import is queued or running, but one queued just as the project was suspended
-        // would still write into it.
         if ($user->isSuspended()) {
             throw new RuntimeException("Project '{$username}' was suspended before the import started. Nothing was imported.");
         }

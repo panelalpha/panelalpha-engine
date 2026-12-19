@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\ProjectBusyException;
 use App\Http\Requests\Ip\AddSubnetRequest;
 use App\Http\Requests\Ip\AssignIpRequest;
 use App\Http\Requests\Ip\UnassignIpRequest;
@@ -9,7 +10,11 @@ use App\Http\Resources\IpAssignedCollection;
 use App\Http\Resources\IpAssignedResource;
 use App\Http\Resources\IpSubnetCollection;
 use App\Http\Resources\IpSubnetResource;
+use App\Lib\Ip\HostIpAddress;
+use App\Lib\Ip\HostIpAddressNotAdded;
 use App\Lib\Ip\HostIpCleanup;
+use App\Lib\Ip\IpAssignLock;
+use App\Lib\Project\ProjectDeleter;
 use App\Models\IpAssigned;
 use App\Models\IpSubnet;
 use App\Models\Setting;
@@ -20,7 +25,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
@@ -29,10 +33,6 @@ use Symfony\Component\Process\Process;
 
 class IpController extends Controller
 {
-    private const ASSIGN_LOCK = 'ip-assign';
-
-    private const ASSIGN_LOCK_SECONDS = 10;
-
     /**
      * Ranges no site can be served from: "this network", multicast and the reserved block holding the limited broadcast
      * address, and IPv6's unspecified, loopback and multicast addresses.
@@ -380,6 +380,7 @@ class IpController extends Controller
         )),
         responses: [
             new OA\Response(response: 201, description: 'IP assigned', content: new OA\JsonContent(ref: '#/components/schemas/AssignedIp')),
+            new OA\Response(response: 409, description: 'The project is being deleted', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, or the project is a system project (the panel\'s own among them), which keeps the server\'s address', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -399,9 +400,9 @@ class IpController extends Controller
         $ipSubnet = $this->subnetFromParams($params);
         $address = self::canonicalAddress($params['ip_address']);
 
-        // The check and the insert hold one lock, so parallel assigns of one address cannot both pass the check.
         /** @var IpAssigned $ip */
-        $ip = Cache::lock(self::ASSIGN_LOCK, self::ASSIGN_LOCK_SECONDS)->block(self::ASSIGN_LOCK_SECONDS, function () use ($address, $ipSubnet, $user): IpAssigned {
+        $ip = IpAssignLock::run(function () use ($address, $ipSubnet, $user): IpAssigned {
+            ProjectDeleter::assertNotDeleting($user);
             $this->assertAssignable($address, $ipSubnet, $user);
 
             return IpAssigned::create([
@@ -412,7 +413,8 @@ class IpController extends Controller
         });
 
         $system = app(System::class);
-        $this->addAddressToHostOrRollBack($system, $ip, $ipSubnet);
+        $this->addAddressToHostOrRollBack($user, $ip, $ipSubnet);
+        $this->takeBackIfProjectDeleted($user, $ip, $ipSubnet);
         $reloaded = $system->rebuildDomains();
 
         return (new IpAssignedResource($ip))->additional(['reload_pending' => ! $reloaded]);
@@ -518,45 +520,34 @@ class IpController extends Controller
     }
 
     /**
-     * Sites rebuilt onto an address the host lacks would be dead, so the interface is
-     * read back and the assignment rolled back when the address is not there. An address
-     * this call added is taken off again; one whose add failed may belong to someone else.
+     * A delete that took the address off while it was being added is what failed the add, and is answered as such.
      *
      * @throws ValidationException
      */
-    private function addAddressToHostOrRollBack(System $system, IpAssigned $ip, IpSubnet $ipSubnet): void
+    private function addAddressToHostOrRollBack(User $user, IpAssigned $ip, IpSubnet $ipSubnet): void
     {
-        $address = $ip->ip_address;
-        $added = false;
         try {
-            $network = $system->network();
-            $cmd = $network->generateIpAddressAddCommand($address, $ipSubnet->mask, $ipSubnet->family);
-            $added = $system->runProcessOnHost($cmd)->isSuccessful();
-            $applied = $network->interfaceHasAddress($address, $ipSubnet->mask, $ipSubnet->family);
-        } catch (\Exception $e) {
-            $this->rollBack($ip, "IP assignment {$address}");
-            if ($added) {
-                app(HostIpCleanup::class)->removeUnusedAddress($ip, $ipSubnet);
-            }
+            app(HostIpAddress::class)->addOrRollBack($ip, $ipSubnet);
+        } catch (HostIpAddressNotAdded $e) {
+            ProjectDeleter::assertNotDeleting($user);
 
-            Log::warning("Could not add IP address {$address} to network interface", [
-                'exception_message' => $e->getMessage(),
-            ]);
+            throw ValidationException::withMessages(['ip_address' => $e->getMessage()]);
+        }
+    }
 
-            throw ValidationException::withMessages([
-                'ip_address' => "Could not add IP address {$address} to the host network interface: {$e->getMessage()}",
-            ]);
+    /**
+     * A delete that removed the row while the address was being added may have taken the address off before the add
+     * put it there, so it is taken off here too.
+     */
+    private function takeBackIfProjectDeleted(User $user, IpAssigned $ip, IpSubnet $ipSubnet): void
+    {
+        if (IpAssigned::query()->whereKey($ip->getKey())->exists()) {
+            return;
         }
 
-        if (! $applied) {
-            $this->rollBack($ip, "IP assignment {$address}");
-            app(HostIpCleanup::class)->removeUnusedAddress($ip, $ipSubnet);
+        app(HostIpCleanup::class)->removeUnusedAddress($ip, $ipSubnet);
 
-            throw ValidationException::withMessages([
-                'ip_address' => "The host network interface does not carry {$address}/{$ipSubnet->mask} after adding it, "
-                    .'so the assignment was rolled back.',
-            ]);
-        }
+        throw ProjectBusyException::deleting((string) $user->username);
     }
 
     /** The spelling the kernel prints, so stored, compared and looked-up addresses agree. */

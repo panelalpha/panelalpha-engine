@@ -2315,11 +2315,17 @@ class Projects
         $copy->dest->markDeploySucceeded();
         $copy->dest->setDetails(['error' => null]);
         if ($copy->asStaging) {
-            $status = ModelsUser::query()->whereKey($copy->dest->getKey())->value('status') ?? $copy->dest->status;
-            $copy->dest->status = $status === 'pending' ? 'active' : $status;
+            self::leavePending($copy->dest);
             $copy->dest->mergeAsyncStatus(['staging' => 'completed']);
         }
         $copy->dest->save();
+    }
+
+    /** A status saved by someone else meanwhile, such as a suspension, is theirs and stays. */
+    private static function leavePending(ModelsUser $dest): void
+    {
+        $status = ModelsUser::query()->whereKey($dest->getKey())->value('status') ?? $dest->status;
+        $dest->status = $status === 'pending' ? 'active' : $status;
     }
 
     /** Best effort: the error the copy failed with is the one reported. */

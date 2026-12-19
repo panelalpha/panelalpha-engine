@@ -146,8 +146,8 @@ class UserAccessorsEdgesTest extends TestCase
         IpSubnet::create(['ip' => '2001:db8:5::', 'mask' => 126, 'family' => 6, 'is_shared' => false]);
         $user = $this->makeUser('dedicated');
 
-        $this->assertTrue($user->assignFreeDedicatedIpv4());
-        $this->assertTrue($user->assignFreeDedicatedIpv6());
+        $this->assertNotNull($user->assignFreeDedicatedIpv4());
+        $this->assertNotNull($user->assignFreeDedicatedIpv6());
 
         $this->assertEqualsCanonicalizing(
             [TestNetwork::private(2), '2001:db8:5::2'],

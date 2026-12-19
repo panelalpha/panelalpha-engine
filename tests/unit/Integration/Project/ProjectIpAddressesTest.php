@@ -88,8 +88,8 @@ class ProjectIpAddressesTest extends TestCase
         }
         $addresses = new ProjectIpAddresses($user);
 
-        $this->assertFalse($addresses->assignFreeDedicatedIpv4());
-        $this->assertFalse($addresses->assignFreeDedicatedIpv6());
+        $this->assertNull($addresses->assignFreeDedicatedIpv4());
+        $this->assertNull($addresses->assignFreeDedicatedIpv6());
         $this->assertSame(0, IpAssigned::query()->where('user_id', $user->id)->count());
     }
 }

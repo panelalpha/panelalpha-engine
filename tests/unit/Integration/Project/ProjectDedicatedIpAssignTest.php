@@ -37,7 +37,7 @@ class ProjectDedicatedIpAssignTest extends TestCase
     {
         $user = $this->makeUser('alice');
 
-        $this->assertTrue((new ProjectIpAddresses($user))->assignFreeDedicatedIpv6());
+        $this->assertNotNull((new ProjectIpAddresses($user))->assignFreeDedicatedIpv6());
 
         $this->assertSame(['2001:db8::2'], IpAssigned::query()->where('user_id', $user->id)->pluck('ip_address')->all());
     }
@@ -47,7 +47,7 @@ class ProjectDedicatedIpAssignTest extends TestCase
         Setting::setRuntimeSettings(['default_ipv4' => TestNetwork::public3(1), 'default_ipv6' => '']);
         $user = $this->makeUser('alice');
 
-        $this->assertTrue((new ProjectIpAddresses($user))->assignFreeDedicatedIpv6());
+        $this->assertNotNull((new ProjectIpAddresses($user))->assignFreeDedicatedIpv6());
 
         $this->assertSame(['2001:db8::1'], IpAssigned::query()->where('user_id', $user->id)->pluck('ip_address')->all());
     }
@@ -56,7 +56,7 @@ class ProjectDedicatedIpAssignTest extends TestCase
     {
         $user = $this->makeUser('alice');
 
-        $this->assertTrue((new ProjectIpAddresses($user))->assignFreeDedicatedIpv4());
+        $this->assertNotNull((new ProjectIpAddresses($user))->assignFreeDedicatedIpv4());
 
         $this->assertSame([TestNetwork::public3(2)], IpAssigned::query()->where('user_id', $user->id)->pluck('ip_address')->all());
     }

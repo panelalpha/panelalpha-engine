@@ -10,9 +10,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $user_id
  * @property int $ip_subnet_id
  * @property string $ip_address
+ * @property bool $added_to_host the engine put the address on the host interface
  * @property Carbon $created_at
  * @property Carbon $updated_at
- * @property User $user
+ * @property ?User $user
  * @property ?IpSubnet $ipSubnet
  *
  * @method static IpAssigned FindOrFail(int $id)
@@ -27,6 +28,11 @@ class IpAssigned extends Model
         'user_id',
         'ip_subnet_id',
         'ip_address',
+        'added_to_host',
+    ];
+
+    protected $casts = [
+        'added_to_host' => 'boolean',
     ];
 
     public function user(): BelongsTo
