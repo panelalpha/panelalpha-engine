@@ -10,6 +10,7 @@ use App\Exceptions\ProjectBusyException;
 use App\Jobs\CreateBackup;
 use App\Jobs\RebuildProject;
 use App\Jobs\RestoreBackup;
+use App\Jobs\RestoreBackupInto;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
@@ -156,13 +157,14 @@ class ProjectRebuild
 
     /**
      * A backup or restore of this project that is queued or running. It stops
-     * the stack and swaps `~/project` under the deploy lock.
+     * the stack and swaps `~/project` under the deploy lock. A restore into a
+     * new project is filed under that project, which it is still writing.
      */
     public static function pendingBackupTask(string $username): ?Task
     {
         return Task::query()
             ->where('username', $username)
-            ->whereIn('job_type', [CreateBackup::class, RestoreBackup::class])
+            ->whereIn('job_type', [CreateBackup::class, RestoreBackup::class, RestoreBackupInto::class])
             ->whereNotIn('status', Task::TERMINAL_STATUSES)
             ->orderByDesc('id')
             ->first();
@@ -258,6 +260,10 @@ class ProjectRebuild
     {
         Projects::assertNotBeingCopied($user);
 
+        $restoring = ProjectBusyException::ofRestoreInto($user);
+        if ($restoring !== null) {
+            throw $restoring;
+        }
         $backup = self::pendingBackupTask($user->username);
         if ($backup !== null) {
             throw ProjectBusyException::taskRunning($user->username, $backup);

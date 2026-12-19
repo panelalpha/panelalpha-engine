@@ -58,9 +58,10 @@ final class CopyDomain
      * on the engine, or the server's own that $destUsername may not hold. A name still to be allocated is none of
      * these: the allocator only offers short, free ones.
      *
+     * @param  User  $source  the project copied: the copy may use names in its zone, as the source may
      * @return ?array{code: string, message: string}
      */
-    public function refusal(string $destUsername): ?array
+    public function refusal(string $destUsername, User $source): ?array
     {
         if ($this->name === null) {
             return null;
@@ -72,11 +73,31 @@ final class CopyDomain
                 .strlen($this->name).' characters: a domain on this engine may have at most '.DomainName::MAX_LENGTH
                 .'. Send a shorter `domain` for the copy.'];
         }
+        $problem = self::nameProblem($this->name, $source);
+        if ($problem !== null) {
+            return $problem;
+        }
         if (Domain::domainOrAliasExists($this->name)) {
             return ['code' => 'domain_taken', 'message' => 'Domain already exists.'];
         }
 
         return HostDomain::claimRefusal($destUsername, $this->name);
+    }
+
+    /**
+     * The rules a new project's main domain is held to that a requested name could still break here.
+     *
+     * @return ?array{code: string, message: string}
+     */
+    private static function nameProblem(string $name, User $source): ?array
+    {
+        if (! DomainName::isAliasName($name)) {
+            return ['code' => 'domain_regex', 'message' => "The copy would be named {$name}, which is not a domain name "
+                .'of at least two labels. Send a `domain` such as staging.example.com.'];
+        }
+        $zone = SitesBaseDomain::refusal($name) ?? NewDomain::zoneProblem($source, $name, []);
+
+        return $zone === null ? null : ['code' => $zone['code'], 'message' => $zone['message']];
     }
 
     /** The copy's name, allocating it now when it has to be bought. */

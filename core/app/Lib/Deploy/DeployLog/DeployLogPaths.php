@@ -7,7 +7,8 @@ use App\Lib\Deploy\SafeName;
 /**
  * Paths under storage/logs/deploy/{username}: `{deployId}.log` (JSON lines), `latest.json` (status pointer),
  * `plan.json` (the running deploy's plan and outcome), `.deploy.lock` (one deploy at a time), `.queue.lock`
- * (one request queueing or starting one) and `.wordpress.lock` (one request changing the WordPress install).
+ * (one request queueing or starting one) and `.wordpress.lock` (one request changing the WordPress install). Beside
+ * the directories, `{username}.deleting` is held while a delete of that name runs.
  */
 final class DeployLogPaths
 {
@@ -24,6 +25,8 @@ final class DeployLogPaths
     private const WORDPRESS_LOCK_FILE = '.wordpress.lock';
 
     private const CANCEL_LOCK_FILE = '.cancel.lock';
+
+    private const DELETING_SUFFIX = '.deleting';
 
     /** Every path here is built from the username, so it is validated once, here. */
     public function __construct(public readonly string $username)
@@ -69,6 +72,12 @@ final class DeployLogPaths
     public function lock(): string
     {
         return $this->directory().'/'.self::LOCK_FILE;
+    }
+
+    /** Outside the account's directory, which the delete removes with the logs before it has finished. */
+    public function deletingLock(): string
+    {
+        return self::base().'/'.$this->username.self::DELETING_SUFFIX;
     }
 
     public function queueLock(): string

@@ -7,6 +7,7 @@ use App\Http\Requests\Concerns\LowercasesInput;
 use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Models\User;
 use App\Rules\DomainName;
+use App\Rules\NoNulByte;
 use App\System;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
@@ -30,8 +31,8 @@ class UserCloneRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'new_username' => 'sometimes|nullable|string|alpha_num:ascii|regex:/^[a-z]{1}/|lowercase|between:3,15',
-            'domain' => 'sometimes|nullable|string|regex:'.DomainName::REGEX,
+            'new_username' => ['sometimes', 'nullable', 'string', 'alpha_num:ascii', 'regex:/^[a-z]{1}/', 'lowercase', 'between:3,15', new NoNulByte],
+            'domain' => ['sometimes', 'nullable', 'string', 'regex:'.DomainName::REGEX, new NoNulByte],
             'copy_databases' => 'sometimes|boolean',
         ];
     }

@@ -26,7 +26,8 @@ use RuntimeException;
 
 /**
  * A project copied from another under its own name and domain, in the request or queued ({@see CopyProject}): template,
- * limits, settings, home and, unless asked not to, databases; never subdomains, FTP/SFTP accounts or dedicated IPs.
+ * limits, settings, home, the main domain's redirect and, unless asked not to, databases; never other domains or
+ * aliases, FTP/SFTP accounts or dedicated IPs.
  */
 class ProjectCopier
 {
@@ -40,9 +41,11 @@ class ProjectCopier
     public function cloneNow(User $source, ?string $name, ?string $domain, bool $copyDatabases): array
     {
         [$copy, $task] = $this->whileSourceIdle($source, function () use ($source, $name, $domain, $copyDatabases): array {
-            $copy = $this->prepare($source, $name, $domain);
+            $copy = $this->prepare($source, $name, $domain, $copyDatabases);
+            $task = self::startCopyTask($source, $copy, $copyDatabases, 'clone');
+            $this->refuseWhileSourceDeleting($source, $copy, $task);
 
-            return [$copy, self::startCopyTask($source, $copy, $copyDatabases, 'clone')];
+            return [$copy, $task];
         });
         try {
             $copied = $this->copy($source, $copy, $copyDatabases);
@@ -126,7 +129,7 @@ class ProjectCopier
 
     private function queueCopy(User $source, ?string $name, ?string $domain, bool $copyDatabases): Task
     {
-        $copy = $this->prepare($source, $name, $domain);
+        $copy = $this->prepare($source, $name, $domain, $copyDatabases);
         $copy->setDetails(['source' => ['type' => CreateShape::SOURCE_PROJECT, 'from' => $source->username]]);
         $copy->save();
 
@@ -144,9 +147,27 @@ class ProjectCopier
                 'copy_databases' => $copyDatabases,
             ],
         );
+        $this->refuseWhileSourceDeleting($source, $copy, $task);
         CopyProject::dispatch((int) $source->getKey(), (int) $copy->getKey(), $copyDatabases)->attachTask($task);
 
         return $task;
+    }
+
+    /**
+     * A delete of the source that took its lock after this request's idle check did not see the copy's task, written
+     * only now. Asked once the task exists, so of the delete and the copy, whichever comes second is refused.
+     *
+     * @throws ProjectBusyException
+     */
+    private function refuseWhileSourceDeleting(User $source, User $copy, Task $task): void
+    {
+        try {
+            ProjectDeleter::assertNotDeleting($source);
+        } catch (ProjectBusyException $e) {
+            $task->markFailed($e->getMessage());
+            $this->discard((int) $copy->getKey());
+            throw $e;
+        }
     }
 
     /**
@@ -190,18 +211,19 @@ class ProjectCopier
     }
 
     /**
-     * The copy's account rows, saved: name and domain checked free, the
+     * The copy's account rows, saved: name, domain and the MySQL names its databases would take checked free, the
      * original's memory limit, at most this host's, checked to fit. Nothing is copied yet.
      *
      * @throws ValidationException naming `new_username` or `domain`
      */
-    public function prepare(User $source, ?string $name, ?string $domain): User
+    public function prepare(User $source, ?string $name, ?string $domain, bool $copyDatabases = true): User
     {
         $system = new System;
         $newUsername = $this->copyName($source, $name, $system);
         $copyDomain = $this->copyDomain($source, $domain, $newUsername);
         ProjectMemory::assertCopyFits($source->getMemoryLimit(), Projects::isDind($source));
         Projects::assertDatabaseNamesFit($source, $newUsername.'_');
+        $system->projects()->assertCopiedDatabaseNamesFree($source, $newUsername.'_', $copyDatabases);
         $this->assertHostingFree($source, $newUsername, $system);
 
         try {
@@ -213,9 +235,10 @@ class ProjectCopier
 
     /**
      * The name or domain was free when checked and taken by the insert: two clones of one source at once both plan
-     * `clone.<domain>`, and the second one's row hits users.domain's unique index.
+     * `clone.<domain>`, and the second one's row hits users.domain's unique index. Two staging copies of different
+     * sources sent with one name or domain collide the same way.
      */
-    private static function takenMeanwhile(UniqueConstraintViolationException $e, string $newUsername): ProblemException
+    public static function takenMeanwhile(UniqueConstraintViolationException $e, string $newUsername): ProblemException
     {
         if (User::existsByUsername($newUsername)) {
             return ProblemException::one('new_username', 'name_taken', ProjectNameRefusal::taken($newUsername));
@@ -285,7 +308,7 @@ class ProjectCopier
             ]);
         }
 
-        $refusal = $copyDomain->refusal($newUsername);
+        $refusal = $copyDomain->refusal($newUsername, $source);
         if ($refusal !== null) {
             throw ProblemException::one('domain', $refusal['code'], $refusal['message']);
         }

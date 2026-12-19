@@ -2,6 +2,10 @@
 
 namespace App\Lib\Project;
 
+use App\Exceptions\ProjectBusyException;
+use App\Jobs\RestoreBackup;
+use App\Jobs\RestoreBackupInto;
+use App\Models\Task;
 use App\Models\User;
 use App\System;
 use App\System\Project\Cron;
@@ -36,11 +40,37 @@ class ProjectSuspension
         return $this->apply($user, $since);
     }
 
-    /** A busy project is refused before its state changes: a queued deploy starts the app again and a backup holds it up. */
+    /**
+     * A busy project is refused before its state changes: a queued deploy starts the app again and a backup holds it up.
+     * Whatever its runtime, a project a restore or a staging copy is still writing is refused too: that work goes on
+     * under the new status, and a restore or copy making the project saves its own status when it ends.
+     */
     public function assertAppCanFollow(User $user, bool $suspend): void
     {
+        self::assertNotBeingWritten($user);
         if ($this->appRuntime($user, $suspend) !== null) {
             app(ProjectRebuild::class)->assertIdle($user);
+        }
+    }
+
+    /** @throws ProjectBusyException */
+    private static function assertNotBeingWritten(User $user): void
+    {
+        $restoring = ProjectBusyException::ofRestoreInto($user);
+        if ($restoring !== null) {
+            throw $restoring;
+        }
+        if (($user->asyncStatus()['staging'] ?? null) === 'running') {
+            throw ProjectBusyException::stagingRunning($user->username);
+        }
+        $restore = Task::query()
+            ->where('username', $user->username)
+            ->whereIn('job_type', [RestoreBackup::class, RestoreBackupInto::class])
+            ->whereNotIn('status', Task::TERMINAL_STATUSES)
+            ->orderByDesc('id')
+            ->first();
+        if ($restore !== null) {
+            throw ProjectBusyException::taskRunning($user->username, $restore);
         }
     }
 

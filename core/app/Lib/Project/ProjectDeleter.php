@@ -10,7 +10,9 @@ use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
+use App\Jobs\FillProject;
 use App\Jobs\RestoreBackupInto;
+use App\Lib\Backup\BackupUse;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Domains\MainDomainRename;
@@ -31,7 +33,9 @@ use Illuminate\Support\Facades\Log;
  * Deleting a project never overlaps a job on its account: queued jobs are cancelled first, a running one refuses the
  * delete, and the deploy lock held throughout refuses a deploy, rebuild or push that arrives meanwhile.
  * A rename of its main domain refuses it as well.
- * A new project being made from this one (a copy, a restore into a new project) refuses it too, queued or running.
+ * A new project being made from this one (a copy, a restore into a new project) refuses it too, queued or running, and
+ * so does a fill of another project with a copy of this one. The name stays refused to a new project until the delete
+ * has ended ({@see NameBeingDeleted}).
  */
 class ProjectDeleter
 {
@@ -87,6 +91,13 @@ class ProjectDeleter
         }
 
         try {
+            $deleting = NameBeingDeleted::hold($user->username);
+        } catch (\Throwable $e) {
+            $lock->release();
+            throw $e;
+        }
+
+        try {
             self::waitForCronChangeInFlight($user);
             MainDomainRename::assertNotRunning($user);
             $this->assertIdle($user);
@@ -103,6 +114,7 @@ class ProjectDeleter
             return $kept;
         } finally {
             $lock->release();
+            $deleting->release();
         }
     }
 
@@ -119,7 +131,8 @@ class ProjectDeleter
      */
     public static function assertNotDeleting(User $user): void
     {
-        if (DeployLock::heldBy($user->username) === DeployLock::HOLDER_DELETE || ! User::query()->whereKey($user->getKey())->exists()) {
+        if (DeployLock::heldBy($user->username) === DeployLock::HOLDER_DELETE || NameBeingDeleted::isHeld($user->username)
+            || ! User::query()->whereKey($user->getKey())->exists()) {
             throw ProjectBusyException::deleting($user->username);
         }
     }
@@ -232,9 +245,10 @@ class ProjectDeleter
     }
 
     /**
-     * A restore into a new project reads one of this project's backups, and a project copy reads its home, databases
-     * and the backup it takes of them, all of which the delete removes. Their tasks belong to the new project, so the
-     * delete is refused while one is queued or running rather than cancelling it with this project's own tasks.
+     * A restore into a new project reads one of this project's backups, and a project copy or a fill of another project
+     * reads its home, databases and the backup it takes of them, all of which the delete removes. Their tasks belong to
+     * the other project, so the delete is refused while one is queued or running rather than cancelling it with this
+     * project's own tasks. A restore-into still creating its project has no task yet, only its hold on the backup.
      *
      * @throws ProjectBusyException
      */
@@ -248,7 +262,7 @@ class ProjectDeleter
                     $restore->where('job_type', RestoreBackupInto::class)
                         ->where('details->source', $user->username);
                 })->orWhere(static function (Builder $copy) use ($user): void {
-                    $copy->where('job_type', CopyProject::class)
+                    $copy->whereIn('job_type', [CopyProject::class, FillProject::class])
                         ->where('details->from', $user->username);
                 });
             })
@@ -256,6 +270,11 @@ class ProjectDeleter
             ->first();
         if ($reader !== null) {
             throw ProjectBusyException::taskRunning($user->username, $reader);
+        }
+        foreach ($user->backups()->pluck('id') as $backupId) {
+            if (BackupUse::isReservedForRestoreInto((int) $backupId)) {
+                throw ProjectBusyException::restoreIntoStarting($user->username);
+            }
         }
     }
 

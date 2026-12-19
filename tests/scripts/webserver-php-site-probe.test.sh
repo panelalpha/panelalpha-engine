@@ -49,7 +49,7 @@ MAINTENANCE='        error_page 503 /maintenance.html;
 SUSPENDED='        error_page 503 /account-suspended.html;
         return 503;'
 
-# Sorted first, as the hunt's maintenance site was.
+# The 503 sites sort first, so a probe that took the first site would take one of them.
 vhost a-maintenance.test "$MAINTENANCE" "$ACCOUNT"
 vhost b-suspended.test "$SUSPENDED" "$ACCOUNT"
 vhost c-live.test '' "$ACCOUNT"

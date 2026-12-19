@@ -3,6 +3,7 @@
 namespace App\Lib\Project;
 
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\RecipeChoiceInput;
 use App\Integrations\Tunnels\PanelAlphaConnect;
@@ -38,6 +39,7 @@ use App\Models\Domain;
 use App\Models\Task;
 use App\Models\Tunnel;
 use App\Models\User;
+use App\Rules\DomainName;
 use App\Rules\ProjectName as ProjectNameRule;
 use App\System;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -387,7 +389,7 @@ class ProjectCreator
      *   env_vars?: array<string, string>,
      * }
      *
-     * @throws ProblemException username_required
+     * @throws ProblemException username_required, or domain_regex for `www.` in front of a single label
      */
     private static function namedParams(NewProjectInput $input): array
     {
@@ -398,6 +400,10 @@ class ProjectCreator
             && Str::startsWith($params['domain'], 'www.')
         ) {
             $params['domain'] = Str::after($params['domain'], 'www.');
+            if (! DomainName::isAliasName($params['domain'])) {
+                throw ProblemException::one('domain', 'domain_regex', "Without www. the domain is {$params['domain']}, "
+                    .'which is not a domain name of at least two labels. Send a domain such as shop.example.com.');
+            }
         }
 
         if (empty($params['username'])) {
@@ -760,15 +766,18 @@ class ProjectCreator
 
     /**
      * A create that lost the race for its name to a parallel one finds the winner's project and its domain, which is
-     * named after the project: the name is what collided, so it is answered as the sequential duplicate is.
+     * named after the project: the name is what collided, so it is answered as the sequential duplicate is. A name whose
+     * project row a delete has removed stays refused until that delete has finished its teardown by name.
      *
      * @throws ProblemException name_taken
+     * @throws ProjectBusyException 409 while a delete of the name runs
      */
     private static function assertNameNotTaken(string $username, string $nameField): void
     {
         if ($username !== '' && User::existsByUsername($username)) {
             throw ProblemException::one($nameField, 'name_taken', ProjectNameRefusal::taken($username));
         }
+        NameBeingDeleted::refuse($username);
     }
 
     /**

@@ -25,6 +25,9 @@ final class CopyAttempt
     /** @var list<string> */
     public array $volumeWarnings = [];
 
+    /** @var list<string> the source's cron jobs, which the copy has disabled */
+    public array $disabledCronJobs = [];
+
     public bool $sourcePaused = false;
 
     /** @var list<string> */

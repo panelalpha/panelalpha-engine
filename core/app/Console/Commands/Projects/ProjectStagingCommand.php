@@ -55,6 +55,7 @@ class ProjectStagingCommand extends Command
             }
 
             ProjectStagingRequest::assertCanCreate($source, $newUsername.'_');
+            $system->projects()->assertCopiedDatabaseNamesFree($source, $newUsername.'_', true);
             Projects::assertIdle($source);
             $dest = $source->makePendingStaging($newUsername, $destDomain, 'artisan');
             $system->projects()->copy($source->username, $dest->username);
@@ -107,7 +108,7 @@ class ProjectStagingCommand extends Command
             return null;
         }
 
-        $refusal = $destDomain->refusal($newUsername);
+        $refusal = $destDomain->refusal($newUsername, $source);
         if ($refusal !== null) {
             $this->error($refusal['message']);
 

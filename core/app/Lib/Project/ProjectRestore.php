@@ -3,6 +3,7 @@
 namespace App\Lib\Project;
 
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Jobs\RestoreBackupInto;
 use App\Lib\Backup\BackupUse;
 use App\Lib\Limits\ResourceLimit;
@@ -130,18 +131,25 @@ class ProjectRestore
      */
     public function queue(User $source, BackupRecord $record, NewProjectInput $input): Task
     {
-        return $this->queueFrom(LiveProjectSource::of($source, $record, $this->system), $record, $input);
+        return $this->queueFrom(LiveProjectSource::of($source, $record, $this->system), $record, $input, $source);
     }
 
     /**
      * Refused with 409 `backup_deleting` while a delete of the backup is queued or running; a delete sent while this
      * runs is refused until the restore has finished ({@see BackupUse}).
      *
+     * @param  ?User  $owner  the project the backup belongs to. A delete of it checks the backup's hold, which this takes
+     *                        first, so whichever of the two comes second is refused.
+     *
      * @throws ProblemException
+     * @throws ProjectBusyException while $owner is being deleted
      */
-    public function queueFrom(RestoreSource $source, BackupRecord $record, NewProjectInput $input): Task
+    public function queueFrom(RestoreSource $source, BackupRecord $record, NewProjectInput $input, ?User $owner = null): Task
     {
-        return BackupUse::restoringInto($record, function () use ($source, $record, $input): Task {
+        return BackupUse::restoringInto($record, function () use ($source, $record, $input, $owner): Task {
+            if ($owner !== null) {
+                ProjectDeleter::assertNotDeleting($owner);
+            }
             $target = $this->createTarget($source, $record, $input);
 
             $task = Task::start(
@@ -333,15 +341,22 @@ class ProjectRestore
     {
         $target->markRestoreFailed($error);
         $target->setDetails(['deployment_status' => 'failed']);
-        $target->status = 'active';
+        self::leavePending($target);
         $target->save();
     }
 
     private function markRestored(User $target): void
     {
         $target->markDeploySucceeded();
-        $target->status = 'active';
+        self::leavePending($target);
         $target->mergeAsyncStatus(['restore' => 'completed']);
         $target->save();
+    }
+
+    /** A status saved by someone else meanwhile, such as a suspension, is theirs and stays. */
+    private static function leavePending(User $target): void
+    {
+        $status = User::query()->whereKey($target->getKey())->value('status') ?? $target->status;
+        $target->status = $status === 'pending' ? 'active' : $status;
     }
 }

@@ -381,6 +381,53 @@ class Cron
         return $crontab;
     }
 
+    /**
+     * The crontab with every job behind `# `, for a copy that must not run its source's jobs beside it, and those jobs.
+     *
+     * @return array{crontab: string, jobs: list<string>}
+     */
+    public static function disabled(string $contents): array
+    {
+        $lines = [];
+        $jobs = [];
+        foreach (explode("\n", $contents) as $line) {
+            $job = self::jobOn($line);
+            $lines[] = $job === null ? $line : '# '.$job;
+            if ($job !== null) {
+                $jobs[] = self::described($job);
+            }
+        }
+
+        return ['crontab' => implode("\n", $lines), 'jobs' => $jobs];
+    }
+
+    /** The job a crontab line holds, suspended or not; null for a blank line, a comment or a setting. */
+    private static function jobOn(string $line): ?string
+    {
+        $line = trim($line);
+        if (str_starts_with($line, self::SUSPENDED)) {
+            $line = trim(substr($line, strlen(self::SUSPENDED)));
+        }
+
+        return $line === '' || str_starts_with($line, '#') || self::isSetting($line) ? null : $line;
+    }
+
+    /** A job line as its schedule and the command the API lists, with its service; the line itself when it does not parse. */
+    private static function described(string $line): string
+    {
+        try {
+            $job = self::parseLine($line);
+        } catch (\Throwable) {
+            return $line;
+        }
+        $stored = $job->getCommand();
+        $inService = AccountCron::parse($stored);
+        $command = $inService !== null ? $inService['command'] : (CronRunner::parse($stored) ?? self::listedCommand($stored));
+        $schedule = implode(' ', [$job->getMinute(), $job->getHour(), $job->getDayOfMonth(), $job->getMonth(), $job->getDayOfWeek()]);
+
+        return "{$schedule} {$command}".($inService !== null ? " (service {$inService['service']})" : '');
+    }
+
     /** `MAILTO=""` and the like are the crontab's settings, not one of its jobs. */
     private static function isSetting(string $line): bool
     {

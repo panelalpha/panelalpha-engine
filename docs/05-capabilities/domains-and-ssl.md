@@ -19,7 +19,7 @@ certificate for it.
 
 Open `https://shop.example.com/` in a browser. You want a padlock with no warning.
 
-A name below a domain another project on this server holds is refused, as an addon domain and as an alias, with the code `domain_in_other_project`: while another project has `example.com`, only that project can add `shop.example.com`. A live project and its staging copies count as one project here.
+A name below a domain another project on this server holds is refused, as an addon domain, as an alias and as the domain of a new project, a clone or a staging copy, with the code `domain_in_other_project`: while another project has `example.com`, only that project can add `shop.example.com`. A live project and its staging copies count as one project here.
 
 ### The certificate comes by itself
 

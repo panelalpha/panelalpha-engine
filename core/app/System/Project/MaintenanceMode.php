@@ -259,6 +259,39 @@ class MaintenanceMode
         return $reloaded;
     }
 
+    /**
+     * The details a copy of $source starts with while $source is in a window that has not ended: the same page, Retry-After,
+     * bypass addresses and end. The window starts anew, so the copy's bypass cookie is its own.
+     *
+     * @return array<string, mixed>
+     */
+    public static function forCopy(User $source, ?DateTimeInterface $now = null): array
+    {
+        $state = self::state($source);
+        if (! $state['enabled'] || self::hasExpired($source, $now)) {
+            return [];
+        }
+
+        return [
+            self::DETAIL_ENABLED => true,
+            self::DETAIL_PAGE_HTML => $state['page_html'],
+            self::DETAIL_RETRY_AFTER => $state['retry_after_seconds'],
+            self::DETAIL_BYPASS_IPS => $state['bypass_ips'],
+            self::DETAIL_BYPASS_VERSION => 1,
+            self::DETAIL_STARTED_AT => CarbonImmutable::instance($now ?? CarbonImmutable::now())->toIso8601String(),
+            self::DETAIL_ENDS_AT => $state['ends_at'],
+        ];
+    }
+
+    /** A copy given its source's window ({@see forCopy()}) needs the page file its vhosts name before they are written. */
+    public static function writePageOfCopy(User $copy, ?System $system = null): void
+    {
+        $state = self::state($copy);
+        if ($state['enabled']) {
+            self::writePage(self::system($system), $copy, $state);
+        }
+    }
+
     public static function hasExpired(User $user, ?DateTimeInterface $now = null): bool
     {
         $endsAt = self::state($user)['ends_at'];

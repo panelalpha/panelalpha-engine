@@ -31,6 +31,7 @@ use App\System\Project\Dind\Paths;
 use App\System\Project\Dind\ProvisionedAppDatabase;
 use App\System\Project\EmptyTarget;
 use App\System\Project\HomeSwap;
+use App\System\Project\MaintenanceMode;
 use App\System\Project\OtherDomainRoots;
 use App\System\Project\PhpHosting\CopiedSite;
 use App\System\Project\PhpHosting\WordPress\ContainerSiteCopy;
@@ -166,10 +167,11 @@ class Projects
      * application made for it.
      *
      * @param  callable(string): void  $log
+     * @param  ?int  $sourceId  the source's row when queued, which the name must still name
      */
-    public function fillFromProject(string $sourceUsername, string $targetUsername, bool $copyDatabases, callable $log): DatabaseCopyResult
+    public function fillFromProject(string $sourceUsername, string $targetUsername, bool $copyDatabases, callable $log, ?int $sourceId = null): DatabaseCopyResult
     {
-        $fill = $this->prepareFill($sourceUsername, $targetUsername, $copyDatabases);
+        $fill = $this->prepareFill($sourceUsername, $targetUsername, $copyDatabases, $sourceId);
         $log("Copying project {$sourceUsername} into {$targetUsername}");
 
         try {
@@ -192,9 +194,12 @@ class Projects
         return $result;
     }
 
-    private function prepareFill(string $sourceUsername, string $targetUsername, bool $copyDatabases): PushAttempt
+    private function prepareFill(string $sourceUsername, string $targetUsername, bool $copyDatabases, ?int $sourceId): PushAttempt
     {
         $from = ModelsUser::findByUsernameOrFail($sourceUsername);
+        if ($sourceId !== null && (int) $from->getKey() !== $sourceId) {
+            throw new \RuntimeException("Project '{$sourceUsername}' was deleted after this fill was queued, so nothing was copied.");
+        }
         $to = ModelsUser::findByUsernameOrFail($targetUsername);
         app(EmptyTarget::class)->assert($to, ['type' => CreateShape::SOURCE_PROJECT, 'from' => $from->username]);
         $this->assertWordPressCanBeCopied($from, $copyDatabases);
@@ -259,7 +264,32 @@ class Projects
      */
     public function copiedDatabaseNamesTaken(ModelsUser $source, ModelsUser $target): array
     {
-        $copied = static fn (string $name): string => DatabaseCopier::mapName($name, $source->getMysqlPrefix(), $target->getMysqlPrefix());
+        return $this->copiedDatabaseNamesTakenUnder($source, $target->getMysqlPrefix());
+    }
+
+    /**
+     * A clone or staging copy whose MySQL database or user would take a name that already exists is refused before
+     * its account is made: it failed later on the SQL server with the server's raw error. A container copy makes its
+     * application database under its own name, so only PHP hosting can collide.
+     *
+     * @throws ProblemException
+     */
+    public function assertCopiedDatabaseNamesFree(ModelsUser $source, string $destPrefix, bool $copyDatabases, string $field = 'new_username'): void
+    {
+        if (! $copyDatabases || self::isDind($source)) {
+            return;
+        }
+        $taken = $this->copiedDatabaseNamesTakenUnder($source, $destPrefix);
+        if ($taken !== []) {
+            throw ProblemException::one($field, 'database_exists', "The copy's {$taken[0]['kind']} would be named "
+                ."'{$taken[0]['name']}', which already exists. Choose another name for the copy.");
+        }
+    }
+
+    /** @return list<array{kind: string, name: string}> */
+    private function copiedDatabaseNamesTakenUnder(ModelsUser $source, string $destPrefix): array
+    {
+        $copied = static fn (string $name): string => DatabaseCopier::mapName($name, $source->getMysqlPrefix(), $destPrefix);
 
         return $this->databaseCopier()->namesTaken(
             array_map($copied, $source->mysqlDatabases->pluck('database')->all()),
@@ -1947,7 +1977,7 @@ class Projects
             $this->startCopiedApp($copy);
             $this->markCopySucceeded($copy);
 
-            return self::withVolumeWarnings($copy->databaseResult, $copy->volumeWarnings);
+            return self::withVolumeWarnings($copy->databaseResult, [...$copy->volumeWarnings, ...self::namesNotCopied($source), ...self::cronJobsDisabled($copy->disabledCronJobs)]);
         } catch (\Throwable $e) {
             $this->resumeSourceAfterFailedCopy($copy);
             $this->retainDestinationAfterFailure($dest, $e, $asStaging);
@@ -1995,7 +2025,10 @@ class Projects
         $copy->dest->save();
         // Before the first file the account writes: a reused uid may still carry an earlier holder's quota.
         $copy->destProject->configureQuota();
+        $copy->destProject->copyCustomIniFrom($copy->sourceProject);
+        MaintenanceMode::writePageOfCopy($copy->dest, $this->system);
         $copy->destProject->createFromTemplate();
+        $copy->disabledCronJobs = $copy->destProject->copyCronDisabledFrom($copy->sourceProject);
         $copy->destProject->start();
         $copy->destProject->fixPermissions();
         $copy->destProject->waitForAllRunning();
@@ -2282,7 +2315,8 @@ class Projects
         $copy->dest->markDeploySucceeded();
         $copy->dest->setDetails(['error' => null]);
         if ($copy->asStaging) {
-            $copy->dest->status = 'active';
+            $status = ModelsUser::query()->whereKey($copy->dest->getKey())->value('status') ?? $copy->dest->status;
+            $copy->dest->status = $status === 'pending' ? 'active' : $status;
             $copy->dest->mergeAsyncStatus(['staging' => 'completed']);
         }
         $copy->dest->save();
@@ -2354,6 +2388,50 @@ class Projects
     private static function withVolumeWarnings(?DatabaseCopyResult $result, array $warnings): ?DatabaseCopyResult
     {
         return $warnings === [] ? $result : ($result ?? new DatabaseCopyResult)->withWarnings($warnings);
+    }
+
+    /**
+     * The source's cron jobs, which a copy gets disabled so it does not run them beside its source.
+     *
+     * @param  list<string>  $jobs
+     * @return list<string>
+     */
+    private static function cronJobsDisabled(array $jobs): array
+    {
+        return $jobs === [] ? [] : ['The source\'s cron jobs were copied disabled, so the copy does not run them beside its '
+            .'source: '.implode('; ', $jobs).'. Add a job to the copy again to run it there.'];
+    }
+
+    /**
+     * The source's addon domains, subdomains and main-domain aliases, which a copy does not get since a name belongs to
+     * one project, as a warning: the copy said nothing about them, though their files were copied.
+     *
+     * @return list<string>
+     */
+    private static function namesNotCopied(ModelsUser $source): array
+    {
+        $domains = [];
+        $aliases = [];
+        foreach ($source->domains()->getQuery()->orderBy('id')->get() as $domain) {
+            /** @var DomainModel $domain */
+            if ($domain->type !== 'main') {
+                $domains[] = $domain->domain;
+
+                continue;
+            }
+            foreach ($domain->getAliases() as $alias) {
+                if ($alias !== 'www.'.$domain->domain) {
+                    $aliases[] = $alias;
+                }
+            }
+        }
+        $names = array_filter([
+            $domains === [] ? null : 'domains '.implode(', ', $domains),
+            $aliases === [] ? null : 'aliases '.implode(', ', $aliases),
+        ]);
+
+        return $names === [] ? [] : ['The source\'s '.implode(' and ', $names).' were not copied: a name belongs to one '
+            .'project. Add names of its own to the copy if it needs them.'];
     }
 
     private function retainDestinationAfterFailure(ModelsUser $dest, \Throwable $e, bool $asStaging): void

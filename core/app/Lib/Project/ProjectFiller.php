@@ -154,8 +154,27 @@ class ProjectFiller
                 'copy_databases' => $copyDatabases,
             ],
         );
-        FillProject::dispatch($original->username, $target->username, $copyDatabases)->attachTask($task);
+        $this->refuseWhileOriginalDeleting($original, $target, $task);
+        FillProject::dispatch($original->username, $target->username, $copyDatabases, (int) $original->getKey())->attachTask($task);
 
         return $task;
+    }
+
+    /**
+     * A delete of the original that took its lock after this request's checks did not see the fill's task, written only
+     * now. Asked once the task exists, so of the delete and the fill, whichever comes second is refused.
+     *
+     * @throws ProjectBusyException
+     */
+    private function refuseWhileOriginalDeleting(User $original, User $target, Task $task): void
+    {
+        try {
+            ProjectDeleter::assertNotDeleting($original);
+        } catch (ProjectBusyException $e) {
+            $task->markFailed($e->getMessage());
+            $target->setDetails(['source' => null]);
+            $target->save();
+            throw $e;
+        }
     }
 }

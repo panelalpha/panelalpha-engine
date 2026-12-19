@@ -418,6 +418,15 @@ final class ContainerCopyProject extends Project
         return true;
     }
 
+    public function copyCustomIniFrom(Project $source): void
+    {
+    }
+
+    public function copyCronDisabledFrom(Project $source): array
+    {
+        return [];
+    }
+
     public function waitForAllRunning(int $tries = 12, int $intervalSeconds = 5): void
     {
     }

@@ -11,6 +11,9 @@ use Illuminate\Contracts\Validation\ValidationRule;
  */
 final class NoNulByte implements ValidationRule
 {
+    /** Laravel skips a rule that is not implicit for a string trim() empties, and a lone `"\0"` is one. */
+    public bool $implicit = true;
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         if (is_string($value) && str_contains($value, "\0")) {

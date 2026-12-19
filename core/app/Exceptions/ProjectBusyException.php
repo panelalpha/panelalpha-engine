@@ -113,6 +113,12 @@ class ProjectBusyException extends \RuntimeException
         return new self("Project '{$project}' is busy: another WordPress change is still running.", 'Try again once it has finished.');
     }
 
+    /** A restore of one of the project's backups into a new project is creating that project; its task comes next. */
+    public static function restoreIntoStarting(string $project): self
+    {
+        return new self("Project '{$project}' is busy: one of its backups is being restored into a new project.", self::WAIT);
+    }
+
     public static function pushRunning(string $project): self
     {
         return new self("Project '{$project}' is busy: a push is running.", self::WAIT);

@@ -31,10 +31,15 @@ class FillProject implements ShouldQueue
 
     public int $timeout = JobBudget::SECONDS;
 
+    /**
+     * @param  ?int  $fromId  the original's row, so a project created under its name after a delete is never what is
+     *                        copied; null on a job queued before it was recorded
+     */
     public function __construct(
         public string $fromUsername,
         public string $toUsername,
         public bool $copyDatabases = true,
+        public ?int $fromId = null,
     ) {
         $this->onQueue('default');
     }
@@ -48,6 +53,7 @@ class FillProject implements ShouldQueue
                     $this->toUsername,
                     $this->copyDatabases,
                     fn (string $line) => $this->logTask($line),
+                    $this->fromId,
                 );
             } catch (Throwable $e) {
                 $this->forgetRecordedSource();

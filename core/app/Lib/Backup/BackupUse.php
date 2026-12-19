@@ -44,7 +44,7 @@ final class BackupUse
     /** Whether a restore-into of this backup is queued, running or being started. */
     public static function isRestoredInto(BackupRecord $backup): bool
     {
-        if ((int) Cache::get(self::STARTING.$backup->id, 0) > 0) {
+        if (self::isReservedForRestoreInto($backup->id)) {
             return true;
         }
 
@@ -53,6 +53,12 @@ final class BackupUse
             ->whereNotIn('status', Task::TERMINAL_STATUSES)
             ->get()
             ->contains(static fn (Task $task): bool => (int) ($task->details['backup_id'] ?? 0) === $backup->id);
+    }
+
+    /** Whether a restore-into of this backup has reserved it and is still creating its project, before its task exists. */
+    public static function isReservedForRestoreInto(int $backupId): bool
+    {
+        return (int) Cache::get(self::STARTING.$backupId, 0) > 0;
     }
 
     /** Whether the backup's last delete task is still queued or running. */

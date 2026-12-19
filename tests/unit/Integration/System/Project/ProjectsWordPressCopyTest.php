@@ -366,6 +366,13 @@ class ProjectsWordPressCopyTest extends TestCase
                         return true;
                     }
 
+                    public function copyCustomIniFrom(Project $source): void {}
+
+                    public function copyCronDisabledFrom(Project $source): array
+                    {
+                        return [];
+                    }
+
                     public function waitForAllRunning(int $tries = 12, int $intervalSeconds = 5): void {}
 
                     public function copyHomeDirFrom(Project $source, bool $sourceRunning = false): void

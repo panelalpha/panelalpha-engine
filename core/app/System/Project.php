@@ -516,7 +516,6 @@ class Project
             $this->forgetAcmeChallenges($domainNames);
         }
         $user->domains()->delete();
-        // Deleted in one query, so no row's delete event forgets its backoff.
         CertificateAttempt::forget(...$domainNames);
         $this->system->webserver()->deleteDomainsConfigs($domainNames);
         if ($closesPorts) {
@@ -1365,6 +1364,37 @@ class Project
         }
 
         $this->system->runProcess(Privileged::files()->changeOwnerRecursively('www-data:www-data', $destProject));
+        $this->cron()->ensureCrontabFile($this->model()->getChownString());
+    }
+
+    /** Each PHP version's custom php.ini of the source, which lives beside the home; an empty one is left to the template. */
+    public function copyCustomIniFrom(self $source): void
+    {
+        $files = $this->system->filesystem();
+        $sourceDir = rtrim($source->projectDirPath(), '/');
+        foreach (glob($sourceDir.'/php/*/custom.ini') ?: [] as $ini) {
+            $contents = is_file($ini) ? $files->fileGetContents($ini) : '';
+            if (trim($contents) !== '') {
+                $files->writeFileReplacingPath(rtrim($this->projectDirPath(), '/').substr($ini, strlen($sourceDir)), $contents);
+            }
+        }
+    }
+
+    /**
+     * The source's crontab with every job behind `# `, so the copy does not run them beside its source; an empty one is
+     * left to the template.
+     *
+     * @return list<string> the source's cron jobs, which the copy has disabled
+     */
+    public function copyCronDisabledFrom(self $source): array
+    {
+        $crontab = Cron::disabled($source->cron()->contents());
+        if (trim($crontab['crontab']) !== '') {
+            $this->system->filesystem()->writeFileReplacingPath($this->cron()->crontabPath(), $crontab['crontab']);
+            $this->cron()->ensureCrontabFile($this->model()->getChownString());
+        }
+
+        return $crontab['jobs'];
     }
 
     public function createDirectories(): void

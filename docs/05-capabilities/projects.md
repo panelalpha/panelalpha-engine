@@ -121,6 +121,10 @@ You can push in either direction between the pair: staging to live to release ch
 
 A project can have **one** staging copy, and a staging copy cannot itself have one. A staging copy is refused while the live project is busy, for example during a deploy.
 
+A copy, staging or clone, keeps the main domain's redirect but gets none of the project's other names: addon domains, subdomains and the main domain's aliases (other than its `www.`) belong to the project that holds them. Their files are copied, and the copy's warnings name the domains and aliases it left out. A name you give the copy is held to the rules an added domain is: it must have at least two labels without its `www.`, and it cannot be inside a domain another project holds. A copy whose MySQL database or user names are already taken on the server is refused before anything is made.
+
+The staging copy runs the live project's PHP version and custom PHP settings. It gets the live project's cron jobs turned off, so nothing runs twice; the copy's warnings name each one, and you add a job again on the staging copy to run it there. It is closed the way the live project is: its site password, IP access rules, a maintenance window still running (with a bypass cookie of its own) and file logins turned off come with it. A push carries none of these: each side keeps its own.
+
 **On a traditional PHP project, the copy gets its own databases.** Every MySQL database the project owns is copied into the staging copy, with new database users, new passwords and the same permissions. The staging copy then serves the copied site, not a placeholder page. A database the project does not own is not copied, and the assistant says so. PostgreSQL databases are copied on every kind of project, under the copy's prefix, with the same users, passwords and permissions; point the copy's environment variables at the copied names, or it keeps using the live ones ([Databases](databases.md#postgresql)). To leave the databases out:
 
 ```text
@@ -163,9 +167,9 @@ The clone gets a hostname of its own: `clone.` in front of its source's, or, for
 Clone this project.
 ```
 
-It copies the files, the stored data, the environment variables and the plan limits. On a traditional PHP project it also copies the MySQL databases, with new users, new passwords and the same permissions, and the clone serves the copied site. To leave the databases out, say so: "Clone this project without its databases." A WordPress site on a traditional PHP project cannot be cloned without them, as for [staging](#staging).
+It copies the files, the stored data, the environment variables, the plan limits, the PHP version and the custom PHP settings. The cron jobs come turned off, so nothing runs twice; the clone's warnings name each one, and you add a job again on the clone to run it there. It is closed the way its source is: the site password, IP access rules, a maintenance window still running (with a bypass cookie of its own) and file logins turned off come with it. On a traditional PHP project it also copies the MySQL databases, with new users, new passwords and the same permissions, and the clone serves the copied site. To leave the databases out, say so: "Clone this project without its databases." A WordPress site on a traditional PHP project cannot be cloned without them, as for [staging](#staging).
 
-**It does not copy** subdomains, or FTP or SFTP accounts. On a container project it does not copy MySQL databases either: the application's own stored data is copied (unless you ask to leave the databases out, which leaves that data out too), but a MySQL database you created for it is not, so create one on the clone. PostgreSQL databases are copied on both kinds of project. Use clone as a starting template, not as a backup.
+**It does not copy** addon domains, subdomains, the main domain's aliases, or FTP or SFTP accounts (see [Staging](#staging)). On a container project it does not copy MySQL databases either: the application's own stored data is copied (unless you ask to leave the databases out, which leaves that data out too), but a MySQL database you created for it is not, so create one on the clone. PostgreSQL databases are copied on both kinds of project. Use clone as a starting template, not as a backup.
 
 ## Suspending
 
@@ -188,6 +192,8 @@ Turn them back on.
 ```
 
 While the project is suspended its file logins stay off, even when they are turned on; the unsuspend brings them back.
+
+A project that is busy is not suspended or unsuspended: the engine refuses with `409` and changes nothing, so ask again once the work has finished. Any project is busy while a restore of it is queued or running, and while a restore into it or a staging copy is still making it. A container project is also busy while a deploy or a backup is queued or running.
 
 While it is suspended, an API or MCP token cannot change it: its files, databases, cron jobs, FTP and SFTP accounts, domains, deploys and WordPress are refused with `project_suspended` until it is unsuspended. Reading it still works, and so do unsuspending, deleting, changing its limits or settings, backing it up, copying it (a clone, a staging copy or a template), cancelling a deploy and stopping its containers. A push from a staging copy into it is refused. Your own `pae` commands on the server are not affected.
 
@@ -285,7 +291,9 @@ Delete this project.
 
 **This removes the entire hosting account:** its database records, the MySQL user its phpMyAdmin sign-in created, its configuration and its home directory with every file in it, and its backups. There is no undo. If there is any doubt, take a backup first and ask to keep the backups with the delete (`keep_backups`): they stay for 30 days by default, [Backups of a deleted project](backups.md#backups-of-a-deleted-project). The assistant lists what will be lost and asks you to confirm before it deletes.
 
-A live project that still has a staging copy is not deleted: delete the staging copy first. A project deleted while a command such as `pae project:rebuild --all` is running is skipped by it, not rebuilt.
+A live project that still has a staging copy is not deleted: delete the staging copy first. A project deleted while a command such as `pae project:rebuild --all` is running is skipped by it, not rebuilt. A project is not deleted while another project is being made or filled from it (a copy, a fill, or a restore of one of its backups into a new project): wait for that to finish.
+
+Until the delete has finished, its name cannot be given to a new project: a create, copy or restore under that name is refused, with `409` (the project is being deleted) once the project itself is gone. Send it again once the delete has answered.
 
 ## Environment variables
 

@@ -157,6 +157,6 @@ class CopiedDeploySnapshotTest extends TestCase
         $cloneFn = strpos($userModel, 'function makeClone(');
         $this->assertNotFalse($cloneFn);
         $cloneBuilder = substr($userModel, $cloneFn, (int) strpos($userModel, 'function createCopy(', $cloneFn) - $cloneFn);
-        $this->assertStringContainsString('detailsForCopiedProject($destUsername)', $cloneBuilder);
+        $this->assertStringContainsString('detailsForCopiedProject($destUsername', $cloneBuilder);
     }
 }

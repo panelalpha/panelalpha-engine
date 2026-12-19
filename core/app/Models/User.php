@@ -13,6 +13,7 @@ use App\Lib\Domains\DomainPlan;
 use App\Lib\Host\ProjectMemory;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\DetailsWrite;
+use App\Lib\Project\NameBeingDeleted;
 use App\Lib\Project\NewProjectDetails;
 use App\Lib\Project\ProjectIpAddresses;
 use App\Lib\Project\RuntimeSettings;
@@ -20,6 +21,8 @@ use App\Lib\Vault\RequestVault;
 use App\System;
 use App\System\Project as AppSystemProject;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Project\FileLogins;
+use App\System\Project\MaintenanceMode;
 use App\System\Project\SiteProtectionCopy;
 use App\System\Services\Exim;
 use Illuminate\Database\Eloquent\Collection;
@@ -333,14 +336,14 @@ class User extends Authenticatable
     public function makePendingStaging(string $destUsername, CopyDomain $copyDomain, string $source = 'api'): self
     {
         $newDetails = $this->detailsForCopiedProject($destUsername, [
-            ...SiteProtectionCopy::fromDetails($this->getDetails()),
+            ...$this->copiedAccessDetails(),
             'async_status' => [
                 'staging' => 'running',
                 'source' => $source,
             ],
         ]);
 
-        return self::createCopy($destUsername, $copyDomain, [
+        return $this->createCopy($destUsername, $copyDomain, [
             'email' => $this->email,
             'status' => 'pending',
             'staging' => $this->id,
@@ -351,22 +354,38 @@ class User extends Authenticatable
     /** Call once every check on the clone passed: a panelalpha.online name is bought here. */
     public function makeClone(string $destUsername, CopyDomain $copyDomain): self
     {
-        return self::createCopy($destUsername, $copyDomain, [
+        return $this->createCopy($destUsername, $copyDomain, [
             'email' => $this->email,
             // A suspension is the operator's (abuse, an unpaid service): a copy of a suspended project came out live.
             'status' => $this->status === 'suspended' ? 'suspended' : 'active',
-            'details' => $this->detailsForCopiedProject($destUsername),
+            'details' => $this->detailsForCopiedProject($destUsername, $this->copiedAccessDetails()),
         ]);
+    }
+
+    /**
+     * The site password, IP rules, a maintenance window still running and file logins switched off, in the copy's row
+     * before its first vhost is written: a copy must not be reachable where its source is not.
+     *
+     * @return array<string, mixed>
+     */
+    private function copiedAccessDetails(): array
+    {
+        return [
+            ...SiteProtectionCopy::fromDetails($this->getDetails()),
+            ...MaintenanceMode::forCopy($this),
+            ...(FileLogins::switchedOff($this) ? [FileLogins::DETAIL => FileLogins::OFF] : []),
+        ];
     }
 
     /**
      * @param  array<string, mixed>  $attributes
      */
-    private static function createCopy(string $destUsername, CopyDomain $copyDomain, array $attributes): self
+    private function createCopy(string $destUsername, CopyDomain $copyDomain, array $attributes): self
     {
+        $domainDetails = $this->copiedMainDomainDetails();
         $destDomain = $copyDomain->claim($destUsername);
         try {
-            return self::saveCopy($destUsername, $destDomain, $copyDomain, $attributes);
+            return self::saveCopy($destUsername, $destDomain, $copyDomain, $attributes, $domainDetails);
         } catch (\Throwable $failure) {
             $copyDomain->release();
             throw $failure;
@@ -374,20 +393,42 @@ class User extends Authenticatable
     }
 
     /**
-     * @param  array<string, mixed>  $attributes
+     * The source's main-domain redirect and PHP version, which the copy keeps; its other domains and aliases are
+     * names the source holds, so the copy does not get them.
+     *
+     * @return array<string, mixed>
      */
-    private static function saveCopy(string $destUsername, string $destDomain, CopyDomain $copyDomain, array $attributes): self
+    private function copiedMainDomainDetails(): array
     {
+        $domain = $this->getMainDomain();
+        $url = $domain?->getRedirectUrl();
+        $version = $domain?->getDetails()['php_version'] ?? null;
+
+        return ($url === null ? [] : ['redirect_enabled' => true, 'redirect_url' => $url])
+            + (is_string($version) && $version !== '' ? ['php_version' => $version] : []);
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     * @param  array<string, mixed>  $domainDetails
+     */
+    private static function saveCopy(string $destUsername, string $destDomain, CopyDomain $copyDomain, array $attributes, array $domainDetails): self
+    {
+        NameBeingDeleted::refuse($destUsername);
         $dest = new self(['username' => $destUsername, 'domain' => $destDomain] + $attributes);
         $dest->save();
-        self::createMainDomain($dest, $destDomain);
+        self::createMainDomain($dest, $destDomain, $domainDetails);
         $copyDomain->attachTo($dest);
 
         return $dest;
     }
 
-    /** A copy's main domain, with a www alias when it would answer and no project holds that name yet. */
-    private static function createMainDomain(self $dest, string $destDomain): void
+    /**
+     * A copy's main domain, with a www alias when it would answer and no project holds that name yet.
+     *
+     * @param  array<string, mixed>  $copiedDetails
+     */
+    private static function createMainDomain(self $dest, string $destDomain, array $copiedDetails): void
     {
         $wwwAliasAvailable = DomainPlan::wwwAliasWouldAnswer($destDomain)
             && ! Domain::domainOrAliasExists('www.'.$destDomain);
@@ -397,7 +438,7 @@ class User extends Authenticatable
             'user_id' => $dest->id,
             'domain' => $destDomain,
             'type' => 'main',
-            'details' => [
+            'details' => $copiedDetails + [
                 'document_root' => "/{$destDomain}/public_html",
                 'redirect_enabled' => false,
                 'redirect_url' => null,

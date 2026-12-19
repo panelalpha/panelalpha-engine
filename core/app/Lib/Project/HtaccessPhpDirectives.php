@@ -28,14 +28,14 @@ final class HtaccessPhpDirectives
     private const APACHE = ['nginx-proxy', 'apache'];
 
     /**
-     * The mod_php directives Apache would run in $contents, each once, in the order they first appear.
+     * The mod_php directives Apache would run in $contents, each once, in the order they first appear. `$ifModules`
+     * holds one entry per open <IfModule>: whether it is one Apache skips here (a positive test for mod_php).
      *
      * @return list<string>
      */
     public static function directivesIn(string $contents): array
     {
         $found = [];
-        // One entry per open <IfModule>: whether it is one Apache skips here (a positive test for mod_php).
         $ifModules = [];
         foreach (preg_split('/\R/', $contents) ?: [] as $line) {
             if (preg_match('/^\s*<IfModule\s+(!?)\s*"?([^\s">]+)/i', $line, $m) === 1) {

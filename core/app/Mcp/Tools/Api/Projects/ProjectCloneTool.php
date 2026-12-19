@@ -28,9 +28,18 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
     anonymous volume (an image's own VOLUME the compose file does not name) is
     not copied: the response's `warnings` names each one that held data.
 
-    Subdomains, FTP/SFTP accounts and dedicated IP addresses are NOT copied.
-    MySQL databases are, under the clone's prefix, together with the users
-    that reach them, unless `copy_databases` is false.
+    Addon domains, subdomains, main-domain aliases other than its `www.`,
+    FTP/SFTP accounts and dedicated IP addresses are NOT copied; the
+    response's `warnings` names the domains and aliases left out. The main
+    domain's redirect is copied. MySQL databases are, under the clone's
+    prefix, together with the users that reach them, unless
+    `copy_databases` is false.
+
+    The main domain's PHP version and the custom PHP INI settings are copied,
+    and so is what closes the site: its password, IP rules, a running
+    maintenance window and file logins turned off. The cron jobs are copied
+    disabled, so the clone does not run them beside its source; the
+    response's `warnings` names each one.
     MARKDOWN)]
 #[IsDestructive]
 class ProjectCloneTool extends ApiTool

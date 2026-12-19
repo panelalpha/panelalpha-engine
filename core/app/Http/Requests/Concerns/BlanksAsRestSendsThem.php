@@ -9,12 +9,12 @@ namespace App\Http\Requests\Concerns;
  */
 trait BlanksAsRestSendsThem
 {
+    /** A value holding a NUL is left for the rules to refuse, as TrimStrings leaves it. */
     protected function blanksAsRestSendsThem(string ...$fields): void
     {
         $normalized = [];
         foreach ($fields as $field) {
             $value = $this->input($field);
-            // A NUL is left for the rules to refuse, as TrimStrings leaves it.
             if (is_string($value) && ! str_contains($value, "\0")) {
                 $trimmed = trim($value);
                 $normalized[$field] = $trimmed === '' ? null : $trimmed;

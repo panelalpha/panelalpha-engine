@@ -76,6 +76,10 @@ class UserController extends Controller
     /** The limits a disk quota enforces. */
     private const QUOTA_LIMITS = ['disk_space_limit', 'inodes_limit'];
 
+    /** When a suspend or unsuspend of a project without a container app is refused as busy. */
+    private const SUSPEND_BUSY_PHP_HOSTING = 'A PHP hosting project is busy while a restore of it is queued or running, '
+        .'or while a restore or staging copy is still making it';
+
     /** How a create answers with what it found in the repository before cloning it. */
     private const INSPECTION_DOC = 'A public github.com repository with no git_token is inspected from its '
         .'file list before anything is created, by the detection POST /source/inspect runs, in '
@@ -295,7 +299,7 @@ class UserController extends Controller
             )),
             new OA\Response(response: 400, description: 'X-Deploy-Stream is not supported on the async path'),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'The PHP webserver is being switched (problems[].code webserver_switching); try again once it has ended', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'The PHP webserver is being switched (problems[].code webserver_switching), or a project of the same name is still being deleted (problems[].code project_busy); try again once it has ended', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function storeAsync(ProjectCreateRequest $request, ProjectCreation $creation): JsonResponse
@@ -475,7 +479,7 @@ class UserController extends Controller
             new OA\Response(response: 201, description: 'Project created; the User resource plus `inspection`, as described above.', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 400, description: 'X-Deploy-Stream with an unsupported value, or for classic hosting'),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'The PHP webserver is being switched (problems[].code webserver_switching); try again once it has ended', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'The PHP webserver is being switched (problems[].code webserver_switching), or a project of the same name is still being deleted (problems[].code project_busy); try again once it has ended', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function store(UserStoreRequest $request, ProjectCreator $creator): JsonResponse|StreamedResponse
@@ -1121,9 +1125,18 @@ class UserController extends Controller
      * anonymous volume (an image's own VOLUME the compose file does not name) is
      * not copied: the response's `warnings` names each one that held data.
      *
-     * Subdomains, FTP/SFTP accounts and dedicated IP addresses are NOT copied.
-     * MySQL databases are, under the clone's prefix, together with the users
-     * that reach them, unless `copy_databases` is false.
+     * Addon domains, subdomains, main-domain aliases other than its `www.`,
+     * FTP/SFTP accounts and dedicated IP addresses are NOT copied; the
+     * response's `warnings` names the domains and aliases left out. The main
+     * domain's redirect is copied. MySQL databases are, under the clone's
+     * prefix, together with the users that reach them, unless
+     * `copy_databases` is false.
+     *
+     * The main domain's PHP version and the custom PHP INI settings are copied,
+     * and so is what closes the site: its password, IP rules, a running
+     * maintenance window and file logins turned off. The cron jobs are copied
+     * disabled, so the clone does not run them beside its source; the
+     * response's `warnings` names each one.
      *
      * @param  string  $username  Source project's name.
      */
@@ -1461,7 +1474,7 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'Project suspended', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE.'; or, for a container project, '.ApiDefinitions::BUSY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE.'; or '.ApiDefinitions::BUSY_RESPONSE.'. '.self::SUSPEND_BUSY_PHP_HOSTING, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the project is saved in its new state and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
@@ -1512,7 +1525,7 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'Project unsuspended', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'For a container project, '.ApiDefinitions::BUSY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: ApiDefinitions::BUSY_RESPONSE.'. '.self::SUSPEND_BUSY_PHP_HOSTING, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 503, description: 'The FTP or SFTP service could not be reached; the project is saved in its new state and the same request finishes it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]

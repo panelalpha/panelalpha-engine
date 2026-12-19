@@ -20,9 +20,9 @@ class ProjectPushRequest extends FormRequest
     {
         return [
             'target' => 'required|string',
-            'files' => 'sometimes|boolean',
-            'databases' => 'sometimes|boolean',
-            'tables' => 'sometimes|array|min:1|max:500',
+            'files' => 'sometimes|nullable|boolean',
+            'databases' => 'sometimes|nullable|boolean',
+            'tables' => 'sometimes|nullable|array|min:1|max:500',
             'tables.*.database' => 'required|string',
             'tables.*.name' => ['required', 'string', 'regex:/^[A-Za-z0-9_$]+$/D'],
         ];
@@ -35,7 +35,7 @@ class ProjectPushRequest extends FormRequest
                 return;
             }
 
-            if (! $this->boolean('files', true) && ! $this->boolean('databases', true)) {
+            if (! $this->flag('files') && ! $this->flag('databases')) {
                 throw ProblemException::one(
                     'files',
                     'nothing_to_push',
@@ -57,7 +57,7 @@ class ProjectPushRequest extends FormRequest
 
             $problems = [
                 ...self::pushProblems($from, $to),
-                ...Projects::emptyPushProblems($from, $to, $this->boolean('files', true), $this->boolean('databases', true)),
+                ...Projects::emptyPushProblems($from, $to, $this->flag('files'), $this->flag('databases')),
             ];
             if ($problems !== []) {
                 throw ProblemException::of($problems);
@@ -69,6 +69,12 @@ class ProjectPushRequest extends FormRequest
         });
     }
 
+    /** A flag left out or sent as null is on. */
+    private function flag(string $key): bool
+    {
+        return $this->input($key) === null || $this->boolean($key);
+    }
+
     private function assertTablesApplicable(User $from): void
     {
         $tables = $this->input('tables');
@@ -76,7 +82,7 @@ class ProjectPushRequest extends FormRequest
             return;
         }
 
-        if (! $this->boolean('databases', true)) {
+        if (! $this->flag('databases')) {
             throw ProblemException::one(
                 'tables',
                 'tables_not_applicable',
@@ -104,7 +110,7 @@ class ProjectPushRequest extends FormRequest
         $problems = Projects::importAccountProblems(
             $from,
             $to,
-            $this->boolean('databases', true),
+            $this->flag('databases'),
             is_array($tables) ? array_values($tables) : null,
             app(System::class)->mysql(),
         );
@@ -120,7 +126,7 @@ class ProjectPushRequest extends FormRequest
             $problems = app(System::class)->projects()->tablePrefixProblems(
                 $from,
                 $to,
-                $this->boolean('databases', true),
+                $this->flag('databases'),
                 is_array($tables) ? array_values($tables) : null,
             );
         } catch (\Throwable) {

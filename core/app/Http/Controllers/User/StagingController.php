@@ -14,6 +14,7 @@ use App\Jobs\PushState;
 use App\Lib\Domains\CopyDomain;
 use App\Lib\Helper;
 use App\Lib\Host\ProjectMemory;
+use App\Lib\Project\ProjectCopier;
 use App\Lib\Project\ProjectNameRefusal;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\Task;
@@ -36,6 +37,8 @@ class StagingController extends Controller
             .'then copies files and volume data asynchronously. Source and destination must use the same '
             .'project template (e.g. dind). Returns HTTP 202 with the destination project; poll '
             .'`GET /projects/{dest}` until `async_status.staging` is `completed` or `failed`. '
+            .'Addon domains, subdomains and main-domain aliases other than its `www.` are not copied, since a name '
+            .'belongs to one project; the Task\'s `details.warnings` names them. The main domain\'s redirect is copied. '
             .'An anonymous volume (an image\'s own VOLUME the compose file does not name) is not copied: '
             .'the Task\'s `details.warnings` names each one that held data. '
             .'CLI equivalent: `php artisan project:staging`.',
@@ -105,7 +108,7 @@ class StagingController extends Controller
             ]);
         }
 
-        $domainRefusal = $destDomain->refusal($newUsername);
+        $domainRefusal = $destDomain->refusal($newUsername, $source);
         if ($domainRefusal !== null) {
             throw ProblemException::one('domain', $domainRefusal['code'], $domainRefusal['message']);
         }
@@ -124,6 +127,7 @@ class StagingController extends Controller
         ProjectMemory::assertCopyFits($source->getMemoryLimit(), Projects::isDind($source));
 
         Projects::assertDatabaseNamesFit($source, $newUsername.'_');
+        $system->projects()->assertCopiedDatabaseNamesFree($source, $newUsername.'_', $copyDatabases);
 
         // Checked again and started under the source's lock: of two staging copies sent at once only one is made.
         [$dest, $task] = $this->startStagingWhileIdle($source, function () use ($source, $newUsername, $destDomain, $copyDatabases): array {
@@ -135,7 +139,7 @@ class StagingController extends Controller
                 // the first one's staging exists.
                 $problems = Projects::createProblems($source);
                 if ($problems === []) {
-                    throw $e;
+                    throw ProjectCopier::takenMeanwhile($e, $newUsername);
                 }
                 throw ProblemException::of($problems);
             }

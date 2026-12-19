@@ -9,6 +9,7 @@ use App\Lib\Project\PublicRouting\PublicRoutingGrants;
 use App\Models\Domain;
 use App\Models\Setting;
 use App\Models\Tunnel;
+use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -70,7 +71,7 @@ class CopyDomainTest extends TestCase
         $staging = CopyDomain::forStaging($live->domain, null);
 
         $this->assertSame('clone.shop.example.com', $clone->domain);
-        $this->assertNull($staging?->refusal('shopstage'));
+        $this->assertNull($staging?->refusal('shopstage', $live));
         $this->assertSame('staging.shop.example.com', $staging?->claim('shopstage'));
     }
 
@@ -97,7 +98,7 @@ class CopyDomainTest extends TestCase
         $copy = CopyDomain::forStaging('shop-565d.panelalpha.online', null);
 
         $this->assertNotNull($copy);
-        $this->assertNull($copy->refusal('shop1234'));
+        $this->assertNull($copy->refusal('shop1234', $this->source()));
         $this->assertSame([], $this->allocator->asked);
         $this->assertSame('shop1234-9f0e.panelalpha.online', $copy->claim('shop1234'));
         $this->assertSame(['shop1234'], $this->allocator->asked);
@@ -109,7 +110,7 @@ class CopyDomainTest extends TestCase
 
         $this->assertSame(
             ['code' => 'domain_taken', 'message' => 'Domain already exists.'],
-            CopyDomain::forClone('live.example.com', 'www.shop.example.com')?->refusal('shopcopy'),
+            CopyDomain::forClone('live.example.com', 'www.shop.example.com')?->refusal('shopcopy', $this->source()),
         );
     }
 
@@ -119,14 +120,20 @@ class CopyDomainTest extends TestCase
         $copy = CopyDomain::forClone('shop.example.com', 'www.host.example.test');
         $this->assertNotNull($copy);
 
-        $this->assertSame(HostDomain::CLAIM_REFUSED, $copy->refusal('shopcopy')['code'] ?? null);
-        $this->assertSame(HostDomain::claimRefusal('shopcopy', 'host.example.test'), $copy->refusal('shopcopy'));
+        $this->assertSame(HostDomain::CLAIM_REFUSED, $copy->refusal('shopcopy', $this->source())['code'] ?? null);
+        $this->assertSame(HostDomain::claimRefusal('shopcopy', 'host.example.test'), $copy->refusal('shopcopy', $this->source()));
 
         (new PublicRoutingGrants)->allow('shop', [PublicRoutingGrants::HOST_DOMAIN]);
-        $this->assertNotNull($copy->refusal('shopcopy'), 'the source\'s permission is not the copy\'s');
+        $this->assertNotNull($copy->refusal('shopcopy', $this->source()), 'the source\'s permission is not the copy\'s');
 
         (new PublicRoutingGrants)->allow('shopcopy', [PublicRoutingGrants::HOST_DOMAIN]);
-        $this->assertNull($copy->refusal('shopcopy'));
+        $this->assertNull($copy->refusal('shopcopy', $this->source()));
+    }
+
+    /** The project a copy is made from, unsaved: it holds no name, so the copy's zone is nobody's. */
+    private function source(): User
+    {
+        return User::make(['username' => 'shop', 'domain' => 'shop.example.com', 'details' => []]);
     }
 
     public function test_the_copy_records_where_its_name_came_from_and_the_proxy_registration(): void
@@ -203,8 +210,8 @@ class CopyDomainTest extends TestCase
 
         foreach ([CopyDomain::forClone($source, null), CopyDomain::forStaging($source, null)] as $copy) {
             $this->assertNotNull($copy);
-            $this->assertSame('domain_too_long', $copy->refusal('shopcopy')['code'] ?? null);
+            $this->assertSame('domain_too_long', $copy->refusal('shopcopy', $this->source())['code'] ?? null);
         }
-        $this->assertNull(CopyDomain::forClone('shop.example.com', null)?->refusal('shopcopy'));
+        $this->assertNull(CopyDomain::forClone('shop.example.com', null)?->refusal('shopcopy', $this->source()));
     }
 }
