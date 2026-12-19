@@ -105,6 +105,21 @@ class DeployFailureExplainer
         .'|error An unexpected error occurred: "https?:\/\/[^"\n]*:\s*(?:ECONNRESET|ETIMEDOUT|ESOCKETTIMEDOUT'
         .'|EAI_AGAIN|ECONNREFUSED)\b/i';
 
+    /** apt-get update finding no Release file for a suite of a Debian or Ubuntu repository (the distribution's own, a mirror, or a PPA). */
+    private const RELEASE_FILE_GONE_LINE = "E: The repository '(\\S+?\\/(debian|debian-security|ubuntu|ubuntu-ports)\\/?"
+        ."|https?:\\/\\/security\\.debian\\.org\\/?) ([a-z]+)([\\w\\/-]*) Release' does not have a Release file";
+
+    private const RELEASE_FILE_GONE = '/'.self::RELEASE_FILE_GONE_LINE.'/i';
+
+    private const DEBIAN_RELEASES = ['jessie' => '8', 'stretch' => '9', 'buster' => '10', 'bullseye' => '11', 'bookworm' => '12', 'trixie' => '13'];
+
+    private const UBUNTU_RELEASES = [
+        'trusty' => '14.04', 'xenial' => '16.04', 'bionic' => '18.04', 'cosmic' => '18.10', 'disco' => '19.04',
+        'eoan' => '19.10', 'focal' => '20.04', 'groovy' => '20.10', 'hirsute' => '21.04', 'impish' => '21.10',
+        'jammy' => '22.04', 'kinetic' => '22.10', 'lunar' => '23.04', 'mantic' => '23.10', 'noble' => '24.04',
+        'oracular' => '24.10', 'plucky' => '25.04', 'questing' => '25.10',
+    ];
+
     /** Go's resolver failing a lookup; `no such host` is an answer, a name that does not exist, and is left out. */
     private const DNS_LOOKUP_FAILURE = '/\blookup ([A-Za-z0-9][A-Za-z0-9.-]*) on (\[[0-9A-Fa-f:]+\]|\d{1,3}(?:\.\d{1,3}){3}):53: (?!no such host)([^\n]+)/';
 
@@ -883,7 +898,7 @@ class DeployFailureExplainer
      * (`openssl_1.1.1w-0+deb11u8_amd64.deb` is Debian 11) and yum names CentOS 7's mirrorlist host, so the sentence
      * names the release the reader has to move off instead of a static list that ages.
      */
-    private static function packageArchiveGone(string $output): string
+    private static function packageArchiveGone(string $output): ?string
     {
         $files = [];
         foreach (preg_split('/\r?\n/', $output) ?: [] as $line) {
@@ -901,6 +916,10 @@ class DeployFailureExplainer
             return "A package install in the project's Dockerfile could not download its packages: the base image's "
                 .'distribution release no longer serves them, which is what happens once a release reaches end of '
                 .'life (CentOS 7). The Dockerfile has to move to a supported base image.';
+        }
+
+        if ($files === [] && preg_match(self::RELEASE_FILE_GONE, $output) === 1) {
+            return self::releaseFileGone($output);
         }
 
         $release = self::packageArchiveRelease(implode(' ', $files));
@@ -925,9 +944,39 @@ class DeployFailureExplainer
             return null;
         }
 
-        $codename = ['9' => 'stretch', '10' => 'buster', '11' => 'bullseye', '12' => 'bookworm', '13' => 'trixie'][$m[1]] ?? null;
+        $codename = array_flip(self::DEBIAN_RELEASES)[$m[1]] ?? null;
 
         return 'Debian '.$m[1].($codename === null ? '' : " ({$codename})");
+    }
+
+    /**
+     * An end-of-life Debian or Ubuntu release moved to the archive: two suites of one codename are gone (buster and
+     * buster-updates), where a PPA or a vendor repository that skips a release lacks only its own one suite.
+     */
+    private static function releaseFileGone(string $output): ?string
+    {
+        preg_match_all(self::RELEASE_FILE_GONE, $output, $lines, PREG_SET_ORDER);
+        $suites = [];
+        foreach ($lines as $line) {
+            $codename = strtolower($line[3]);
+            $suites[$codename][$line[1].' '.$codename.$line[4]] = $line[2] !== '' ? strtolower($line[2]) : 'debian';
+        }
+        $gone = array_filter($suites, static fn (array $named): bool => count($named) > 1);
+        if ($gone === []) {
+            return null;
+        }
+        $codename = (string) array_key_first($gone);
+        $ubuntu = str_starts_with((string) reset($gone[$codename]), 'ubuntu');
+        $version = $ubuntu ? (self::UBUNTU_RELEASES[$codename] ?? null) : (self::DEBIAN_RELEASES[$codename] ?? null);
+        $release = $version === null
+            ? "the base image's distribution release (`{$codename}`)"
+            : ($ubuntu ? 'Ubuntu ' : 'Debian ')."{$version} ({$codename})";
+        $archive = $ubuntu ? 'old-releases.ubuntu.com' : 'archive.debian.org';
+
+        return "`apt-get update` in the project's Dockerfile could not read the package lists of {$release}: the "
+            ."distribution's mirror no longer has that release, which is what happens once a release reaches end of life "
+            ."and moves to {$archive}. Every package install after it fails, so the Dockerfile has to build on a "
+            ."supported base image, or point apt at {$archive} to keep the old release.";
     }
 
     /**
@@ -2254,8 +2303,9 @@ class DeployFailureExplainer
             ],
 
             'package-archive-gone' => [
-                '/(E: Failed to fetch \S+\s+404\s+Not Found|Could not resolve host: mirrorlist\.centos\.org)/i',
-                static fn (array $m, string $output = ''): string => self::packageArchiveGone($output),
+                '/(E: Failed to fetch \S+\s+404\s+Not Found|Could not resolve host: mirrorlist\.centos\.org|'
+                    .self::RELEASE_FILE_GONE_LINE.')/i',
+                static fn (array $m, string $output = ''): ?string => self::packageArchiveGone($output),
             ],
 
             // The mirror answered nothing at all: every source apt tried timed out or was refused, so the install then

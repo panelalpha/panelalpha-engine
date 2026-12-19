@@ -3826,6 +3826,67 @@ OUT;
         $this->assertStringNotContainsString('Debian', $match['message']);
         $this->assertStringNotContainsString('apt-get update', $match['message']);    }
 
+    /** Nault, codesandbox-client and arknights-mower: apt-get update finds no Release file for the base image's own release. */
+    #[DataProvider('releaseMovedToArchiveProvider')]
+    public function test_a_release_moved_to_the_archive_is_named(string $output, string $release, string $archive): void
+    {
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('package-archive-gone', $match['rule'] ?? null);
+        $this->assertStringContainsString("could not read the package lists of {$release}:", $match['message']);
+        $this->assertStringContainsString("point apt at {$archive}", $match['message']);
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function releaseMovedToArchiveProvider(): array
+    {
+        $ip = TestNetwork::public(132);
+
+        return [
+            'debian 10 on deb.debian.org' => [
+                "#10 0.557 Err:4 http://deb.debian.org/debian buster Release\n"
+                    . "#10 0.557   404  Not Found [IP: {$ip} 80]\n"
+                    . "#10 0.583 E: The repository 'http://deb.debian.org/debian buster Release' does not have a Release file.\n"
+                    . "#10 0.583 E: The repository 'http://deb.debian.org/debian-security buster/updates Release' does not have a Release file.\n"
+                    . "#10 0.583 E: The repository 'http://deb.debian.org/debian buster-updates Release' does not have a Release file.\n"
+                    . '#10 ERROR: process "/bin/sh -c apt-get update && apt-get install -y   libudev-dev" did not complete successfully: exit code: 100',
+                'Debian 10 (buster)',
+                'archive.debian.org',
+            ],
+            'debian 10 security host first' => [
+                "#10 0.583 E: The repository 'http://security.debian.org/debian-security buster/updates Release' does not have a Release file.\n"
+                    . "#10 0.583 E: The repository 'http://deb.debian.org/debian buster Release' does not have a Release file.\n"
+                    . '#10 ERROR: process "/bin/sh -c apt update" did not complete successfully: exit code: 100',
+                'Debian 10 (buster)',
+                'archive.debian.org',
+            ],
+            'ubuntu 24.10 on a mirror' => [
+                "#10 3.218 Err:8 https://mirrors.example.org/ubuntu oracular-backports Release\n"
+                    . "#10 3.218   404  Not Found [IP: {$ip} 443]\n"
+                    . "#10 3.288 E: The repository 'http://security.ubuntu.com/ubuntu oracular-security Release' does not have a Release file.\n"
+                    . "#10 3.288 W: https://mirrors.example.org/ubuntu/dists/oracular/InRelease: No system certificates available. Try installing ca-certificates.\n"
+                    . "#10 3.288 E: The repository 'https://mirrors.example.org/ubuntu oracular Release' does not have a Release file.\n"
+                    . "#10 3.288 E: The repository 'https://mirrors.example.org/ubuntu oracular-updates Release' does not have a Release file.\n"
+                    . '#10 ERROR: process "/bin/sh -c apt-get update && apt-get install -y python3" did not complete successfully: exit code: 100',
+                'Ubuntu 24.10 (oracular)',
+                'old-releases.ubuntu.com',
+            ],
+        ];
+    }
+
+    /** A PPA that does not publish the image's release lacks one suite of its own: the release itself is fine. */
+    public function test_a_third_party_repository_without_the_release_is_not_an_end_of_life_release(): void
+    {
+        $output = "#9 1.204 Err:5 https://ppa.launchpadcontent.net/ondrej/php/ubuntu questing Release\n"
+            . '#9 1.204   404  Not Found [IP: ' . TestNetwork::public(132) . " 443]\n"
+            . "#9 1.311 E: The repository 'https://ppa.launchpadcontent.net/ondrej/php/ubuntu questing Release' does not have a Release file.\n"
+            . '#9 ERROR: process "/bin/sh -c apt-get update && apt-get install -y php8.4" did not complete successfully: exit code: 100';
+
+        $this->assertNotSame('package-archive-gone', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
     /** kibitzr: lxml's sdist build names the headers it lacks. */
     public function test_lxml_missing_its_headers_is_a_headers_problem(): void
     {

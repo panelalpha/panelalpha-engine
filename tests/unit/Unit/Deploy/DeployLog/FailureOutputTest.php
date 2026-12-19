@@ -785,6 +785,35 @@ OUT;
         $this->assertSame('package-archive-gone', DeployFailureExplainer::match($region)['rule'] ?? null);
     }
 
+    /** Nault on node:16: apt-get update stops at Debian 10's missing Release files, the 404s above them out of the region. */
+    public function test_a_release_moved_to_the_archive_is_named_through_the_real_chain(): void
+    {
+        $stdout = "#10 [build 3/7] RUN apt-get update && apt-get install -y   libudev-dev   libusb-1.0-0-dev\n"
+            ."#10 0.557 Err:4 http://deb.debian.org/debian buster Release\n"
+            .'#10 0.557   404  Not Found [IP: '.TestNetwork::public(132)." 80]\n"
+            ."#10 0.563 Err:5 http://deb.debian.org/debian-security buster/updates Release\n"
+            .'#10 0.563   404  Not Found [IP: '.TestNetwork::public(132)." 80]\n"
+            ."#10 0.573 Reading package lists...\n"
+            ."#10 0.583 E: The repository 'http://deb.debian.org/debian buster Release' does not have a Release file.\n"
+            ."#10 0.583 E: The repository 'http://deb.debian.org/debian-security buster/updates Release' does not have a Release file.\n"
+            ."#10 0.583 E: The repository 'http://deb.debian.org/debian buster-updates Release' does not have a Release file.\n"
+            ."#10 ERROR: process \"/bin/sh -c apt-get update && apt-get install -y   libudev-dev   libusb-1.0-0-dev\" did not complete successfully: exit code: 100\n";
+        $stderr = "Dockerfile:4\n"
+            ."--------------------\n"
+            ."   3 |     WORKDIR /usr/src/app\n"
+            ."   4 | >>> RUN apt-get update && apt-get install -y \\\n"
+            ."--------------------\n"
+            ."failed to solve: process \"/bin/sh -c apt-get update && apt-get install -y   libudev-dev   libusb-1.0-0-dev\" did not complete successfully: exit code: 100\n";
+        $raw = FailureOutput::failedBuildStep($stdout)."\n".$stderr;
+
+        $region = FailureOutput::select($raw);
+        $match = DeployFailureExplainer::match($region);
+
+        $this->assertStringStartsWith("#10 0.583 E: The repository 'http://deb.debian.org/debian buster Release'", $region);
+        $this->assertSame('package-archive-gone', $match['rule'] ?? null);
+        $this->assertStringContainsString('Debian 10 (buster)', $match['message'] ?? '');
+    }
+
     public function test_a_bare_apt_error_leads(): void
     {
         $this->assertStringStartsWith(
