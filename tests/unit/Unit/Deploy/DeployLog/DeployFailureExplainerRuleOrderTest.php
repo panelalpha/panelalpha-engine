@@ -134,6 +134,8 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'dependency-not-found',
             'python-non-package-poetry',
             'python-build-backend-unavailable',
+            'python-sdist-setuptools-api-removed',
+            'python-poetry-readme-missing',
             'python-dependency-resolution-exhausted',
             'dockerfile-no-from',
             'yarn-1-workspace-protocol',

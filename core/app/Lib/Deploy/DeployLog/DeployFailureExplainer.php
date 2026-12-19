@@ -3007,13 +3007,54 @@ class DeployFailureExplainer
                         .'recipe that installs with `poetry install --no-root`.',
             ],
 
+            // pip reports a backend whose import raises ImportError as BackendUnavailable; the same too-old setuptools
+            // raising AttributeError on Python 3.12 (`pkgutil.ImpImporter`, gone since 3.12) is a plain hook failure
+            // whose traceback ends in that line instead (Shapely 1.8.5 pins setuptools<64).
             'python-build-backend-unavailable' => [
-                '/BackendUnavailable: Cannot import [\'"]([^\'"\n]+)[\'"]/',
-                static fn (array $m): string => 'The project\'s pinned Python dependencies could not be built: pip had to build '
-                        ."one from source and could not import the build backend (`{$m[1]}`) it declares on this Python. "
+                '/BackendUnavailable: Cannot import [\'"]([^\'"\n]+)[\'"]'
+                    .'|AttributeError: module \'pkgutil\' has no attribute \'ImpImporter\'/',
+                static function (array $m, string $output = ''): string {
+                    $package = self::sourceBuiltPackage($output, $m[0]);
+                    $backend = ($m[1] ?? '') !== ''
+                        ? "could not import the build backend (`{$m[1]}`) it declares on this Python"
+                        : 'the setuptools its build pins cannot run on this Python (it needs `pkgutil.ImpImporter`, '
+                            .'which Python 3.12 removed)';
+
+                    return 'The project\'s pinned Python dependencies could not be built: pip had to build '
+                        .($package ?? 'one')." from source and {$backend}. "
                         .'A package released before this Python version usually pins a build tool too old for it (numpy '
                         .'1.22 to 1.24 pins setuptools 59.2, which cannot run on Python 3.12). Upgrade that pin to a release '
-                        .'with wheels for this Python, or name an older Python in `.python-version`.',
+                        .'with wheels for this Python, or name an older Python in `.python-version`.';
+                },
+            ],
+
+            // An old sdist with no [build-system] gets the newest setuptools in pip's isolated build, and its setup.py
+            // still imports a helper setuptools has since dropped (django-allauth 0.44: `convert_path`).
+            'python-sdist-setuptools-api-removed' => [
+                '/ImportError: cannot import name [\'"](\w+)[\'"] from [\'"](setuptools[\w.]*)[\'"]/',
+                static function (array $m, string $output = ''): string {
+                    $package = self::sourceBuiltPackage($output, $m[0]);
+
+                    return 'A Python dependency could not be built: pip had to build '.($package ?? 'one').' from source, '
+                        ."and its setup.py imports `{$m[1]}` from `{$m[2]}`, which current setuptools no longer provides. "
+                        .'A source package that does not pin its build tools is built with the newest setuptools, so a '
+                        .'release written for an older one stops here. Upgrade that package to a newer release (one that '
+                        .'ships a wheel needs no build at all), or deploy with a Dockerfile that installs the project with '
+                        .'the tools it was written for.';
+                },
+            ],
+
+            // poetry-core builds the project itself when pip installs it, and refuses a `readme` the repository lacks.
+            'python-poetry-readme-missing' => [
+                '/Readme path `([^`\n]+)` does not exist/',
+                static function (array $m): string {
+                    $path = preg_replace('#^/app/#', '', $m[1]) ?? $m[1];
+
+                    return "The project's pyproject.toml names a readme (`{$path}`) that is not in the repository, so "
+                        .'Poetry refuses to build the project when pip installs it. Commit that file or remove the '
+                        .'`readme` line; if the project is an application rather than a library, set '
+                        .'`package-mode = false` under `[tool.poetry]` and only its dependencies are installed.';
+                },
             ],
 
             'python-dependency-resolution-exhausted' => [
@@ -3115,6 +3156,23 @@ class DeployFailureExplainer
             .'provide. PanelAlpha builds the project with Node and the package manager its lockfile names, in a stock image '
             .'without another language\'s toolchain, so this step belongs in the repository\'s own Dockerfile (or an image '
             .'named in panelalpha.yaml) that carries it.';
+    }
+
+    /**
+     * The source package pip was building when $failure was printed: the last sdist it downloaded before that line
+     * (`Downloading Shapely-1.8.5.post1.tar.gz (200 kB)`), as "`Shapely` 1.8.5.post1". Null when the output does not
+     * show one, as for a cached download or the project's own tree.
+     */
+    private static function sourceBuiltPackage(string $output, string $failure): ?string
+    {
+        $at = strpos($output, $failure);
+        $before = $at === false ? $output : substr($output, 0, $at);
+        if (preg_match_all('/\bDownloading ([A-Za-z0-9][A-Za-z0-9._]*(?:-[A-Za-z][A-Za-z0-9._]*)*)-(\d[\w.!+]*)\.(?:tar\.gz|zip)\b/', $before, $m) < 1) {
+            return null;
+        }
+        $last = count($m[1]) - 1;
+
+        return "`{$m[1][$last]}` {$m[2][$last]}";
     }
 
     /**
