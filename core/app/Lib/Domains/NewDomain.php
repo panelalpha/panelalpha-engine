@@ -28,11 +28,20 @@ final class NewDomain
 
     public const ALIAS_EXISTS = 'alias_exists';
 
+    /** The code for an alias that is the domain itself. */
+    public const SELF_ALIAS = 'self_alias';
+
+    /** The code for a name still under `www.` once its one `www.` is taken off, such as `www.www.example.com`. */
+    public const WWW_TWICE = 'www_twice';
+
     /** The code for a name below a domain another project holds. */
     public const IN_OTHER_PROJECT = 'domain_in_other_project';
 
     /** The code for a name the panel's own project holds. */
     public const PANEL_ADDRESS = 'panel_address';
+
+    /** The code for a name under panelalpha.online, which only PanelAlpha Online registers and serves. */
+    public const PROXY_ZONE = 'domain_proxy_zone';
 
     /** One lock for every name on the engine: a name belongs to one domain of one project. */
     public const NAMES_LOCK = 'domain-names';
@@ -113,7 +122,8 @@ final class NewDomain
 
     /**
      * The first problem with the names, as [kind, name], or null. Checked in
-     * the order both callers always used: the domain, then each alias.
+     * the order both callers always used: the domain, then each alias. The name is stored without its one `www.`,
+     * which becomes an alias; a second one would leave the name under it unserved and yet refused to every other project.
      *
      * @param  array<mixed>  $aliases
      * @return ?array{0: string, 1: mixed}
@@ -123,7 +133,10 @@ final class NewDomain
         if (! DomainName::isHostname($domain)) {
             return [self::INVALID_DOMAIN, $domain];
         }
-        if (Domain::domainOrAliasExists($domain)) {
+        if (str_starts_with(strtolower($domain), 'www.')) {
+            return [self::WWW_TWICE, $domain];
+        }
+        if (Domain::domainOrAliasExists($domain) || self::isProjectName($domain)) {
             return [self::DOMAIN_EXISTS, $domain];
         }
 
@@ -131,12 +144,32 @@ final class NewDomain
             if (! DomainName::isAliasName($alias)) {
                 return [self::INVALID_ALIAS, $alias];
             }
-            if (Domain::domainOrAliasExists($alias)) {
+            if (is_string($alias) && strcasecmp($alias, $domain) === 0) {
+                return [self::SELF_ALIAS, $alias];
+            }
+            if (Domain::domainOrAliasExists($alias) || self::isProjectName($alias)) {
                 return [self::ALIAS_EXISTS, $alias];
             }
         }
 
         return null;
+    }
+
+    /**
+     * Whether $name is a project's own name (`users.domain`) other than $exceptUserId's. A main domain rename claims it
+     * there before its domain row is saved, so the domain rows alone would let another project take it meanwhile.
+     */
+    public static function isProjectName(mixed $name, ?int $exceptUserId = null): bool
+    {
+        if (! is_string($name) || $name === '') {
+            return false;
+        }
+        $query = User::query()->where('domain', $name);
+        if ($exceptUserId !== null) {
+            $query->whereKeyNot($exceptUserId);
+        }
+
+        return $query->exists();
     }
 
     /**
@@ -157,6 +190,26 @@ final class NewDomain
         }
 
         return null;
+    }
+
+    /**
+     * A name under panelalpha.online as a refusal, or null. The proxy serves only the names registered with it, and
+     * only a project's create or a tunnel registers one; a domain merely named so is served by nothing.
+     *
+     * @return ?array{code: string, message: string}
+     */
+    public static function proxyZoneProblem(string $domain): ?array
+    {
+        if (! DomainPlan::inOnlineZone($domain)) {
+            return null;
+        }
+
+        return [
+            'code' => self::PROXY_ZONE,
+            'message' => "{$domain} is under ".DomainPlan::PANELALPHA_ONLINE.', whose names are registered with '
+                .'PanelAlpha Online and served through its proxy, so it cannot be given as a domain here. Add it as a '
+                .'tunnel of an existing domain instead, or use a domain of your own.',
+        ];
     }
 
     /**

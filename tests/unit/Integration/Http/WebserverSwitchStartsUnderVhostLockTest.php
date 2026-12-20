@@ -7,6 +7,7 @@ use App\System;
 use App\System\Services\Webserver;
 use App\System\Services\Webserver\VhostLock;
 use Illuminate\Support\Facades\Cache;
+use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
@@ -15,10 +16,13 @@ use Tests\TestCase;
  */
 class WebserverSwitchStartsUnderVhostLockTest extends TestCase
 {
+    use InMemoryDatabase;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->withoutMiddleware(Authenticate::class);
+        $this->bootInMemoryDatabase();
         (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, null);
     }
 

@@ -4,7 +4,9 @@ namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
 use App\System;
+use App\System\Project\SitePasswordProtection;
 use App\System\Services\Webserver;
+use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
@@ -13,10 +15,14 @@ use Tests\TestCase;
  */
 class ProxyServerSwitchTest extends TestCase
 {
+    use InMemoryDatabase;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->withoutMiddleware(Authenticate::class);
+        config(['app.key' => 'base64:'.base64_encode(str_repeat('k', 32))]);
+        $this->bootInMemoryDatabase();
     }
 
     public function test_an_edge_server_is_switched_to_through_the_proxy_server_script(): void
@@ -40,6 +46,25 @@ class ProxyServerSwitchTest extends TestCase
         $this->putJson('/api/system/proxy-server', ['proxy_server' => 'nginx-proxy'])
             ->assertOk()
             ->assertExactJson(['data' => ['exit_code' => 0]]);
+
+        $this->assertSame(['nginx-proxy'], $system->proxySwitches);
+    }
+
+    /** The edge server's own vhosts for PHP sites carry no password gate; nginx-proxy keeps it for Docker projects. */
+    public function test_an_edge_server_is_refused_while_a_php_site_has_a_site_password(): void
+    {
+        $system = $this->use();
+        $protected = [SitePasswordProtection::DETAIL_ENABLED => true, SitePasswordProtection::DETAIL_HASH => password_hash('pw', PASSWORD_BCRYPT)];
+        $this->makeUser('shop', $protected);
+        $this->makeUser('app', ['template' => 'dind'] + $protected);
+        $this->makeUser('blog');
+
+        $this->putJson('/api/system/proxy-server', ['proxy_server' => 'nginx'])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'site_password_not_enforced')
+            ->assertJsonPath('problems.0.projects', ['shop']);
+
+        $this->putJson('/api/system/proxy-server', ['proxy_server' => 'nginx-proxy'])->assertOk();
 
         $this->assertSame(['nginx-proxy'], $system->proxySwitches);
     }

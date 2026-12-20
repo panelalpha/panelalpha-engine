@@ -298,7 +298,10 @@ class ProjectUpdateTest extends TestCase
         $this->assertSame('shop.test', MainDomainRename::takenName($alice, 'shop.test'));
     }
 
-    /** The main domain holds www.<own alias> itself, so renaming to that alias is not refused for it. */
+    /**
+     * The main domain holds www.<own alias> itself, so renaming to that alias is not refused for it. The alias becomes
+     * the name, so it is no longer kept as an alias of itself.
+     */
     public function test_renaming_to_its_own_alias_keeps_the_www_name_it_already_holds(): void
     {
         $alice = $this->makeUser('alice', ['template' => 'wordpress'], 'old.test');
@@ -307,7 +310,7 @@ class ProjectUpdateTest extends TestCase
         $main->save();
 
         $this->assertNull(MainDomainRename::takenName($alice, 'other.test'));
-        $this->assertSame(['www.other.test', 'other.test'], MainDomainRename::replacement($main, 'other.test')->getAliases());
+        $this->assertSame(['www.other.test'], MainDomainRename::replacement($main, 'other.test')->getAliases());
     }
 
     /** Its own tunnel is deleted with the old row, so a www. name it serves is not taken either. */
@@ -406,6 +409,27 @@ class ProjectUpdateTest extends TestCase
         $this->assertSame(2.0, User::findByUsernameOrFail('dock')->getCpuLimit());
     }
 
+    /**
+     * The app's own containers are capped from the account's limit when they are deployed: the account took a new
+     * limit at once while the app kept its old cap, and nothing said so.
+     */
+    public function test_a_container_projects_memory_limit_says_the_app_takes_it_at_the_next_rebuild(): void
+    {
+        $user = $this->makeUser('dock', ['template' => 'dind', 'memory_limit' => 256]);
+        /** @var Dind&MockInterface $runtime */
+        $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('applyMemoryLimit')->once();
+        $this->bindRuntime($user, $runtime);
+
+        $this->putJson('/api/projects/dock', ['memory_limit' => 512])
+            ->assertOk()
+            ->assertJsonCount(1, 'warnings')
+            ->assertJsonPath('warnings.0', fn (string $warning): bool => str_contains($warning, "the app's containers")
+                && str_contains($warning, 'rebuild the project'));
+
+        $this->assertSame(512, User::findByUsernameOrFail('dock')->getMemoryLimit());
+    }
+
     /** A PHP hosting account is a container as well: the limits must reach it, not only the project's record. */
     public function test_a_php_hosting_projects_memory_and_cpu_limits_are_put_on_its_account_at_once(): void
     {
@@ -443,6 +467,26 @@ class ProjectUpdateTest extends TestCase
         $this->assertNull(User::findByUsernameOrFail('dock')->getCpuLimit());
     }
 
+    /**
+     * A container project's rebuild redeploys the app inside its running account and keeps the account container, so
+     * the answer said a rebuild applies limits that one never did.
+     */
+    public function test_device_limits_of_a_container_project_are_stored_without_promising_a_rebuild_applies_them(): void
+    {
+        $user = $this->makeUser('dock', ['template' => 'dind', 'memory_limit' => 512]);
+        /** @var Dind&MockInterface $runtime */
+        $runtime = Mockery::mock(Dind::class);
+        $this->bindRuntime($user, $runtime);
+
+        $this->putJson('/api/projects/dock', ['device_read_bps' => 2097152])
+            ->assertOk()
+            ->assertJsonCount(1, 'warnings')
+            ->assertJsonPath('warnings.0', fn (string $warning): bool => str_contains($warning, 'a rebuild redeploys the app without recreating the account container')
+                && ! str_contains($warning, 'rebuild the project to apply them'));
+
+        $this->assertSame(2097152, User::findByUsernameOrFail('dock')->getDetails()['device_read_bps'] ?? null);
+    }
+
     /** 200 and read back as set, while the running container never took them and nothing said a rebuild applies them. */
     public function test_device_limits_and_pool_settings_are_stored_with_a_warning_that_a_rebuild_applies_them(): void
     {
@@ -477,6 +521,57 @@ class ProjectUpdateTest extends TestCase
             ->assertJsonValidationErrors('lsphp_settings');
 
         $this->assertSame('pm.max_children = 5', User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
+    }
+
+    /** php-fpm made the socket with them at its next start, and the webserver could no longer reach PHP: a 503. */
+    public function test_pool_settings_for_the_socket_owner_and_mode_are_refused_and_not_stored(): void
+    {
+        $this->makeUser('alice', ['template' => 'wordpress', 'php_fpm_pool_settings' => 'pm.max_children = 5']);
+
+        foreach (['listen.mode = 0600', 'listen.owner = nobody', 'listen.group = nogroup', 'listen.acl_users = nobody', 'listen.acl_groups = nogroup'] as $bad) {
+            $this->putJson('/api/projects/alice', ['php_fpm_pool_settings' => "pm.max_children = 4
+{$bad}"])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.php_fpm_pool_settings.0', fn (string $message): bool => str_contains($message, 'which the engine sets itself'));
+        }
+
+        $this->assertSame('pm.max_children = 5', User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
+    }
+
+    /** php-fpm refused the whole pool over each, so every later rebuild of the project failed until it was corrected. */
+    public function test_pool_settings_php_fpm_does_not_take_are_refused_and_not_stored(): void
+    {
+        $this->makeUser('alice', ['template' => 'wordpress', 'php_fpm_pool_settings' => 'pm.max_children = 5']);
+
+        $refused = [
+            "pm.max_children = 5\nfoo = bar" => 'names no pool setting php-fpm knows',
+            'unknown[thing] = 1' => 'names no pool setting php-fpm knows',
+            'request_terminate_timeout = 999999999999999999999' => 'has a value php-fpm refuses for request_terminate_timeout',
+            'request_terminate_timeout = -5' => 'has a value php-fpm refuses for request_terminate_timeout',
+            'catch_workers_output = maybe' => 'has a value php-fpm refuses for catch_workers_output',
+            'process.priority = 40' => 'has a value php-fpm refuses for process.priority',
+            'pm.max_children = 99999999999' => 'has a value php-fpm refuses for pm.max_children',
+            'pm.max_spawn_rate = 4' => 'which php-fpm before PHP 8.1 does not know',
+        ];
+        foreach ($refused as $bad => $why) {
+            $this->putJson('/api/projects/alice', ['php_fpm_pool_settings' => $bad])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.php_fpm_pool_settings.0', fn (string $message): bool => str_contains($message, $why));
+        }
+
+        $this->assertSame('pm.max_children = 5', User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
+    }
+
+    public function test_pool_settings_php_fpm_takes_are_stored(): void
+    {
+        $this->bindProject($this->makeUser('alice', ['template' => 'wordpress']));
+        $pool = "request_terminate_timeout = 30s\npm.process_idle_timeout = 10\nenv[APP_ENV] = production\n"
+            ."catch_workers_output = yes\nrlimit_core = unlimited\nprocess.priority = -5\n"
+            .'access.format = "%R - %u %t \\"%m %r\\" %s"';
+
+        $this->putJson('/api/projects/alice', ['php_fpm_pool_settings' => $pool])->assertOk();
+
+        $this->assertSame($pool, User::findByUsernameOrFail('alice')->getDetails()['php_fpm_pool_settings'] ?? null);
     }
 
     public function test_pool_settings_in_their_format_are_stored(): void

@@ -118,7 +118,6 @@ SS;
         $ports = $this->ports();
 
         $this->assertNull($ports->refusal('http', '*', 8081));
-        $this->assertNull($ports->refusal('http', TestNetwork::private(5), 8081));
         $this->assertSame("Port 8081 is already used by proxy rule {$held->id} (http).", $ports->refusal('tcp', '*', 8081));
         $this->assertNull($ports->refusal('udp', '*', 8081));
     }
@@ -128,7 +127,7 @@ SS;
         $held = $this->rule('tcp', 25212);
         $ports = $this->ports(tcp: 'LISTEN 0 511 '.TestNetwork::ANY.':25212 '.TestNetwork::ANY.':*');
 
-        $this->assertNull($ports->refusal('tcp', TestNetwork::private(5), 25212));
+        $this->assertNull($ports->refusal('tcp', '*', 25212));
         $this->assertSame("Port 25212 is already used by proxy rule {$held->id} (tcp).", $ports->refusal('http', '*', 25212));
     }
 
@@ -168,12 +167,43 @@ SS;
 
     public function test_switching_on_a_stream_rule_on_another_address_or_transport_of_a_live_port_is_allowed(): void
     {
-        $this->rule('tcp', 25212);
+        $this->rule('tcp', 25212, listenIp: TestNetwork::private(6));
         $otherAddress = $this->rule('tcp', 25212, enabled: false, listenIp: TestNetwork::private(5));
         $otherTransport = $this->rule('udp', 25212, enabled: false);
 
         $this->assertNull($this->ports(tcp: '', udp: '')->switchOnRefusal($otherAddress));
         $this->assertNull($this->ports(tcp: '', udp: '')->switchOnRefusal($otherTransport));
+    }
+
+    /**
+     * A port nginx-proxy binds on every address beside one it binds on named addresses fails every reload with
+     * EADDRINUSE while either socket is open.
+     */
+    public function test_a_rule_on_every_address_and_one_on_named_addresses_cannot_share_a_port(): void
+    {
+        $ports = $this->ports(tcp: '', udp: '');
+        foreach (['http' => 18456, 'tcp' => 25212, 'udp' => 25213] as $transport => $port) {
+            $everyAddress = $this->rule($transport, $port);
+            $named = $this->rule($transport, $port + 100, listenIp: TestNetwork::private(5));
+
+            $this->assertStringStartsWith("Port {$port} is already used by proxy rule {$everyAddress->id} on every address;", (string) $ports->refusal($transport, TestNetwork::private(5), $port), $transport);
+            $this->assertStringStartsWith('Port '.($port + 100)." is already used by proxy rule {$named->id} on named addresses;", (string) $ports->refusal($transport, '*', $port + 100), $transport);
+            $this->assertNull($ports->refusal($transport, TestNetwork::private(6), $port + 100), $transport);
+        }
+    }
+
+    /** A `*` rule named after a project's domain is rendered into the domain's vhost, on the account's addresses. */
+    public function test_a_catch_all_http_rule_is_refused_on_the_port_a_domain_rule_holds(): void
+    {
+        $this->makeMainDomain($this->makeUser('shop', ['template' => 'dind']), 'shop.example.test');
+        $domainRule = $this->rule('http', 18456, serverName: 'shop.example.test');
+        $parked = $this->rule('http', 18456, enabled: false, serverName: '_');
+        $ports = $this->ports(tcp: '', udp: '');
+
+        $this->assertStringStartsWith("Port 18456 is already used by proxy rule {$domainRule->id} on named addresses;", (string) $ports->refusal('http', '*', 18456, '_'));
+        $this->assertNotNull($ports->refusal('http', '*', 18456));
+        $this->assertNotNull($ports->switchOnRefusal($parked));
+        $this->assertNull($ports->refusal('http', '*', 18456, 'SHOP.example.test'));
     }
 
     public function test_switching_on_a_rule_takes_its_port_again(): void
@@ -227,13 +257,14 @@ SS;
         return new ProxyListenPort($system);
     }
 
-    private function rule(string $transport, int $port, bool $enabled = true, string $listenIp = '*'): ProxyRule
+    private function rule(string $transport, int $port, bool $enabled = true, string $listenIp = '*', ?string $serverName = null): ProxyRule
     {
         return ProxyRule::query()->create([
             'owner_scope' => 'system',
             'transport' => $transport,
             'listen_ip' => $listenIp,
             'listen_port' => $port,
+            'server_name' => $serverName,
             'upstream_host' => 'app',
             'upstream_port' => 3000,
             'enabled' => $enabled,

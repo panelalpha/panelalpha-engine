@@ -30,7 +30,7 @@ class ProjectPasswordController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Password set', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Another change of the project\'s site protection is still being applied: problems code `site_password_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'Another change of the project\'s site protection is still being applied: problems code `site_password_busy`; or the webserver in front of the site does not apply site passwords (a PHP hosting project behind an edge server): problems code `site_password_not_enforced`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

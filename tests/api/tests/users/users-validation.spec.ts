@@ -209,7 +209,7 @@ test.describe('user creation validation', () => {
     }
   });
 
-  test("refuses a memory_limit below Docker's 6 MB minimum before it creates anything", async ({
+  test('refuses a memory_limit below the 32 MB minimum before it creates anything', async ({
     api,
     settings,
   }) => {
@@ -217,7 +217,7 @@ test.describe('user creation validation', () => {
     const result = await api.createUserRaw({
       username,
       domain: randomDomain(settings.requireDomain()),
-      memory_limit: 4,
+      memory_limit: 6,
     });
     try {
       await expectStatus(result, 422, JSON.stringify(result.body));
@@ -326,13 +326,11 @@ test.describe('user update validation', () => {
     });
   }
 
-  test("refuses a memory_limit below Docker's 6 MB minimum and keeps the old one", async ({
-    api,
-  }) => {
+  test('refuses a memory_limit below the 32 MB minimum and keeps the old one', async ({ api }) => {
     const user = await shared.get();
     const before = (await api.getUser(user.username)).data.config.memory_limit;
 
-    const result = await api.updateUserRaw(user.username, { memory_limit: 5 });
+    const result = await api.updateUserRaw(user.username, { memory_limit: 6 });
 
     await expectStatus(result, 422, JSON.stringify(result.body));
     expect((result.body as { problems?: unknown[] }).problems).toContainEqual(

@@ -16,6 +16,19 @@ final class ContainerLimits
 
     public const PIDS_MAX = 1024;
 
+    /** The app's services are capped from the account's limit when they are deployed. */
+    public const APP_MEMORY_AT_NEXT_REBUILD = 'The memory limit is on the account at once, but the app\'s containers '
+        .'inside it keep the caps they were deployed with until the project is next rebuilt: rebuild the project to '
+        .'apply it to them.';
+
+    /**
+     * Docker cannot change a running container's device limits, and a container project's rebuild keeps its account
+     * container: recreating it would restart the account's own dockerd and every app in it.
+     */
+    public const DEVICE_LIMITS_KEPT_BY_CONTAINER_PROJECT = 'The disk read and write limits are saved, but a container '
+        .'project keeps its current ones: Docker cannot change them on a running container, and a rebuild redeploys the '
+        .'app without recreating the account container that holds it, so they apply only when that container is created again.';
+
     /**
      * @return array{cpu_limit: string, memory_limit: string, pids_limit: int, device_read_bps: int|null, device_write_bps: int|null, block_device: string}
      */

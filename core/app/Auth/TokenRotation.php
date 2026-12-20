@@ -2,6 +2,7 @@
 
 namespace App\Auth;
 
+use App\Exceptions\ProblemException;
 use App\Lib\Hub\HubTokens;
 use App\Models\PersonalAccessToken;
 use App\Models\TokenRotation as Rotation;
@@ -11,7 +12,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Replace a token with a new one of the same name and abilities. The old one
  * keeps working for a grace period, and rotating it again within that period
- * returns the same new token rather than minting a third.
+ * returns the same new token rather than minting a third. Once that new token
+ * is revoked or deleted, rotating the old one again is refused.
  *
  * The new token lives as long as the calling one was issued for, and never
  * expires when that one did not. A Hub connection token always gets the Hub's
@@ -20,6 +22,8 @@ use Illuminate\Support\Facades\DB;
 final class TokenRotation
 {
     public const GRACE_MINUTES = 10;
+
+    public const REPLACEMENT_REVOKED = 'This token was already replaced, and its replacement was revoked or deleted. Create a new token instead.';
 
     /**
      * @return array{token: string, token_id: int, abilities: array<int, string>, expires_at: ?string}
@@ -33,18 +37,22 @@ final class TokenRotation
                 ->where('expires_at', '>', now())
                 ->lockForUpdate()
                 ->first();
-            /** @var ?PersonalAccessToken $previous */
-            $previous = $done === null ? null : PersonalAccessToken::query()->find($done->to_token_id);
-            if ($done !== null && $previous !== null && ! $previous->isRevoked()) {
+            if ($done !== null) {
+                /** @var ?PersonalAccessToken $previous */
+                $previous = PersonalAccessToken::query()->find($done->to_token_id);
+                if ($previous === null || $previous->isRevoked()) {
+                    throw ProblemException::conflict('token', 'token_replacement_revoked', self::REPLACEMENT_REVOKED);
+                }
+
                 return self::credential($done->plain_token, $previous);
             }
 
-            $issuedExpiry = $done === null ? $calling->expires_at : $done->from_expires_at;
+            $issuedExpiry = $calling->expires_at;
             $owner = $calling->tokenable;
             $abilities = is_array($calling->abilities) ? array_values($calling->abilities) : [];
             $new = $owner->createToken((string) $calling->name, $abilities, self::expiryFor($calling, $issuedExpiry));
 
-            $grace = $done?->expires_at ?? now()->addMinutes(self::GRACE_MINUTES);
+            $grace = now()->addMinutes(self::GRACE_MINUTES);
             $calling->forceFill(['expires_at' => $grace])->save();
             Rotation::query()->updateOrCreate(['from_token_id' => $calling->id], [
                 'to_token_id' => $new->accessToken->id,
@@ -61,7 +69,6 @@ final class TokenRotation
         });
     }
 
-    /** A token rotated before has its own expiry cut to the grace already; the one it was issued with is kept on that rotation. */
     private static function expiryFor(PersonalAccessToken $calling, ?CarbonInterface $issuedExpiry): ?CarbonInterface
     {
         if (HubTokens::connectionIdOf($calling) !== null) {

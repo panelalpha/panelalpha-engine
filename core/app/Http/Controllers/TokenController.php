@@ -54,7 +54,9 @@ class TokenController extends Controller
         description: 'The new token is issued for as long as the calling token was: a token created to last '
             .'one day is replaced by one that lasts one day from now, and a token without an expiry by one '
             .'without. A PanelAlpha Connect token is replaced by one that expires in 30 days. The calling token '
-            .'keeps working for 10 minutes, and rotating it again within those 10 minutes returns the same new token.',
+            .'keeps working for 10 minutes, and rotating it again within those 10 minutes returns the same new token. '
+            .'Once that new token is revoked or deleted, rotating the calling token again is refused with 409 '
+            .'`token_replacement_revoked`.',
         security: [['bearerAuth' => []]],
         tags: ['Tokens'],
         x: ['mcp-hide' => true],
@@ -68,6 +70,7 @@ class TokenController extends Controller
                 ])],
             )),
             new OA\Response(response: 400, description: 'The request carries no token'),
+            new OA\Response(response: 409, description: 'token_replacement_revoked: the calling token was already replaced, and its replacement was revoked or deleted', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function rotate(Request $request): JsonResponse

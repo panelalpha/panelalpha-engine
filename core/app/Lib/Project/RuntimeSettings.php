@@ -8,7 +8,44 @@ namespace App\Lib\Project;
  */
 final class RuntimeSettings
 {
+    /**
+     * The pool's own identity and socket: the engine writes them for the account. A socket owner or mode of the
+     * project's choosing locks the webserver out of PHP at the next php-fpm start.
+     */
+    public const FPM_RESERVED = [
+        'listen', 'listen.owner', 'listen.group', 'listen.mode', 'listen.acl_users', 'listen.acl_groups',
+        'user', 'group', 'chroot', 'prefix', 'include',
+    ];
+
     private const FPM_PROCESS_MANAGERS = ['static', 'dynamic', 'ondemand'];
+
+    /**
+     * The pool settings php-fpm 7.4 to 8.4 all know, by the kind of value each takes: the pool is written for every
+     * PHP version of the account, and php-fpm refuses the whole pool over a name or value it does not take.
+     */
+    private const FPM_DIRECTIVES = [
+        'listen.backlog' => 'int', 'listen.allowed_clients' => 'string',
+        'pm' => 'string', 'pm.max_children' => 'int', 'pm.start_servers' => 'int', 'pm.min_spare_servers' => 'int',
+        'pm.max_spare_servers' => 'int', 'pm.max_requests' => 'int', 'pm.process_idle_timeout' => 'time',
+        'pm.status_path' => 'string', 'ping.path' => 'string', 'ping.response' => 'string',
+        'process.priority' => 'priority', 'process.dumpable' => 'bool',
+        'request_terminate_timeout' => 'time', 'request_terminate_timeout_track_finished' => 'bool',
+        'request_slowlog_timeout' => 'time', 'request_slowlog_trace_depth' => 'int', 'slowlog' => 'string',
+        'rlimit_files' => 'int', 'rlimit_core' => 'rlimit', 'chdir' => 'string',
+        'catch_workers_output' => 'bool', 'decorate_workers_output' => 'bool', 'clear_env' => 'bool',
+        'security.limit_extensions' => 'string', 'access.log' => 'string', 'access.format' => 'string',
+    ];
+
+    /** Pool settings only newer php-fpm versions know, with the first that does. */
+    private const FPM_DIRECTIVES_SINCE = [
+        'pm.status_listen' => '8.0', 'pm.max_spawn_rate' => '8.1', 'access.suppress_path' => '8.2', 'listen.setfib' => '8.2',
+    ];
+
+    /** The `name[key]` settings php-fpm takes. */
+    private const FPM_ARRAY_DIRECTIVES = ['env', 'php_value', 'php_flag', 'php_admin_value', 'php_admin_flag'];
+
+    /** php-fpm reads its numbers into a C int. */
+    private const FPM_INT_MAX = 2147483647;
 
     /** The least value php-fpm starts a pool with; start_servers 0 lets php-fpm pick it. */
     private const FPM_LEAST = [
@@ -20,7 +57,8 @@ final class RuntimeSettings
     ];
 
     /**
-     * Keys not checked pass through as written.
+     * Keys not checked pass through as written, except the reserved ones, which a pool stored before they were refused
+     * may still hold.
      *
      * @return array<string,string>
      */
@@ -38,7 +76,11 @@ final class RuntimeSettings
             return $default;
         }
 
-        $parsed = self::lines($raw, ' = ');
+        $parsed = array_filter(
+            self::lines($raw, ' = '),
+            static fn (string $name): bool => ! in_array(strtolower($name), self::FPM_RESERVED, true),
+            ARRAY_FILTER_USE_KEY,
+        );
 
         $validated = $default;
         if (
@@ -96,6 +138,58 @@ final class RuntimeSettings
         }
 
         return null;
+    }
+
+    /**
+     * Why php-fpm would refuse a pool over this setting, or null: as the end of a sentence about the line.
+     */
+    public static function fpmPoolLineProblem(string $name, string $value): ?string
+    {
+        if (preg_match('/^([a-z_]+)\[[^\]]+\]$/', $name, $m) === 1) {
+            return in_array($m[1], self::FPM_ARRAY_DIRECTIVES, true)
+                ? null
+                : 'names no pool setting php-fpm knows: of the name[key] settings it takes only '
+                    .implode(', ', self::FPM_ARRAY_DIRECTIVES).'.';
+        }
+        if (array_key_exists($name, self::FPM_DIRECTIVES_SINCE)) {
+            return "sets \"{$name}\", which php-fpm before PHP ".self::FPM_DIRECTIVES_SINCE[$name].' does not know, and the '
+                .'pool is written for every PHP version of the project, from 7.4.';
+        }
+        $kind = self::FPM_DIRECTIVES[$name] ?? null;
+        if ($kind === null) {
+            return "names no pool setting php-fpm knows: \"{$name}\" is not one, for example pm.max_children = 8.";
+        }
+        $expected = self::fpmValueExpected($kind, $value);
+
+        return $expected === null ? null : "has a value php-fpm refuses for {$name}: it takes {$expected}.";
+    }
+
+    /** What a value of that kind has to be, or null when $value is one. */
+    private static function fpmValueExpected(string $kind, string $value): ?string
+    {
+        $int = static fn (int $least, int $most): bool => preg_match('/^-?\d{1,10}$/D', $value) === 1
+            && (int) $value >= $least && (int) $value <= $most;
+
+        return match ($kind) {
+            'int' => $int(-self::FPM_INT_MAX, self::FPM_INT_MAX) ? null : 'a whole number',
+            'priority' => $int(-19, 20) ? null : 'a whole number from -19 to 20',
+            'rlimit' => $value === 'unlimited' || $int(0, self::FPM_INT_MAX) ? null : 'a whole number, or unlimited',
+            'bool' => in_array(strtolower($value), ['yes', 'no', 'on', 'off', 'true', 'false', '1', 'none'], true)
+                ? null : 'yes or no',
+            'time' => self::fpmSeconds($value) !== null ? null
+                : 'a number of seconds, or of minutes, hours or days with m, h or d after it, at most '.self::FPM_INT_MAX.' seconds',
+            default => null,
+        };
+    }
+
+    private static function fpmSeconds(string $value): ?int
+    {
+        if (preg_match('/^(\d{1,10})([smhd]?)$/D', $value, $m) !== 1) {
+            return null;
+        }
+        $seconds = (int) $m[1] * ['' => 1, 's' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400][$m[2]];
+
+        return $seconds <= self::FPM_INT_MAX ? $seconds : null;
     }
 
     /**
@@ -201,6 +295,7 @@ final class RuntimeSettings
             'maxmemory' => 'a number of bytes, or of kb, mb or gb, for example maxmemory 256mb',
             'maxmemory-policy' => 'one of '.implode(', ', self::redisMaxmemoryPolicies()),
             'save' => 'pairs of seconds and changes, for example save 900 1 300 10, or save "" for no snapshots',
+            'activedefrag' => 'no, since the bundled Redis is built without the allocator active defragmentation needs',
             default => 'yes or no',
         };
     }
@@ -285,7 +380,10 @@ final class RuntimeSettings
 
             return filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => $least, 'max_range' => $most]]) !== false;
         }
-        if (in_array($key, ['lazyfree-lazy-eviction', 'lazyfree-lazy-expire', 'activedefrag'], true)) {
+        if ($key === 'activedefrag') {
+            return $value === 'no';
+        }
+        if (in_array($key, ['lazyfree-lazy-eviction', 'lazyfree-lazy-expire'], true)) {
             return in_array($value, ['yes', 'no'], true);
         }
 

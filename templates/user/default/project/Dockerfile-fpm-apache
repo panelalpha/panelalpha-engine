@@ -203,7 +203,7 @@ RUN ln -sf /usr/bin/msmtp /usr/sbin/sendmail
 RUN rm -rf /var/lib/apt/lists/* && rm -rf /var/cache/apk/*
 
 # Add mod for php-fpm and ssl
-RUN a2enmod actions fcgid alias proxy_fcgi setenvif ssl rewrite
+RUN a2enmod actions fcgid alias proxy_fcgi setenvif ssl rewrite headers
 
 # Set ServerName
 RUN echo "ServerName localhost" >>/etc/apache2/apache2.conf

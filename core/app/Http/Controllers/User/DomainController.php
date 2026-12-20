@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\User;
 
 use App\Exceptions\AliasUnavailableException;
+use App\Exceptions\DockerErrorException;
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Exceptions\WebserverConfigRejectedException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DomainInstallSslCertRequest;
@@ -40,16 +42,21 @@ use App\Models\User;
 use App\OpenApi\ApiDefinitions;
 use App\Rules\DomainName;
 use App\System;
+use App\System\Project\PhpHosting\PhpErrorLogConfig;
 use App\System\Services\Webserver\VhostLock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 
 class DomainController extends Controller
 {
+    /** One redirect or alias change on the engine at a time, so the loop check sees every redirect saved before it. */
+    private const REDIRECTS_LOCK = 'domain-redirects';
+
     #[OA\Get(
         path: '/projects/{username}/domains',
         summary: 'List domains of a project',
@@ -280,7 +287,7 @@ class DomainController extends Controller
             new OA\Response(response: 200, description: 'Domain created', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'The project is being deleted, another domain is being added, or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended)', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
-            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error; on domain: domain_proxy_zone for a name under panelalpha.online', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -309,13 +316,18 @@ class DomainController extends Controller
         $this->refusePanelAddress($user, $params['domain'], $params['aliases']);
         $this->refuseNameProblem($params['domain'], $params['aliases']);
         $this->refuseClaimProblem($user, $params['domain'], $params['aliases']);
+        $this->refuseProxyZone($params['domain']);
         $this->refuseZoneProblem($user, $params['domain'], $params['aliases']);
 
-        /** @var Domain */
-        $domain = DomainSetLock::hold($user, fn (): Domain => $this->insertAndCreateOnHost($user, $params));
+        try {
+            /** @var Domain */
+            $domain = DomainSetLock::hold($user, fn (): Domain => $this->insertAndCreateOnHost($user, $params));
+        } catch (\Throwable $e) {
+            self::refuseIfDeleted($user, $e);
+            throw $e;
+        }
 
-        $domain->getUser()->project()->syncPhpHandlersScripts();
-        $domain->getUser()->project()->syncServices();
+        self::syncAccount($user, $domain);
 
         return new DomainResource($domain);
     }
@@ -349,7 +361,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain updated', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`), or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended), or a domain create elsewhere on this engine holds the names lock past the wait while `aliases` change (`error_type` create_in_progress; nothing was written, try again)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, another request changed the main domain first, or another change to the project\'s domains (a delete, a subdomain create) does not finish in time (`domain_change_running`), or the PHP webserver is being switched (problems[].code webserver_switching; nothing was written, try again once it has ended), or a domain create elsewhere on this engine holds the names lock past the wait while `aliases` change (`error_type` create_in_progress; nothing was written, try again), or a redirect or alias change elsewhere on this engine is still running (`domain_change_running`), or the project is being deleted, or the project\'s own webserver refused the new configuration (`webserver_config_rejected`; the site keeps what it had)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, an alias already on this engine, a port or main domain refused, or Force HTTPS on a domain with SSL turned off (`ssl_disabled`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -389,12 +401,16 @@ class DomainController extends Controller
     }
 
     /**
-     * The update under the project's {@see DomainSetLock}, with $domain read again once it is held.
+     * The update under the project's {@see DomainSetLock}, with $domain read again once it is held. A redirect or alias
+     * change also holds the engine-wide redirects lock: the loop check follows redirects into other projects, so two
+     * changes sent together in two projects could both pass it before either was saved. The project's own Apache
+     * refusing its configuration answers 409 webserver_config_rejected, its output, which names container paths, logged.
      *
      * @param  array{document_root?: string, redirect_enabled?: bool, redirect_url?: ?string, force_https_redirect?: bool, aliases?: ?array<string>, main?: bool, https_ports?: list<int>, https_port?: int}  $params
      */
     private function updateHeld(User $user, Domain $domain, array $params, DomainAddressChange $address): DomainResource
     {
+        ProjectDeleter::assertNotDeleting($user);
         if (($params['force_https_redirect'] ?? false) === true && ! $domain->sslEnabled()) {
             throw ProblemException::one('force_https_redirect', 'ssl_disabled', "{$domain->domain} has SSL turned off: "
                 .'it has no HTTPS site to send visitors to, so Force HTTPS would send them to another site.');
@@ -407,6 +423,7 @@ class DomainController extends Controller
         if (array_key_exists('document_root', $params) && $params['document_root'] != $domain->getDocumentRoot()) {
             $this->refuseEngineOwnedDocumentRoot($params['document_root']);
             $this->refuseMissingDocumentRoot($user, $params['document_root']);
+            $this->refuseDocumentRootLinkedAway($user, $params['document_root']);
             $domain->setDocumentRoot($params['document_root']);
         }
 
@@ -426,7 +443,9 @@ class DomainController extends Controller
 
             return $redeploy;
         };
-        $redeploy = array_key_exists('aliases', $params) ? self::holdNames($write) : $write();
+        $named = array_key_exists('aliases', $params) ? static fn (): ?Task => self::holdNames($write) : $write;
+        $redeploy = array_intersect(['aliases', 'redirect_enabled', 'redirect_url'], array_keys($params)) !== []
+            ? self::holdRedirects($named) : $named();
 
         try {
             $domain->projectDomain()->rebuild();
@@ -440,7 +459,24 @@ class DomainController extends Controller
             throw ProblemException::one('aliases', WebserverConfigRejectedException::CODE, 'The webserver refused the '
                 .'configuration these aliases make (`nginx -t` failed), so they were not applied and the domain keeps '
                 .'its previous aliases. What nginx said is in the engine log.');
+        } catch (DockerErrorException $e) {
+            self::refuseIfDeleted($user, $e);
+            if ($e->isContainerUnavailable()) {
+                throw $e;
+            }
+            report($e);
+            if ($domain->getAliases() !== $previousAliases) {
+                $this->restoreAliases($domain, $previousAliases);
+            }
+
+            throw ProblemException::conflict('domain', WebserverConfigRejectedException::CODE, "The project's webserver "
+                .'refused its new configuration, so it was not reloaded and the site keeps the configuration it had. '
+                .'What it said is in the engine log.');
+        } catch (\Throwable $e) {
+            self::refuseIfDeleted($user, $e);
+            throw $e;
         }
+        PhpErrorLogConfig::followDomains($user);
 
         return (new DomainResource($domain))->additional([
             'reload_pending' => ! $reloaded,
@@ -508,8 +544,7 @@ class DomainController extends Controller
 
             return $domain;
         });
-        $domain->getUser()->project()->syncPhpHandlersScripts();
-        $domain->getUser()->project()->syncServices();
+        self::syncAccount($user, $domain);
 
         return (new DomainResource($domain))->additional(['files_kept' => $domain->directoriesKeptOnDelete()]);
     }
@@ -713,6 +748,36 @@ class DomainController extends Controller
     }
 
     /**
+     * The account's PHP handlers, services and default mail sender after a domain was added or removed. A delete of the
+     * project that started meanwhile has taken the account away, which answers 409 as a change sent during it does.
+     */
+    private static function syncAccount(User $user, Domain $domain): void
+    {
+        try {
+            $domain->getUser()->project()->syncPhpHandlersScripts();
+            $domain->getUser()->project()->syncServices();
+        } catch (\Throwable $e) {
+            self::refuseIfDeleted($user, $e);
+            throw $e;
+        }
+        PhpErrorLogConfig::followDomains($user);
+    }
+
+    /**
+     * @throws ProjectBusyException 409 when the project is being deleted or is gone, which is why $cause failed
+     */
+    private static function refuseIfDeleted(User $user, \Throwable $cause): void
+    {
+        try {
+            ProjectDeleter::assertNotDeleting($user);
+        } catch (ProjectBusyException $busy) {
+            Log::info("A domain change of {$user->username} stopped as the project is deleted: ".$cause->getMessage());
+
+            throw $busy;
+        }
+    }
+
+    /**
      * A switch rebuilds every vhost for the PHP webserver it moves to: a domain written meanwhile had its site routed to
      * that server before it ran, and was down until the switch ended. Asked only once the write passed its own
      * refusals, so a refused write never reads the host.
@@ -794,6 +859,24 @@ class DomainController extends Controller
     }
 
     /**
+     * Under the engine-wide lock every redirect or alias change checks for a loop and saves under.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    private static function holdRedirects(callable $work): mixed
+    {
+        try {
+            return Cache::lock(self::REDIRECTS_LOCK, NewDomain::NAMES_LOCK_SECONDS)
+                ->block((int) config('limits.create_lock_wait_seconds', CreateLock::WAIT_SECONDS), $work);
+        } catch (LockTimeoutException) {
+            throw ProblemException::conflict('domain', DomainSetLock::CODE, 'Another redirect change on this server is still running; try again.');
+        }
+    }
+
+    /**
      * Under the lock a domain create checks and inserts under, so no other project takes a name checked here.
      *
      * @template T
@@ -842,8 +925,10 @@ class DomainController extends Controller
         if ($problem !== null) {
             throw ValidationException::withMessages(match ($problem[0]) {
                 NewDomain::INVALID_DOMAIN => ['domain' => 'Invalid domain name.'],
+                NewDomain::WWW_TWICE => ['domain' => "{$problem[1]} still starts with www. once its www. is taken off: send the name without it."],
                 NewDomain::DOMAIN_EXISTS => ['domain' => 'Domain already exists.'],
                 NewDomain::INVALID_ALIAS => ['aliases' => 'Invalid alias domain name.'],
+                NewDomain::SELF_ALIAS => ['aliases' => "{$problem[1]} is the domain itself, not an alias of it."],
                 NewDomain::ALIAS_EXISTS => ['aliases' => 'Domain already exists.'],
             });
         }
@@ -872,6 +957,15 @@ class DomainController extends Controller
         $problem = NewDomain::claimProblem((string) $user->username, $name, $aliases);
         if ($problem !== null) {
             throw ProblemException::one($problem['field'], $problem['code'], $problem['message']);
+        }
+    }
+
+    /** @throws ProblemException */
+    private function refuseProxyZone(string $name): void
+    {
+        $problem = NewDomain::proxyZoneProblem($name);
+        if ($problem !== null) {
+            throw ProblemException::one('domain', $problem['code'], $problem['message']);
         }
     }
 
@@ -1052,6 +1146,28 @@ class DomainController extends Controller
         throw ValidationException::withMessages([
             'document_root' => "{$root} is not a directory in the project's home: create it first, then point the domain at it.",
         ]);
+    }
+
+    /**
+     * The checks above read the root as written; a symlink inside the home could still lead the site out of it, or into
+     * the home itself or the engine's own `.panelalpha`, so they are made again on the path the link resolves to.
+     *
+     * @throws ValidationException
+     */
+    private function refuseDocumentRootLinkedAway(User $user, string $root): void
+    {
+        $home = rtrim($user->project()->homeDirPath(), '/');
+        $real = $user->project()->system()->filesystem()->existingRealPaths($home, $home.'/'.ltrim($root, '/'));
+        if ($real === null) {
+            return;
+        }
+        [$realHome, $realRoot] = $real === false ? ['', ''] : $real;
+        if ($real === false || ! str_starts_with($realRoot.'/', $realHome.'/')) {
+            throw ValidationException::withMessages([
+                'document_root' => "{$root} leads out of the project's home through a symbolic link, so it cannot be a document root.",
+            ]);
+        }
+        $this->refuseEngineOwnedDocumentRoot(substr($realRoot, strlen($realHome)));
     }
 
     /**
@@ -1276,7 +1392,7 @@ class DomainController extends Controller
             ]);
         }
         $this->refusePanelAddress($domain->getUser(), null, [$alias]);
-        if (! $domain->isAliasAvailable($alias)) {
+        if (! $domain->isAliasAvailable($alias) || NewDomain::isProjectName($alias, (int) $domain->user_id)) {
             throw ValidationException::withMessages([
                 'aliases' => "Domain alias {$alias} is not available",
             ]);

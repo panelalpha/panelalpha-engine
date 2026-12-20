@@ -61,7 +61,7 @@ class BackupRestoreIntoRequestTest extends TestCase
         $params = $this->request([
             'new_username' => 'shop2',
             'limits' => ['disk' => 2048, 'memory' => 512, 'cpu' => 1, 'inodes' => 100000, 'mysql_databases' => 0],
-            'settings' => ['php_fpm_pool_settings' => 'pm.max_children=4'],
+            'settings' => ['php_fpm_pool_settings' => 'pm.max_children = 4'],
         ])->newProjectInput()->params;
 
         $this->assertSame(2048, $params['disk_space_limit']);
@@ -69,7 +69,7 @@ class BackupRestoreIntoRequestTest extends TestCase
         $this->assertSame(1, $params['cpu_limit']);
         $this->assertSame(100000, $params['inodes_limit']);
         $this->assertSame(0, $params['mysql_databases_limit']);
-        $this->assertSame('pm.max_children=4', $params['php_fpm_pool_settings']);
+        $this->assertSame('pm.max_children = 4', $params['php_fpm_pool_settings']);
         $this->assertArrayNotHasKey('limits', $params);
         $this->assertArrayNotHasKey('settings', $params);
     }

@@ -43,9 +43,13 @@ final class FpmApacheStack implements PhpStack
         (new EnvironmentSetup)->applyRedisSettings($project);
     }
 
+    /** Images built before the account's Apache enabled mod_headers get it here, or a Header line in .htaccess is a 500. */
     public function entrypointInitScripts(PhpHosting $project): array
     {
-        return ['10-remoteip.sh' => 'a2enmod remoteip 2>/dev/null || true'];
+        return [
+            '10-remoteip.sh' => 'a2enmod remoteip 2>/dev/null || true',
+            '11-headers.sh' => 'a2enmod headers 2>/dev/null || true',
+        ];
     }
 
     /**

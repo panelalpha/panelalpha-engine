@@ -36,6 +36,7 @@ use App\System\AccountContainers;
 use App\System\HostScriptReport;
 use App\System\Network;
 use App\System\PanelEditionSwitch;
+use App\System\Project\SitePasswordProtection;
 use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\PhpServer;
 use App\System\Services\Webserver\ProxyServer;
@@ -416,13 +417,18 @@ class SystemController extends Controller
         return new JsonResponse(['data' => self::sslConfig()]);
     }
 
-    /** @throws ValidationException when the name cannot carry publicly issued certificates */
+    /**
+     * Only an empty value clears the setting: one made of dots alone trims to nothing, and is refused.
+     *
+     * @throws ValidationException when the name cannot carry publicly issued certificates
+     */
     private static function saveSitesBaseDomain(string $requested): void
     {
         $base = strtolower(trim($requested, " \t\n\r\0\x0B."));
-        if ($base !== '' && ! SharedZones::isPubliclyIssuable($base)) {
+        $cleared = trim($requested) === '';
+        if (! $cleared && ($base === '' || ! SharedZones::isPubliclyIssuable($base))) {
             throw ValidationException::withMessages([
-                'sites_base_domain' => "{$base} is not a hostname sites can be named under.",
+                'sites_base_domain' => ($base === '' ? trim($requested) : $base).' is not a hostname sites can be named under.',
             ]);
         }
         NamingBaseSetting::save('default_wildcard_domain', $base);
@@ -709,7 +715,7 @@ class SystemController extends Controller
                 ],
             )),
             new OA\Response(response: 422, description: 'An unknown proxy server, or a serial number for anything but LiteSpeed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'A webserver change is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'A webserver change is already running; or, for an edge server, PHP hosting projects have a site password, which only nginx-proxy applies to them: problems code `site_password_not_enforced` with the `projects`', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function setProxyServer(Request $request): JsonResponse
@@ -738,6 +744,16 @@ class SystemController extends Controller
                 'message' => "Proxy server '{$proxyServer}' is already active; nothing was changed",
                 'data' => $system->getLatestChangeWebserverInfo(),
             ]);
+        }
+
+        if (ProxyServer::isEdge($proxyServer)) {
+            $protected = SitePasswordProtection::phpProjectsWithPassword();
+            if ($protected !== []) {
+                return Refusal::json(409, 'proxy_server', SitePasswordProtection::NOT_ENFORCED, 'An edge server serves PHP '
+                    .'hosting sites itself and does not apply site passwords, so these sites would answer without '
+                    .'one: '.implode(', ', $protected).'. Remove their site passwords first, or keep nginx-proxy.',
+                    null, ['projects' => $protected]);
+            }
         }
 
         if ($serialNumber !== null) {

@@ -364,7 +364,7 @@ class BackupRestoreIntoHttpTest extends TestCase
             'new_username' => 'copyproj',
             'domain' => 'copyproj.test',
             'limits' => ['disk' => 2048, 'memory' => 512, 'cpu' => 1, 'inodes' => 100000, 'subdomains' => 3],
-            'settings' => ['php_fpm_pool_settings' => 'pm.max_children=4'],
+            'settings' => ['php_fpm_pool_settings' => 'pm.max_children = 4'],
         ]);
 
         $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
@@ -374,7 +374,7 @@ class BackupRestoreIntoHttpTest extends TestCase
         $this->assertEquals(1.0, $details['cpu_limit']);
         $this->assertSame(100000, $details['inodes_limit']);
         $this->assertSame(3, $details['subdomains_limit']);
-        $this->assertSame('pm.max_children=4', $details['php_fpm_pool_settings']);
+        $this->assertSame('pm.max_children = 4', $details['php_fpm_pool_settings']);
         Queue::assertPushed(RestoreBackupInto::class);
     }
 

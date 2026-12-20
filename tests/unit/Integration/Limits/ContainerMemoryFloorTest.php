@@ -48,10 +48,19 @@ class ContainerMemoryFloorTest extends TestCase
         $this->assertSame(['memory_limit' => 256], $this->validatedUpdate('dock', 256));
     }
 
-    public function test_an_update_leaves_a_traditional_project_at_dockers_floor(): void
+    public function test_an_update_keeps_a_traditional_project_at_its_floor(): void
     {
         $this->makeUser('plain', ['template' => 'default']);
 
+        try {
+            $this->validatedUpdate('plain', 6);
+            $this->fail('6 MB was accepted for a PHP hosting project');
+        } catch (ProblemException $e) {
+            $this->assertSame([['memory_limit', 'memory_limit_too_small', 32]], array_map(
+                static fn (array $p): array => [$p['field'], $p['code'], $p['min_mb']],
+                $e->problems,
+            ));
+        }
         $this->assertSame(['memory_limit' => 128], $this->validatedUpdate('plain', 128));
     }
 

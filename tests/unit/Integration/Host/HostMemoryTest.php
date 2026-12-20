@@ -97,20 +97,21 @@ class HostMemoryTest extends TestCase
         $this->assertStringContainsString('greater than 3297 MB', $problem['message'] ?? '');
     }
 
-    /** No floor of ours beyond Docker's: a tiny static site may run on very little. */
-    public function test_any_limit_docker_takes_that_fits_is_accepted(): void
+    public function test_a_php_hosting_project_may_have_as_little_as_its_floor(): void
     {
         $this->assertNull(ProjectMemory::problem(32, $this->smallHost()));
-        $this->assertNull(ProjectMemory::problem(6, $this->smallHost()));
     }
 
-    public function test_a_limit_below_dockers_minimum_is_refused_with_its_code(): void
+    /** Docker takes 6 MB, but the account then cannot run its web server, PHP-FPM and Redis, and its site answers 502. */
+    public function test_a_limit_below_a_php_hosting_accounts_floor_is_refused_with_its_code(): void
     {
-        $problem = ProjectMemory::problem(5, $this->smallHost());
+        foreach ([31, 16, 6, 5] as $mb) {
+            $problem = ProjectMemory::problem($mb, $this->smallHost());
 
-        $this->assertSame('memory_limit_too_small', $problem['code'] ?? null);
-        $this->assertSame(6, $problem['min_mb'] ?? null);
-        $this->assertSame('memory_limit', $problem['field'] ?? null);
+            $this->assertSame('memory_limit_too_small', $problem['code'] ?? null, "{$mb} MB");
+            $this->assertSame(32, $problem['min_mb'] ?? null);
+            $this->assertSame('memory_limit', $problem['field'] ?? null);
+        }
     }
 
     /** Through the create request: the refusal carries its code, as the one above the maximum does. */
@@ -122,7 +123,7 @@ class HostMemoryTest extends TestCase
 
         try {
             $request->validateResolved();
-            $this->fail('4 MB is below what Docker starts a container with');
+            $this->fail('4 MB is below what a PHP hosting account runs with');
         } catch (ProblemException $e) {
             $this->assertSame(['memory_limit_too_small'], array_column($e->problems, 'code'));
         }
@@ -140,7 +141,7 @@ class HostMemoryTest extends TestCase
             $problem['message'] ?? null,
         );
         $this->assertNull(ProjectMemory::problem(256, $this->smallHost(), container: true));
-        $this->assertNull(ProjectMemory::problem(128, $this->smallHost()));
+        $this->assertNull(ProjectMemory::problem(32, $this->smallHost()));
     }
 
     /** A create that makes a container project, named or through a git_repo, gets the container floor. */

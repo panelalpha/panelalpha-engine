@@ -194,17 +194,17 @@ class LimitRulesTest extends TestCase
         $this->assertTrue($this->passes($ruleSet, 'memory_limit', 512));
     }
 
-    /** Docker refuses a container less than 6 MB, so the create refuses it before the account starts. */
+    /** Docker takes 6 MB, but a PHP hosting account below 32 MB cannot run its web server, PHP-FPM and Redis. */
     #[DataProvider('everyRuleSet')]
-    public function test_memory_below_dockers_minimum_is_refused_with_one_message(string $ruleSet): void
+    public function test_memory_below_a_php_hosting_accounts_floor_is_refused_with_one_message(string $ruleSet): void
     {
         $rules = $this->rules($ruleSet);
 
-        $this->assertTrue($this->passes($ruleSet, 'memory_limit', 6));
-        foreach ([5, 4, 0, -1] as $mb) {
+        $this->assertTrue($this->passes($ruleSet, 'memory_limit', 32));
+        foreach ([31, 16, 6, 5, 0, -1] as $mb) {
             $errors = Validator::make(['memory_limit' => $mb], ['memory_limit' => $rules['memory_limit']])->errors();
             $this->assertSame(
-                ["The memory limit must be at least 6 MB, the least Docker starts a container with ({$mb} MB requested)."],
+                ["The memory limit must be at least 32 MB, the least a PHP hosting account runs its web server, PHP-FPM and Redis with ({$mb} MB requested)."],
                 $errors->get('memory_limit'),
                 "{$ruleSet} {$mb}"
             );

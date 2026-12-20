@@ -67,13 +67,24 @@ class ProjectRedisSettingsUpdateTest extends TestCase
     {
         $this->makeUser('site', ['template' => 'wordpress', 'redis_config' => 'maxmemory 64mb']);
 
-        foreach (['maxmemory abc', 'maxmemory 2tb', 'save sometimes', 'hz -1', 'maxmemory-samples 65', "maxmemory 64mb\nmaxmemory-policy most-used", 'activedefrag maybe'] as $config) {
+        foreach (['maxmemory abc', 'maxmemory 2tb', 'save sometimes', 'hz -1', 'maxmemory-samples 65', "maxmemory 64mb\nmaxmemory-policy most-used", 'activedefrag maybe', 'activedefrag yes'] as $config) {
             $response = $this->putJson('/api/projects/site', ['redis_config' => $config]);
 
             $response->assertStatus(422);
             $this->assertArrayHasKey('redis_config', (array) $response->json('errors'), $config);
             $this->assertSame('maxmemory 64mb', User::findByUsernameOrFail('site')->getDetails()['redis_config'] ?? null, $config);
         }
+    }
+
+    /** The account image's Redis is built without the allocator active defragmentation needs, and does not start. */
+    public function test_active_defragmentation_is_refused_with_why(): void
+    {
+        $this->makeUser('site', ['template' => 'wordpress']);
+
+        $this->putJson('/api/projects/site', ['redis_config' => "activedefrag yes\nmaxmemory 128mb"])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.redis_config.0', 'activedefrag yes is not a value Redis takes for activedefrag: no, since the bundled Redis is built without the allocator active defragmentation needs.');
+        $this->putJson('/api/projects/site', ['redis_config' => 'activedefrag no'])->assertOk();
     }
 
     public function test_the_refusal_names_the_line_and_what_redis_takes(): void

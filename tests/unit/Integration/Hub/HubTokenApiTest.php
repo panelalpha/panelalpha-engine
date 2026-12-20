@@ -150,35 +150,48 @@ class HubTokenApiTest extends HubTestCase
         $this->assertSame(0, TokenRotation::query()->count(), 'the plain token is gone after the grace');
     }
 
-    public function test_rotating_again_after_the_new_token_was_revoked_issues_another(): void
+    public function test_rotating_again_after_the_new_token_was_revoked_is_refused(): void
     {
         $plain = Admin::rootAccount()->createToken('my-script', TokenAbilities::build(api: true, mcp: false))->plainTextToken;
         $first = $this->withToken($plain)->postJson('/api/tokens/current/rotate')->assertOk()->json('data');
         $this->withToken($first['token'])->deleteJson('/api/tokens/current')->assertNoContent();
         $this->travel(6)->minutes();
 
-        $second = $this->withToken($plain)->postJson('/api/tokens/current/rotate')->assertOk()->json('data');
-        $again = $this->withToken($plain)->postJson('/api/tokens/current/rotate')->assertOk()->json('data');
+        $this->withToken($plain)->postJson('/api/tokens/current/rotate')
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', 'token_replacement_revoked');
 
-        $this->assertNotSame($first['token_id'], $second['token_id']);
-        $this->assertSame($second, $again, 'a retry within the grace period gets the same token');
-        $this->assertSame(1, TokenRotation::query()->count());
-        $this->withToken($second['token'])->getJson('/api/projects/all')->assertOk();
+        $this->assertSame(0, PersonalAccessToken::query()->where('name', 'my-script')->whereNull('revoked_at')->where('id', '>', $first['token_id'])->count());
+        $this->assertSame($first['token_id'], TokenRotation::query()->sole()->to_token_id);
+        $this->withToken($first['token'])->getJson('/api/projects/all')->assertUnauthorized();
 
         $this->travel(5)->minutes();
         $this->withToken($plain)->getJson('/api/projects/all')->assertUnauthorized();
     }
 
-    public function test_rotating_again_after_the_new_token_was_deleted_issues_another(): void
+    public function test_rotating_again_after_an_operator_revoked_the_new_token_is_refused(): void
+    {
+        $plain = Admin::rootAccount()->createToken('my-script', TokenAbilities::build(api: true, mcp: false))->plainTextToken;
+        $first = $this->withToken($plain)->postJson('/api/tokens/current/rotate')->assertOk()->json('data');
+        $this->withToken($this->adminToken())->putJson('/api/api-tokens/'.$first['token_id'].'/revoke')->assertOk();
+
+        $this->withToken($plain)->postJson('/api/tokens/current/rotate')->assertStatus(409);
+        $this->withToken($plain)->postJson('/api/tokens/current/rotate')->assertStatus(409);
+
+        $this->assertSame(0, PersonalAccessToken::query()->where('name', 'my-script')->whereNull('revoked_at')->where('id', '>', $first['token_id'])->count());
+    }
+
+    public function test_rotating_again_after_the_new_token_was_deleted_is_refused(): void
     {
         $plain = Admin::rootAccount()->createToken('my-script', TokenAbilities::build(api: true, mcp: false))->plainTextToken;
         $first = $this->withToken($plain)->postJson('/api/tokens/current/rotate')->assertOk()->json('data');
         PersonalAccessToken::query()->whereKey($first['token_id'])->delete();
 
-        $second = $this->withToken($plain)->postJson('/api/tokens/current/rotate')->assertOk()->json('data');
+        $this->withToken($plain)->postJson('/api/tokens/current/rotate')
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', 'token_replacement_revoked');
 
-        $this->assertNotSame($first['token_id'], $second['token_id']);
-        $this->withToken($second['token'])->getJson('/api/projects/all')->assertOk();
+        $this->assertSame(0, PersonalAccessToken::query()->where('name', 'my-script')->where('id', '>', $first['token_id'])->count());
     }
 
     public function test_any_token_may_rotate_itself(): void
@@ -215,7 +228,6 @@ class HubTokenApiTest extends HubTestCase
         $this->assertNull(PersonalAccessToken::query()->findOrFail($rotated['token_id'])->expires_at);
     }
 
-    /** Rotating it again, once its new token was revoked, must not take the 10-minute grace for its lifetime. */
     public function test_a_rotation_keeps_the_expiry_the_calling_token_was_issued_with(): void
     {
         $short = Admin::rootAccount()

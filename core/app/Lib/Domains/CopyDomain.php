@@ -55,8 +55,8 @@ final class CopyDomain
 
     /**
      * Why the copy may not take its name, or null: a name longer than a domain on this engine may be, a name already
-     * on the engine, or the server's own that $destUsername may not hold. A name still to be allocated is none of
-     * these: the allocator only offers short, free ones.
+     * on the engine, a name under panelalpha.online it was not allocated, or the server's own that $destUsername may
+     * not hold. A name still to be allocated is none of these: the allocator only offers short, free ones.
      *
      * @param  User  $source  the project copied: the copy may use names in its zone, as the source may
      * @return ?array{code: string, message: string}
@@ -81,7 +81,7 @@ final class CopyDomain
             return ['code' => 'domain_taken', 'message' => 'Domain already exists.'];
         }
 
-        return HostDomain::claimRefusal($destUsername, $this->name);
+        return NewDomain::proxyZoneProblem($this->name) ?? HostDomain::claimRefusal($destUsername, $this->name);
     }
 
     /**

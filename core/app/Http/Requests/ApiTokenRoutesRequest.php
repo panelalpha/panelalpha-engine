@@ -2,12 +2,20 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ValidatesApiOperations;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ApiTokenRoutesRequest extends FormRequest
 {
+    use RefusesUnknownFields;
     use ValidatesApiOperations;
+
+    /** A misspelt `routes` beside the real one would otherwise be dropped without a word. */
+    protected function prepareForValidation(): void
+    {
+        $this->refuseUnknownFields();
+    }
 
     public function rules(): array
     {

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project;
 
+use App\Exceptions\ProblemException;
 use App\Models\Tunnel;
 use App\Models\User;
 use App\System;
@@ -40,6 +41,7 @@ class SitePasswordProtectionSetTest extends TestCase
     {
         LocalRoot::answerByBroker();
         $this->rememberWebserver(null);
+        $this->rememberEdge(null);
         File::deleteDirectory($this->tmpRoot);
         parent::tearDown();
     }
@@ -132,18 +134,36 @@ class SitePasswordProtectionSetTest extends TestCase
         $this->assertSame([], $this->askedActions());
     }
 
-    public function test_a_webserver_other_than_nginx_proxy_is_warned_about(): void
+    /** The edge server's vhosts carry no gate: a stored password would be reported on while the site stays open. */
+    public function test_a_php_site_behind_an_edge_server_is_refused_a_password_and_nothing_is_stored(): void
     {
-        Log::spy();
-        $this->rememberWebserver('apache');
+        $this->rememberWebserver('nginx');
         $user = $this->makeUser('shop');
+
+        try {
+            SitePasswordProtection::set($user, 'pw');
+            $this->fail('A password nothing in front of the site asks for was accepted');
+        } catch (ProblemException $e) {
+            $this->assertSame(409, $e->status);
+            $this->assertSame('site_password_not_enforced', $e->problems[0]['code']);
+            $this->assertStringContainsString("project 'shop' is 'nginx'", $e->problems[0]['message']);
+        }
+
+        $this->assertFalse(SitePasswordProtection::isEnabled($user->refresh()));
+        $this->assertSame([], $this->askedActions());
+    }
+
+    /** The Docker project's gate is in the internal nginx-proxy: a reload queued for later left the site open meanwhile. */
+    public function test_behind_an_edge_server_a_docker_project_password_reloads_the_internal_proxy_before_it_answers(): void
+    {
+        $this->rememberWebserver('nginx');
+        $this->rememberEdge(true);
+        $user = $this->makeUser('app', ['template' => 'dind']);
 
         SitePasswordProtection::set($user, 'pw');
 
-        Log::shouldHaveReceived('warning')->withArgs(
-            static fn (string $message): bool => str_contains($message, "project 'shop'")
-                && str_contains($message, "webserver is 'apache'")
-        )->once();
+        $this->assertTrue(SitePasswordProtection::isEnabled($user->refresh()));
+        $this->assertContains('compose.proxyNginxReload', $this->askedActions());
     }
 
     public function test_a_dind_project_with_a_cloudflare_tunnel_syncs_its_origins(): void
@@ -274,5 +294,10 @@ class SitePasswordProtectionSetTest extends TestCase
     private function rememberWebserver(?string $webserver): void
     {
         (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, $webserver);
+    }
+
+    private function rememberEdge(?bool $edge): void
+    {
+        (new \ReflectionProperty(Webserver::class, 'edge'))->setValue(null, $edge);
     }
 }

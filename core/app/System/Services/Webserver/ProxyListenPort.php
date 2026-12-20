@@ -30,9 +30,11 @@ final class ProxyListenPort
 
     /**
      * Why a rule may not listen there, or null when it may. http {} and stream {} cannot share a socket;
-     * rules of one kind share nginx's listener.
+     * rules of one kind share nginx's listener when they bind the port the same way.
+     *
+     * @param  ?string  $serverName  an http rule's: one named after a domain is rendered into that domain's vhost
      */
-    public function refusal(string $transport, string $listenIp, int $port): ?string
+    public function refusal(string $transport, string $listenIp, int $port, ?string $serverName = null): ?string
     {
         if (in_array($port, self::WEBSERVER, true)) {
             return $transport === 'http' ? null : "Port {$port} is the webserver's own; only an http rule can listen on it.";
@@ -60,10 +62,51 @@ final class ProxyListenPort
             }
         }
         if ($rules !== []) {
-            return null;
+            return self::mixedBindRefusal($transport, $listenIp, $port, $serverName, $rules);
         }
 
         return $this->boundOnHost($protocol, $listenIp, $port) ? self::inUse($port) : null;
+    }
+
+    /**
+     * A port nginx-proxy binds on every address and on named addresses at once fails every reload with EADDRINUSE
+     * once either socket is open, so no later change of any site is applied.
+     *
+     * @param  list<ProxyRule>  $rules  the enabled rules of this transport family on the port
+     */
+    private static function mixedBindRefusal(string $transport, string $listenIp, int $port, ?string $serverName, array $rules): ?string
+    {
+        $domainNames = $transport === 'http' ? array_keys(ProxyRuleServerName::owners()) : [];
+        $everyAddress = self::bindsEveryAddress($transport, $listenIp, $serverName, false, $domainNames);
+        foreach ($rules as $rule) {
+            if (self::bindsEveryAddress($rule->transport, $rule->listen_ip, $rule->server_name, (bool) $rule->is_generated, $domainNames) !== $everyAddress) {
+                $theirs = $everyAddress ? 'named addresses' : 'every address';
+
+                return "Port {$port} is already used by proxy rule {$rule->id} on {$theirs}; nginx-proxy cannot listen "
+                    .'on one port both on every address and on named ones. Use the same listen_ip as that rule, or another port.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * How nginx-proxy renders the rule's `listen`: a `*` rule in a vhost of its own binds the bare port, while one named
+     * after a domain, or generated for it, is rendered into that domain's vhost on the account's addresses.
+     *
+     * @param  list<string>  $domainNames  lowercased domain and alias names
+     */
+    private static function bindsEveryAddress(string $transport, ?string $listenIp, ?string $serverName, bool $generated, array $domainNames): bool
+    {
+        if (! in_array(trim((string) $listenIp), ['', '*'], true)) {
+            return false;
+        }
+        if ($transport !== 'http') {
+            return true;
+        }
+        $name = strtolower((string) $serverName);
+
+        return ! $generated && ! ($name !== '' && $name !== '_' && in_array($name, $domainNames, true));
     }
 
     /**
@@ -99,7 +142,7 @@ final class ProxyListenPort
         $port = (int) $rule->listen_port;
 
         $refusal = self::projectPortRefusal($rule->owner_scope, $rule->transport, $port)
-            ?? $this->refusal($rule->transport, $listenIp, $port)
+            ?? $this->refusal($rule->transport, $listenIp, $port, $rule->server_name)
             ?? ProxyRuleDuplicate::ruleRefusal($rule->transport, $listenIp, $port, $rule->server_name, (int) $rule->id);
         if ($refusal !== self::inUse($port)) {
             return $refusal;

@@ -34,6 +34,17 @@ class RuntimeSettingsTest extends TestCase
         $this->assertCount(7, $settings);
     }
 
+    /** A pool stored before these were refused would still set the socket's owner and mode at the next php-fpm start. */
+    public function test_php_fpm_drops_the_names_the_engine_sets_for_the_pool(): void
+    {
+        $settings = RuntimeSettings::phpFpmPool("listen.mode = 0600\nlisten.owner = nobody\nListen.Group = nogroup\nlisten = /tmp/x.sock\nuser = root\npm.max_children = 9");
+
+        $this->assertSame('9', $settings['pm.max_children']);
+        foreach (['listen.mode', 'listen.owner', 'Listen.Group', 'listen', 'user'] as $name) {
+            $this->assertArrayNotHasKey($name, $settings);
+        }
+    }
+
     public function test_php_fpm_refuses_an_unknown_process_manager(): void
     {
         $this->assertSame('dynamic', RuntimeSettings::phpFpmPool('pm = forking')['pm']);
@@ -126,7 +137,7 @@ class RuntimeSettingsTest extends TestCase
         $this->assertSame('256mb', $settings['maxmemory']);
         $this->assertSame('volatile-ttl', $settings['maxmemory-policy']);
         $this->assertSame('10', $settings['hz'], 'not an int, default kept');
-        $this->assertSame('yes', $settings['activedefrag']);
+        $this->assertSame('no', $settings['activedefrag'], 'the bundled Redis does not start with yes, default kept');
         $this->assertSame('no', $settings['lazyfree-lazy-expire'], 'not yes/no, default kept');
         $this->assertSame('900 1', $settings['save'], 'the value is everything after the first space');
         $this->assertArrayNotHasKey('bind', $settings);

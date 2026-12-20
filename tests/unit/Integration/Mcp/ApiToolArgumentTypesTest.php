@@ -5,6 +5,7 @@ namespace Tests\Integration\Mcp;
 use App\Mcp\Tools\Api\Backups\StoredBackupGetTool;
 use App\Mcp\Tools\Api\Projects\ProjectCreateTool;
 use App\Mcp\Tools\Api\Projects\ProjectGetTool;
+use App\Mcp\Tools\Api\Projects\ProjectListTool;
 use App\Mcp\Tools\Api\Tasks\TaskGetTool;
 use Illuminate\Support\Facades\Validator;
 use Laravel\Mcp\Request;
@@ -24,6 +25,9 @@ class ApiToolArgumentTypesTest extends TestCase
         yield 'a string path argument given a number' => [ProjectGetTool::class, ['name' => 123], 'name', 'The name must be a string.'];
         yield 'an integer path argument given a list' => [TaskGetTool::class, ['id' => [7]], 'id', 'The id must be an integer.'];
         yield 'an integer path argument given text' => [TaskGetTool::class, ['id' => 'seven'], 'id', 'The id must be an integer.'];
+        // Laravel's `integer` alone reads true as 1, which fetched task 1.
+        yield 'an integer path argument given true' => [TaskGetTool::class, ['id' => true], 'id', 'The id must be an integer.'];
+        yield 'an integer path argument given false' => [TaskGetTool::class, ['id' => false], 'id', 'The id must be an integer.'];
         yield 'an object body argument given text' => [ProjectCreateTool::class, ['name' => 'shop', 'source' => 'https://github.com/acme/shop'], 'source', 'The source must be an array.'];
     }
 
@@ -51,6 +55,17 @@ class ApiToolArgumentTypesTest extends TestCase
         $body = json_decode((string) $response->content(), true);
         $this->assertSame('The id must be an integer.', $body['data']['message']);
         $this->assertSame('id_integer', $body['data']['problems'][0]['code']);
+    }
+
+    public function test_true_for_an_integer_query_argument_is_refused_with_its_code(): void
+    {
+        $response = (new ProjectListTool)->handle(new Request(['per_page' => true]));
+
+        $this->assertTrue($response->isError(), 'per_page: true was read as 1');
+        $body = json_decode((string) $response->content(), true);
+        $this->assertSame(422, $body['status']);
+        $this->assertSame('per_page', $body['data']['problems'][0]['field']);
+        $this->assertSame('per_page_integer', $body['data']['problems'][0]['code']);
     }
 
     /** An argument the tool does not have is refused, not dropped, and the API's name for one points at the tool's. */

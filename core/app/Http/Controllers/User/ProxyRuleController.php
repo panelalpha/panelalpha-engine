@@ -324,7 +324,7 @@ class ProxyRuleController extends Controller
     private function refuseClashingRule(array $validated): void
     {
         $this->refuseDuplicateRule($validated);
-        $this->refuseUnusablePort($validated['transport'], $validated['listen_ip'] ?? '*', $validated['listen_port']);
+        $this->refuseUnusablePort($validated['transport'], $validated['listen_ip'] ?? '*', $validated['listen_port'], $validated['server_name'] ?? null);
     }
 
     /**
@@ -373,9 +373,9 @@ class ProxyRuleController extends Controller
     }
 
     /** 422 for a port the engine or something else on the host already listens on. */
-    private function refuseUnusablePort(string $transport, string $listenIp, int $port): void
+    private function refuseUnusablePort(string $transport, string $listenIp, int $port, ?string $serverName): void
     {
-        $refusal = (new ProxyListenPort(app(System::class)))->refusal($transport, $listenIp, $port);
+        $refusal = (new ProxyListenPort(app(System::class)))->refusal($transport, $listenIp, $port, $serverName);
         if ($refusal !== null) {
             throw ValidationException::withMessages(['listen_port' => $refusal]);
         }

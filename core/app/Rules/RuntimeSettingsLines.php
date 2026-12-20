@@ -2,6 +2,7 @@
 
 namespace App\Rules;
 
+use App\Lib\Project\RuntimeSettings;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 
@@ -13,21 +14,23 @@ use Illuminate\Contracts\Validation\ValidationRule;
  */
 final class RuntimeSettingsLines implements ValidationRule
 {
-    /** The pool's own identity and socket: the engine writes them for the account. */
-    private const FPM_RESERVED = ['listen', 'user', 'group', 'chroot', 'prefix', 'include'];
-
-    /** @param list<string> $reserved */
+    /**
+     * @param  list<string>  $reserved
+     * @param  ?Closure(string, string): ?string  $settingProblem  why the runtime refuses a setting's name or value
+     */
     private function __construct(
         private readonly string $separator,
         private readonly string $namePattern,
         private readonly string $refusedInValue,
         private readonly string $example,
         private readonly array $reserved,
+        private readonly ?Closure $settingProblem = null,
     ) {}
 
     public static function fpmPool(): self
     {
-        return new self(' = ', '/^[a-z][a-z0-9_.]*(\[[A-Za-z0-9_.\-]+\])?$/', '/[\x00-\x1F\x7F]/', 'pm.max_children = 8', self::FPM_RESERVED);
+        return new self(' = ', '/^[a-z][a-z0-9_.]*(\[[A-Za-z0-9_.\-]+\])?$/', '/[\x00-\x1F\x7F]/', 'pm.max_children = 8', RuntimeSettings::FPM_RESERVED,
+            RuntimeSettings::fpmPoolLineProblem(...));
     }
 
     /** Rendered into LiteSpeed's XML config: no markup either. */
@@ -73,6 +76,6 @@ final class RuntimeSettingsLines implements ValidationRule
             return 'has no usable value: it needs one, without control characters or markup.';
         }
 
-        return null;
+        return $this->settingProblem === null ? null : ($this->settingProblem)($name, $value);
     }
 }

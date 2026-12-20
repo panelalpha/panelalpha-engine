@@ -82,6 +82,17 @@ class McpActivityLog extends Model
 
     public const REDACTED = '[redacted]';
 
+    public const TRUNCATED = '[truncated]';
+
+    /**
+     * The most of a call's input a row keeps. Refused calls are logged too, with whatever they sent, and the rows are
+     * never pruned, so without a cap one call could grow the database by its whole body.
+     */
+    public const MAX_INPUT_BYTES = 16384;
+
+    /** A string longer than this keeps its start and size once the input is over {@see MAX_INPUT_BYTES}. */
+    public const MAX_STRING_BYTES = 256;
+
     /** Query-string parameters whose value is a credential, in a URL a tool echoes back. */
     private const SECRET_QUERY_PARAMS = [
         'private_token',
@@ -121,7 +132,46 @@ class McpActivityLog extends Model
     {
         $this->attributes['input'] = $value === null
             ? null
-            : json_encode(is_array($value) ? self::redact($value) : $value);
+            : json_encode(is_array($value) ? self::capped(self::redact($value)) : $value);
+    }
+
+    /**
+     * The input when it fits {@see MAX_INPUT_BYTES}; else with its long strings cut; else only its size.
+     *
+     * @param  array<array-key, mixed>  $input
+     * @return array<array-key, mixed>
+     */
+    private static function capped(array $input): array
+    {
+        $size = strlen((string) json_encode($input));
+        if ($size <= self::MAX_INPUT_BYTES) {
+            return $input;
+        }
+
+        $shortened = self::shortened($input);
+        if (strlen((string) json_encode($shortened)) <= self::MAX_INPUT_BYTES) {
+            return $shortened;
+        }
+
+        return [self::TRUNCATED => sprintf('%d bytes', $size)];
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @return array<array-key, mixed>
+     */
+    private static function shortened(array $input): array
+    {
+        return array_map(static fn (mixed $value): mixed => match (true) {
+            is_array($value) => self::shortened($value),
+            is_string($value) && strlen($value) > self::MAX_STRING_BYTES => sprintf(
+                '%s... %s (%d bytes)',
+                mb_strcut($value, 0, self::MAX_STRING_BYTES, 'UTF-8'),
+                self::TRUNCATED,
+                strlen($value),
+            ),
+            default => $value,
+        }, $input);
     }
 
     /** A failed call's error text can echo a caller's URL, credentials included. */

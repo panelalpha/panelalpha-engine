@@ -24,6 +24,7 @@ use App\Rules\PhpFpmPoolSizes;
 use App\Rules\ProjectName;
 use App\Rules\RedirectUrl;
 use App\Rules\RedisConfigValues;
+use App\Rules\RuntimeSettingsLines;
 use App\Rules\SitePasswordLength;
 use App\Rules\UnlimitedOrAtLeastZero;
 use App\System\Project\Git\Ref as GitRef;
@@ -138,8 +139,8 @@ final class NewProjectRules
             'addon_domains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'subdomains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'inodes_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero, new InodesAboveZero, 'max:'.ResourceLimit::MAX_INODES],
-            'php_fpm_pool_settings' => ['string', 'nullable', new PhpFpmPoolSizes],
-            'lsphp_settings' => ['string', 'nullable', new LsphpWorkerCount],
+            'php_fpm_pool_settings' => ['string', 'nullable', RuntimeSettingsLines::fpmPool(), new PhpFpmPoolSizes],
+            'lsphp_settings' => ['string', 'nullable', RuntimeSettingsLines::lsphp(), new LsphpWorkerCount],
             'redis_config' => ['string', 'nullable', new RedisConfigValues],
             'dedicated_ipv4' => 'boolean|nullable',
             'dedicated_ipv6' => 'boolean|nullable',

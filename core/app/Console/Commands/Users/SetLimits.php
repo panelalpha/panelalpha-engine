@@ -12,6 +12,7 @@ use App\Lib\Limits\ResourceLimit;
 use App\Models\User;
 use App\System;
 use App\System\Project as ProjectAggregate;
+use App\System\Project\ContainerLimits;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
 use App\System\Project\PhpHosting;
@@ -224,6 +225,9 @@ class SetLimits extends Command
         if ($selection->has('memory_limit')) {
             $runtime->applyMemoryLimit();
             $this->info("  {$user->username}: memory limit applied to the running account.");
+            if ($runtime instanceof Dind) {
+                $this->warn("  {$user->username}: ".ContainerLimits::APP_MEMORY_AT_NEXT_REBUILD);
+            }
             $applied[] = 'memory_limit';
         }
         if ($selection->has('cpu_limit')) {
@@ -234,6 +238,10 @@ class SetLimits extends Command
                 $this->warn("  {$user->username}: {$deferred->getMessage()}");
             }
             $applied[] = 'cpu_limit';
+        }
+        if ($runtime instanceof Dind && ($selection->has('device_read_bps') || $selection->has('device_write_bps'))) {
+            $this->warn("  {$user->username}: ".ContainerLimits::DEVICE_LIMITS_KEPT_BY_CONTAINER_PROJECT);
+            array_push($applied, 'device_read_bps', 'device_write_bps');
         }
 
         return $applied;

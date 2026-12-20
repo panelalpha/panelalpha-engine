@@ -183,6 +183,22 @@ class ApiTokensHttpTest extends TestCase
             ->assertStatus(201);
     }
 
+    /** A field the routes body does not have is refused, as on the mint, and the routes stay as they were. */
+    public function test_an_unknown_field_on_a_routes_change_is_refused_and_nothing_changes(): void
+    {
+        $id = $this->postJson('/api/api-tokens', ['name' => 'ci', 'routes' => ['GET /system/info']])->json('data.id');
+
+        $this->putJson("/api/api-tokens/{$id}/routes", ['routes' => ['GET /projects'], 'x' => 1])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'x')
+            ->assertJsonPath('problems.0.code', 'unknown_field');
+        $this->putJson("/api/api-tokens/{$id}/routes", ['route' => ['GET /projects']])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'route');
+
+        $this->assertSame(['GET /system/info'], TokenAbilities::of(PersonalAccessToken::findOrFail($id))->routes());
+    }
+
     public function test_bad_input_is_refused(): void
     {
         $this->postJson('/api/api-tokens', [])->assertStatus(422)->assertJsonValidationErrors('name');

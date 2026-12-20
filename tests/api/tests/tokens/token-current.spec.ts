@@ -74,6 +74,13 @@ test.describe('the calling token', () => {
         await expectStatus(await original.info(), 200, 'the old token is a different token');
       });
 
+      await test.step('the old token cannot mint another once its successor is revoked', async () => {
+        const response = await original.rotate();
+        await expectStatus(response, 409, 'rotate after the successor was revoked');
+        const body = (await response.json()) as { problems?: { code: string }[] };
+        expect(body.problems?.[0]?.code).toBe('token_replacement_revoked');
+      });
+
       await test.step('revoking the rotated token ends its grace', async () => {
         await expectStatus(await original.revoke(), 204, 'revoke the rotated token');
         expect(await original.info().then((r) => r.status())).toBe(401);

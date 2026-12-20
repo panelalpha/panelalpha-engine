@@ -80,7 +80,7 @@ class BackupRestoreIntoTool extends ApiTool
             'email' => $schema->string(),
             'limits' => $schema->object(fn ($schema): array => [
                 'disk' => $schema->integer()->description('MB'),
-                'memory' => $schema->integer()->description('MB, at least 6, or 256 for a container project; at most memory_budget.max_project_mb in GET /metrics/current'),
+                'memory' => $schema->integer()->description('MB, at least 32, or 256 for a container project; at most memory_budget.max_project_mb in GET /metrics/current'),
                 'cpu' => $schema->number()->description('CPU cores, fractions allowed'),
                 'device_read_bps' => $schema->integer()->description('Bytes a second'),
                 'device_write_bps' => $schema->integer()->description('Bytes a second'),

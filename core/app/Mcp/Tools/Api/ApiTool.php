@@ -2,12 +2,15 @@
 
 namespace App\Mcp\Tools\Api;
 
+use App\Auth\TokenAbilities;
 use App\Lib\Findings\Hints\FindingPresenter;
 use App\Mcp\BlankArguments;
 use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Concerns\OmitsTitle;
+use App\Models\User;
 use App\Rules\RuleExpectation;
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request as HttpRequest;
 use Illuminate\JsonSchema\JsonSchema as JsonSchemaFactory;
 use Illuminate\Routing\Router;
@@ -91,13 +94,23 @@ abstract class ApiTool extends Tool
 
     /**
      * The tool argument carrying the project username, or null for an endpoint
-     * that is not about one project.
+     * that is not about one project. A create names the new project in its body.
      */
     public function projectArgument(): ?string
     {
-        return in_array('username', $this->pathParams(), true)
-            ? $this->argument('username')
-            : null;
+        if (in_array('username', $this->pathParams(), true)) {
+            return $this->argument('username');
+        }
+        if ($this->httpMethod() !== 'POST' || ! in_array($this->path(), ['/projects', '/users'], true)) {
+            return null;
+        }
+        foreach (['name', 'username'] as $field) {
+            if (in_array($field, $this->bodyParams(), true)) {
+                return $this->argument($field);
+            }
+        }
+
+        return null;
     }
 
     /** @return array<int, string> Names of parameters substituted into the path. */
@@ -197,7 +210,7 @@ abstract class ApiTool extends Tool
             return $refusal;
         }
 
-        $validator = Validator::make($arguments, $this->rules());
+        $validator = Validator::make($this->withBooleanIntegersSpelled($arguments), $this->rules());
         $problems = [
             ...$aliasProblems,
             ...$this->unknownArgumentProblems($arguments),
@@ -221,6 +234,24 @@ abstract class ApiTool extends Tool
         }
 
         return $this->toolResult($response, $input);
+    }
+
+    /**
+     * Laravel's `integer` takes JSON true as 1, so a boolean sent for an integer argument is validated as the word it
+     * is, which `integer` refuses like any other word.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function withBooleanIntegersSpelled(array $arguments): array
+    {
+        foreach ($this->argumentTypes() as $argument => $type) {
+            if ($type === 'integer' && is_bool($arguments[$argument] ?? null)) {
+                $arguments[$argument] = $arguments[$argument] ? 'true' : 'false';
+            }
+        }
+
+        return $arguments;
     }
 
     /**
@@ -782,6 +813,10 @@ abstract class ApiTool extends Tool
 
         $files = [];
         if ($this->fileParams() !== []) {
+            $missing = $this->missingProject($input);
+            if ($missing !== null) {
+                return $missing;
+            }
             [$input, $files] = UploadArguments::resolve($input, $this->fileParams());
         }
 
@@ -789,6 +824,25 @@ abstract class ApiTool extends Tool
         $this->markAsToolCall($sub);
 
         return $this->dispatchAsTheRequest($sub, $files);
+    }
+
+    /**
+     * The API's 404 for a project path that names no project, or null, asked before an upload is resolved, which may
+     * download a URL. A token that may not reach the name gets the API's own refusal instead, which does not tell it
+     * whether the project exists.
+     *
+     * @param  array<string, mixed>  $input
+     */
+    private function missingProject(array $input): ?JsonResponse
+    {
+        $username = $input['username'] ?? null;
+        if (! in_array('username', $this->pathParams(), true) || ! is_string($username)
+            || ! TokenAbilities::forCurrentRequest()->mayReachProject($username)
+            || User::findByUsername($username) !== null) {
+            return null;
+        }
+
+        return new JsonResponse(['message' => 'Project not found'], 404);
     }
 
     /**

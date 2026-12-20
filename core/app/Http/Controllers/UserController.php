@@ -10,6 +10,7 @@ use App\Exceptions\DeployBusyException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Http\Controllers\Concerns\StreamsNdjson;
+use App\Http\Middleware\EnsureProjectNotSuspended;
 use App\Http\Requests\ArchiveModeInput;
 use App\Http\Requests\Concerns\PageNumber;
 use App\Http\Requests\DeployPlanInput;
@@ -26,6 +27,7 @@ use App\Http\Resources\TaskResource;
 use App\Http\Resources\UserCollection;
 use App\Http\Resources\UserResource;
 use App\Http\Responses\AcceptedTask;
+use App\Http\Responses\Refusal;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployStatus;
@@ -54,6 +56,7 @@ use App\Rules\EnvVarKeysNotReserved;
 use App\Rules\EnvVarValues;
 use App\System;
 use App\System\Project as ProjectAggregate;
+use App\System\Project\ContainerLimits;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
 use App\System\Project\FileLogins;
@@ -361,7 +364,7 @@ class UserController extends Controller
                 new OA\Property(property: 'domain_redirect_url', type: 'string', nullable: true),
                 new OA\Property(property: 'email', type: 'string', format: 'email', example: 'john@example.com'),
                 new OA\Property(property: 'disk_space_limit', type: 'integer', example: 10240, description: 'MB, -1 for unlimited'),
-                new OA\Property(property: 'memory_limit', type: 'integer', example: 2048, description: 'MB, at least 6, or 256 for a container project (template dind or a git_repo). Omitted: memory_budget.default_project_mb, the RAM of the server less what is kept for the engine. Refused when larger than memory_budget.max_project_mb in GET /metrics/current', x: ['mcp-description' => 'MB, at least 6, or 256 for a container project (template dind or a git_repo). Default: the server\'s RAM less the engine\'s share, which is also the most allowed.']),
+                new OA\Property(property: 'memory_limit', type: 'integer', example: 2048, description: 'MB, at least 32, or 256 for a container project (template dind or a git_repo). Omitted: memory_budget.default_project_mb, the RAM of the server less what is kept for the engine. Refused when larger than memory_budget.max_project_mb in GET /metrics/current', x: ['mcp-description' => 'MB, at least 32, or 256 for a container project (template dind or a git_repo). Default: the server\'s RAM less the engine\'s share, which is also the most allowed.']),
                 new OA\Property(property: 'cpu_limit', type: 'number', format: 'float', example: 1.0, nullable: true, description: 'CPU cores, -1 for unlimited'),
                 new OA\Property(property: 'bandwidth_limit', type: 'integer', nullable: true, description: 'MB a month, -1 for unlimited. Reported against the month\'s transfer, never enforced'),
                 new OA\Property(property: 'mysql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
@@ -1233,7 +1236,7 @@ class UserController extends Controller
                     .'A PanelAlpha Online tunnel that is the old name itself is deleted with it; any other tunnel of the main domain has to be deleted first.'),
                 new OA\Property(property: 'email', type: 'string', format: 'email', nullable: true),
                 new OA\Property(property: 'disk_space_limit', type: 'integer', nullable: true, description: 'MB, -1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
-                new OA\Property(property: 'memory_limit', type: 'integer', description: 'MB, at least 6, or 256 for a container project. Can be changed, not removed. Refused when larger than memory_budget.max_project_mb in GET /metrics/current'),
+                new OA\Property(property: 'memory_limit', type: 'integer', description: 'MB, at least 32, or 256 for a container project. Can be changed, not removed. Refused when larger than memory_budget.max_project_mb in GET /metrics/current'),
                 new OA\Property(property: 'cpu_limit', type: 'number', format: 'float', nullable: true, description: 'CPU cores, -1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'device_read_bps', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'device_write_bps', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
@@ -1255,14 +1258,17 @@ class UserController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Updated project. A project takes a new memory or CPU limit at once on its account container; '
                 .'`warnings` is present when its running container could not take the CPU limit, which then applies when '
-                .'the container is next recreated. `task` is the redeploy a changed `workload` queued', content: new OA\JsonContent(ref: '#/components/schemas/User')),
+                .'the container is next recreated, and for a container project\'s new memory limit, which its app\'s own '
+                .'containers take at the next rebuild. `task` is the redeploy a changed `workload` queued', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A new `domain` while a backup or restore of the project is queued or running, or while it is being deleted; `limits_busy` when another change of its limits is still being applied (the limits are saved: send the same request again). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'A new `domain` while a backup or restore of the project is queued or running, while it is being deleted, or while it is suspended (`project_suspended`); `limits_busy` when another change of its limits is still being applied (the limits are saved: send the same request again). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error; on domain: domain_taken when the domain is already on this engine, domain_proxy_zone for a name under panelalpha.online, domain_has_tunnels while the main domain has tunnels other than its own PanelAlpha Online name, domain_rename_failed when the rename itself fails', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
+     * The other settings of a suspended project may still change, its main domain may not, as the domain routes refuse.
+     *
      * @param  string  $username
      * @return UserResource
      */
@@ -1293,6 +1299,11 @@ class UserController extends Controller
          * }
          */
         $params = $request->validated();
+        $renames = array_key_exists('domain', $params) && strcasecmp(trim((string) $params['domain']), (string) $user->domain) !== 0;
+        if ($renames && $user->isSuspended()) {
+            abort(Refusal::json(409, 'domain', EnsureProjectNotSuspended::CODE, "Project '{$user->username}' is suspended: "
+                .'its main domain cannot be renamed until it is unsuspended.', (string) $user->username));
+        }
         $lsphpBefore = $user->getLsPhpSettings();
         $quotaBefore = self::quotaLimits($user);
 
@@ -1302,7 +1313,7 @@ class UserController extends Controller
         $this->applyResourceLimits($user, $params);
         $this->applyServiceSettings($user, $params);
 
-        if (array_key_exists('domain', $params) && strcasecmp(trim((string) $params['domain']), (string) $user->domain) !== 0) {
+        if ($renames) {
             // Not under a running backup or restore, and none starts while the main domain moves.
             app(ProjectRebuild::class)->whileNoBackup($user, static function () use ($user, $params): void {
                 MainDomainRename::apply($user, (string) $params['domain']);
@@ -1426,7 +1437,9 @@ class UserController extends Controller
 
     /**
      * Docker changes no device read or write limit on a running container, and the php-fpm pool is written when the
-     * account is provisioned, so both apply at the next rebuild. The console command says the same.
+     * account is provisioned, so both apply at the next rebuild of a PHP hosting project; a container project's rebuild
+     * keeps its account container, and redeploys its app with caps taken from the account's memory limit. The console
+     * command says the same.
      *
      * @param  array<string, mixed>  $params
      * @return list<string>
@@ -1435,8 +1448,13 @@ class UserController extends Controller
     {
         $warnings = [];
         if (array_key_exists('device_read_bps', $params) || array_key_exists('device_write_bps', $params)) {
-            $warnings[] = 'The disk read and write limits are saved, but the running account keeps its current ones '
-                .'until its container is next recreated: rebuild the project to apply them.';
+            $warnings[] = $runtime instanceof Dind
+                ? ContainerLimits::DEVICE_LIMITS_KEPT_BY_CONTAINER_PROJECT
+                : 'The disk read and write limits are saved, but the running account keeps its current ones '
+                    .'until its container is next recreated: rebuild the project to apply them.';
+        }
+        if ($runtime instanceof Dind && array_key_exists('memory_limit', $params)) {
+            $warnings[] = ContainerLimits::APP_MEMORY_AT_NEXT_REBUILD;
         }
         if ($runtime instanceof PhpHosting && array_key_exists('php_fpm_pool_settings', $params)) {
             $warnings[] = 'The php-fpm pool settings are saved, but php-fpm keeps its current pool until the project is '

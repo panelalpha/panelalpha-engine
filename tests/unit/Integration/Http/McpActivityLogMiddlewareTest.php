@@ -95,6 +95,26 @@ class McpActivityLogMiddlewareTest extends TestCase
         $this->assertSame('shop', McpActivityLog::sole()->project);
     }
 
+    /** A create names its project in the body, not the path: the row of the call that made it names it too. */
+    public function test_a_create_records_the_project_it_named_whether_it_succeeded_or_not(): void
+    {
+        $ok = new JsonResponse(['jsonrpc' => '2.0', 'id' => 1, 'result' => [
+            'content' => [['type' => 'text', 'text' => '{}']],
+            'isError' => false,
+        ]]);
+        $failed = new JsonResponse(['jsonrpc' => '2.0', 'id' => 1, 'result' => [
+            'content' => [['type' => 'text', 'text' => '{"status":422}']],
+            'isError' => true,
+        ]]);
+
+        (new McpActivityLogMiddleware)->handle($this->request('project_create', ['name' => 'shop', 'runtime' => 'php_hosting']), fn () => $ok);
+        (new McpActivityLogMiddleware)->handle($this->request('project_create', ['name' => 'blog']), fn () => $failed);
+        (new McpActivityLogMiddleware)->handle($this->request('project_create_sync', ['name' => 'news']), fn () => $ok);
+        (new McpActivityLogMiddleware)->handle($this->request('project_create', ['runtime' => 'container']), fn () => $ok);
+
+        $this->assertSame(['shop', 'blog', 'news', null], McpActivityLog::query()->orderBy('id')->pluck('project')->all());
+    }
+
     public function test_a_call_about_no_project_records_none(): void
     {
         $reply = new JsonResponse(['jsonrpc' => '2.0', 'id' => 1, 'result' => [

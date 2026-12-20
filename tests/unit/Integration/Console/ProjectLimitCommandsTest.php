@@ -208,13 +208,13 @@ class ProjectLimitCommandsTest extends TestCase
         }
     }
 
-    /** Docker starts no container with less than 6 MB, so the account would never come up. */
-    public function test_memory_below_dockers_minimum_is_refused(): void
+    /** A PHP hosting account below 32 MB cannot run its web server, PHP-FPM and Redis, so its site goes down. */
+    public function test_memory_below_a_php_hosting_accounts_floor_is_refused(): void
     {
         $this->makeUser('alice', ['memory_limit' => 256]);
 
-        $this->assertSame(1, Artisan::call('project:limit:set', ['--project' => 'alice', '--memory-limit' => '5']));
-        $this->assertStringContainsString('at least 6 MB', Artisan::output());
+        $this->assertSame(1, Artisan::call('project:limit:set', ['--project' => 'alice', '--memory-limit' => '6']));
+        $this->assertStringContainsString('at least 32 MB', Artisan::output());
         $this->assertSame(256, User::findByUsername('alice')->getMemoryLimit());
     }
 

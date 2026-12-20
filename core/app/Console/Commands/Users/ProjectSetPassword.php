@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Users;
 
 use App\Console\Commands\Concerns\ConfirmsChanges;
+use App\Exceptions\ProblemException;
 use App\Models\User;
 use App\System\Project\SitePasswordProtection;
 use Illuminate\Console\Command;
@@ -70,7 +71,7 @@ class ProjectSetPassword extends Command
 
         try {
             SitePasswordProtection::set($user, $password, $siteUsername);
-        } catch (\InvalidArgumentException $e) {
+        } catch (\InvalidArgumentException|ProblemException $e) {
             $this->error($e->getMessage());
 
             return 1;

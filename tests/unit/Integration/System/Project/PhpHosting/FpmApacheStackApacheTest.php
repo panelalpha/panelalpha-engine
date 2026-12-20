@@ -72,7 +72,10 @@ class FpmApacheStackApacheTest extends TestCase
         $this->assertInstanceOf(FpmApacheStack::class, $stack);
         $this->assertSame('Dockerfile-fpm-apache', $stack->dockerfileTemplateName());
         $this->assertSame('docker-compose.yml-fpm-apache', $stack->composeTemplateName());
-        $this->assertSame(['10-remoteip.sh' => 'a2enmod remoteip 2>/dev/null || true'], $stack->entrypointInitScripts($this->project()));
+        $this->assertSame([
+            '10-remoteip.sh' => 'a2enmod remoteip 2>/dev/null || true',
+            '11-headers.sh' => 'a2enmod headers 2>/dev/null || true',
+        ], $stack->entrypointInitScripts($this->project()));
     }
 
     public function test_apache_runs_in_the_foreground_after_the_php_services(): void

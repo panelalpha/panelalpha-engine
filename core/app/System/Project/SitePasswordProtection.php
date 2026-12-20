@@ -35,6 +35,9 @@ class SitePasswordProtection
 
     public const string MODE_CUSTOM = 'custom';
 
+    /** The problem code of a password refused because nothing in front of the site would ask for it. */
+    public const string NOT_ENFORCED = 'site_password_not_enforced';
+
     public const string MODE_BASIC = 'basic';
 
     /** Failed passwords of every site, for fail2ban's site-password jail. */
@@ -122,6 +125,7 @@ class SitePasswordProtection
         if ($username !== null && ! self::isValidUsername($username)) {
             throw new \InvalidArgumentException('Username must be 1-'.self::USERNAME_MAX_LENGTH.' characters without a colon, control characters or spaces around it.');
         }
+        self::refuseUnlessEnforced($user);
 
         $hash = password_hash($password, PASSWORD_BCRYPT);
         self::locked($user, static function () use ($user, $hash, $username): void {
@@ -206,13 +210,51 @@ class SitePasswordProtection
     /** Whether the host proxy in front of this project applies its vhost gates (the password, the IP rules). */
     public static function enforcedFor(User $user): bool
     {
+        return self::enforcedForTemplate($user->getTemplate());
+    }
+
+    /** {@see enforcedFor()} for a project of that template: `dind`, or null for a PHP hosting project. */
+    public static function enforcedForTemplate(?string $template): bool
+    {
         $webserver = (new System)->webserver();
         if ($webserver->getCurrentWebserver() === 'nginx-proxy') {
             return true;
         }
 
         // Behind an edge server the internal nginx-proxy still fronts the Docker projects.
-        return $user->getTemplate() === 'dind' && $webserver->isEdge();
+        return $template === 'dind' && $webserver->isEdge();
+    }
+
+    /** @return list<string> the PHP hosting projects with a site password on, which only nginx-proxy asks for */
+    public static function phpProjectsWithPassword(): array
+    {
+        return User::query()->orderBy('username')->get()
+            ->filter(static fn (User $user): bool => $user->getTemplate() !== 'dind' && self::isEnabled($user))
+            ->map(static fn (User $user): string => (string) $user->username)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The edge server's own vhosts carry no password gate, so a password stored for a site it serves would be reported
+     * on while anyone can open the site.
+     *
+     * @throws ProblemException 409 `site_password_not_enforced`
+     */
+    private static function refuseUnlessEnforced(User $user): void
+    {
+        if (self::enforcedFor($user)) {
+            return;
+        }
+
+        $webserver = (new System)->webserver()->getCurrentWebserver();
+        throw ProblemException::conflict(
+            'password',
+            self::NOT_ENFORCED,
+            "The webserver in front of project '{$user->username}' is '{$webserver}', which does not apply site "
+            .'passwords: only nginx-proxy does, and behind an edge server only for Docker projects. Choose nginx-proxy '
+            .'as the proxy server to protect this site with a password.',
+        );
     }
 
     public static function verifyPassword(User $user, string $password): bool
@@ -398,15 +440,20 @@ NGINX;
         self::reloadWebserver($system, $webserver);
     }
 
-    /** nginx-proxy is reloaded before the change answers, so a site reported protected already asks for the password. */
+    /**
+     * nginx-proxy is reloaded before the change answers, so a site reported protected already asks for the password;
+     * behind an edge server that is the internal one, which holds the Docker projects' gates.
+     */
     private static function reloadWebserver(System $system, string $webserver): void
     {
+        $webservers = $system->webserver();
         if ($webserver === 'nginx-proxy') {
-            $system->webserver()->reloadRouting();
+            $webservers->reloadRouting();
 
             return;
         }
-        $system->webserver()->scheduleWebserverReloadInBackground();
+        $webservers->internalProxyDriver()?->reloadRouting();
+        $webservers->scheduleWebserverReloadInBackground();
     }
 
     /**

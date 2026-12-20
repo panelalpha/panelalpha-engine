@@ -21,6 +21,8 @@ Open `https://shop.example.com/` in a browser. You want a padlock with no warnin
 
 A name below a domain another project on this server holds is refused, as an addon domain, as an alias and as the domain of a new project, a clone or a staging copy, with the code `domain_in_other_project`: while another project has `example.com`, only that project can add `shop.example.com`. A live project and its staging copies count as one project here.
 
+A name under `panelalpha.online` is refused as an addon domain, and as the name given to a clone or a staging copy, with the code `domain_proxy_zone`: only PanelAlpha Online registers and serves those names. Add it as a tunnel of an existing domain instead.
+
 ### The certificate comes by itself
 
 A domain starts on a certificate the engine signs itself, so adding it never waits for Let's Encrypt. Every five minutes the engine looks for domains still on that certificate, and once a domain resolves to this server and answers on port 80, it requests a Let's Encrypt certificate for it, the same one a manual request gets. A domain added before its DNS was ready gets one minutes after the DNS takes effect, with nobody pressing anything.

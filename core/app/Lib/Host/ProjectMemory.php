@@ -12,8 +12,11 @@ final class ProjectMemory
 {
     public const FIELD = 'memory_limit';
 
-    /** Docker refuses anything less: "Minimum memory limit allowed is 6MB". */
-    public const MIN_MB = 6;
+    /**
+     * A classic PHP project's account runs its web server, PHP-FPM and Redis in one container. Docker takes a limit
+     * down to 6 MB, but below 32 MB the account never serves its site (502 or 503); at 32 MB it serves a small page.
+     */
+    public const MIN_MB = 32;
 
     /**
      * Measured with a static site: the account's own Docker daemon was killed for memory at 112 MB
@@ -99,7 +102,7 @@ final class ProjectMemory
     {
         $why = $container
             ? 'The memory limit of a container project must be at least %d MB, the least its own Docker daemon runs a site with (%d MB requested).'
-            : 'The memory limit must be at least %d MB, the least Docker starts a container with (%d MB requested).';
+            : 'The memory limit must be at least %d MB, the least a PHP hosting account runs its web server, PHP-FPM and Redis with (%d MB requested).';
 
         return [
             'field' => self::FIELD,
