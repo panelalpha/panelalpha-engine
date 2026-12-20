@@ -140,6 +140,20 @@ class SystemSettingsHttpTest extends TestCase
         $this->assertNull(Setting::get('default_wildcard_domain'));
     }
 
+    /** Trimmed of dots it was empty, which cleared the saved base domain and answered 200. */
+    public function test_ssl_config_refuses_a_base_domain_made_of_dots_and_keeps_the_saved_one(): void
+    {
+        Setting::set('default_wildcard_domain', 'sites.example.com');
+
+        foreach (['.', '..', '...'] as $dots) {
+            $this->putJson('/api/system/ssl-config', ['sites_base_domain' => $dots])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.sites_base_domain.0', "{$dots} is not a hostname sites can be named under.");
+        }
+
+        $this->assertSame('sites.example.com', Setting::get('default_wildcard_domain'));
+    }
+
     public function test_an_engine_certificate_request_passes_its_flags_and_reports_the_served_certificate(): void
     {
         config(['app.url' => 'https://engine.example.test']);

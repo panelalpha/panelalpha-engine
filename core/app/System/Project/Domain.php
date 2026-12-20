@@ -157,7 +157,8 @@ class Domain implements IssuableDomain
 
     /**
      * Best-effort: a cleanup failure is logged so it cannot replace the error that caused it. A certificate the name
-     * carried in is kept, since this create did not make it.
+     * carried in is kept, since this create did not make it; the delete stops at the first step that fails, before the
+     * certificate this create wrote, so that certificate is removed on its own.
      */
     private function deleteAfterFailedCreate(bool $keepCertificate): void
     {
@@ -167,12 +168,28 @@ class Domain implements IssuableDomain
             Log::warning(
                 "Cleanup after failed domain create failed for {$this->model->domain}: ".$cleanup->getMessage()
             );
+            if (! $keepCertificate) {
+                $this->deleteCertificatesAfterFailedCreate();
+            }
         }
     }
 
+    private function deleteCertificatesAfterFailedCreate(): void
+    {
+        try {
+            $this->deleteCertificates();
+        } catch (\Throwable $cleanup) {
+            Log::warning("Cleanup after failed domain create could not remove the certificate of {$this->model->domain}: ".$cleanup->getMessage());
+        }
+    }
+
+    /** A change that loaded the row before a rename or delete removed it writes nothing back for the name. */
     public function rebuild(): void
     {
         VhostLock::run(function (): void {
+            if (! VhostLock::stillStored($this->model)) {
+                return;
+            }
             if ($this->model->sslEnabled() && ! $this->hasSslCertificate()) {
                 $this->generateCertificate();
             } elseif ($this->model->sslEnabled()) {
@@ -768,7 +785,25 @@ class Domain implements IssuableDomain
         ['cert' => $cert, 'ca' => $ca] = CertificateChain::inSigningOrder($cert, $ca);
         $this->putCertificate($cert, $key, $ca);
         $this->system()->exec(Privileged::files()->removeIfExists($this->certFile(self::ISSUED_MARK)));
+        $this->rememberInstalledFingerprint($cert);
         ProjectCertificate::remember($this->userModel());
+    }
+
+    /**
+     * A self-signed certificate that names PanelAlpha as its issuer, once installed, is the user's own and not the
+     * engine's: a removal takes it away and an alias change does not sign a new one over it.
+     */
+    private function rememberInstalledFingerprint(string $cert): void
+    {
+        if ($this->model->exists) {
+            $this->model->setDetails(['installed_certificate_sha256' => self::fingerprint($cert)]);
+            $this->model->save();
+        }
+    }
+
+    private static function fingerprint(string $certificate): string
+    {
+        return hash('sha256', trim($certificate));
     }
 
     /**
@@ -832,7 +867,10 @@ class Domain implements IssuableDomain
     /** @param  array<string, mixed>  $info  what {@see getSslCertificateInfo()} answers */
     private function isSelfSignedByTheEngine(array $info): bool
     {
-        return ($info['self_signed'] ?? false) === true && ($info['issuer_name'] ?? null) === self::SELF_SIGNED_ORGANISATION;
+        $installed = $this->model->getDetails()['installed_certificate_sha256'] ?? null;
+
+        return ($info['self_signed'] ?? false) === true && ($info['issuer_name'] ?? null) === self::SELF_SIGNED_ORGANISATION
+            && ! ($installed !== null && hash_equals($installed, self::fingerprint((string) ($info['certificate'] ?? ''))));
     }
 
     private function isTheServersCertificate(string $certificate): bool

@@ -2,10 +2,13 @@
 
 namespace App\Lib\Domains;
 
+use App\Exceptions\DockerErrorException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
+use App\Exceptions\WebserverConfigRejectedException;
 use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Integrations\Tunnels\TunnelManager;
+use App\Lib\Limits\CreateLock;
 use App\Lib\Project\ProjectDeleter;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Lib\Ssl\KeptCertificate;
@@ -15,6 +18,8 @@ use App\Models\Tunnel;
 use App\Models\User;
 use App\System;
 use App\System\Project\Domain as ProjectDomain;
+use App\System\Project\PhpHosting\PhpErrorLogConfig;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
@@ -36,9 +41,11 @@ final class MainDomainRename
     /**
      * Point the project's main domain at $newFqdn; the caller saves the user. A name given as `www.example.org` is the
      * name under it, as adding a domain makes it, and the same name in any case is left alone, so its vhost is not torn
-     * down and rebuilt for nothing.
+     * down and rebuilt for nothing. It holds the project's {@see DomainSetLock}, as a domain update, delete or PHP
+     * version change does: one that loaded the old row would otherwise write its vhost back after the rename removed it.
      *
-     * @throws ProblemException domain_taken, when another project took the name since it was validated
+     * @throws ProblemException domain_taken, when another project took the name since it was validated; 409
+     *                          domain_change_running while another change of the project's domains outlasts the wait
      * @throws ProjectBusyException while another rename of the project's main domain runs, or the project is being deleted
      */
     public static function apply(User $user, string $newFqdn): void
@@ -52,7 +59,7 @@ final class MainDomainRename
 
         try {
             ProjectDeleter::assertNotDeleting($user);
-            self::applyLocked($user, $newFqdn);
+            DomainSetLock::hold($user, static fn () => self::applyLocked($user, $newFqdn), self::LOCK_SECONDS);
         } finally {
             $lock->release();
         }
@@ -96,7 +103,7 @@ final class MainDomainRename
 
         $previous = $user->getOriginal('domain');
         $routing = self::routingOf($user, $oldFqdn);
-        self::claimName($user, $newFqdn);
+        self::claimNameUnderNamesLock($user, $requested, $newFqdn);
 
         try {
             self::moveDomain($user, $domain, $newDomain, $routing, $oldFqdn, $newFqdn);
@@ -111,6 +118,29 @@ final class MainDomainRename
         $user->setDetails(['domain' => self::allocationFor($newFqdn)]);
         if ($oldFqdn !== '') {
             KeptCertificate::keep($user, $oldFqdn);
+        }
+        PhpErrorLogConfig::followDomains($user);
+    }
+
+    /**
+     * The name checked again and claimed under the engine-wide names lock a domain create and an alias change take:
+     * one of them sent with this rename could otherwise pass its check before either write landed, and two projects
+     * would serve one name.
+     *
+     * @throws ProblemException domain_taken
+     */
+    private static function claimNameUnderNamesLock(User $user, string $requested, string $newFqdn): void
+    {
+        $wait = (int) config('limits.create_lock_wait_seconds', CreateLock::WAIT_SECONDS);
+        try {
+            NewDomain::holdNames($wait, static function () use ($user, $requested, $newFqdn): void {
+                if (($taken = self::takenName($user, $requested)) !== null) {
+                    throw ProblemException::one('domain', 'domain_taken', "{$taken} is already on this engine.");
+                }
+                self::claimName($user, $newFqdn);
+            });
+        } catch (LockTimeoutException) {
+            throw ProblemException::conflict('domain', 'create_in_progress', 'Another domain is being added on this server; try again.');
         }
     }
 
@@ -243,7 +273,8 @@ final class MainDomainRename
 
     /**
      * The reason a failed rename answers with, so the caller is not left with a bare 500.
-     * The cause is reported first: a validation answer never reaches the log.
+     * The cause is reported first: a validation answer never reaches the log. A webserver's own output names container
+     * paths and other sites' files, so a refused configuration stays in the log.
      */
     private static function renameFailed(string $newFqdn, \Throwable $cause): ProblemException
     {
@@ -252,10 +283,16 @@ final class MainDomainRename
         }
         report($cause);
 
+        $refused = $cause instanceof WebserverConfigRejectedException
+            || ($cause instanceof DockerErrorException && ! $cause->isContainerUnavailable());
+        $reason = $refused
+            ? 'the webserver refused the configuration, and the project keeps its old name. What it said is in the engine log.'
+            : $cause->getMessage();
+
         return ProblemException::one(
             'domain',
             'domain_rename_failed',
-            "Renaming the main domain to {$newFqdn} failed: {$cause->getMessage()}"
+            "Renaming the main domain to {$newFqdn} failed: {$reason}"
         );
     }
 
@@ -373,6 +410,12 @@ final class MainDomainRename
         if (self::isSameName($oldFqdn, $newFqdn)) {
             return null;
         }
+        if (str_starts_with(strtolower($newFqdn), 'www.')) {
+            return ['code' => 'invalid_domain', 'message' => "{$requested} still starts with www. once its www. is taken off: send the name without it."];
+        }
+        if (($loop = self::redirectLoop($domain, $requested, $newFqdn)) !== null) {
+            return $loop;
+        }
         $claim = HostDomain::claimRefusal((string) $user->username, $newFqdn);
         if ($claim !== null) {
             return $claim;
@@ -389,6 +432,32 @@ final class MainDomainRename
         }
 
         return self::tunnelRefusal($domain, $oldFqdn);
+    }
+
+    /**
+     * The renamed row keeps the old one's redirect, so a redirect to the new name or one of the names the row keeps
+     * would send every request back to itself.
+     *
+     * @return ?array{code: string, message: string}
+     */
+    private static function redirectLoop(?Domain $domain, string $requested, string $newFqdn): ?array
+    {
+        $url = $domain?->redirectEnabled() ? $domain->getRedirectUrl() : null;
+        $target = $url === null ? null : RedirectTarget::host($url);
+        if ($domain === null || $target === null) {
+            return null;
+        }
+        $kept = array_filter($domain->getAliases(), static fn (mixed $alias): bool => $alias != 'www.'.$domain->domain);
+        $names = [$newFqdn, ...(self::bringsWwwAlias($domain, $requested, $newFqdn) ? ['www.'.$newFqdn] : []), ...$kept];
+        if (! in_array($target, array_map(static fn (mixed $name): string => strtolower((string) $name), $names), true)) {
+            return null;
+        }
+
+        return [
+            'code' => 'redirect_loop',
+            'message' => "{$domain->domain} redirects to {$target}: under that name every request would be redirected to "
+                .'itself again. Change or turn off the redirect first.',
+        ];
     }
 
     /**
@@ -576,7 +645,8 @@ final class MainDomainRename
     /**
      * The main domain under its new name: the old one's settings, with its
      * `www.` alias following the name and every other alias kept. A `www.` name is the
-     * name under it, with the `www.` one kept as an alias.
+     * name under it, with the `www.` one kept as an alias. A rename to one of the row's own aliases makes it the name,
+     * so it is no longer an alias of itself.
      */
     public static function replacement(Domain $domain, string $newFqdn): Domain
     {
@@ -590,7 +660,8 @@ final class MainDomainRename
         foreach ($ownAliases as $alias) {
             self::carryName($domain, $newDomain, (string) $alias);
         }
-        $newDomain->setDetails(['aliases' => array_values(array_unique($newDomain->getAliases()))]);
+        $aliases = array_filter($newDomain->getAliases(), static fn (mixed $alias): bool => strcasecmp((string) $alias, $newFqdn) !== 0);
+        $newDomain->setDetails(['aliases' => array_values(array_unique($aliases))]);
 
         return $newDomain;
     }

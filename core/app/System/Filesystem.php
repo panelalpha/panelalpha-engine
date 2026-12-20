@@ -477,6 +477,26 @@ class Filesystem
         return [rtrim($lines[0], '/'), $lines[1]];
     }
 
+    /**
+     * $home and $path with every symlink and `..` resolved; false when one resolves out of the account homes, which the
+     * broker refuses to resolve; null when they could not be read (one is missing).
+     *
+     * @return array{0: string, 1: string}|false|null
+     */
+    public function existingRealPaths(string $home, string $path): array|false|null
+    {
+        $resolved = $this->system->runProcess(Privileged::files()->existingRealPaths($home, $path));
+        if ($resolved->getExitCode() === Privileged::REFUSED) {
+            return false;
+        }
+        $lines = preg_split('/\R/', trim($resolved->getOutput())) ?: [];
+        if ($resolved->getExitCode() !== 0 || count($lines) !== 2 || $lines[0] === '' || $lines[1] === '') {
+            return null;
+        }
+
+        return [rtrim($lines[0], '/'), rtrim($lines[1], '/')];
+    }
+
     private function accountHomeOf(string $path): string
     {
         $homes = rtrim($this->homesDir(), '/');

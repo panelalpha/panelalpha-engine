@@ -272,6 +272,17 @@ class DomainAddressChangeTest extends TestCase
         $this->assertSame([], $this->portChanges);
     }
 
+    /** The integer rule takes "443"; compared as sent it was not the main port, and the list was refused as removing it. */
+    public function test_ports_sent_as_numeric_strings_count_as_the_numbers(): void
+    {
+        $user = $this->project('blog', deployed: true, template: 'wordpress');
+        $main = $user->getMainDomain();
+        $change = $this->change(new HttpsPortsChange(Mockery::mock(System::class), new PublicRoutingGrants));
+
+        $this->assertNull($change->apply($user, $main, ['https_ports' => ['443']]));
+        $this->assertRefused(HttpsPorts::PORTS_KEY, 'https_ports_container_only', fn () => $change->apply($user, $main, ['https_ports' => ['443', '43000']]));
+    }
+
     public function test_the_ports_a_domain_already_has_sent_back_change_nothing_on_any_project(): void
     {
         $user = $this->project('blog', deployed: true, template: 'wordpress');

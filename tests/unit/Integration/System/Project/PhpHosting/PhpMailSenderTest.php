@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\PhpHosting;
 
+use App\Models\Domain;
 use App\Models\User;
 use App\System;
 use App\System\Project as ProjectAggregate;
@@ -119,6 +120,39 @@ class PhpMailSenderTest extends TestCase
         $this->assertSame("account default\nfrom no-reply@new.example\n", file_get_contents($msmtprc));
     }
 
+    /**
+     * A new project's main domain is its generated name under panelalpha.direct, which the relay refuses as a sender, so
+     * mail() without a sender failed with 550 on every new project.
+     */
+    public function test_a_main_domain_under_a_shared_zone_sends_from_another_of_the_projects_names(): void
+    {
+        $msmtprc = $this->msmtprc("account default\nfrom no-reply@localhost\n");
+        $user = $this->makeUser('alice', ['template' => 'default']);
+        $this->makeMainDomain($user, 'alice.host.panelalpha.direct');
+
+        (new PhpErrorLogConfig())->apply($this->project($user));
+        $this->assertSame("account default\nfrom no-reply@alice.host.panelalpha.direct\n", file_get_contents($msmtprc), 'nothing better yet');
+
+        Domain::create(['user_id' => $user->id, 'domain' => 'own.example', 'type' => 'addon', 'details' => []]);
+        (new PhpErrorLogConfig())->apply($this->project($user));
+
+        $this->assertSame("account default\nfrom no-reply@own.example\n", file_get_contents($msmtprc));
+    }
+
+    /** The sender was written only at creation and by a PHP config refresh, so a rename or main switch left the old one. */
+    public function test_the_sender_follows_the_projects_domains_when_they_change(): void
+    {
+        $msmtprc = $this->msmtprc("account default\nfrom no-reply@old.example\n");
+        $user = $this->makeUser('alice', ['template' => 'default']);
+        $domain = $this->makeMainDomain($user, 'old.example');
+        $this->project($user);
+        $domain->update(['domain' => 'renamed.example']);
+
+        PhpErrorLogConfig::followDomains($user);
+
+        $this->assertSame("account default\nfrom no-reply@renamed.example\n", file_get_contents($msmtprc));
+    }
+
     public function test_a_sender_the_engine_did_not_write_is_kept(): void
     {
         $msmtprc = $this->msmtprc("account default\nfrom postmaster@relay.example\n");
@@ -217,6 +251,7 @@ class PhpMailSenderTest extends TestCase
             }
         };
 
+        $this->app->instance(System::class, $system);
         $project = (new ProjectAggregate($system, $user))->runtime();
         $this->assertInstanceOf(PhpHosting::class, $project);
 

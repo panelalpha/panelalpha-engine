@@ -155,6 +155,8 @@ ACCOUNT_COMMANDS = {
         lambda key, cert, subject, domain, aliases: [
             'openssl', 'req', '-x509', '-newkey', 'rsa:4096', '-keyout', key, '-out', cert, '-sha256', '-days', '365',
             '-nodes', '-subj', subject, '-addext', 'subjectAltName=' + ','.join('DNS:' + n for n in [domain, *aliases]),
+            # OpenSSL 3 marks a self-signed certificate CA:TRUE, and Apache warns about a CA as server certificate.
+            '-addext', 'basicConstraints=critical,CA:FALSE',
         ],
     ),
 }

@@ -198,6 +198,12 @@ class ConfigureSettingsTest extends TestCase
         $this->assertNull(EngineAddressSettings::badName('panel.example.com'));
         $this->assertNotNull(EngineAddressSettings::badName('localhost'));
         $this->assertNotNull(EngineAddressSettings::badName('-bad.example.com'));
+        // New projects were named under an address taken for a name.
+        $this->assertNotNull(EngineAddressSettings::badName(TestNetwork::public(7)));
+        $this->assertNotNull(EngineAddressSettings::badName(TestNetwork::ANY));
+        $this->assertNotNull(EngineAddressSettings::badName(TestNetwork::METADATA));
+        $this->assertNotNull(EngineAddressSettings::badName('panel.123'));
+        $this->assertNull(EngineAddressSettings::badName('1.example.com'));
         $this->assertNull(EngineAddressSettings::badUrl('https://panel.example.com:2011'));
         $this->assertNotNull(EngineAddressSettings::badUrl('panel.example.com'));
         $this->assertNotNull(EngineAddressSettings::unreachableUrl('https://'.TestNetwork::LOOPBACK.':2011'));

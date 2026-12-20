@@ -397,6 +397,16 @@ class SwappedAfterTheCheckTest(support.Tree):
         self.assertEqual((permissions(key), permissions(cert)), (0o600, 0o644))
         self.assertEqual(public_key('pkey', key), public_key('x509', cert))
 
+    def test_a_self_signed_certificate_is_a_server_certificate_not_a_ca(self):
+        # OpenSSL 3 marks it CA:TRUE by default, and Apache logs AH01906 for it on every reload.
+        directory = self.directory('engine', 'users/u/ssl-certs')
+        key, cert = os.path.join(directory, 'a.test.key'), os.path.join(directory, 'a.test.crt')
+        _, result = self.self_sign(key, cert)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = subprocess.run(['openssl', 'x509', '-in', cert, '-noout', '-text'], capture_output=True, check=True).stdout
+        self.assertIn(b'CA:FALSE', text)
+        self.assertNotIn(b'CA:TRUE', text)
+
     def test_a_key_or_certificate_is_never_written_through_a_link_planted_at_its_name(self):
         directory = self.directory('engine', 'users/u/ssl-certs')
         for existing in (False, True):

@@ -2,9 +2,15 @@
 
 namespace App\System\Project\PhpHosting;
 
+use App\Lib\Domains\DomainPlan;
 use App\Lib\Project\PhpErrorLog;
+use App\Models\Domain;
+use App\Models\User;
 use App\System\Privileged;
 use App\System\Project\PhpHosting;
+use App\System\Project\Settings;
+use App\System\Services\Exim;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Makes every installed PHP version of an existing project log into its own `log/php`, as new projects' templates do,
@@ -174,13 +180,30 @@ final class PhpErrorLogConfig
     }
 
     /**
+     * The default sender again, after the project's domains changed: a rename, a main domain switch, or a domain added
+     * or removed. Best-effort: the change itself is done, so a failure is only logged.
+     */
+    public static function followDomains(User $user): void
+    {
+        try {
+            $project = $user->project();
+            $runtime = $project->runtime();
+            if ($runtime instanceof PhpHosting) {
+                (new self)->setMsmtpDefaultSender($runtime, $project->projectDirPath().'/'.self::MSMTPRC);
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Could not update the default mail sender of {$user->username}: ".$e->getMessage());
+        }
+    }
+
+    /**
      * Mail that names no sender leaves as msmtprc's `from`, which the templates ship as no-reply@localhost, a sender the
      * relay refuses. The project's main domain says whose mail it is. Only an address the engine wrote is replaced.
      * Rewritten in place, as above.
      */
     private function setMsmtpDefaultSender(PhpHosting $project, string $path): void
     {
-        $domain = self::mainDomain($project);
+        $domain = self::senderDomain($project);
         if ($domain === null || ! is_file($path)) {
             return;
         }
@@ -194,16 +217,38 @@ final class PhpErrorLogConfig
         }
     }
 
-    /** An account not saved yet has no domains to read. */
-    private static function mainDomain(PhpHosting $project): ?string
+    /**
+     * The main domain, unless it is a name under PanelAlpha's shared zones, which the relay refuses as a sender
+     * ({@see Exim::senderAcl()}): then the first of the project's other domains, aliases and extra sender domains the
+     * relay takes. A project with none keeps its main domain. An account not saved yet has no domains to read.
+     */
+    private static function senderDomain(PhpHosting $project): ?string
     {
         $user = $project->userModel();
         if (! $user->exists) {
             return null;
         }
-        $domain = strtolower(trim((string) $user->getMainDomain()?->domain));
+        $main = $user->getMainDomain();
+        $names = [(string) $main?->domain, ...($main?->getAliases() ?? [])];
+        foreach ($user->domains()->getQuery()->orderBy('id')->get() as $domain) {
+            /** @var Domain $domain */
+            $names = [...$names, (string) $domain->domain, ...$domain->getAliases()];
+        }
+        $names = [...$names, ...Settings::mailSenderDomainsExtraOf($user)];
 
-        return preg_match('/\A[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\z/', $domain) === 1 ? $domain : null;
+        $first = null;
+        foreach ($names as $name) {
+            $name = strtolower(trim((string) $name));
+            if (preg_match('/\A[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\z/', $name) !== 1) {
+                continue;
+            }
+            $first ??= $name;
+            if (! DomainPlan::isSharedZone($name)) {
+                return $name;
+            }
+        }
+
+        return $first;
     }
 
     /**

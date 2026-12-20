@@ -199,13 +199,14 @@ class EnsureTokenMayUseApi
 
     /**
      * A domain that belongs to a project in scope. A domain outside every
-     * scoped project, or one that does not exist, is outside the token.
+     * scoped project, or one that does not exist, is outside the token. Found by alias too, as the domain controllers
+     * find it: an alias of the project's own domain is inside its scope.
      *
      * @param  array<int, string>  $scope
      */
     private function domainRefusal(array $scope, string $domain, ?string $operation): ?string
     {
-        $username = Domain::findByName($domain)?->user?->username;
+        $username = Domain::findByNameOrAlias($domain)?->user?->username;
 
         return TokenAbilities::scopeNames($scope, $username) ? null : $this->outsideScope($scope, $operation);
     }

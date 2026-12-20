@@ -33,7 +33,8 @@ class DomainAddressChange
     ) {}
 
     /**
-     * The redeploy's task, when one was queued. The caller holds the project's {@see DomainSetLock}.
+     * The redeploy's task, when one was queued. The caller holds the project's {@see DomainSetLock}. Ports are compared
+     * as numbers: the request's integer rule takes "443" too.
      *
      * @param  array{main?: bool, https_ports?: list<int>, https_port?: int}  $params
      *
@@ -48,8 +49,8 @@ class DomainAddressChange
         }
         $makeMain = ($params['main'] ?? false) === true && $domain->type !== 'main';
         $mainBefore = HttpsPorts::main($domain);
-        $ports = array_values(array_unique($params[HttpsPorts::PORTS_KEY] ?? HttpsPorts::of($domain)));
-        $main = $params[HttpsPorts::MAIN_KEY] ?? $mainBefore;
+        $ports = array_values(array_unique(array_map('intval', $params[HttpsPorts::PORTS_KEY] ?? HttpsPorts::of($domain))));
+        $main = (int) ($params[HttpsPorts::MAIN_KEY] ?? $mainBefore);
         // A client that sends back the ports the domain has asks for nothing, on any project.
         $portsAsked = (array_key_exists(HttpsPorts::PORTS_KEY, $params) || array_key_exists(HttpsPorts::MAIN_KEY, $params))
             && ! self::portsUnchanged($domain, $ports, (int) $main);

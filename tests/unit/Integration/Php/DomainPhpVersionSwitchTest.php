@@ -2,7 +2,9 @@
 
 namespace Tests\Integration\Php;
 
+use App\Exceptions\ProblemException;
 use App\Lib\Domains\DomainPhpVersion;
+use App\Lib\Domains\DomainSetLock;
 use App\Models\Domain;
 use App\Models\User;
 use App\System;
@@ -132,6 +134,50 @@ class DomainPhpVersionSwitchTest extends TestCase
         ], $this->system->journal, 'the old version is written back and what was started for the new one is stopped');
         $this->assertSame('8.3', $this->storedVersion('a.example'));
         $this->assertLockFree();
+    }
+
+    /**
+     * A main domain rename replaced the row while the change waited: the change saved the old row and rebuilt its vhost
+     * after the rename, answered 204, and the renamed domain kept its old version.
+     */
+    public function test_a_change_of_a_row_renamed_away_meanwhile_is_refused_and_writes_nothing(): void
+    {
+        $this->account();
+        $domain = $this->domain('a.example', '8.3');
+        Domain::query()->whereKey($domain->id)->delete();
+
+        try {
+            (new DomainPhpVersion())->set($domain, '8.2');
+            $this->fail('The change was not refused.');
+        } catch (ProblemException $e) {
+            $this->assertSame(409, $e->status);
+            $this->assertSame(DomainPhpVersion::DOMAIN_CHANGED, $e->problems[0]['code']);
+        }
+
+        $this->assertSame([], $this->system->journal);
+        $this->assertLockFree();
+    }
+
+    /** It waits for a rename or delete of the project's domains, which take the same lock. */
+    public function test_a_change_waits_for_another_change_of_the_projects_domains(): void
+    {
+        config(['limits.create_lock_wait_seconds' => 0]);
+        $user = $this->account();
+        $domain = $this->domain('a.example', '8.3');
+        $running = Cache::lock(DomainSetLock::key($user), 30);
+        $this->assertTrue($running->get());
+
+        try {
+            (new DomainPhpVersion())->set($domain, '8.2');
+            $this->fail('The change did not wait.');
+        } catch (ProblemException $e) {
+            $this->assertSame(DomainSetLock::CODE, $e->problems[0]['code']);
+        } finally {
+            $running->release();
+        }
+
+        $this->assertSame([], $this->system->journal);
+        $this->assertSame('8.3', $this->storedVersion('a.example'));
     }
 
     private function storedVersion(string $name): ?string

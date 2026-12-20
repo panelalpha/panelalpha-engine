@@ -152,7 +152,8 @@ class EngineAddressSettings
 
     /**
      * Why $name cannot be the certificate name, or null when it can; empty is the default. Strict about the shape:
-     * two labels at least, letters, digits and hyphens, no leading or trailing dot.
+     * two labels at least, letters, digits and hyphens, no leading or trailing dot, and not an address: the pattern
+     * takes all-digit labels.
      */
     public static function badName(string $name): ?string
     {
@@ -162,6 +163,10 @@ class EngineAddressSettings
 
         if (! str_contains($name, '.')) {
             return 'A certificate name is a full hostname, like panel.example.com.';
+        }
+
+        if (filter_var($name, FILTER_VALIDATE_IP) !== false || ctype_digit((string) substr((string) strrchr($name, '.'), 1))) {
+            return 'That is an address, not a hostname: give a name that points at this server, like panel.example.com.';
         }
 
         return preg_match(self::HOSTNAME, $name) === 1

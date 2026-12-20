@@ -89,6 +89,17 @@ class HttpsPortsChangeTest extends TestCase
         $this->assertSame('https_ports_invalid', $this->change()->refusal($domain, [70000], 70000)['code'] ?? null);
     }
 
+    /** A project's proxy rule listens on 1024 or above; a grant of ports let a domain take 25 or 110 on the host. */
+    public function test_a_privileged_port_is_refused_even_with_the_operators_permission(): void
+    {
+        $this->allowPorts('shop');
+        $domain = $this->domain('shop');
+
+        $this->assertSame('https_port_privileged', $this->change()->refusal($domain, [443, 25], 443)['code'] ?? null);
+        $this->assertSame('https_port_privileged', $this->change()->refusal($domain, [443, 1023], 443)['code'] ?? null);
+        $this->assertNotSame('https_port_privileged', $this->change()->refusal($domain, [443, 1024], 443)['code'] ?? null);
+    }
+
     public function test_a_port_a_proxy_rule_or_the_host_holds_is_refused(): void
     {
         $this->allowPorts('shop');

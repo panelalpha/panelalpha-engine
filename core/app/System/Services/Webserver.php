@@ -456,18 +456,26 @@ class Webserver implements WebserverInterface
      * proxy on the extra HTTPS ports) answers ACME and terminates TLS; a shared PHP server behind the front does
      * neither, so it is neither rendered nor restarted here. On (Open)LiteSpeed that restart takes seconds, and an
      * issuance publishes three times, which outruns the panel's 30-second wait for the engine.
+     *
+     * Under {@see VhostLock}, as the other vhost writers: an order that loaded the domain before a rename or delete
+     * removed its row writes no vhost back for the old name.
      */
     public function publishCertificate(Domain $domain): void
     {
-        $front = $this->driver();
-        $front->rebuildDomainConfig($domain);
-        $front->reload();
-        // Behind an edge, the internal proxy still terminates TLS on the extra HTTPS ports (8443 and its siblings).
-        $internal = $this->internalProxyDriver();
-        if ($internal !== null) {
-            $internal->rebuildDomainConfig($domain);
-            $this->reloadPhpServer($internal);
-        }
+        VhostLock::run(function () use ($domain): void {
+            if (! VhostLock::stillStored($domain)) {
+                return;
+            }
+            $front = $this->driver();
+            $front->rebuildDomainConfig($domain);
+            $front->reload();
+            // Behind an edge, the internal proxy still terminates TLS on the extra HTTPS ports (8443 and its siblings).
+            $internal = $this->internalProxyDriver();
+            if ($internal !== null) {
+                $internal->rebuildDomainConfig($domain);
+                $this->reloadPhpServer($internal);
+            }
+        });
     }
 
     /**

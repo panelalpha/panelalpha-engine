@@ -21,6 +21,20 @@ final class TestCertificates
     }
 
     /**
+     * A self-signed leaf whose subject, and so its issuer, names $organisation.
+     *
+     * @param  list<string>  $names
+     * @return array{cert: string, key: string}
+     */
+    public static function selfSignedAs(array $names, string $organisation): array
+    {
+        $key = self::key();
+        $cert = self::sign($names, $key, null, $key, 30, subject: ['organizationName' => $organisation]);
+
+        return ['cert' => $cert, 'key' => self::export($key)];
+    }
+
+    /**
      * @return array{cert: string, key: \OpenSSLAsymmetricKey}
      */
     public static function authority(string $name = 'Throwaway Test Root'): array
@@ -89,13 +103,14 @@ final class TestCertificates
 
     /**
      * @param  list<string>  $names
+     * @param  array<string, string>  $subject  more of the subject than its common name
      */
-    private static function sign(array $names, \OpenSSLAsymmetricKey $key, ?string $issuer, \OpenSSLAsymmetricKey $issuerKey, int $days, string $digest = 'sha256'): string
+    private static function sign(array $names, \OpenSSLAsymmetricKey $key, ?string $issuer, \OpenSSLAsymmetricKey $issuerKey, int $days, string $digest = 'sha256', array $subject = []): string
     {
         $config = self::configWithNames($names);
         try {
             $options = ['digest_alg' => $digest, 'config' => $config, 'x509_extensions' => 'leaf'];
-            $csr = openssl_csr_new(['commonName' => $names[0]], $key, $options);
+            $csr = openssl_csr_new($subject + ['commonName' => $names[0]], $key, $options);
             $cert = openssl_csr_sign($csr, $issuer, $issuerKey, $days, $options, random_int(1, PHP_INT_MAX));
             openssl_x509_export($cert, $pem);
         } finally {

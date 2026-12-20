@@ -31,13 +31,20 @@ class DomainPhpVersion
 
     public const string CONFLICT = 'Another PHP version change is still running for this project; try again when it has finished.';
 
+    /** The code for a domain renamed or deleted while the change waited for the project's domain lock. */
+    public const string DOMAIN_CHANGED = 'domain_changed';
+
     /**
-     * The webserver reload reports nothing back; reloadWebserver() logs a pending one.
+     * The webserver reload reports nothing back; reloadWebserver() logs a pending one. The change runs under the
+     * project's {@see DomainSetLock}, as a main domain rename and a domain delete do: a change that loaded the old row
+     * would save it after the rename replaced it, and write its vhost back.
      *
      * @throws \RuntimeException when the new version's handler does not start; the domain stays on its old version
      * @throws ValidationException when the version is not installed or the project is not PHP hosting
      * @throws ConflictHttpException (409) while another change of the same account runs
-     * @throws ProblemException (409 webserver_switching) while the PHP webserver is being switched
+     * @throws ProblemException (409 webserver_switching) while the PHP webserver is being switched; (409 domain_changed) when
+     *                          the domain was renamed or deleted meanwhile; (409 domain_change_running) while another
+     *                          change of the project's domains outlasts the wait
      */
     public function set(Domain $domain, string $version): void
     {
@@ -54,23 +61,35 @@ class DomainPhpVersion
         }
 
         try {
-            $previous = $domain->getDetails()['php_version'] ?? null;
-            $domain->setPhpVersion($version);
-            $domain->save();
-            $project = $domain->getUser()->project();
-            $project->syncPhpHandlersScripts();
-            $this->startNewHandler($project, $domain, $previous, $version);
-
-            // Only once the new handler serves are the vhosts pointed at it, and only once the webserver has loaded
-            // them is the old one stopped, after the requests it is serving.
-            $domain->projectDomain()->rebuild();
-            $this->pointPhpCli($domain);
-            $system->reloadWebserver();
-            $project->retireServices();
-            $this->stopLeftoverHandler($project, $domain, $previous, $version);
+            DomainSetLock::hold($domain->getUser(), function () use ($system, $domain, $version): void {
+                if (! Domain::query()->whereKey($domain->getKey())->exists()) {
+                    throw ProblemException::conflict('domain', self::DOMAIN_CHANGED, "{$domain->domain} was renamed or "
+                        .'deleted while this change waited, so its PHP version was not changed. Read the domains again.');
+                }
+                $domain->refresh();
+                $this->setHeld($system, $domain, $version);
+            });
         } finally {
             $lock->release();
         }
+    }
+
+    private function setHeld(System $system, Domain $domain, string $version): void
+    {
+        $previous = $domain->getDetails()['php_version'] ?? null;
+        $domain->setPhpVersion($version);
+        $domain->save();
+        $project = $domain->getUser()->project();
+        $project->syncPhpHandlersScripts();
+        $this->startNewHandler($project, $domain, $previous, $version);
+
+        // Only once the new handler serves are the vhosts pointed at it, and only once the webserver has loaded
+        // them is the old one stopped, after the requests it is serving.
+        $domain->projectDomain()->rebuild();
+        $this->pointPhpCli($domain);
+        $system->reloadWebserver();
+        $project->retireServices();
+        $this->stopLeftoverHandler($project, $domain, $previous, $version);
     }
 
     /**

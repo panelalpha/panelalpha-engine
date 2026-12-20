@@ -259,6 +259,24 @@ class DomainSslResetTest extends TestCase
         $this->assertSame($expected, $this->blocksIn('crt'), 'the certificate field keeps all three, in order');
     }
 
+    /**
+     * A certificate somebody installed is theirs whatever its issuer says: one self-signed as "PanelAlpha" read as the
+     * engine's own, so a removal answered 200 and left it in place.
+     */
+    public function test_an_installed_certificate_that_names_panelalpha_as_its_issuer_is_still_removed(): void
+    {
+        $this->project();
+        $own = TestCertificates::selfSignedAs([self::DOMAIN], 'PanelAlpha');
+        $this->putJson('/api/projects/alice/domains/'.self::DOMAIN.'/install-ssl-cert', $own)->assertOk();
+        $this->assertSame('PanelAlpha', CertificateFacts::fromPem((string) file_get_contents($this->certFile('crt')))['issuer_name'] ?? null);
+        $this->expectHostReload();
+
+        $this->deleteJson(self::URL)->assertOk();
+
+        $this->assertNotSame(trim($own['cert']), trim((string) file_get_contents($this->certFile('crt'))), 'the installed certificate is gone');
+        $this->assertNotSame(trim($own['key']), trim((string) file_get_contents($this->certFile('key'))));
+    }
+
     public function test_a_ca_bundle_sent_root_first_is_installed_in_signing_order(): void
     {
         $this->project();

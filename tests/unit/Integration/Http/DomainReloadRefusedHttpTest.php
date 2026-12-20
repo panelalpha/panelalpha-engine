@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Http;
 
+use App\Exceptions\DockerErrorException;
 use App\Exceptions\WebserverConfigRejectedException;
 use App\Http\Middleware\Authenticate;
 use App\Integrations\Statistics\Statistics;
@@ -31,6 +32,9 @@ class DomainReloadRefusedHttpTest extends TestCase
     private ArrayObject $calls;
 
     private bool $refuse = true;
+
+    /** Thrown once by the next domain render, as the project's own webserver failing it would. */
+    private ?\Throwable $renderFails = null;
 
     protected function setUp(): void
     {
@@ -94,6 +98,31 @@ class DomainReloadRefusedHttpTest extends TestCase
         $this->assertNull(Domain::query()->where('domain', 'second.test')->first());
     }
 
+    public function test_an_alias_change_the_projects_own_webserver_refuses_is_put_back_and_answers_without_its_output(): void
+    {
+        $this->refuse = false;
+        $shop = $this->site('alice', 'shop.test', ['aliases' => ['old.shop.test']]);
+        $this->renderFails = new DockerErrorException('AH00526: Syntax error on line 3 of /etc/apache2/sites-enabled/shop.test.conf');
+
+        $response = $this->putJson('/api/projects/alice/domains/shop.test', ['aliases' => ['new.shop.test']])
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', WebserverConfigRejectedException::CODE);
+
+        $this->assertStringNotContainsString('AH00526', (string) $response->getContent());
+        $this->assertSame(['old.shop.test'], $shop->fresh()?->getAliases());
+    }
+
+    public function test_a_change_while_the_projects_container_is_not_running_says_so(): void
+    {
+        $this->refuse = false;
+        $this->site('alice', 'shop.test', ['aliases' => ['old.shop.test']]);
+        $this->renderFails = new DockerErrorException('Error response from daemon: container alice is not running');
+
+        $this->putJson('/api/projects/alice/domains/shop.test', ['aliases' => ['new.shop.test']])
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'container alice is not running');
+    }
+
     public function test_a_change_the_webserver_accepts_is_acknowledged(): void
     {
         $this->refuse = false;
@@ -124,12 +153,20 @@ class DomainReloadRefusedHttpTest extends TestCase
     {
         $calls = $this->calls;
         $refuse = fn (): bool => $this->refuse;
+        $renderFails = function (): void {
+            $failure = $this->renderFails;
+            $this->renderFails = null;
+            if ($failure !== null) {
+                throw $failure;
+            }
+        };
         $driver = $this->createStub(WebserverInterface::class);
         $driver->method('addDomain')->willReturnCallback(static function (Domain $domain) use ($calls): void {
             $calls[] = "add {$domain->domain}";
         });
-        $driver->method('rebuildDomainConfig')->willReturnCallback(static function (Domain $domain) use ($calls): void {
+        $driver->method('rebuildDomainConfig')->willReturnCallback(static function (Domain $domain) use ($calls, $renderFails): void {
             $calls[] = "rebuild {$domain->domain}";
+            $renderFails();
         });
         $driver->method('deleteDomainConfig')->willReturnCallback(static function (string $name) use ($calls): void {
             $calls[] = "delete {$name}";

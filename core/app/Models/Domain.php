@@ -25,6 +25,7 @@ use Illuminate\Support\Carbon;
  *   is_example_domain?: bool,
  *   https_ports?: list<int>,
  *   https_port?: int,
+ *   installed_certificate_sha256?: string,
  * }
  *
  * @property int $id

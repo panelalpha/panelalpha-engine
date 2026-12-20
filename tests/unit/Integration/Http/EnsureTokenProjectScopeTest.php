@@ -52,6 +52,20 @@ class EnsureTokenProjectScopeTest extends TestCase
         ));
     }
 
+    /** The controllers find a domain by alias too; the scope check found main names only and refused the project's own alias. */
+    public function test_a_scoped_token_may_use_an_alias_of_its_own_domain(): void
+    {
+        $main = $this->makeMainDomain($this->makeUser('alice'), 'alice.example.test');
+        $main->setDetails(['aliases' => ['al.example.test']]);
+        $main->save();
+        $this->makeMainDomain($this->makeUser('bob'), 'bob.example.test');
+        $abilities = TokenAbilities::build(api: true, mcp: false, projects: ['alice']);
+
+        $this->assertSame(200, $this->through($abilities, 'api/domains/{domain}', ['domain' => 'al.example.test']));
+        $this->assertSame(200, $this->through($abilities, 'api/domains/{domain}/http-acme-challenges', ['domain' => 'al.example.test']));
+        $this->assertSame(403, $this->through(TokenAbilities::build(api: true, mcp: false, projects: ['bob']), 'api/domains/{domain}', ['domain' => 'al.example.test']));
+    }
+
     public function test_a_scoped_token_is_refused_a_domain_no_project_owns(): void
     {
         $this->makeUser('alice');

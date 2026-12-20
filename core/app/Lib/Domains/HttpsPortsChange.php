@@ -110,7 +110,11 @@ class HttpsPortsChange
         $this->system->reloadWebserver();
     }
 
-    /** @return ?array{0: string, 1: string} */
+    /**
+     * As for a project's proxy rule, a grant of ports does not hand a project a privileged host port.
+     *
+     * @return ?array{0: string, 1: string}
+     */
     private function portRefusal(User $user, int $port): ?array
     {
         if ($port === HttpsPorts::DEFAULT) {
@@ -121,6 +125,10 @@ class HttpsPortsChange
         }
         if (in_array($port, ProxyListenPort::RESERVED, true)) {
             return ['https_port_reserved', "Port {$port} is reserved by the engine."];
+        }
+        if ($port < ProxyListenPort::FIRST_PROJECT_PORT) {
+            return ['https_port_privileged', "Port {$port} is a privileged port; a project's HTTPS ports other than 443 are "
+                .ProxyListenPort::FIRST_PROJECT_PORT.' or above.'];
         }
         if (! $this->grants->allows($user->username, PublicRoutingGrants::PORTS)) {
             return [self::NOT_ALLOWED, 'The operator has not allowed this project HTTPS ports other than 443.'];

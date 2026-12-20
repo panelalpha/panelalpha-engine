@@ -8,6 +8,7 @@ use App\Lib\Project\PublicRouting\HostDomain;
 use App\Models\Domain;
 use App\Models\ProxyRule;
 use App\Models\User;
+use App\System\Project\PhpHosting\PhpErrorLogConfig;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -66,6 +67,7 @@ final class MainDomainSwitch
             $user->save();
         });
         self::routeToApp($user, $domain);
+        PhpErrorLogConfig::followDomains($user);
     }
 
     /**

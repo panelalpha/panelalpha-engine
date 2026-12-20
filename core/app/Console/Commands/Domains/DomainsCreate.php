@@ -256,8 +256,10 @@ class DomainsCreate extends Command
 
         return match ($kind) {
             NewDomain::INVALID_DOMAIN => "Invalid domain name '{$name}'.",
+            NewDomain::WWW_TWICE => "Domain '{$name}' still starts with www. once its www. is taken off: give the name without it.",
             NewDomain::DOMAIN_EXISTS => "Domain '{$name}' already exists.",
             NewDomain::INVALID_ALIAS => "Invalid alias '{$name}'.",
+            NewDomain::SELF_ALIAS => "Alias '{$name}' is the domain itself.",
             NewDomain::ALIAS_EXISTS => "Alias '{$name}' already exists.",
         };
     }
