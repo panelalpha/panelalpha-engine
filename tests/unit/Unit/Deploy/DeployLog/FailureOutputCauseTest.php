@@ -342,4 +342,69 @@ OUT;
         $this->assertStringContainsString('`RUN npm install -g corepack` before `corepack enable`', $match['message']);
         $this->assertStringNotContainsString('panelalpha.yaml', $match['message']);
     }
+
+    /**
+     * github.com/vmdiff/vmdiff-prototype, Engine 2.5.3 (same group, fingerprint 871cd9cc): a `frontend` stage FROM
+     * node:lts-alpine next to a Python stage. Alpine's busybox words the miss `/bin/sh: line 0: yarn: not found`, and the
+     * stage's floating Alpine tag has to be named as one that moved to Node 26.
+     */
+    public function test_yarn_missing_in_an_alpine_node_stage_is_explained_from_busybox_wording(): void
+    {
+        $output = <<<'OUT'
+#5 [stage-1 1/9] FROM docker.io/library/python:3.8-slim@sha256:0123abcd
+#7 [frontend 1/5] FROM docker.io/library/node:lts-alpine@sha256:4567ef01
+#7 DONE 3.1s
+#10 [frontend 4/5] RUN yarn install --production
+#10 0.533 /bin/sh: line 0: yarn: not found
+#10 ERROR: process "/bin/sh -c yarn install --production" did not complete successfully: exit code: 127
+------
+ > [frontend 4/5] RUN yarn install --production:
+0.533 /bin/sh: line 0: yarn: not found
+------
+Dockerfile:5
+--------------------
+   5 | >>> RUN yarn install --production
+--------------------
+failed to solve: process "/bin/sh -c yarn install --production" did not complete successfully: exit code: 127
+OUT;
+
+        $match = DeployFailureExplainer::match(FailureOutput::select($output), $output);
+
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringStartsWith("The project's Dockerfile runs `yarn` in a stage built FROM node:lts-alpine", $match['message']);
+        $this->assertStringContainsString('no longer ship yarn since Node 26, and the `lts-alpine` tag now points at such a release', $match['message']);
+        $this->assertStringNotContainsString('panelalpha.yaml', $match['message']);
+    }
+
+    /**
+     * github.com/qfdk/EasyDockerWeb, Engine 2.5.3 (same group, fingerprint 653d9e98): a single unnamed stage FROM
+     * node:lts-alpine runs `apk add … && corepack enable`. The step header carries no stage name (`[4/7]`).
+     */
+    public function test_corepack_missing_in_an_unnamed_alpine_stage_names_its_from_line(): void
+    {
+        $output = <<<'OUT'
+#5 [1/7] FROM docker.io/library/node:lts-alpine@sha256:0123abcd
+#5 DONE 1.8s
+#8 [4/7] RUN apk add --no-cache bash tzdata docker-cli &&     corepack enable
+#8 1.086 (7/7) Installing tzdata (2026f-r0)
+#8 1.206 /bin/sh: line 0: corepack: not found
+#8 ERROR: process "/bin/sh -c apk add --no-cache bash tzdata docker-cli &&     corepack enable" did not complete successfully: exit code: 127
+------
+ > [4/7] RUN apk add --no-cache bash tzdata docker-cli &&     corepack enable:
+1.206 /bin/sh: line 0: corepack: not found
+------
+Dockerfile:9
+--------------------
+   9 | >>> RUN apk add --no-cache bash tzdata docker-cli && \
+--------------------
+failed to solve: process "/bin/sh -c apk add --no-cache bash tzdata docker-cli &&     corepack enable" did not complete successfully: exit code: 127
+OUT;
+
+        $match = DeployFailureExplainer::match(FailureOutput::select($output), $output);
+
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringStartsWith("The project's Dockerfile runs `corepack` in a stage built FROM node:lts-alpine", $match['message']);
+        $this->assertStringContainsString('since Node 25', $match['message']);
+        $this->assertStringContainsString('`RUN npm install -g corepack` before `corepack enable`', $match['message']);
+    }
 }
