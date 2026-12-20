@@ -32,6 +32,30 @@ final class CopyVolumes
         $this->runAroundCopy('stop', 'Could not stop inner app before copy');
     }
 
+    /**
+     * {@see pauseForCopy()} for the source of a clone or a staging copy; whether it is to be started again afterwards.
+     * A suspended app, one stopped on request or one that ran nothing stays as it was: starting it would also end
+     * the stop that was asked for.
+     */
+    public function pauseSourceForCopy(): bool
+    {
+        $user = $this->project->userModel();
+        $resume = ! $user->isSuspended() && ! $user->isAppStoppedByRequest() && $this->runsAnything();
+        $this->pauseForCopy();
+
+        return $resume;
+    }
+
+    /** A daemon that cannot say counts as running, as {@see ContainerOperations::composeStop()} counts it. */
+    private function runsAnything(): bool
+    {
+        try {
+            return $this->project->accountDaemon()->stackContainerIds() !== [];
+        } catch (\Throwable) {
+            return true;
+        }
+    }
+
     public function resumeAfterCopy(): void
     {
         $this->resumeWith('up');

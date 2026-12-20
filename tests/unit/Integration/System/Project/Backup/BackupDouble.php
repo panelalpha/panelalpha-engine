@@ -28,6 +28,9 @@ final class BackupDouble extends Backup
     /** @var list<string> */
     public array $calls = [];
 
+    /** @var list<string> the run each volume restore, rollback and discard was given */
+    public array $volumeRuns = [];
+
     /** @var list<?int> the timeout each restoreDatabase() call was given, null = the step window */
     public array $databaseRestoreTimeouts = [];
 
@@ -51,11 +54,17 @@ final class BackupDouble extends Backup
     /** Called while the files are captured, with the stack stopped. */
     public mixed $onCapture = null;
 
+    /** Called once a home swap has put the backup's files in place. */
+    public mixed $onHomeRestored = null;
+
     /** Whether the stack ran anything for a stop to stop. */
     public bool $stackRuns = true;
 
     /** What the home and project archives unpack to, gzipped as tar writes them; null = a stub that is no gzip. */
     public ?string $filesContents = null;
+
+    /** What each volume archive unpacks to, gzipped; null = a stub that is no gzip. */
+    public ?string $volumeContents = null;
 
     /** The docker name of the one volume whose restore fails, beside $restoreVolumeThrows failing them all. */
     public ?string $failingVolume = null;
@@ -193,7 +202,12 @@ final class BackupDouble extends Backup
     public function tarVolume(string $dockerName, string $dest): void
     {
         $this->calls[] = 'tarVolume';
-        $this->writeStubFile($dest);
+        if ($this->volumeContents === null) {
+            $this->writeStubFile($dest);
+
+            return;
+        }
+        file_put_contents($dest, (string) gzencode($this->volumeContents, 9));
     }
 
     public function ensureVolume(string $dockerName): void
@@ -201,9 +215,10 @@ final class BackupDouble extends Backup
         $this->calls[] = 'ensureVolume:' . $dockerName;
     }
 
-    public function restoreVolume(string $dockerName, string $archivePath): void
+    public function restoreVolume(string $dockerName, string $archivePath, string $run = ''): void
     {
         $this->calls[] = 'restoreVolume:' . $dockerName;
+        $this->volumeRuns[] = $run;
         if (in_array($dockerName, $this->volumesLeftAside, true)) {
             throw new \RuntimeException('leftover .panelalpha-aside exists; refusing to overwrite');
         }
@@ -212,9 +227,10 @@ final class BackupDouble extends Backup
         }
     }
 
-    public function rollbackVolume(string $dockerName): void
+    public function rollbackVolume(string $dockerName, string $run = ''): void
     {
         $this->calls[] = 'rollbackVolume:' . $dockerName;
+        $this->volumeRuns[] = $run;
         if ($this->runningVolumeContainers !== []) {
             $this->volumesLeftAside[] = $dockerName;
         }
@@ -236,9 +252,10 @@ final class BackupDouble extends Backup
         }
     }
 
-    public function discardVolumeAside(string $dockerName): void
+    public function discardVolumeAside(string $dockerName, string $run = ''): void
     {
         $this->calls[] = 'discardVolumeAside:' . $dockerName;
+        $this->volumeRuns[] = $run;
     }
 
     /** @return list<string> */
@@ -340,6 +357,9 @@ final class BackupDouble extends Backup
         $this->keptHomeEntries = $keepUnlessIncoming;
         if ($this->swapHomeThrows) {
             throw new \RuntimeException('home swap failed');
+        }
+        if (is_callable($this->onHomeRestored)) {
+            ($this->onHomeRestored)();
         }
     }
 
@@ -598,19 +618,19 @@ final class BackupDouble extends Backup
                 $this->double->ensureVolume($dockerName);
             }
 
-            public function restore(string $dockerName, string $archivePath): void
+            public function restore(string $dockerName, string $archivePath, string $run): void
             {
-                $this->double->restoreVolume($dockerName, $archivePath);
+                $this->double->restoreVolume($dockerName, $archivePath, $run);
             }
 
-            public function rollback(string $dockerName): void
+            public function rollback(string $dockerName, string $run): void
             {
-                $this->double->rollbackVolume($dockerName);
+                $this->double->rollbackVolume($dockerName, $run);
             }
 
-            public function discardAside(string $dockerName): void
+            public function discardAside(string $dockerName, string $run): void
             {
-                $this->double->discardVolumeAside($dockerName);
+                $this->double->discardVolumeAside($dockerName, $run);
             }
 
             public function stopLeftRuns(): void

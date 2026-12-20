@@ -104,6 +104,7 @@ final class RestoredDatabases
         return array_values(array_unique($names));
     }
 
+    /** A carried login keeps what it held on the application database too, which the new project has anew. */
     private function carryOtherDatabases(RestoreSource $source, User $target, BackupRecord $record): DatabaseCopyResult
     {
         $copier = $this->copier();
@@ -113,6 +114,11 @@ final class RestoredDatabases
             $copier->createTargetDatabase($target, $databases[$name]);
         }
 
+        $granted = $databases;
+        if ($source->ownsAppDatabase()) {
+            $granted[AppDatabase::nameForPrefix($source->mysqlPrefix())] = AppDatabase::nameFor($target);
+        }
+
         $users = [];
         foreach ($this->loginsOn($source, array_keys($databases)) as $user => $grants) {
             if ($this->isApplicationLogin($source, $user)) {
@@ -120,9 +126,10 @@ final class RestoredDatabases
             } else {
                 $login = $users[$user] = self::mapped($user, $source, $target->getMysqlPrefix());
                 $this->carryLogin($source, $target, $user, $login);
+                $grants = array_intersect_key($source->grantsOf($user), $granted);
             }
             foreach ($grants as $database => $privileges) {
-                $this->mysql->privileges()->updatePrivileges($login, $databases[$database], $privileges);
+                $this->mysql->privileges()->updatePrivileges($login, $granted[$database], $privileges);
             }
         }
 

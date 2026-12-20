@@ -34,6 +34,12 @@ class AppStackTest extends TestCase
 
     private bool $listingFails = false;
 
+    /** @var array<string, array<string, mixed>> the services `compose config` lists */
+    private array $services = [];
+
+    /** @var array<string, list<array{Id: string}>> each service's containers, stopped ones too */
+    private array $serviceContainers = [];
+
     public function test_a_stack_without_a_recorded_strategy_is_started_again(): void
     {
         $this->running = [['Id' => 'app1']];
@@ -144,6 +150,37 @@ class AppStackTest extends TestCase
         $this->assertFalse($stoppedOnRequest->willStart());
     }
 
+    /**
+     * A service whose container was removed since the backup is made again: `compose start` only starts containers that
+     * exist, so the restore said the app was started again while the site answered 502.
+     */
+    public function test_a_service_with_no_container_is_brought_up_from_the_compose_file(): void
+    {
+        $this->running = [['Id' => 'db1']];
+        $this->services = ['db' => ['image' => 'mysql:8'], 'web' => ['image' => 'nginx']];
+        $this->serviceContainers = ['db' => [['Id' => 'db1']]];
+        $stack = new AppStack($this->project());
+
+        $stack->stop();
+        $stack->start();
+
+        $this->assertSame([['stop'], ['up']], $this->composeCommands);
+    }
+
+    /** Every service has its container, or is scaled to none: started as it was stopped, nothing recreated. */
+    public function test_a_stack_whose_services_all_have_a_container_is_only_started(): void
+    {
+        $this->running = [['Id' => 'db1'], ['Id' => 'web1']];
+        $this->services = ['db' => ['image' => 'mysql:8'], 'web' => ['image' => 'nginx'], 'worker' => ['image' => 'busybox', 'deploy' => ['replicas' => 0]]];
+        $this->serviceContainers = ['db' => [['Id' => 'db1']], 'web' => [['Id' => 'web1']]];
+        $stack = new AppStack($this->project());
+
+        $stack->stop();
+        $stack->start();
+
+        $this->assertSame([['stop'], ['start']], $this->composeCommands);
+    }
+
     public function test_a_start_without_a_stop_starts_nothing(): void
     {
         $this->running = [['Id' => 'app1']];
@@ -196,12 +233,21 @@ class AppStackTest extends TestCase
                 throw new \RuntimeException('Cannot connect to the Docker daemon');
             }
 
+            foreach ($argv as $value) {
+                if (str_contains($value, 'com.docker.compose.service=')) {
+                    return (string) json_encode($this->serviceContainers[substr($value, strpos($value, '=') + 1)] ?? []);
+                }
+            }
+
             return (string) json_encode(in_array('all', $argv, true) ? [...$this->running, ...$this->stopped] : $this->running);
         }
 
         $compose = LocalRoot::composeCommand($argv);
+        if (in_array('config', $compose, true)) {
+            return (string) json_encode(['services' => $this->services]);
+        }
         if ($compose !== []) {
-            $this->composeCommands[] = array_values(array_intersect($compose, ['stop', 'start']));
+            $this->composeCommands[] = array_values(array_intersect($compose, ['stop', 'start', 'up']));
         }
 
         return '';

@@ -46,6 +46,31 @@ final class ItemFilter
         )->values();
     }
 
+    /**
+     * The database names $filter gives that none of $items holds, under the key each was given in. Ignored, a misspelt
+     * name in `exclude` restores the database it was meant to keep.
+     *
+     * @param  Collection<int, BackupItem>  $items
+     * @return array<string, list<string>>
+     */
+    public static function unknownDatabases(Collection $items, array $filter): array
+    {
+        $unknown = [];
+        foreach (['databases' => 'database', 'pgsql_databases' => 'pgsql_database'] as $key => $type) {
+            $held = $items
+                ->filter(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === $type)
+                ->map(static fn (BackupItem $item): mixed => $item->details['name'] ?? null)
+                ->all();
+            $given = array_filter((array) ($filter[$key] ?? []), 'is_string');
+            $names = array_values(array_unique(array_filter($given, static fn (string $name): bool => ! in_array($name, $held, true))));
+            if ($names !== []) {
+                $unknown[$key] = $names;
+            }
+        }
+
+        return $unknown;
+    }
+
     private static function matches(BackupItem $item, array $filter): bool
     {
         $type = $item->details['type'] ?? null;

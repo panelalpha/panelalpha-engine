@@ -12,8 +12,7 @@ class VolumeArchiveVolumeScriptTest extends TestCase
         $script = VolumeArchive::volumeRestoreScript();
 
         $this->assertStringNotContainsString('shopt', $script);
-        $this->assertStringContainsString('.panelalpha-aside', $script);
-        $this->assertStringContainsString('leftover .panelalpha-aside exists', $script);
+        $this->assertStringContainsString('mv -- "$entry"', $script);
 
         $tmp = tempnam(sys_get_temp_dir(), 'pa-vol-restore-');
         $this->assertNotFalse($tmp);
@@ -50,12 +49,23 @@ class VolumeArchiveVolumeScriptTest extends TestCase
         $this->assertSame('new', $new);
     }
 
+    /** Each run works in a directory of its own name, never in one a fixed name the app could make too. */
+    public function test_a_runs_work_directory_is_named_for_the_run_only(): void
+    {
+        $this->assertSame('.panelalpha-restore-0a1b2c', VolumeArchive::workDir('0a1b2c'));
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{16}$/', VolumeArchive::newRun());
+        $this->assertNotSame(VolumeArchive::newRun(), VolumeArchive::newRun());
+
+        $this->expectException(\RuntimeException::class);
+        VolumeArchive::workDir('../x');
+    }
+
     public function test_rollback_script_is_ash_compatible(): void
     {
         $script = VolumeArchive::volumeRollbackScript();
 
         $this->assertStringNotContainsString('shopt', $script);
-        $this->assertStringContainsString('.panelalpha-aside', $script);
+        $this->assertStringContainsString('mv -- "$entry"', $script);
 
         $tmp = tempnam(sys_get_temp_dir(), 'pa-vol-rollback-');
         $this->assertNotFalse($tmp);

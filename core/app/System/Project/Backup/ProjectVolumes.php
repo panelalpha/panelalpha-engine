@@ -36,20 +36,21 @@ class ProjectVolumes
         $this->archiver($this->deadline->stepSeconds())->ensureVolume($dockerName);
     }
 
-    public function restore(string $dockerName, string $archivePath): void
+    /** $run names the restore run ({@see VolumeArchive::newRun()}); its rollback and discard take the same one. */
+    public function restore(string $dockerName, string $archivePath, string $run): void
     {
-        $this->archiver($this->deadline->stepSeconds())->restoreVolume($dockerName, $archivePath);
+        $this->archiver($this->deadline->stepSeconds())->restoreVolume($dockerName, $archivePath, $run);
     }
 
-    public function rollback(string $dockerName): void
+    public function rollback(string $dockerName, string $run): void
     {
-        $this->archiver(JobBudget::CLEANUP_SECONDS)->rollbackVolume($dockerName);
+        $this->archiver(JobBudget::CLEANUP_SECONDS)->rollbackVolume($dockerName, $run);
     }
 
     /** What {@see restore()} set aside, once every item of the restore is back. */
-    public function discardAside(string $dockerName): void
+    public function discardAside(string $dockerName, string $run): void
     {
-        $this->archiver(JobBudget::CLEANUP_SECONDS)->discardVolumeAside($dockerName);
+        $this->archiver(JobBudget::CLEANUP_SECONDS)->discardVolumeAside($dockerName, $run);
     }
 
     /** Before what a dead run left is cleaned up or put back, so none of its tar containers changes it afterwards. */

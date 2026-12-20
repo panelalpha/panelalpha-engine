@@ -55,7 +55,7 @@ class ProjectVolumesTest extends TestCase
     {
         $volumes = new ProjectVolumes($this->dindProject(), new JobDeadline(microtime(true) + 300));
 
-        $volumes->restore('shop_dbdata', '/tmp/volume-dbdata.tar.gz');
+        $volumes->restore('shop_dbdata', '/tmp/volume-dbdata.tar.gz', 'run1');
 
         $run = $this->first('account-docker.run');
         $this->assertSame(['shop_dbdata', '/data', 'rw'], array_slice($run[1], 3, 3));
@@ -66,7 +66,7 @@ class ProjectVolumesTest extends TestCase
     {
         $volumes = new ProjectVolumes($this->dindProject(), new JobDeadline(microtime(true) - 10));
 
-        $volumes->rollback('shop_dbdata');
+        $volumes->rollback('shop_dbdata', 'run1');
 
         $this->assertSame(JobBudget::CLEANUP_SECONDS, $this->first('account-docker.run')[2]);
     }
@@ -97,7 +97,7 @@ class ProjectVolumesTest extends TestCase
         $this->assertInstanceOf(ProjectFiles::class, $content->files);
         $this->assertInstanceOf(HomeFiles::class, $content->home);
         $this->assertInstanceOf(ProjectDatabases::class, $content->databases);
-        $content->volumes->rollback('shop_dbdata');
+        $content->volumes->rollback('shop_dbdata', 'run1');
         $this->assertSame(['test', 'alpine:3.20'], array_slice($this->first('account-docker.run')[1], 0, 2));
     }
 

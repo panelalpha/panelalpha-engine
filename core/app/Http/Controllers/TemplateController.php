@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\TemplateCreateRequest;
 use App\Http\Resources\TaskResource;
+use App\Lib\Backup\Stored\StoredBackups;
 use App\Lib\Backup\Template\TemplateCreation;
 use App\Lib\Backup\Template\TemplateLibrary;
 use App\Lib\Backup\Template\TemplateRemoval;
@@ -97,9 +98,9 @@ class TemplateController extends Controller
             new OA\Response(response: 502, description: '`store_unreachable`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function index(string $container, TemplateLibrary $library): JsonResponse
+    public function index(string $container, StoredBackups $stored): JsonResponse
     {
-        return new JsonResponse(['data' => $library->list($this->containerOr404($container))]);
+        return new JsonResponse(['data' => self::library($stored)->list($this->containerOr404($container))]);
     }
 
     #[OA\Get(
@@ -129,9 +130,9 @@ class TemplateController extends Controller
             new OA\Response(response: 502, description: '`store_unreachable`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function show(string $container, string $name, TemplateLibrary $library): JsonResponse
+    public function show(string $container, string $name, StoredBackups $stored): JsonResponse
     {
-        return new JsonResponse(['data' => $library->find($this->containerOr404($container), $name)->toArray()]);
+        return new JsonResponse(['data' => self::library($stored)->find($this->containerOr404($container), $name)->toArray()]);
     }
 
     #[OA\Delete(
@@ -168,6 +169,12 @@ class TemplateController extends Controller
     private function accepted(Task $task): JsonResponse
     {
         return TaskResource::make($task)->response()->setStatusCode(202);
+    }
+
+    /** The request waits on the store, so its reads have a short deadline. */
+    private static function library(StoredBackups $stored): TemplateLibrary
+    {
+        return new TemplateLibrary($stored->withDeadline());
     }
 
     private function containerOr404(string $container): BackupContainer

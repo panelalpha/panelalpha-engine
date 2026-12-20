@@ -10,6 +10,7 @@ use App\Jobs\PushState;
 use App\Jobs\RestoreBackup;
 use App\Jobs\RestoreBackupInto;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
+use App\Lib\Http\OutboundUrl;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
@@ -21,7 +22,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\InMemoryDatabase;
-use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 class BackupHttpTest extends TestCase
@@ -45,6 +45,7 @@ class BackupHttpTest extends TestCase
     protected function tearDown(): void
     {
         exec('rm -rf ' . escapeshellarg($this->storageRoot));
+        OutboundUrl::setResolverForTests(null);
         parent::tearDown();
     }
 
@@ -473,6 +474,33 @@ class BackupHttpTest extends TestCase
         $response->assertJsonPath('problems.0.field', 'only');
         $response->assertJsonPath('problems.0.code', 'no_matching_items');
         Queue::assertNothingPushed();
+    }
+
+    /** A misspelt name in `exclude` restored the very database it was meant to keep. */
+    public function test_a_restore_filter_naming_a_database_the_backup_does_not_hold_is_refused(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+        $database = new BackupItem();
+        $database->backup_id = $backup->id;
+        $database->remote_path = $backup->username . '/' . $backup->id . '/database-shop.sql.gz';
+        $database->size_bytes = 1;
+        $database->details = ['type' => 'database', 'name' => $user->username . '_shop', 'sha256' => hash('sha256', 'shop')];
+        $database->save();
+
+        foreach ([
+            'only.databases' => ['only' => ['files' => true, 'databases' => ['nosuch']]],
+            'exclude.databases' => ['exclude' => ['databases' => ['nosuch']]],
+        ] as $field => $filter) {
+            $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", ['confirm' => true, ...$filter]);
+
+            $this->assertSame(422, $response->getStatusCode(), $field . ' ' . $response->getContent());
+            $response->assertJsonPath('problems.0.field', $field);
+            $response->assertJsonPath('problems.0.code', 'unknown_database');
+            $this->assertStringContainsString('nosuch', (string) $response->json('problems.0.message'));
+        }
+        Queue::assertNothingPushed();
+        $this->assertNull($backup->fresh()?->restore_details);
     }
 
     public function test_an_only_filter_that_names_no_part_is_refused_not_a_full_restore(): void
@@ -1109,14 +1137,16 @@ class BackupHttpTest extends TestCase
         return $container;
     }
 
-    /** An SFTP store on a port nothing listens on: every connection is refused at once. */
+    /** An SFTP store on a name that resolves nowhere; a loopback address would be refused before it is tried. */
     private function unreachableContainer(): BackupContainer
     {
+        OutboundUrl::setResolverForTests(static fn (string $host): array => []);
+
         $container = new BackupContainer();
         $container->name = 'remote-' . bin2hex(random_bytes(4));
         $container->driver = 'sftp';
         $container->location = '/backups';
-        $container->credentials = ['host' => TestNetwork::LOOPBACK, 'port' => 1, 'username' => 'backup'];
+        $container->credentials = ['host' => 'store.invalid', 'port' => 1, 'username' => 'backup'];
         $container->save();
 
         return $container;

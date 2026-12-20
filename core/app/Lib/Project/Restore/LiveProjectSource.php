@@ -34,7 +34,7 @@ final readonly class LiveProjectSource implements RestoreSource
      */
     public static function of(User $project, BackupRecord $record, ?System $system = null): self
     {
-        $backedUp = BackedUpManifest::make()->of($record);
+        $backedUp = BackedUpManifest::inRequest()->of($record);
         $backedUp?->assertReadable(BackedUpManifest::FIELD);
 
         return self::reading($project, $backedUp, $system);

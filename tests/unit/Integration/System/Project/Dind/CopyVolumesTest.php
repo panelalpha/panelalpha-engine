@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\Models\User;
 use App\System;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AccountDaemon;
@@ -12,6 +13,7 @@ use App\System\Project\Dind\ShellOperations;
 use App\System\Project\Dind\VolumeArchive;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -42,6 +44,9 @@ class CopyVolumesTest extends TestCase
 
     /** @var array<string, string> the start of a request => the error it fails with */
     private array $fails = [];
+
+    /** @var array<string, list<array{Id: string}>> each account's running app containers */
+    private array $running = [];
 
     protected function setUp(): void
     {
@@ -313,6 +318,21 @@ class CopyVolumesTest extends TestCase
         $this->assertArrayHasKey(self::INCOMING, $this->files);
     }
 
+    /**
+     * A clone or a staging copy started its source again after the copy whatever state it was in: a suspended app ran
+     * behind the edge's 503, and one stopped on request served again and lost its stopped-by-request mark.
+     */
+    public function test_only_a_copy_source_that_ran_is_to_be_started_again(): void
+    {
+        $this->running = ['alice' => [['Id' => 'web1']]];
+
+        $this->assertTrue($this->account('alice')->pauseSourceForCopy(), 'a running source');
+        $this->assertFalse($this->account('alice', suspended: true)->pauseSourceForCopy(), 'a suspended source');
+        $this->assertFalse($this->account('alice', stoppedByRequest: true)->pauseSourceForCopy(), 'a source stopped on request');
+        $this->running = [];
+        $this->assertFalse($this->account('alice')->pauseSourceForCopy(), 'a source that ran nothing');
+    }
+
     private function stagedPush(): void
     {
         $this->account('bob')->copyVolumeDataToIncoming($this->account('alice'));
@@ -325,8 +345,11 @@ class CopyVolumesTest extends TestCase
         return array_values(array_filter($this->asked, static fn (string $line): bool => str_starts_with($line, 'account-docker.run ')));
     }
 
-    private function account(string $name): CopyVolumes
+    private function account(string $name, bool $suspended = false, bool $stoppedByRequest = false): CopyVolumes
     {
+        $user = $this->createStub(User::class);
+        $user->method('isSuspended')->willReturn($suspended);
+        $user->method('isAppStoppedByRequest')->willReturn($stoppedByRequest);
         $system = $this->createStub(System::class);
         $system->method('runProcess')->willReturnCallback(fn (array $request): Process => $this->answered($request));
         $system->method('exec')->willReturnCallback(function (array $request): string {
@@ -343,6 +366,9 @@ class CopyVolumesTest extends TestCase
         $dind->method('system')->willReturn($system);
         $dind->method('accountDaemon')->willReturnCallback(static fn (): AccountDaemon => new AccountDaemon($dind));
         $dind->method('shell')->willReturnCallback(static fn (): ShellOperations => new ShellOperations($dind));
+        $dind->method('userModel')->willReturn($user);
+        $dind->method('userAppComposeProjectName')->willReturn('project');
+        $dind->method('userAppCompose')->willReturnCallback(static fn () => AccountStack::compose($name));
 
         return new CopyVolumes($dind, new ContainerOperations($dind, new ShellOperations($dind)), new Paths($dind));
     }
@@ -362,6 +388,7 @@ class CopyVolumesTest extends TestCase
         }
 
         return match ($action) {
+            'account-docker.listContainers' => FakeProcess::ok((string) json_encode($this->running[$values[0]] ?? [])),
             'account-docker.listVolumes' => FakeProcess::ok((string) json_encode(array_map(
                 static fn (string $volume): array => ['Name' => $volume, 'Driver' => 'local'],
                 array_keys($this->volumes[$values[0]] ?? []),

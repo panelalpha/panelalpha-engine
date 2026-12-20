@@ -17,6 +17,7 @@ use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind\DeployStrategy;
 use App\System\Project\Dind\Generation\GenerationState;
 use App\System\Project\Dind\Generation\GenerationSweep;
+use App\System\Project\Dind\Generation\PreviousVersion;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\InnerBuildGuard;
@@ -80,6 +81,9 @@ class AppLauncherSwapTest extends TestCase
 
     /** Whether the app, once replaced in place, restarts in a loop. */
     private bool $diesInPlace = false;
+
+    /** The previous version the project offers to start again; Dind's own stub (nothing kept) when null. */
+    private ?PreviousVersion $previous = null;
 
     protected function setUp(): void
     {
@@ -291,6 +295,57 @@ class AppLauncherSwapTest extends TestCase
         $this->assertContains('The previous version could not be started again: its checkout or images are no longer kept', $this->logged());
     }
 
+    /**
+     * A redeploy that goes in place (a stack of several services does): its `up` failed after it had replaced the running
+     * containers, and the site stayed on 502 though the log promised the previous version back.
+     */
+    public function test_a_failed_up_in_place_over_a_running_version_starts_the_previous_version_again(): void
+    {
+        $this->redeploying();
+        $this->scripts[self::IN_PLACE] = 'echo "service init did not complete successfully: exit 3" >&2; exit 1';
+        $previous = $this->createMock(PreviousVersion::class);
+        $previous->method('restorable')->willReturn(true);
+        $previous->expects($this->once())->method('start')->willReturn(null);
+        $this->previous = $previous;
+
+        $result = $this->launcher(['app_port' => null])->start();
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertTrue($result[ZeroDowntimeRedeploy::PREVIOUS_KEPT] ?? false, (string) $result['stderr']);
+        $this->assertCount(1, $this->ranMatching(self::IN_PLACE));
+        $this->assertContains('Starting the previous version again', $this->logged());
+    }
+
+    /** Nothing kept to start again: the failure stands, and the log says the previous version is not coming back. */
+    public function test_a_failed_up_in_place_with_nothing_kept_says_the_previous_version_is_not_back(): void
+    {
+        $this->redeploying();
+        $this->scripts[self::IN_PLACE] = 'echo "service init did not complete successfully: exit 3" >&2; exit 1';
+
+        $result = $this->launcher(['app_port' => null])->start();
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertArrayNotHasKey(ZeroDowntimeRedeploy::PREVIOUS_KEPT, $result);
+        $this->assertContains('The previous version could not be started again: its checkout or images are no longer kept', $this->logged());
+    }
+
+    /** A replace behind the copy that fails while the running version still answers leaves that version as it runs. */
+    public function test_a_failed_replace_behind_the_copy_does_not_start_the_previous_version_again(): void
+    {
+        $rule = $this->redeploying();
+        $this->scripts[self::REPLACE] = 'echo "service init did not complete successfully: exit 3" >&2; exit 1';
+        $previous = $this->createMock(PreviousVersion::class);
+        $previous->method('restorable')->willReturn(true);
+        $previous->expects($this->never())->method('start');
+        $this->previous = $previous;
+
+        $result = $this->launcher()->start();
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertNotContains('Starting the previous version again', $this->logged());
+        $this->assertSame(8080, ProxyRule::find($rule)->upstream_port);
+    }
+
     /** Without a volume both copies write to, a copy that stops is the new version failing: refused, as before. */
     public function test_a_copy_that_stops_without_a_shared_volume_is_refused_as_before(): void
     {
@@ -394,6 +449,9 @@ class AppLauncherSwapTest extends TestCase
         $project->method('appCertificate')->willReturnCallback(static fn (): AppCertificate => new AppCertificate($project));
         $project->method('hostCompile')->willReturn($hostCompile ?? $this->createStub(HostCompile::class));
         $project->method('strategy')->willReturn($strategy ?? $this->createStub(DeployStrategy::class));
+        if ($this->previous !== null) {
+            $project->method('previousVersion')->willReturn($this->previous);
+        }
 
         return new AppLauncher($project);
     }

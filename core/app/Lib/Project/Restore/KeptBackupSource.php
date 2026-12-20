@@ -4,6 +4,7 @@ namespace App\Lib\Project\Restore;
 
 use App\Exceptions\ProblemException;
 use App\Lib\Backup\DeletedProject;
+use App\Lib\Backup\Stored\StoredProject;
 use App\Lib\Project\ProjectRestore;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
@@ -23,6 +24,7 @@ final readonly class KeptBackupSource implements RestoreSource
         private System $system,
         private DeletedProject $project,
         private array $passwordHashes,
+        private BackupRecord $record,
     ) {}
 
     /**
@@ -37,7 +39,7 @@ final readonly class KeptBackupSource implements RestoreSource
         $project = DeletedProject::of($record);
         self::assertAccountConfigKept($record, $project);
 
-        return new self($system ?? app(System::class), $project, self::passwordHashes($record));
+        return new self($system ?? app(System::class), $project, self::passwordHashes($record), $record);
     }
 
     public function username(): string
@@ -119,9 +121,16 @@ final readonly class KeptBackupSource implements RestoreSource
         $target->repointAppFilesCopiedFrom($this->project);
     }
 
+    /**
+     * The restored files are laid out as the backup's manifest names the site; the record of the deleted project names
+     * it as it was at the delete, after a main domain switch or a document root change since the backup.
+     */
     public function serveRestoredSite(User $target, DatabaseCopyResult $databases): void
     {
-        $site = $this->project->site($this->system->projectHomeDirPath($this->username()));
+        $backedUp = BackedUpManifest::make()->of($this->record)?->manifest;
+        $site = $backedUp !== null
+            ? (new StoredProject($backedUp))->site()
+            : $this->project->site($this->system->projectHomeDirPath($this->username()));
         $this->system->projects()->serveSiteCopiedFrom($site, $target, $databases);
     }
 

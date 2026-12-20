@@ -20,7 +20,7 @@ class VolumeArchiveTimeoutTest extends TestCase
         $timeouts = [];
         $archive = new VolumeArchive($this->standInDind($this->recordingSystem($timeouts)), JobBudget::CLEANUP_SECONDS);
 
-        $archive->rollbackVolume('proj_dbdata');
+        $archive->rollbackVolume('proj_dbdata', 'run1');
 
         $this->assertSame([JobBudget::CLEANUP_SECONDS], $timeouts);
     }

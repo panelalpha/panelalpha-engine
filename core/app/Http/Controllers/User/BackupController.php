@@ -213,6 +213,7 @@ class BackupController extends Controller
         $exclude = $request->excludeFilter();
         $this->assertVolumesApplicable($user, $only, $exclude);
         $this->assertFilterSelectsItems($backup, $only, $exclude);
+        $this->assertFilterNamesHeldDatabases($backup, $only, $exclude);
         $deleteExistingFiles = $request->deleteExistingFiles();
         $this->assertFilesCanBeKept($user, $backup, $only, $exclude, $deleteExistingFiles);
 
@@ -607,6 +608,20 @@ class BackupController extends Controller
                 'no_matching_items',
                 'No backup items match the restore filter.',
             );
+        }
+    }
+
+    private function assertFilterNamesHeldDatabases(BackupRecord $backup, array $only, array $exclude): void
+    {
+        $restored = $backup->items->filter(static fn (BackupItem $item): bool => $item->isRestored())->values();
+        foreach (['only' => $only, 'exclude' => $exclude] as $field => $filter) {
+            foreach (ItemFilter::unknownDatabases($restored, $filter) as $key => $names) {
+                throw ProblemException::one(
+                    "{$field}.{$key}",
+                    'unknown_database',
+                    'The backup holds no database named '.implode(', ', $names).'.',
+                );
+            }
         }
     }
 

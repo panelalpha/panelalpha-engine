@@ -252,6 +252,8 @@ final class Ftp extends AbstractStorage
     /**
      * Ignores the PASV address the server sends back. pure-ftpd in the Engine answers with
      * `localhost`, and NAT setups can also send a private address, so data goes to the control host.
+     * Folders are listed one at a time: a server's recursive `LIST -R` can head each folder with its absolute path,
+     * which the adapter keeps, and those keys fall outside the relative prefix that was listed.
      *
      * @internal
      */
@@ -270,6 +272,7 @@ final class Ftp extends AbstractStorage
             ssl: $container->driver === 'ftps',
             timeout: $timeout ?? 90,
             ignorePassiveAddress: true,
+            recurseManually: true,
         );
     }
 

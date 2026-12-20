@@ -8,6 +8,8 @@ use App\Models\Backup as BackupRecord;
 use App\Models\BackupItem;
 use App\Support\JobDeadline;
 use App\System\Project as UserProject;
+use App\System\Project\Backup;
+use App\System\Project\Dind\VolumeArchive;
 use App\System\Project\OtherDomainRoots;
 use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\WordPress\SiteDatabase;
@@ -26,9 +28,15 @@ final class BackupRestore
 
     public const string PROJECT_PRE_RESTORE = 'project.pre-restore';
 
+    /** The key of restore_details naming the run's volume work directory. */
+    public const string VOLUME_RUN = 'volume_run';
+
     private const string MYSQL = 'database';
 
     private const string PGSQL = 'pgsql_database';
+
+    /** The most of an error the backup and the task keep. */
+    private const int ERROR_CHARS = 2000;
 
     /** Set by a restore rollback step that failed; a stopped stack then stays stopped. */
     private bool $rollbackStepFailed = false;
@@ -48,6 +56,14 @@ final class BackupRestore
 
     /** The database the site ran on before an in-place classic restore (DB_NAME of its wp-config.php), if known. */
     private ?string $siteDatabase = null;
+
+    /** The MySQL user and password the site connected with before an in-place classic restore, if known. */
+    private ?string $siteUser = null;
+
+    private ?string $sitePassword = null;
+
+    /** The run's name for its work directory in each volume it restores ({@see VolumeArchive::workDir()}). */
+    private string $volumeRun = '';
 
     private StagingDirectory $staging;
 
@@ -77,6 +93,7 @@ final class BackupRestore
         $this->rollbackStepFailed = false;
         $this->accountConfigReplaced = false;
         $this->appStarted = false;
+        $this->volumeRun = self::volumeRunOf($record, $this->copy !== null);
 
         try {
             $storage = ($this->storage)();
@@ -110,6 +127,17 @@ final class BackupRestore
     }
 
     /**
+     * The run name an in-place restore recorded when it started, so a dead worker's rollback finds its work directory
+     * ({@see Backup::failInterruptedRestore()}); a copy, or a restore that recorded none, gets one of its own.
+     */
+    public static function volumeRunOf(BackupRecord $record, bool $copy = false): string
+    {
+        $recorded = $copy ? null : (($record->restore_details ?? [])[self::VOLUME_RUN] ?? null);
+
+        return is_string($recorded) && preg_match('/^[a-z0-9]{1,32}$/D', $recorded) === 1 ? $recorded : VolumeArchive::newRun();
+    }
+
+    /**
      * Classic restore: no stack to stop, the databases come back through their own servers and the home is swapped or overwritten.
      * A copy stages under its own name, so a restore of the same backup in place never shares its directory.
      */
@@ -132,6 +160,7 @@ final class BackupRestore
             $stagedPaths = $this->download($selectedItems, $storage, $stagingDir);
             $this->copy?->checkStaged($selectedItems, $stagedPaths);
             $this->copy?->assertFitsDiskLimit($selectedItems, $stagedPaths);
+            $this->assertFitsInodeLimit($selectedItems, $stagedPaths, $deleteExistingFiles);
             $this->restoreClassicItems($selectedItems, $stagedPaths, $stagingDir, $deleteExistingFiles);
 
             $this->saveStatus('completed');
@@ -158,7 +187,7 @@ final class BackupRestore
     ): void {
         $databases = $this->startDatabaseRestore($stagingDir);
         $pgsqlDatabases = $this->startPgsqlRestore($stagingDir);
-        $this->siteDatabase = $this->copy === null ? app(SiteDatabase::class)->nameOf($this->project->model()) : null;
+        $this->readSiteConnection();
 
         try {
             $this->restoreClassicDatabases($selectedItems, $stagedPaths, $databases, $pgsqlDatabases);
@@ -168,6 +197,7 @@ final class BackupRestore
                 $this->step($deleteExistingFiles ? 'Putting the files back' : 'Putting the files back over the ones there now');
                 $this->restoreClassicFiles($stagedPaths[$filesItem->id], $deleteExistingFiles);
                 $this->keepSiteOnItsDatabase();
+                $this->keepSiteOnItsPassword();
             }
         } catch (Throwable $e) {
             $databases->rollBack();
@@ -195,7 +225,7 @@ final class BackupRestore
         $home->extract($archivePath, $home->path($incoming));
 
         try {
-            $home->swap($incoming, $aside, $skip, OtherDomainRoots::entries($this->project->model()));
+            $home->swap($incoming, $aside, $skip, $this->keptHomeEntries());
         } catch (Throwable $e) {
             $this->attemptRollback(fn () => $home->rollback($incoming, $aside));
 
@@ -206,6 +236,22 @@ final class BackupRestore
             $home->discardAside($aside);
         }
         $this->handHomeToAccount();
+    }
+
+    /**
+     * The home entries a replacing restore leaves where they are unless the backup brings its own: the other domains'
+     * directories and, in place, the main site's. A backup taken before the main domain was switched or its document
+     * root moved holds no copy of that directory, and replacing the home would leave the main domain answering 404.
+     *
+     * @return list<string>
+     */
+    private function keptHomeEntries(): array
+    {
+        $account = $this->project->model();
+        $entries = OtherDomainRoots::entries($account);
+        $site = $this->copy === null ? OtherDomainRoots::siteEntry($account) : null;
+
+        return $site === null ? $entries : array_values(array_unique([...$entries, $site]));
     }
 
     /**
@@ -357,6 +403,47 @@ final class BackupRestore
         }
     }
 
+    private function readSiteConnection(): void
+    {
+        $this->siteDatabase = $this->siteUser = $this->sitePassword = null;
+        if ($this->copy !== null) {
+            return;
+        }
+        $site = app(SiteDatabase::class);
+        $account = $this->project->model();
+        $this->siteDatabase = $site->nameOf($account);
+        $this->siteUser = $site->userOf($account);
+        $this->sitePassword = $site->passwordOf($account);
+    }
+
+    /**
+     * A database restore leaves the MySQL user's password as it is, so the restored wp-config.php holds an older one
+     * when it was changed since the backup. The site connects with the one it used before the restore again, only when
+     * it still names the same MySQL user and that user is one of the project's. A failure is logged without its message,
+     * which may carry the password.
+     */
+    private function keepSiteOnItsPassword(): void
+    {
+        $before = $this->sitePassword;
+        if ($this->copy !== null || $before === null || $this->siteUser === null) {
+            return;
+        }
+        $site = app(SiteDatabase::class);
+        $account = $this->project->model();
+        if ($site->userOf($account) !== $this->siteUser || $site->passwordOf($account) === $before) {
+            return;
+        }
+        if (! $account->mysqlUsers()->where('user', $this->siteUser)->exists()) {
+            return;
+        }
+        $this->step("The restored wp-config.php holds an older password of the MySQL user {$this->siteUser}; it is set to the user's current one again");
+        try {
+            $site->usePassword($account, $before);
+        } catch (Throwable) {
+            $this->step("Setting DB_PASSWORD in wp-config.php failed; change the password of the MySQL user {$this->siteUser} to set it");
+        }
+    }
+
     /** A database restored in place whose row was dropped since the dump gets it back; a copy's gets one of its own. */
     private function restoreClassicDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
     {
@@ -382,6 +469,11 @@ final class BackupRestore
         ) {
             throw new \RuntimeException('No backup items match the restore filter');
         }
+        foreach (['only' => $only, 'exclude' => $exclude] as $field => $filter) {
+            foreach (ItemFilter::unknownDatabases($restored, $filter) as $key => $names) {
+                throw new \RuntimeException("The restore filter's {$field}.{$key} names a database the backup does not hold: ".implode(', ', $names));
+            }
+        }
 
         return $selectedItems;
     }
@@ -394,6 +486,7 @@ final class BackupRestore
         $stagedPaths = $this->download($selectedItems->concat($this->accountStateItems($selectedItems)), $storage, $stagingDir);
         $this->copy?->checkStaged($selectedItems, $stagedPaths);
         $this->copy?->assertFitsDiskLimit($selectedItems, $stagedPaths);
+        $this->assertFitsInodeLimit($selectedItems, $stagedPaths, true);
 
         $filesItem = $this->findItemByType($selectedItems, 'files');
         if ($filesItem !== null) {
@@ -526,7 +619,7 @@ final class BackupRestore
     private function discardVolumesAside(array $dockerNames): void
     {
         foreach ($dockerNames as $dockerName) {
-            $this->content->volumes->discardAside($dockerName);
+            $this->content->volumes->discardAside($dockerName, $this->volumeRun);
         }
     }
 
@@ -580,9 +673,9 @@ final class BackupRestore
         $this->step('Restoring the volume '.(string) ($item->details['name'] ?? $dockerName));
         $volumes->ensure($dockerName);
         try {
-            $volumes->restore($dockerName, $archivePath);
+            $volumes->restore($dockerName, $archivePath, $this->volumeRun);
         } catch (Throwable $e) {
-            $this->attemptRollback(fn () => $volumes->rollback($dockerName));
+            $this->attemptRollback(fn () => $volumes->rollback($dockerName, $this->volumeRun));
 
             throw new \RuntimeException("Volume {$dockerName} could not be restored: ".$e->getMessage(), 0, $e);
         }
@@ -597,7 +690,7 @@ final class BackupRestore
     private function rollBackComponents(array $restoredVolumes, array $databases, bool $filesSwapped): void
     {
         foreach (array_reverse($restoredVolumes) as $dockerName) {
-            $this->attemptRollback(fn () => $this->content->volumes->rollback($dockerName));
+            $this->attemptRollback(fn () => $this->content->volumes->rollback($dockerName, $this->volumeRun));
         }
 
         foreach ($databases as $restore) {
@@ -636,9 +729,15 @@ final class BackupRestore
         }
     }
 
-    /** A copy's progress belongs to the new project; the backup it was made from records nothing. */
+    /**
+     * A copy's progress belongs to the new project; the backup it was made from records nothing. The error is kept
+     * short: every backup list and the task carry it, and a tool's raw output can run to megabytes.
+     */
     private function saveStatus(string $status, ?string $error = null): void
     {
+        if ($error !== null) {
+            $error = mb_strimwidth($error, 0, self::ERROR_CHARS, '...');
+        }
         if ($this->copy !== null) {
             $this->copy->saveStatus($status, $error);
 
@@ -684,6 +783,30 @@ final class BackupRestore
             $this->rollbackStepFailed = true;
             throw new \RuntimeException(
                 'Project rollback failed'.$context.'; live content may be in '.self::PROJECT_PRE_RESTORE.': '.$rollbackError->getMessage(),
+            );
+        }
+    }
+
+    /**
+     * Root unpacks a restore that replaces the files, so the account's inode quota does not stop it; one that keeps the
+     * files there now is unpacked by the account, whose quota does.
+     *
+     * @param  Collection<int, BackupItem>  $items
+     * @param  array<int, string>  $stagedPaths
+     */
+    private function assertFitsInodeLimit(Collection $items, array $stagedPaths, bool $replacesFiles): void
+    {
+        if ($this->copy !== null) {
+            $this->copy->assertFitsInodeLimit($items, $stagedPaths);
+
+            return;
+        }
+        if ($replacesFiles) {
+            (new InodeLimit($this->project))->assertFits(
+                $items,
+                $stagedPaths,
+                "the project's",
+                'Raise the inode limit first, or restore only the databases.',
             );
         }
     }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Lib\Backup\Stored\ProjectBackupCatalog;
+use App\Lib\Backup\Stored\StoredBackups;
 use App\Models\BackupContainer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -50,11 +51,11 @@ class StoredBackupController extends Controller
             new OA\Response(response: 502, description: '`store_unreachable`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function index(string $container, Request $request, ProjectBackupCatalog $catalog): JsonResponse
+    public function index(string $container, Request $request, StoredBackups $backups): JsonResponse
     {
         $project = $request->query('project');
 
-        return new JsonResponse(['data' => $catalog->list($this->containerOr404($container), is_string($project) && $project !== '' ? $project : null)]);
+        return new JsonResponse(['data' => self::catalog($backups)->list($this->containerOr404($container), is_string($project) && $project !== '' ? $project : null)]);
     }
 
     #[OA\Get(
@@ -95,9 +96,9 @@ class StoredBackupController extends Controller
             new OA\Response(response: 502, description: '`store_unreachable`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function show(string $container, string $project, string $backup, ProjectBackupCatalog $catalog): JsonResponse
+    public function show(string $container, string $project, string $backup, StoredBackups $backups): JsonResponse
     {
-        $stored = $catalog->find($this->containerOr404($container), $project, $backup);
+        $stored = self::catalog($backups)->find($this->containerOr404($container), $project, $backup);
 
         return new JsonResponse(['data' => [
             ...$stored->toArray(),
@@ -105,6 +106,12 @@ class StoredBackupController extends Controller
             'restorable' => $stored->refusal() === null,
             'refusal' => $stored->refusal(),
         ]]);
+    }
+
+    /** The request waits on the store, so its reads have a short deadline. */
+    private static function catalog(StoredBackups $backups): ProjectBackupCatalog
+    {
+        return new ProjectBackupCatalog($backups->withDeadline());
     }
 
     private function containerOr404(string $container): BackupContainer

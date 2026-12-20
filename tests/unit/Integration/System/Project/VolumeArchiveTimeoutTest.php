@@ -58,13 +58,13 @@ class VolumeArchiveTimeoutTest extends TestCase
         $asked = [];
         $archive = new VolumeArchive($this->standInDind($this->recordingSystem($timeouts, $asked)));
 
-        $archive->restoreVolume('proj_dbdata', '/tmp/volume-dbdata.tar.gz');
+        $archive->restoreVolume('proj_dbdata', '/tmp/volume-dbdata.tar.gz', 'run1');
 
         $this->assertSame([['account-docker.run', [
             'test', 'alpine:3.20', '2',
             'proj_dbdata', '/data', 'rw',
             '/home/test/.panelalpha-backup-scratch/volume-dbdata.tar.gz', '/archive', 'ro',
-            'sh', '-c', VolumeArchive::volumeRestoreScript(),
+            'sh', '-c', VolumeArchive::volumeRestoreScript(), 'sh', VolumeArchive::workDir('run1'),
         ]]], $asked);
     }
 }

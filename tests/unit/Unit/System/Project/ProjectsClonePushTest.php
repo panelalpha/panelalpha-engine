@@ -166,7 +166,7 @@ class ProjectsClonePushTest extends TestCase
             $this->methodBody($source, 'prepareCopyWhileRunning'),
             'a container copy must get its images',
         );
-        $this->assertStringContainsString('pauseAppForCopy($copy->sourceProject)', $this->methodBody($source, 'copyWhileSourcePaused'));
+        $this->assertStringContainsString('copyVolumesForClone()?->pauseSourceForCopy()', $this->methodBody($source, 'copyWhileSourcePaused'));
         $this->assertLessThan(
             strpos($copyBlock, 'copyWhileSourcePaused($copy)'),
             strpos($copyBlock, 'prepareCopyWhileRunning($copy)'),

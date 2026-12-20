@@ -165,6 +165,7 @@ trait NormalizesBackupContainerCredentials
         $this->refuseUnknownCredentialKeys($credentials, $keys['kept'], $driver);
         $this->requireCredentialKeys($credentials, $keys['required'], 'credentials');
         self::assertValidPort($credentials);
+        self::assertValidPrefix($credentials);
         $credentials = $this->resolveCredentialSecrets($credentials, $keys['secrets']);
 
         return self::keptCredentials($credentials, $keys['kept']);
@@ -186,6 +187,28 @@ trait NormalizesBackupContainerCredentials
         if ($number === null || $number < 1 || $number > 65535) {
             throw ValidationException::withMessages([
                 'credentials.port' => 'The port must be a number from 1 to 65535.',
+            ]);
+        }
+    }
+
+    /**
+     * Every key is the S3 prefix plus a relative path, so a `..` part or a control character in it makes no key at
+     * all, and the connection test, which writes at the bucket's top, does not show it.
+     *
+     * @param  array<string, mixed>  $credentials
+     */
+    private static function assertValidPrefix(array $credentials): void
+    {
+        $prefix = $credentials['prefix'] ?? null;
+        if ($prefix === null || $prefix === '') {
+            return;
+        }
+        $valid = is_string($prefix)
+            && preg_match('/[\x00-\x1F\x7F]/', $prefix) === 0
+            && ! in_array('..', explode('/', str_replace('\\', '/', $prefix)), true);
+        if (! $valid) {
+            throw ValidationException::withMessages([
+                'credentials.prefix' => 'The prefix must be folder names separated by /, without .. parts or control characters.',
             ]);
         }
     }

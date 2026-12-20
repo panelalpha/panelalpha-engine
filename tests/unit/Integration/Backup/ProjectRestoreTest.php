@@ -238,6 +238,31 @@ class ProjectRestoreTest extends TestCase
         $this->assertSame('completed', $target->fresh()->asyncStatus()['restore']);
     }
 
+    /** A sidecar login carried for its own database also keeps what it held on the application database. */
+    public function test_a_carried_login_keeps_its_grant_on_the_application_database(): void
+    {
+        $manifest = self::appDatabaseBackedUp('backed-up');
+        $manifest['mysql']['users'][] = [
+            'name' => 'alice_sideu',
+            'sign_in' => ['plugin' => 'mysql_native_password', 'authentication_string' => '*'.str_repeat('E', 40)],
+            'grants' => ['alice_app' => 'SELECT', 'alice_side' => 'ALL PRIVILEGES'],
+        ];
+        [$source, $target, $record] = $this->copyOfAlice(databases: ['alice_app', 'alice_side'], manifest: $manifest);
+        MysqlUser::create(['user_id' => $source->id, 'user' => 'alice_sideu']);
+        $mysql = new RecordingMysql();
+        $system = new RestoreRecordingSystem(restoreFails: false, mysql: $mysql);
+
+        (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
+
+        $granted = array_values(array_filter($mysql->recorded(), static fn (array $call): bool => $call[0] === 'updatePrivileges' && $call[1] === 'bob_sideu'));
+        $this->assertEqualsCanonicalizing([
+            ['updatePrivileges', 'bob_sideu', 'bob_side', 'ALL PRIVILEGES'],
+            ['updatePrivileges', 'bob_sideu', 'bob_app', 'SELECT'],
+        ], $granted);
+        $this->assertContains(['createUserFromNativeHash', 'bob_sideu', '*'.str_repeat('E', 40)], $mysql->recorded());
+        $this->assertSame('completed', $target->fresh()->asyncStatus()['restore']);
+    }
+
     /** The application database password changed after the backup: the restored files hold the one the manifest names. */
     public function test_the_files_are_repointed_from_the_app_database_password_they_were_backed_up_with(): void
     {

@@ -24,7 +24,7 @@ class VolumeArchiveScratchTest extends TestCase
         $archive = new VolumeArchive($this->standInDind($this->hostWhoseTarFails($asked)));
 
         try {
-            $archive->restoreVolume('proj_dbdata', '/tmp/volume-dbdata.tar.gz');
+            $archive->restoreVolume('proj_dbdata', '/tmp/volume-dbdata.tar.gz', 'run1');
             $this->fail('An archive that does not unpack fails the restore.');
         } catch (RuntimeException $e) {
             $this->assertSame('gzip: stdin: not in gzip format', $e->getMessage());

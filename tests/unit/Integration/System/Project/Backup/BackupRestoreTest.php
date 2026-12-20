@@ -138,7 +138,49 @@ class BackupRestoreTest extends TestCase
         $restore->restore();
 
         $this->assertSame('completed', $backup->fresh()->restoreStatus());
-        $this->assertSame(['addon.test', 'blog.alice.example.test'], $restore->keptHomeEntries);
+        $this->assertSame(['addon.test', 'blog.alice.example.test', 'public_html'], $restore->keptHomeEntries);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function mainSitesTheBackupMayNotHold(): iterable
+    {
+        yield 'a main domain switched to an addon' => ['new-main.test', '/new-main.test/public_html'];
+        yield 'a document root moved' => ['alice.example.test', '/customdoc/public_html'];
+    }
+
+    #[DataProvider('mainSitesTheBackupMayNotHold')]
+    public function test_a_replacing_restore_keeps_the_directory_of_the_current_main_site(string $main, string $root): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $created = $this->makeCompletedBackup($user, $container, $storage);
+        $backup = $created->model()->fresh(['items']);
+        Domain::make(['user_id' => $user->id, 'domain' => $main, 'type' => 'main', 'details' => ['document_root' => $root]])->save();
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertContains(explode('/', $root)[1], $restore->keptHomeEntries);
+    }
+
+    public function test_a_filter_naming_a_database_the_backup_does_not_hold_restores_nothing(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $created = $this->makeCompletedBackup($user, $container, $storage);
+        $backup = $created->model()->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore([], ['databases' => ['alice_ap']]);
+
+        $backup->refresh();
+        $this->assertSame('failed', $backup->restoreStatus());
+        $this->assertStringContainsString('exclude.databases names a database the backup does not hold: alice_ap', (string) $backup->error);
+        $this->assertNotContains('restoreDatabase:alice_app', $restore->calls);
+        $this->assertFalse($this->hostCallsContain($restore->calls, 'extractHomeArchive:'));
     }
 
     public function test_classic_restore_without_deleting_existing_files_merges_through_a_scratch_directory(): void

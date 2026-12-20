@@ -81,6 +81,9 @@ final class AppLauncher
     /** A swap that gave up beside the running version for a volume both copies write to: it gates the in-place start. */
     private ?ZeroDowntimeRedeploy $inPlaceFor = null;
 
+    /** Whether this start replaced the running version in place rather than behind a second copy. */
+    private bool $upInPlace = false;
+
     /** Explainer rules for a download that failed during the build and usually succeeds on the next try. */
     private const FLAKY_DOWNLOAD_RULES = ['google-fonts-download-failed'];
 
@@ -135,6 +138,7 @@ final class AppLauncher
     private function startWithLogins(bool $forceRecreate): array
     {
         $this->inPlaceFor = null;
+        $this->upInPlace = false;
         $model = $this->project->userModel();
         $strategy = $model->getDeployStrategy();
         $runtime = $model->getDeployRuntime();
@@ -372,6 +376,7 @@ final class AppLauncher
 
     private function upInPlace(bool $skipBuild, bool $forceRecreate, \Closure $reload): Process
     {
+        $this->upInPlace = true;
         $command = $this->composeWithLogins()->up(removeOrphans: true, forceRecreate: $forceRecreate, build: ! $skipBuild);
         $announce = 'Starting application (docker compose up -d)';
 
@@ -391,7 +396,9 @@ final class AppLauncher
     {
         $switchedFrom = $this->switchedFrom();
         if ($process->getExitCode() !== 0) {
-            return $this->undoneSwitch($switchedFrom, $this->failedUp($process));
+            return $this->upInPlace && $switchedFrom === null && $this->inPlaceFor === null
+                ? $this->previousAfterFailedUp($this->failedUp($process))
+                : $this->undoneSwitch($switchedFrom, $this->failedUp($process));
         }
         (new RoutingSnapshot($this->project))->apply();
 
@@ -495,6 +502,28 @@ final class AppLauncher
             'stderr' => $failure,
             'exit_code' => 1,
         ];
+    }
+
+    /**
+     * An `up` that failed in place over a running version (a stack of several services is replaced in place) had
+     * already replaced its containers: the previous version is started again, as the deploy log promised, rather
+     * than the site left on 502. A first deploy, with no running version recorded, fails as it is.
+     *
+     * @param  array{stdout: string, stderr: string, exit_code: ?int}  $failed
+     * @return array{stdout: string, stderr: string, exit_code: ?int}
+     */
+    private function previousAfterFailedUp(array $failed): array
+    {
+        if ((new RoutingSnapshot($this->project))->entry() === null) {
+            return $failed;
+        }
+        if (! $this->project->previousVersion()->restorable()) {
+            $this->project->shell()->logger()?->warn('The previous version could not be started again: its checkout or images are no longer kept');
+
+            return $failed;
+        }
+
+        return $this->previousAgain((string) $failed['stderr'], Workload::deployed($this->project->userModel())) ?? $failed;
     }
 
     /**

@@ -28,6 +28,7 @@ final class CopyAttempt
     /** @var list<string> the source's cron jobs, which the copy has disabled */
     public array $disabledCronJobs = [];
 
+    /** Set while the copy holds a source that ran stopped, so it is started again; never for one that was stopped. */
     public bool $sourcePaused = false;
 
     /** @var list<string> */

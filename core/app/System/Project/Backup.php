@@ -22,6 +22,7 @@ use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\RestoreCopy;
 use App\System\Project\Backup\StagingDirectory;
 use App\System\Project\Backup\StoppedStack;
+use App\System\Project\Dind\VolumeArchive;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -284,15 +285,16 @@ class Backup
         return '';
     }
 
-    /** In the order a failed restore rolls back; each step is a no-op when the run never set that item aside. */
+    /** In the order a failed restore rolls back; each step is a no-op when the run never set that item aside. A volume is rolled back only from the work directory this run recorded. */
     private function putBackWhatTheRestoreSetAside(): void
     {
         $this->record->loadMissing('items');
         $content = $this->content();
+        $run = ($this->record->restore_details ?? [])[BackupRestore::VOLUME_RUN] ?? null;
         foreach ($this->record->items as $item) {
             $volume = (string) ($item->details['docker_name'] ?? '');
-            if (($item->details['type'] ?? null) === 'volume' && $volume !== '') {
-                $content->volumes->rollback($volume);
+            if (($item->details['type'] ?? null) === 'volume' && $volume !== '' && is_string($run)) {
+                $content->volumes->rollback($volume, $run);
             }
         }
         $content->config->rollBack();
@@ -405,6 +407,7 @@ class Backup
             'only' => $only,
             'exclude' => $exclude,
             'delete_existing_files' => $deleteExistingFiles,
+            BackupRestore::VOLUME_RUN => VolumeArchive::newRun(),
         ];
         $this->record->saveRestoreStatus('running');
     }

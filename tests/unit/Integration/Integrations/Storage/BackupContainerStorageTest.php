@@ -4,6 +4,7 @@ namespace Tests\Integration\Integrations\Storage;
 
 use App\Integrations\Storage\BackupStorage;
 use App\Integrations\Storage\Ftp;
+use App\Integrations\Storage\GuardedStorage;
 use App\Integrations\Storage\Local;
 use App\Integrations\Storage\S3;
 use App\Models\BackupContainer;
@@ -62,7 +63,8 @@ class BackupContainerStorageTest extends TestCase
 
         $storage = $container->storage();
 
-        $this->assertInstanceOf(S3::class, $storage);
+        $this->assertInstanceOf(GuardedStorage::class, $storage);
+        $this->assertInstanceOf(S3::class, $storage->storage);
     }
 
     // The FTP adapter reads ext-ftp constants; the core image has it, a bare PHP may not.
@@ -78,7 +80,8 @@ class BackupContainerStorageTest extends TestCase
         foreach (['ftp', 'ftps', 'sftp'] as $driver) {
             $container = $this->container($driver, '/backups', $credentials);
             $storage = $container->storage();
-            $this->assertInstanceOf(Ftp::class, $storage, "Expected Ftp for {$driver}");
+            $this->assertInstanceOf(GuardedStorage::class, $storage, "Expected a guarded storage for {$driver}");
+            $this->assertInstanceOf(Ftp::class, $storage->storage, "Expected Ftp for {$driver}");
         }
     }
 
@@ -96,6 +99,25 @@ class BackupContainerStorageTest extends TestCase
 
             $this->assertTrue($options->ignorePassiveAddress(), $driver);
             $this->assertSame($driver === 'ftps', $options->ssl(), $driver);
+        }
+    }
+
+    /**
+     * A recursive `LIST -R` answer can head each folder with its absolute path, which puts every key listed under it
+     * outside the store's root: the store would list no backups and no templates once it held a folder.
+     */
+    #[RequiresPhpExtension('ftp')]
+    public function test_ftp_connection_options_list_folders_one_at_a_time(): void
+    {
+        foreach (['ftp', 'ftps'] as $driver) {
+            $container = $this->container($driver, '/project/fb', [
+                'host' => 'ftp.example.com',
+                'username' => 'backup',
+                'password' => 'secret',
+            ]);
+
+            $this->assertTrue(Ftp::ftpConnectionOptions($container)->recurseManually(), $driver);
+            $this->assertTrue(Ftp::ftpConnectionOptions($container, '/', Ftp::PROBE_TIMEOUT_SECONDS)->recurseManually(), $driver);
         }
     }
 

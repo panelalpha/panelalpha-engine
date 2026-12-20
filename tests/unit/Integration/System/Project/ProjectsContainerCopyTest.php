@@ -225,6 +225,38 @@ class ProjectsContainerCopyTest extends TestCase
         Projects::assertCanCopyIntoStaging($stg, $third);
     }
 
+    /** A staging copy of a suspended project was made active and served the suspended site. */
+    public function test_a_suspended_project_cannot_be_the_source_of_a_staging_copy(): void
+    {
+        $this->stagingPair();
+        $live = User::findByUsernameOrFail('live');
+        $live->status = 'suspended';
+        $live->save();
+
+        $this->assertContains('project_suspended', array_column(Projects::createProblems($live), 'code'));
+        $this->expectExceptionMessage("Project 'live' is suspended");
+        Projects::assertCanCopyIntoStaging($live, User::findByUsernameOrFail('stg'));
+    }
+
+    /** The clone of a suspended project is suspended too: its app is copied and built, never started. */
+    public function test_the_clone_of_a_suspended_project_is_not_started(): void
+    {
+        $live = $this->makeUser('live', ['template' => 'dind'], 'shop.example');
+        $live->status = 'suspended';
+        $live->save();
+        $this->makeMainDomain($live, 'shop.example');
+        $clone = $this->makeUser('clone', ['template' => 'dind'], 'clone.shop.test');
+        $clone->status = 'suspended';
+        $clone->save();
+        $this->makeMainDomain($clone, 'clone.shop.test');
+        mkdir($this->root.'/clone/project', 0777, true);
+
+        $this->projects()->clone(User::findByUsernameOrFail('live'), User::findByUsernameOrFail('clone'));
+
+        $this->assertContains('clone buildCopiedImages', $this->steps);
+        $this->assertNotContains('clone startUserApp', $this->steps);
+    }
+
     /** @param array<string, mixed> $liveDetails */
     private function stagingPair(array $liveDetails = []): void
     {

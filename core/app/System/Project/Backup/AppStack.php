@@ -23,13 +23,23 @@ class AppStack
         $this->stoppedServices = $containers->composeStop() || $this->stoppedServices || $this->leftStopped($containers);
     }
 
+    /**
+     * `compose start` only starts containers that exist: when a service of the compose file has none (removed since
+     * the backup), the stack is brought up from the compose file instead, so a restore does not say the app is started
+     * again while part of it stays down.
+     */
     public function start(): void
     {
         if (! $this->stoppedServices) {
             return;
         }
 
-        $this->containers()->composeStart();
+        $containers = $this->containers();
+        if ($containers->servicesWithoutContainer() === []) {
+            $containers->composeStart();
+        } else {
+            $containers->composeUpWithoutBuild();
+        }
         $this->stoppedServices = false;
     }
 

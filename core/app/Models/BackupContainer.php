@@ -6,9 +6,11 @@ use App\Exceptions\BackupContainerReadOnlyException;
 use App\Integrations\Storage\AbstractStorage;
 use App\Integrations\Storage\BackupStorage;
 use App\Integrations\Storage\Ftp;
+use App\Integrations\Storage\GuardedStorage;
 use App\Integrations\Storage\Local;
 use App\Integrations\Storage\ReadOnlyStorage;
 use App\Integrations\Storage\S3;
+use App\Lib\Http\OutboundUrl;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -41,6 +43,11 @@ class BackupContainer extends Model
         'ftps' => Ftp::class,
         'sftp' => Ftp::class,
     ];
+
+    /** A shorter secret is left as it is: it would match ordinary text such as an address or a port. */
+    private const SHORTEST_MASKED = 8;
+
+    private const MASK = '***';
 
     /**
      * Credential keys per remote driver: the ones that must be present, the ones
@@ -199,20 +206,57 @@ class BackupContainer extends Model
         return array_values(array_filter($values, static fn (mixed $value): bool => is_string($value) && $value !== ''));
     }
 
+    /** $message with every credential value {@see maskedInMessages()} names replaced by `***`. */
+    public function maskSecrets(string $message): string
+    {
+        $secrets = array_filter($this->maskedInMessages(), static fn (string $secret): bool => strlen($secret) >= self::SHORTEST_MASKED);
+
+        return $secrets === [] ? $message : str_replace($secrets, self::MASK, $message);
+    }
+
+    /**
+     * Why the store's server is one no backup store can be (loopback, link-local metadata, reserved), null when it is
+     * not. A private address stays allowed: a store on the operator's own network is an ordinary setup.
+     */
+    public function refusedServer(): ?string
+    {
+        $credentials = $this->credentials ?? [];
+        $server = $this->driver === 's3' ? ($credentials['endpoint'] ?? null) : ($credentials['host'] ?? null);
+        if (! is_string($server) || trim($server) === '') {
+            return null;
+        }
+        $host = $this->driver === 's3' ? (string) parse_url(str_contains($server, '://') ? $server : 'https://'.$server, PHP_URL_HOST) : $server;
+        $address = $host === '' ? null : OutboundUrl::neverReachableAddressOf($host);
+
+        return $address === null ? null : "{$host} is {$address}, a loopback, link-local, multicast, reserved or documentation address, which a backup store cannot be.";
+    }
+
     /** The store's storage; a read-only store's refuses every write and delete, whoever asks. */
     public function storage(): BackupStorage
     {
-        $storage = $this->storageClass()::fromContainer($this);
-
-        return $this->read_only ? new ReadOnlyStorage($storage, $this->name) : $storage;
+        return $this->guarded($this->storageClass()::fromContainer($this));
     }
 
     /** {@see storage()} as a connection test opens it ({@see AbstractStorage::forProbe()}). */
     public function probeStorage(): BackupStorage
     {
-        $storage = $this->storageClass()::forProbe($this);
+        return $this->guarded($this->storageClass()::forProbe($this));
+    }
 
-        return $this->read_only ? new ReadOnlyStorage($storage, $this->name) : $storage;
+    /**
+     * {@see storage()} for a read an API request waits on: bounded as a connection test is, so a store that does not
+     * answer fails the request soon instead of holding its worker for the driver's own timeouts and retries.
+     */
+    public function requestStorage(): BackupStorage
+    {
+        return $this->probeStorage();
+    }
+
+    private function guarded(AbstractStorage $storage): BackupStorage
+    {
+        $storage = $this->read_only ? new ReadOnlyStorage($storage, $this->name) : $storage;
+
+        return $this->driver === 'local' ? $storage : new GuardedStorage($storage, $this);
     }
 
     /** Where a local store keeps an object, to serve it as a file; null for a remote store. */

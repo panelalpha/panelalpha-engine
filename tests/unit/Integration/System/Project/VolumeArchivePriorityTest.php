@@ -49,10 +49,10 @@ class VolumeArchivePriorityTest extends TestCase
     public function test_a_volume_restore_runs_at_the_configured_priority(): void
     {
         self::store('10', '3');
-        $this->archive()->restoreVolume('project_data', self::HOME.'/data.tar.gz');
+        $this->archive()->restoreVolume('project_data', self::HOME.'/data.tar.gz', 'run1');
 
         $this->assertContains(
-            self::restoreRequest(['nice', '-n', '10', 'ionice', '-c', '3', 'sh', '-c', VolumeArchive::volumeRestoreScript()]),
+            self::restoreRequest(['nice', '-n', '10', 'ionice', '-c', '3', 'sh', '-c', VolumeArchive::volumeRestoreScript(), 'sh', VolumeArchive::workDir('run1')]),
             $this->ran,
         );
     }
@@ -86,9 +86,9 @@ class VolumeArchivePriorityTest extends TestCase
     public function test_an_engine_that_asks_for_nothing_restores_exactly_as_it_always_did(?string $nice, ?string $ioniceClass): void
     {
         self::store($nice, $ioniceClass);
-        $this->archive()->restoreVolume('project_data', self::HOME.'/data.tar.gz');
+        $this->archive()->restoreVolume('project_data', self::HOME.'/data.tar.gz', 'run1');
 
-        $this->assertContains(self::restoreRequest(['sh', '-c', VolumeArchive::volumeRestoreScript()]), $this->ran);
+        $this->assertContains(self::restoreRequest(['sh', '-c', VolumeArchive::volumeRestoreScript(), 'sh', VolumeArchive::workDir('run1')]), $this->ran);
     }
 
     /** @param list<string> $argv */

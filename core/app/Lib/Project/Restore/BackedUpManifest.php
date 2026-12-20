@@ -23,6 +23,12 @@ final readonly class BackedUpManifest
         return new self(app(StoredBackups::class));
     }
 
+    /** {@see make()} for the API request that asks for a restore into a new project: only the manifest is read, with a short deadline. */
+    public static function inRequest(): self
+    {
+        return new self(app(StoredBackups::class)->withDeadline());
+    }
+
     /**
      * Null without a manifest, or with one that could not describe a section a restore reads.
      *

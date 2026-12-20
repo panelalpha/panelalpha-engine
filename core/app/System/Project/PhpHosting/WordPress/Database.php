@@ -2,6 +2,8 @@
 
 namespace App\System\Project\PhpHosting\WordPress;
 
+use App\System\Services\Mysql\DroppedDatabases;
+
 /**
  * Named database operations for a PHP hosting WordPress install: `wp db export|import` on the install's own database
  * (table prefix and credentials from wp-config), never MySQL users or databases through the engine account API.
@@ -26,8 +28,10 @@ final class Database
     /** The field a file outside the project is refused on. */
     private const FILE_FIELD = 'file';
 
+    /** @param  ?DroppedDatabases  $dropped  the project's databases on the engine's MySQL server an import may drop */
     public function __construct(
         private WpCli $cli,
+        private ?DroppedDatabases $dropped = null,
     ) {}
 
     /**
@@ -74,20 +78,46 @@ final class Database
     }
 
     /**
+     * The install is resolved first, so a project without one is refused before its databases are looked up. The
+     * install's MySQL user holds DROP on its database, so a dump's DROP DATABASE removes one the engine still lists.
+     *
      * @return array{file: string, message: string}
      */
     public function import(string $file): array
     {
         $file = $this->projectFile($file);
-        // `--local-infile=OFF` goes to the MySQL client (WP-CLI drops a `0` as empty): a dump's `LOAD DATA LOCAL INFILE
-        // '/etc/passwd'` loaded a file of the container it runs in into a table. A dump carries its rows only.
-        $result = $this->cli->runOrFail(['db', 'import', $file, '--exec='.self::refuseNonSqlCode($file).self::removeDefinerCode($file), self::NO_LOCAL_INFILE]);
-        $this->refuseRejectedStatements($file, $result['stderr']);
+        $this->cli->mergePath([]);
+        $present = $this->dropped?->present();
+        try {
+            // `--local-infile=OFF` goes to the MySQL client (WP-CLI drops a `0` as empty): a dump's `LOAD DATA LOCAL INFILE
+            // '/etc/passwd'` loaded a file of the container it runs in into a table. A dump carries its rows only.
+            $result = $this->cli->runOrFail(['db', 'import', $file, '--exec='.self::refuseNonSqlCode($file).self::removeDefinerCode($file), self::NO_LOCAL_INFILE]);
+            $this->refuseRejectedStatements($file, $result['stderr']);
+        } finally {
+            $this->makeDroppedAgain($present);
+        }
 
         return [
             'file' => $file,
             'message' => trim($result['stdout']),
         ];
+    }
+
+    /**
+     * @param  ?list<string>  $present
+     *
+     * @throws Exception naming the databases the dump dropped
+     */
+    private function makeDroppedAgain(?array $present): void
+    {
+        if ($this->dropped === null || $present === null) {
+            return;
+        }
+        try {
+            $this->dropped->makeAgain($present);
+        } catch (\RuntimeException $e) {
+            throw new Exception($e->getMessage());
+        }
     }
 
     /**
@@ -165,9 +195,12 @@ final class Database
      */
     public const DEFINER_SED = '/^(CREATE|\/\*!)/s/DEFINER *= *(`[^`]*`|\'[^\']*\'|[^ @*]+)@(`[^`]*`|\'[^\']*\'|[^ *]+) ?//g';
 
+    /** A line {@see DEFINER_SED} changes, for grep -E: a dump with none is imported as it is, without a copy. */
+    public const DEFINER_LINE = '^(CREATE|/\*!).*DEFINER *= *(`[^`]*`|\'[^\']*\'|[^ @*]+)@(`[^`]*`|\'[^\']*\'|[^ *]+)';
+
     /**
      * PHP that WP-CLI runs before `db import`, in its process, as the file's reader. A file with DEFINER clauses
-     * ({@see DEFINER_SED}) is set aside and the import reads a stripped copy under its name; the original is put back
+     * ({@see DEFINER_LINE}) is set aside and the import reads a stripped copy under its name; the original is put back
      * when the run ends, so the customer's dump stays as uploaded. The import stops if the file cannot be set aside.
      *
      * @see removeDefinerFromSqlFile() of app-lite's AbstractDatabase, which strips the same clauses
@@ -188,7 +221,7 @@ final class Database
             .' if ($paDefinerStatus !== 0) { WP_CLI::error(%3$s . trim(implode("\n", $paDefinerOutput))); }'
             .' }',
             var_export($sqlFile, true),
-            var_export("grep -q 'DEFINER' -- ".escapeshellarg($sqlFile).' 2>/dev/null', true),
+            var_export('grep -qE '.escapeshellarg(self::DEFINER_LINE).' -- '.escapeshellarg($sqlFile).' 2>/dev/null', true),
             $refusal,
             var_export(self::DEFINER_SED, true),
         );

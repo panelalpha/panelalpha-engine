@@ -3,6 +3,7 @@
 namespace Tests\Integration\Backup;
 
 use App\Exceptions\ProblemException;
+use App\Lib\Backup\Stored\StoredBackups;
 use App\Lib\Project\ProjectCreator;
 use App\Lib\Project\ProjectRestore;
 use App\Lib\Project\Restore\KeptBackupSource;
@@ -23,10 +24,13 @@ use App\System\Projects;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\DatabaseCopyResult;
 use Illuminate\Support\Facades\Crypt;
+use Tests\Integration\System\Project\Backup\FakeStorage;
+use Tests\Support\FixedManifestKeys;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\KeptBackupFixture;
 use Tests\Support\RecordingMysql;
 use Tests\Support\SignInRecordingMysql;
+use Tests\Support\StoredManifestFixture;
 use Tests\TestCase;
 
 /** A kept backup restored into a new project reads the source from its record, never from the MySQL server. */
@@ -39,6 +43,8 @@ class KeptBackupRestoreTest extends TestCase
 
     private const EXTRA_HASH = '*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19';
 
+    private FakeStorage $store;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -46,6 +52,8 @@ class KeptBackupRestoreTest extends TestCase
         $this->app->forgetInstance('encrypter');
         Crypt::clearResolvedInstance('encrypter');
         $this->bootInMemoryDatabase();
+        $this->store = new FakeStorage;
+        $this->app->instance(StoredBackups::class, new StoredBackups(fn (): FakeStorage => $this->store, new FixedManifestKeys));
     }
 
     public function test_a_kept_container_backup_answers_what_the_project_was(): void
@@ -154,6 +162,25 @@ class KeptBackupRestoreTest extends TestCase
         $this->assertSame(['createDatabase', 'bob_wp'], $calls[0]);
         $this->assertSame(['createUser', 'bob_wpuser'], array_slice($calls[1], 0, 2));
         $this->assertSame(['updatePrivileges', 'bob_wpuser', 'bob_wp', 'ALL PRIVILEGES'], $calls[2]);
+    }
+
+    /**
+     * The files are laid out as the backup has them, for the main domain it had then; the record of the deleted project
+     * names the domain it was switched to before the delete, where no WordPress was restored.
+     */
+    public function test_a_kept_php_hosting_backup_taken_before_a_main_domain_switch_serves_the_site_from_its_manifest(): void
+    {
+        $record = $this->keptBlog(mainDomainAtDelete: 'new.example.test');
+        $system = new KeptRestoreRecordingSystem(new RecordingMysql);
+        $target = $this->target('bob', 'default');
+
+        (new ProjectRestore($system, app(ProjectCreator::class)))->restoreFrom(KeptBackupSource::of($record, $system), $record, $target);
+
+        $site = $system->copiedSite;
+        $this->assertInstanceOf(CopiedSite::class, $site);
+        $this->assertSame('blog.example.test', $site->domain);
+        $this->assertSame('/blog.example.test/public_html', $site->documentRoot, 'the site was looked for where the backup holds no files');
+        $this->assertSame($site->home.'/blog.example.test/public_html/wp', $site->installPath);
     }
 
     /** The restore records its failure on the new project: nothing is put into an account whose files did not arrive. */
@@ -272,18 +299,50 @@ class KeptBackupRestoreTest extends TestCase
         return $this->keptBackupOf($user, $mysql, ['shop_app', 'shop_extra'], $beforeAccountConfig);
     }
 
-    private function keptBlog(bool $beforeAccountConfig = false): BackupRecord
+    /** @param  ?string  $mainDomainAtDelete  the main domain the project was switched to after the backup, before the delete */
+    private function keptBlog(bool $beforeAccountConfig = false, ?string $mainDomainAtDelete = null): BackupRecord
     {
         $user = $this->makeUser('blog', ['template' => 'default', 'mysql_prefix' => 'blog_'], 'blog.example.test');
-        $this->makeMainDomain($user, 'blog.example.test');
+        if ($mainDomainAtDelete === null) {
+            $this->makeMainDomain($user, 'blog.example.test');
+        } else {
+            DomainModel::query()->create(['user_id' => $user->id, 'domain' => 'blog.example.test', 'type' => 'addon', 'details' => ['document_root' => '/blog.example.test/public_html']]);
+            $this->makeMainDomain($user, $mainDomainAtDelete);
+        }
         MysqlDatabase::query()->create(['user_id' => $user->id, 'database' => 'blog_wp']);
         MysqlUser::query()->create(['user_id' => $user->id, 'user' => 'blog_wpuser']);
-        $user->forceFill(['app_path' => (new System)->projectHomeDirPath('blog').'/blog.example.test/public_html/wp'])->save();
+        $home = rtrim((new System)->projectHomeDirPath('blog'), '/');
+        $user->forceFill(['app_path' => $home.'/blog.example.test/public_html/wp'])->save();
         $mysql = new SignInRecordingMysql;
         $mysql->logins = ['blog_wpuser' => ['plugin' => 'mysql_native_password', 'hash' => self::APP_HASH]];
         $mysql->grants = ['blog_wpuser' => ['blog_wp' => 'ALL PRIVILEGES']];
 
-        return $this->keptBackupOf($user, $mysql, ['blog_wp'], $beforeAccountConfig);
+        $record = $this->keptBackupOf($user, $mysql, ['blog_wp'], $beforeAccountConfig);
+        $this->storeManifestOf($record, StoredManifestFixture::backup([
+            'backup' => ['id' => $record->id],
+            'project' => [
+                'username' => 'blog', 'domain' => 'blog.example.test', 'main_domain' => 'blog.example.test',
+                'public_url' => 'https://blog.example.test', 'home_dir' => $home, 'app_path' => $home.'/blog.example.test/public_html/wp',
+            ],
+            'mysql' => ['prefix' => 'blog_', 'databases' => ['blog_wp'], 'app_database' => null, 'users' => []],
+            'domains' => [['domain' => 'blog.example.test', 'type' => 'main', 'details' => ['document_root' => '/blog.example.test/public_html'], 'certificate' => ['kind' => 'none']]],
+        ], StoredManifestFixture::wordPress()));
+
+        return $record;
+    }
+
+    /** @param  array<string, mixed>  $document  the manifest.json the backup wrote to its store */
+    private function storeManifestOf(BackupRecord $record, array $document): void
+    {
+        $item = $record->manifestItem();
+        if ($item === null) {
+            return;
+        }
+        $content = StoredManifestFixture::json($document);
+        $this->store->objects[$item->remote_path] = $content;
+        $item->details = [...$item->details, 'sha256' => hash('sha256', $content)];
+        $item->save();
+        $record->load('items');
     }
 
     private function target(string $username, string $template): User

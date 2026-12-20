@@ -13,6 +13,7 @@ use App\Support\JobDeadline;
 use App\System\Project\Backup;
 use App\System\Project\Backup\AccountConfig;
 use App\System\Project\Backup\AppStack;
+use App\System\Project\Backup\BackupRestore;
 use App\System\Project\Backup\HomeFiles;
 use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\ProjectDatabases;
@@ -246,10 +247,11 @@ class BackupRestoreDefaultPathTest extends TestCase
 
         $backup->refresh();
         $this->assertSame('completed', $backup->restoreStatus());
-        $this->assertSame(
-            ['only' => ['files' => true], 'exclude' => [], 'delete_existing_files' => true],
-            $backup->restore_details,
-        );
+        $details = (array) $backup->restore_details;
+        $run = $details[BackupRestore::VOLUME_RUN] ?? null;
+        unset($details[BackupRestore::VOLUME_RUN]);
+        $this->assertSame(['only' => ['files' => true], 'exclude' => [], 'delete_existing_files' => true], $details);
+        $this->assertMatchesRegularExpression('/^[a-z0-9]{16}$/', (string) $run, 'the run its volumes were restored under, for a dead worker\'s rollback');
     }
 
     /**
@@ -262,7 +264,7 @@ class BackupRestoreDefaultPathTest extends TestCase
         $user = $this->makeUser('alice');
         $storage = new FakeStorage();
         $backup = $this->completedBackup($user, $this->makeContainer(), $storage);
-        $backup->saveRestoreStatus('running');
+        $this->startedRestore($backup, 'deadrun1');
         $staging = $this->leftStaging($backup);
 
         $restore = new BackupDouble($this->project($user, $this->recordingSystem()), $backup, $storage);
@@ -275,10 +277,36 @@ class BackupRestoreDefaultPathTest extends TestCase
             'rollbackProject:project.pre-restore',
             'composeStartIfLeftStopped',
         ], $restore->calls);
+        $this->assertSame(['deadrun1'], $restore->volumeRuns, 'only the dead run\'s own work directory is rolled back');
         $backup->refresh();
         $this->assertSame('failed', $backup->restoreStatus());
         $this->assertSame('The restore stopped.', $backup->error);
         $this->assertDirectoryDoesNotExist($staging);
+    }
+
+    /**
+     * A restore that recorded no run of its own (one an older engine started) cannot tell its work directory in a volume
+     * from a directory the app made or another run left, so it leaves the volumes alone.
+     */
+    public function test_an_interrupted_restore_that_recorded_no_run_leaves_the_volumes_alone(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($user, $this->makeContainer(), $storage);
+        $backup->saveRestoreStatus('running');
+
+        $restore = new BackupDouble($this->project($user, $this->recordingSystem()), $backup, $storage);
+        $restore->failInterruptedRestore('The restore stopped.');
+
+        $this->assertNotContains('rollbackVolume:proj_dbdata', $restore->calls);
+        $this->assertContains('rollbackProject:project.pre-restore', $restore->calls);
+    }
+
+    /** A restore that started records the run its volumes are restored under, as {@see BackupDouble::restore()} does. */
+    private function startedRestore(BackupRecord $backup, string $run): void
+    {
+        $backup->restore_details = ['only' => [], 'exclude' => [], 'delete_existing_files' => true, BackupRestore::VOLUME_RUN => $run];
+        $backup->saveRestoreStatus('running');
     }
 
     /** As a restore whose rollback fails, the app stays stopped while its live files may be in the aside. */
@@ -325,7 +353,7 @@ class BackupRestoreDefaultPathTest extends TestCase
         $user = $this->makeUser('alice');
         $storage = new FakeStorage();
         $backup = $this->completedBackup($user, $this->makeContainer(), $storage);
-        $backup->saveRestoreStatus('running');
+        $this->startedRestore($backup, 'deadrun1');
 
         $restore = new BackupDouble($this->project($user, $this->recordingSystem()), $backup, $storage);
         $restore->runningVolumeContainers = ['tar-restore'];
@@ -611,9 +639,9 @@ class ProjectSwapBackup extends Backup
 
             public function ensure(string $dockerName): void {}
 
-            public function restore(string $dockerName, string $archivePath): void {}
+            public function restore(string $dockerName, string $archivePath, string $run): void {}
 
-            public function rollback(string $dockerName): void {}
+            public function rollback(string $dockerName, string $run): void {}
         };
     }
 

@@ -33,7 +33,7 @@ class UserCloneRequest extends FormRequest
         return [
             'new_username' => ['sometimes', 'nullable', 'string', 'alpha_num:ascii', 'regex:/^[a-z]{1}/', 'lowercase', 'between:3,15', new NoNulByte],
             'domain' => ['sometimes', 'nullable', 'string', 'regex:'.DomainName::REGEX, new NoNulByte],
-            'copy_databases' => 'sometimes|boolean',
+            'copy_databases' => 'sometimes|nullable|boolean',
         ];
     }
 
@@ -45,11 +45,17 @@ class UserCloneRequest extends FormRequest
                 return;
             }
 
-            $problems = app(System::class)->projects()->wordPressCopyProblems($source, $this->boolean('copy_databases', true));
+            $problems = app(System::class)->projects()->wordPressCopyProblems($source, $this->copiesDatabases());
             if ($problems !== []) {
                 throw ProblemException::of($problems);
             }
         });
+    }
+
+    /** Null, as the API documents it, is the default: the databases are copied. */
+    private function copiesDatabases(): bool
+    {
+        return $this->input('copy_databases') === null || $this->boolean('copy_databases');
     }
 
     private function sourceProject(): ?User

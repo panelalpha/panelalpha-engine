@@ -123,81 +123,103 @@ final class VolumeArchive
         }
     }
 
-    /** Ash-compatible restore-beside script for named volumes; what the volume held waits in .panelalpha-aside. */
+    /**
+     * A new name for one restore run's work directory in each volume it restores; the run hands the same one to
+     * {@see restoreVolume()}, {@see rollbackVolume()} and {@see discardVolumeAside()}.
+     */
+    public static function newRun(): string
+    {
+        return bin2hex(random_bytes(8));
+    }
+
+    /**
+     * The directory a restore run works in inside the volume, named for the run: a directory the app made, or one an
+     * earlier run left, is then never taken for this run's own and put back over the live data.
+     */
+    public static function workDir(string $run): string
+    {
+        if (preg_match('/^[a-z0-9]{1,32}$/D', $run) !== 1) {
+            throw new RuntimeException('Invalid volume restore run');
+        }
+
+        return '.panelalpha-restore-'.$run;
+    }
+
+    /**
+     * Ash-compatible restore-beside script for named volumes, run with the work directory as $1: the archive is
+     * unpacked into it, what the volume held moves to its aside/, then the unpacked entries move in. Entries are moved
+     * with `--`, as a file name may start with a dash. Anything else in the volume is data, an earlier run's
+     * leftover too.
+     */
     public static function volumeRestoreScript(): string
     {
-        return str_replace("\r", '', self::volumeRestoreShell());
-    }
-
-    private static function volumeRestoreShell(): string
-    {
-        return <<<'SH'
+        return str_replace("\r", '', <<<'SH'
 set -e
 cd /data
-if [ -d .panelalpha-aside ]; then
-  echo "leftover .panelalpha-aside exists; refusing to overwrite" >&2
-  exit 1
-fi
-rm -rf .panelalpha-incoming
-mkdir .panelalpha-incoming
-tar -xzf /archive -C .panelalpha-incoming
-mkdir .panelalpha-aside
+work="$1"
+mkdir -- "$work"
+mkdir -- "$work/incoming"
+tar -xzf /archive -C "$work/incoming"
+mkdir -- "$work/aside"
 for entry in * .*; do
-  [ -e "$entry" ] || continue
   case "$entry" in
-    .|..) continue ;;
-    .panelalpha-incoming|.panelalpha-aside) continue ;;
+    .|..|"$work") continue ;;
   esac
-  mv "$entry" .panelalpha-aside/
+  [ -e "$entry" ] || [ -L "$entry" ] || continue
+  mv -- "$entry" "$work/aside/"
 done
-for entry in .panelalpha-incoming/* .panelalpha-incoming/.*; do
-  [ -e "$entry" ] || continue
-  base=$(basename "$entry")
-  case "$base" in
+: > "$work/swapping"
+for entry in "$work"/incoming/* "$work"/incoming/.*; do
+  case "${entry##*/}" in
     .|..) continue ;;
   esac
-  mv "$entry" .
+  [ -e "$entry" ] || [ -L "$entry" ] || continue
+  mv -- "$entry" ./
 done
-rm -rf .panelalpha-incoming
-SH;
+rm -rf -- "$work/incoming"
+SH);
     }
 
-    /** Ash-compatible rollback from .panelalpha-aside; without one nothing was set aside and only the unpacked part goes. */
+    /**
+     * Ash-compatible rollback of the run whose work directory is $1; without one the run changed nothing. Only once
+     * everything was set aside (`swapping`) do the volume's entries come from the archive and go; before that they
+     * are live entries not moved yet, and stay.
+     */
     public static function volumeRollbackScript(): string
     {
         return str_replace("\r", '', <<<'SH'
 set -e
 cd /data
-if [ ! -d .panelalpha-aside ]; then
-  rm -rf .panelalpha-incoming
-  exit 0
+work="$1"
+[ -d "$work" ] || exit 0
+if [ -d "$work/aside" ]; then
+  if [ -e "$work/swapping" ]; then
+    mkdir -p -- "$work/failed"
+    for entry in * .*; do
+      case "$entry" in
+        .|..|"$work") continue ;;
+      esac
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      mv -- "$entry" "$work/failed/"
+    done
+  fi
+  for entry in "$work"/aside/* "$work"/aside/.*; do
+    case "${entry##*/}" in
+      .|..) continue ;;
+    esac
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    mv -- "$entry" ./
+  done
 fi
-rm -rf .panelalpha-failed
-mkdir .panelalpha-failed
-for entry in * .*; do
-  [ -e "$entry" ] || continue
-  case "$entry" in
-    .|..) continue ;;
-    .panelalpha-aside|.panelalpha-failed|.panelalpha-incoming) continue ;;
-  esac
-  mv "$entry" .panelalpha-failed/
-done
-for entry in .panelalpha-aside/* .panelalpha-aside/.*; do
-  [ -e "$entry" ] || continue
-  base=$(basename "$entry")
-  case "$base" in
-    .|..) continue ;;
-  esac
-  mv "$entry" .
-done
-rm -rf .panelalpha-aside .panelalpha-failed .panelalpha-incoming
+rm -rf -- "$work"
 SH);
     }
 
     /** The scratch copy of the archive goes whether the restore went through or not. */
-    public function restoreVolume(string $dockerName, string $archivePath): void
+    public function restoreVolume(string $dockerName, string $archivePath, string $run): void
     {
         $this->assertDockerVolumeName($dockerName);
+        $workDir = self::workDir($run);
 
         $scratchDir = $this->userPath(self::VOLUME_SCRATCH_SUBDIR);
         $basename = basename($archivePath);
@@ -208,7 +230,7 @@ SH);
             $this->project->system()->exec(Privileged::hostFiles()->copy($archivePath, $scratchArchive));
             $this->runTarImage(
                 [[$dockerName, '/data', 'rw'], [$scratchArchive, '/archive', 'ro']],
-                [...ArchivePriority::configured()->prefix(), 'sh', '-c', self::volumeRestoreScript()],
+                [...ArchivePriority::configured()->prefix(), 'sh', '-c', self::volumeRestoreScript(), 'sh', $workDir],
             );
         } finally {
             $this->project->system()->exec(Privileged::hostFiles()->removeIfExists($scratchArchive));
@@ -258,28 +280,28 @@ tar -xzf /archive -C /data
 SH);
     }
 
-    public function rollbackVolume(string $dockerName): void
+    public function rollbackVolume(string $dockerName, string $run): void
     {
         $this->assertDockerVolumeName($dockerName);
 
-        $this->runTarImage([[$dockerName, '/data', 'rw']], ['sh', '-c', self::volumeRollbackScript()]);
+        $this->runTarImage([[$dockerName, '/data', 'rw']], ['sh', '-c', self::volumeRollbackScript(), 'sh', self::workDir($run)]);
     }
 
     /** What {@see restoreVolume()} set aside, removed once the whole restore went through. */
-    public function discardVolumeAside(string $dockerName): void
+    public function discardVolumeAside(string $dockerName, string $run): void
     {
         $this->assertDockerVolumeName($dockerName);
 
-        $this->runTarImage([[$dockerName, '/data', 'rw']], ['sh', '-c', self::volumeDiscardAsideScript()]);
+        $this->runTarImage([[$dockerName, '/data', 'rw']], ['sh', '-c', self::volumeDiscardAsideScript(), 'sh', self::workDir($run)]);
     }
 
-    /** Ash-compatible: the volume's .panelalpha-aside removed. */
+    /** Ash-compatible: the work directory $1 of the run, with what it set aside, removed. */
     public static function volumeDiscardAsideScript(): string
     {
         return str_replace("\r", '', <<<'SH'
 set -e
 cd /data
-rm -rf .panelalpha-aside
+rm -rf -- "$1"
 SH);
     }
 

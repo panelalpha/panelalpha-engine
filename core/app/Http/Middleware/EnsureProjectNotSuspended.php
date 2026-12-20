@@ -22,7 +22,7 @@ use Illuminate\Http\Request;
  * Reads pass, and so do the operator's own actions on the account: suspend,
  * unsuspend, turning its file logins off or on, delete, its limits and
  * settings, a backup, template, clone or staging copy of it (a template is
- * usually kept suspended), cancelling its deploy, stopping its containers and
+ * usually kept suspended; a staging copy is refused by its own request), cancelling its deploy, stopping its containers and
  * ending its SFTP sessions. A push is refused when the project it lands on is
  * suspended, and so are the routes that name one of its domains rather than
  * the project: its PHP version and PHP settings. ACME challenges pass, so the

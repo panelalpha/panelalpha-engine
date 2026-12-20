@@ -41,6 +41,26 @@ class WordPressCopyNeedsDatabasesTest extends TestCase
         $this->assertSame(0, User::query()->where('username', 'alicestg')->count());
     }
 
+    /**
+     * Null is the documented default (true): it was refused as not a boolean, and the WordPress check read it as false.
+     * The request is not refused on copy_databases, whatever the staging copy does next.
+     */
+    public function test_staging_takes_a_null_copy_databases_as_the_default(): void
+    {
+        $source = $this->classicSource();
+        $this->app->instance(System::class, $this->host(wordPress: true));
+
+        $response = $this->postJson("/api/projects/{$source->username}/staging", [
+            'new_username' => 'alicestg',
+            'domain' => 'alicestg.example.test',
+            'copy_databases' => null,
+        ]);
+
+        $codes = array_column((array) $response->json('problems'), 'code');
+        $this->assertNotContains('copy_databases_boolean', $codes, (string) $response->getContent());
+        $this->assertNotContains('wordpress_copy_needs_databases', $codes, (string) $response->getContent());
+    }
+
     /** Dropped, a misspelt `copy_databases: false` copied the databases; the clone already refused the same body. */
     public function test_staging_with_an_unknown_field_is_refused_before_creation(): void
     {

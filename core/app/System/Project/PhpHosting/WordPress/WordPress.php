@@ -6,6 +6,7 @@ use App\Lib\Project\ClassicAppType;
 use App\Models\User;
 use App\System;
 use App\System\Project\FileManager;
+use App\System\Services\Mysql\DroppedDatabases;
 
 /**
  * Install-scoped WordPress operations: path picks the install (null = main domain root), skipPlugins adds --skip-plugins
@@ -121,7 +122,7 @@ final class WordPress
 
     public function database(): Database
     {
-        return new Database($this->cli);
+        return new Database($this->cli, new DroppedDatabases(app(System::class)->mysql(), $this->user));
     }
 
     public function sso(): Sso

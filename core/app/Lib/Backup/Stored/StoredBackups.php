@@ -26,13 +26,31 @@ class StoredBackups
 
     private ManifestKeyring $keys;
 
+    private bool $givenStorage;
+
     /** @param  null|callable(BackupContainer): BackupStorage  $storage  the store's storage; the container's own by default */
     public function __construct(?callable $storage = null, ?ManifestKeyring $keys = null)
     {
         $this->keys = $keys ?? new ManifestKeyring;
+        $this->givenStorage = $storage !== null;
         $this->storage = $storage !== null
             ? Closure::fromCallable($storage)
             : static fn (BackupContainer $container): BackupStorage => $container->storage();
+    }
+
+    /**
+     * The same reads with a short deadline on the store ({@see BackupContainer::requestStorage()}), for an API request
+     * that waits on them; a storage given to the constructor is kept.
+     */
+    public function withDeadline(): self
+    {
+        if ($this->givenStorage) {
+            return $this;
+        }
+        $bounded = clone $this;
+        $bounded->storage = static fn (BackupContainer $container): BackupStorage => $container->requestStorage();
+
+        return $bounded;
     }
 
     /** @throws ProblemException 502 `store_unreachable` for a store this engine cannot open */

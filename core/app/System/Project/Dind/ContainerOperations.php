@@ -100,6 +100,52 @@ final class ContainerOperations
         );
     }
 
+    /**
+     * Brings the stack up from its compose file without building, after a restore put the files back: a service whose
+     * container was removed since is made again, which `compose start` does not do.
+     */
+    public function composeUpWithoutBuild(): void
+    {
+        $this->shell->execAsUser(
+            $this->project->userAppCompose()->up(build: false),
+            [],
+            self::COMPOSE_TIMEOUT,
+        );
+    }
+
+    /**
+     * The services the compose file runs (not scaled to 0) that have no container at all; none when compose or the
+     * daemon cannot say, so a start goes on as it did.
+     *
+     * @return list<string>
+     */
+    public function servicesWithoutContainer(): array
+    {
+        try {
+            $config = json_decode($this->shell->execAsUser($this->project->userAppCompose()->config(), [], 60), true);
+            $services = is_array($config) && is_array($config['services'] ?? null) ? $config['services'] : [];
+            $daemon = $this->project->accountDaemon();
+            $missing = [];
+            foreach ($services as $name => $service) {
+                $name = (string) $name;
+                if (self::scaledToNone($service) || $daemon->stackContainerIds(stopped: true, service: $name) !== []) {
+                    continue;
+                }
+                $missing[] = $name;
+            }
+
+            return $missing;
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    private static function scaledToNone(mixed $service): bool
+    {
+        return is_array($service)
+            && (($service['scale'] ?? null) === 0 || (is_array($service['deploy'] ?? null) && ($service['deploy']['replicas'] ?? null) === 0));
+    }
+
     /** A daemon that cannot say has none: `compose start` with no container to start fails. */
     public function hasStoppedServices(): bool
     {

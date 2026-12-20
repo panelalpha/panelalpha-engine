@@ -142,6 +142,44 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
         $this->assertSame(['shop', null, null, true], app(ProjectCopier::class)->asked);
     }
 
+    /** The API documents copy_databases as nullable with a default of true: null was refused with 422 as not a boolean. */
+    public function test_a_clone_takes_a_null_copy_databases_as_the_default(): void
+    {
+        $copy = $this->makeUser('shop2');
+        $this->app->instance(ProjectCopier::class, new class($copy) extends ProjectCopier
+        {
+            public ?bool $copyDatabases = null;
+
+            public function __construct(private readonly User $copy) {}
+
+            public function cloneNow(User $source, ?string $name, ?string $domain, bool $copyDatabases): array
+            {
+                $this->copyDatabases = $copyDatabases;
+
+                return [$this->copy, []];
+            }
+        });
+
+        $this->postJson('/api/projects/shop/clone', ['new_username' => 'shop2', 'copy_databases' => null])->assertCreated();
+
+        $this->assertTrue(app(ProjectCopier::class)->copyDatabases);
+    }
+
+    /** A staging copy, made active, would serve a suspended site: refused with the 409 every suspended project answers. */
+    public function test_a_staging_copy_of_a_suspended_project_is_refused_with_409(): void
+    {
+        $shop = User::findByUsernameOrFail('shop');
+        $shop->status = 'suspended';
+        $shop->save();
+
+        $this->postJson('/api/projects/shop/staging', ['new_username' => 'shopstg'])
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.field', 'project')
+            ->assertJsonPath('problems.0.code', 'project_suspended');
+
+        $this->assertSame(0, User::query()->where('username', 'shopstg')->count());
+    }
+
     private function deleterThrows(\Throwable $failure): void
     {
         $this->app->instance(UserController::class, new class($failure) extends UserController

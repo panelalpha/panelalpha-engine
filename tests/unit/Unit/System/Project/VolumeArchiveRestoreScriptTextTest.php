@@ -11,31 +11,27 @@ class VolumeArchiveRestoreScriptTextTest extends TestCase
     private const RESTORE = <<<'SH'
 set -e
 cd /data
-if [ -d .panelalpha-aside ]; then
-  echo "leftover .panelalpha-aside exists; refusing to overwrite" >&2
-  exit 1
-fi
-rm -rf .panelalpha-incoming
-mkdir .panelalpha-incoming
-tar -xzf /archive -C .panelalpha-incoming
-mkdir .panelalpha-aside
+work="$1"
+mkdir -- "$work"
+mkdir -- "$work/incoming"
+tar -xzf /archive -C "$work/incoming"
+mkdir -- "$work/aside"
 for entry in * .*; do
-  [ -e "$entry" ] || continue
   case "$entry" in
-    .|..) continue ;;
-    .panelalpha-incoming|.panelalpha-aside) continue ;;
+    .|..|"$work") continue ;;
   esac
-  mv "$entry" .panelalpha-aside/
+  [ -e "$entry" ] || [ -L "$entry" ] || continue
+  mv -- "$entry" "$work/aside/"
 done
-for entry in .panelalpha-incoming/* .panelalpha-incoming/.*; do
-  [ -e "$entry" ] || continue
-  base=$(basename "$entry")
-  case "$base" in
+: > "$work/swapping"
+for entry in "$work"/incoming/* "$work"/incoming/.*; do
+  case "${entry##*/}" in
     .|..) continue ;;
   esac
-  mv "$entry" .
+  [ -e "$entry" ] || [ -L "$entry" ] || continue
+  mv -- "$entry" ./
 done
-rm -rf .panelalpha-incoming
+rm -rf -- "$work/incoming"
 SH;
 
     public function test_the_restore_script_is_unchanged(): void

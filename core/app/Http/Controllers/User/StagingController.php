@@ -41,6 +41,7 @@ class StagingController extends Controller
             .'belongs to one project; the Task\'s `details.warnings` names them. The main domain\'s redirect is copied. '
             .'An anonymous volume (an image\'s own VOLUME the compose file does not name) is not copied: '
             .'the Task\'s `details.warnings` names each one that held data. '
+            .'A suspended project is refused with 409 `project_suspended`: its staging copy would serve the suspended site. '
             .'CLI equivalent: `php artisan project:staging`.',
         summary: 'Create a linked staging mirror of a live project',
         security: [['bearerAuth' => []]],

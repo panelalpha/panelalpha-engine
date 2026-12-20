@@ -48,6 +48,20 @@ class ItemFilterSelectTest extends TestCase
         $this->assertSame(['files:files', 'unknown:'], $this->labels($selected));
     }
 
+    public function test_database_names_the_backup_does_not_hold_are_named_under_their_key(): void
+    {
+        $this->assertSame(
+            ['databases' => ['alice_shpo'], 'pgsql_databases' => ['alice_pg']],
+            ItemFilter::unknownDatabases($this->items(), ['files' => true, 'databases' => ['alice_shop', 'alice_shpo'], 'pgsql_databases' => ['alice_pg']]),
+        );
+    }
+
+    public function test_a_filter_naming_only_held_databases_names_none(): void
+    {
+        $this->assertSame([], ItemFilter::unknownDatabases($this->items(), ['files' => true, 'databases' => ['alice_shop', 'alice_blog']]));
+        $this->assertSame([], ItemFilter::unknownDatabases($this->items(), []));
+    }
+
     /** @return Collection<int, BackupItem> */
     private function items(): Collection
     {
