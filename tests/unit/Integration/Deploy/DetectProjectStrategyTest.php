@@ -19,6 +19,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use App\Lib\Deploy\Sidecar\SidecarEngine;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /**
  * Unit tests for DetectProjectStrategy.
@@ -1770,7 +1771,10 @@ YAML
         $result = $this->detect();
 
         $this->assertSame(Strategies::PYTHON, $result['strategy']);
-        $this->assertSame('.venv/bin/python app.py', $result['start_command']);
+        $this->assertSame(
+            'env FLASK_APP=app:app .venv/bin/python -m flask run --host ' . TestNetwork::ANY . ' --port 8000',
+            $result['start_command']
+        );
         $this->assertSame(PythonRuntime::IMAGE, $result['image']);
     }
 

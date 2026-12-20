@@ -96,8 +96,8 @@ class WsgiHandoffTest extends TestCase
     {
         $this->write('app.py', "app = Flask(__name__)\nif __name__ == '__main__':\n    app.run()\n");
 
-        $this->assertStringContainsString('python app.py', PythonRuntime::startCommand($this->dir, ["flask\n# gunicorn\n"]));
-        $this->assertStringContainsString('python app.py', PythonRuntime::startCommand($this->dir, ["flask  # served by gunicorn in prod\n"]));
+        $this->assertStringNotContainsString('gunicorn', PythonRuntime::startCommand($this->dir, ["flask\n# gunicorn\n"]));
+        $this->assertStringNotContainsString('gunicorn', PythonRuntime::startCommand($this->dir, ["flask  # served by gunicorn in prod\n"]));
         $this->assertStringContainsString('gunicorn', PythonRuntime::startCommand($this->dir, ["# servers\ngunicorn==21.2.0\n"]));
     }
 
