@@ -2744,6 +2744,12 @@ class DeployFailureExplainer
                         .'npm in the Dockerfile (`RUN npm install -g npm@latest`) before the install step, usually avoids it.',
             ],
 
+            // The error code only: pnpm 10 prints the same `Ignored build scripts:` list as a warning and carries on.
+            'pnpm-build-scripts-not-approved' => [
+                '/\bERR_PNPM_IGNORED_BUILDS\b/',
+                static fn (array $m, string $output = ''): string => self::pnpmBuildScriptsNotApproved($output),
+            ],
+
             'dependency-conflict' => [
                 '/^(?:(?!npm warn)[^\n])*?((?-i:\bERESOLVE\b)|unable to resolve dependency tree|conflicting peer dependency)/im',
                 static fn (array $m, string $output = ''): string => self::dependencyConflict($output),
@@ -3154,6 +3160,41 @@ class DeployFailureExplainer
             ."that carry one are published only on their vendor's own package index, not on PyPI, which pip reads and "
             ."which has {$package} {$version} without the label. Pin `{$package}=={$version}`, or {$index}. Such a pin "
             .'usually comes from `pip freeze` on a machine with a GPU.';
+    }
+
+    /**
+     * pnpm refusing to install because dependencies want to run build scripts the project never approved. pnpm 10 only
+     * warns; 11 and newer fail (`strictDepBuilds`) and read the approval only from pnpm-workspace.yaml, no longer from
+     * package.json `pnpm`. Seen almost only in a repository's own Dockerfile that installs the latest pnpm unpinned
+     * (`npm install -g pnpm`, `corepack enable pnpm` without `packageManager`, `corepack prepare pnpm@latest`): the
+     * engine's own install pins pnpm and allows the builds itself when the project has no policy.
+     */
+    private static function pnpmBuildScriptsNotApproved(string $output): string
+    {
+        $packages = [];
+        if (preg_match('/Ignored build scripts: ([^\n]+)/', $output, $m) === 1) {
+            foreach (preg_split('/\s*,\s*/', rtrim(trim($m[1]), '.')) ?: [] as $entry) {
+                $name = preg_replace('/(?<=.)@.*$/', '', trim($entry));
+                if (is_string($name) && $name !== '' && ! in_array($name, $packages, true)) {
+                    $packages[] = $name;
+                }
+            }
+        }
+
+        $shown = array_slice($packages, 0, 4);
+        $more = count($packages) - count($shown);
+        $which = $shown === []
+            ? 'dependencies want to run build scripts'
+            : 'dependencies want to run build scripts ('.implode(', ', $shown).($more > 0 ? " and {$more} more" : '').')';
+        $allow = $shown === [] ? '<package>: true' : implode(', ', array_map(static fn (string $n): string => "{$n}: true", $shown));
+
+        return "pnpm stopped the install because {$which} that the project has not approved (ERR_PNPM_IGNORED_BUILDS). "
+            .'pnpm 11 and newer fail the install on this, where pnpm 10 only warned, and they read the approval only '
+            .'from pnpm-workspace.yaml, not from package.json\'s `pnpm` field. A Dockerfile that installs pnpm without a '
+            .'version (`npm install -g pnpm`, `corepack enable pnpm` with no `packageManager` in package.json) now gets '
+            .'such a pnpm. Pin the pnpm the project was made with (`packageManager` in package.json, or `pnpm@10` in the '
+            ."Dockerfile), or approve the builds in pnpm-workspace.yaml (`allowBuilds: { {$allow} }`) and copy that file "
+            .'into the image before the install.';
     }
 
     /**

@@ -116,6 +116,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'angular-project-ambiguous',
             'npm-lockfile-out-of-sync',
             'npm-dependency-tree-crash',
+            'pnpm-build-scripts-not-approved',
             'dependency-conflict',
             'static-build-several-sites',
             'git-repository-missing',

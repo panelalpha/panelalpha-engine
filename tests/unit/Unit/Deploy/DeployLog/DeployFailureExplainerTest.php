@@ -4109,6 +4109,68 @@ OUT;
         $this->assertStringContainsString('a bug inside npm', $match['message'] ?? '');
     }
 
+    /** stone-yu/ai-draw: its Dockerfile runs `npm install -g pnpm`, so the current pnpm (12) refuses sqlite3's build script. */
+    public function test_explains_pnpm_refusing_build_scripts_the_project_never_approved(): void
+    {
+        $output = <<<'OUT'
+#10 [builder 5/8] RUN pnpm install --prod --registry=https://registry.npmmirror.com/
+#10 17.57 Error: ERR_PNPM_IGNORED_BUILDS
+#10 17.57
+#10 17.57   × installing dependencies
+#10 17.57   ╰─▶ Ignored build scripts: sqlite3@5.1.7
+#10 17.57   help: Run "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.
+#10 17.57
+#10 ERROR: process "/bin/sh -c pnpm install --prod --registry=https://registry.npmmirror.com/" did not complete successfully: exit code: 1
+OUT;
+
+        $this->assertSame([
+            'rule' => 'pnpm-build-scripts-not-approved',
+            'message' => 'pnpm stopped the install because dependencies want to run build scripts (sqlite3) that the project '
+                .'has not approved (ERR_PNPM_IGNORED_BUILDS). pnpm 11 and newer fail the install on this, where pnpm 10 only '
+                .'warned, and they read the approval only from pnpm-workspace.yaml, not from package.json\'s `pnpm` field. '
+                .'A Dockerfile that installs pnpm without a version (`npm install -g pnpm`, `corepack enable pnpm` with no '
+                .'`packageManager` in package.json) now gets such a pnpm. Pin the pnpm the project was made with '
+                .'(`packageManager` in package.json, or `pnpm@10` in the Dockerfile), or approve the builds in '
+                .'pnpm-workspace.yaml (`allowBuilds: { sqlite3: true }`) and copy that file into the image before the install.',
+        ], DeployFailureExplainer::match($output));
+    }
+
+    /** Versions and repeats drop out of the list, a scope's `@` stays, and a long list is cut at four names. */
+    public function test_pnpm_build_scripts_list_names_each_package_once(): void
+    {
+        $output = "#13 10.70 Error: ERR_PNPM_IGNORED_BUILDS\n"
+            ."#13 10.70   ╰─▶ Ignored build scripts: esbuild@0.18.20, esbuild@0.19.12, @swc/core@1.3.0, sharp@0.34.5, "
+            ."better-sqlite3@12.8.0, unrs-resolver@1.11.1\n";
+
+        $message = (string) DeployFailureExplainer::explain($output);
+
+        $this->assertStringContainsString(
+            'build scripts (esbuild, @swc/core, sharp, better-sqlite3 and 1 more) that the project has not approved',
+            $message
+        );
+        $this->assertStringContainsString('`allowBuilds: { esbuild: true, @swc/core: true, sharp: true, better-sqlite3: true }`', $message);
+    }
+
+    /** pnpm 10/11 print code and list on one line, with a full stop after the list. */
+    public function test_pnpm_build_scripts_in_the_one_line_form(): void
+    {
+        $output = ' ERR_PNPM_IGNORED_BUILDS  Ignored build scripts: esbuild@0.27.4.';
+
+        $this->assertSame('pnpm-build-scripts-not-approved', DeployFailureExplainer::match($output)['rule'] ?? null);
+        $this->assertStringContainsString('build scripts (esbuild) that', (string) DeployFailureExplainer::explain($output));
+    }
+
+    /** pnpm 10's warning carries the same list but the install goes on: the failure is elsewhere. */
+    public function test_pnpm_ignored_build_scripts_warning_alone_is_not_the_cause(): void
+    {
+        $output = "#9 4.1 ╭ Warning ─────────────────────────────────────────╮\n"
+            ."#9 4.1 │   Ignored build scripts: esbuild.                 │\n"
+            ."#9 4.1 │   Run \"pnpm approve-builds\" to pick which dependencies should be allowed to run scripts. │\n"
+            ."#9 9.2 error: Cannot find module 'vite'\n";
+
+        $this->assertNotSame('pnpm-build-scripts-not-approved', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
     /** koel: vite-plus bumped to 1.5.1, its vite alias left at vite-plus-core 1.3.0. */
     public function test_a_vite_plus_core_behind_vite_plus_names_both_versions_and_the_alias(): void
     {
