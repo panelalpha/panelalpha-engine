@@ -2856,6 +2856,26 @@ class DeployFailureExplainer
                 ),
             ],
 
+            // Ahead of dependency-not-found: `torch==2.5.1+cu121` (DerpZhenjun/LabourLawyer, a `pip freeze` of a CUDA machine)
+            // exists, but only on PyTorch's own index; PyPI lists 2.5.1 without the label.
+            'dependency-local-version' => [
+                '/could not find a version that satisfies the requirement ([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]\s]*\])?===?'
+                    .'([0-9][A-Za-z0-9.!]*)\+([A-Za-z0-9.]+) \(from versions: ([^)\n]*)\)/i',
+                static fn (array $m): ?string => self::localVersionPin($m[1], $m[2], $m[3], $m[4]),
+            ],
+
+            // Ahead of dependency-not-found: pywin32 (waseens/deep-search-pro) and windows-curses publish Windows wheels only,
+            // so pip on Linux sees no version at all, as if the package did not exist.
+            'dependency-windows-only' => [
+                '/could not find a version that satisfies the requirement ((pywin32|windows-curses)(?![A-Za-z0-9._-])[^\s(]*) '
+                    .'\(from versions: none\)/i',
+                static fn (array $m): string => "The project requires {$m[2]}, which is published for Windows only: PyPI has no "
+                        .'build of it for Linux, where the app is built and runs, so pip finds no version at all. If the '
+                        .'app needs it only on Windows, mark the line in requirements.txt '
+                        ."(`{$m[1]}; sys_platform == \"win32\"`) so a Linux install skips it. Code that needs Windows itself "
+                        .'(COM, Microsoft Office) cannot run on a Linux server.',
+            ],
+
             'dependency-not-found' => [
                 '/could not find a version that satisfies the requirement/i',
                 static fn (): string => 'One of the project\'s dependencies could not be found in the package registry.',
@@ -2932,6 +2952,29 @@ class DeployFailureExplainer
             ."passes --build-arg {$name}=..., and nothing in the repository supplies it, so pip was asked for an empty "
             ."version. The package itself is in the registry. Set {$name} under `build_args` in a panelalpha.yaml, or "
             .'give the argument a default in the Dockerfile.';
+    }
+
+    /**
+     * pip was asked for `<package>==<version>+<label>` and PyPI lists that version without the label: the pinned build is a
+     * local one (PyTorch's CUDA and CPU builds, `+cu121`, `+cpu`), published only on its vendor's own index. Null when
+     * PyPI does not have the version either, which stays dependency-not-found.
+     */
+    private static function localVersionPin(string $package, string $version, string $label, string $versions): ?string
+    {
+        if (! in_array($version, array_map('trim', explode(',', $versions)), true)) {
+            return null;
+        }
+
+        $torch = in_array(strtolower($package), ['torch', 'torchvision', 'torchaudio'], true)
+            && preg_match('/^(?:cu\d+|cpu|rocm[\d.]+)$/i', $label) === 1;
+        $index = $torch
+            ? "add `--extra-index-url https://download.pytorch.org/whl/{$label}` as the first line of requirements.txt"
+            : 'name the index that build comes from in requirements.txt (`--extra-index-url <index URL>`)';
+
+        return "The project pins {$package}=={$version}+{$label}. The `+{$label}` part is a local version label: builds "
+            ."that carry one are published only on their vendor's own package index, not on PyPI, which pip reads and "
+            ."which has {$package} {$version} without the label. Pin `{$package}=={$version}`, or {$index}. Such a pin "
+            .'usually comes from `pip freeze` on a machine with a GPU.';
     }
 
     /**

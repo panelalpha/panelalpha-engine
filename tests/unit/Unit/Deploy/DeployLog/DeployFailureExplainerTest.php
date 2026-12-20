@@ -3138,6 +3138,69 @@ OUT;
         $this->assertSame('dependency-not-found', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
+    /** DerpZhenjun/LabourLawyer: a `pip freeze` of a CUDA machine pins torch builds only PyTorch's own index has. */
+    public function test_a_local_version_label_names_the_pytorch_index(): void
+    {
+        $output = <<<'OUT'
+ERROR: Could not find a version that satisfies the requirement torch==2.5.1+cu121 (from versions: 2.2.0, 2.4.1, 2.5.0, 2.5.1, 2.6.0, 2.16.0)
+[notice] A new release of pip is available: 25.0.1 -> 26.3.1
+ERROR: No matching distribution found for torch==2.5.1+cu121
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('dependency-local-version', $match['rule'] ?? null);
+        $this->assertStringContainsString('pins torch==2.5.1+cu121', $match['message']);
+        $this->assertStringContainsString('Pin `torch==2.5.1`', $match['message']);
+        $this->assertStringContainsString('--extra-index-url https://download.pytorch.org/whl/cu121', $match['message']);
+    }
+
+    /** A local label on another package names no index it cannot know. */
+    public function test_a_local_version_label_on_another_package_asks_for_its_index(): void
+    {
+        $output = 'ERROR: Could not find a version that satisfies the requirement jaxlib==0.4.30+cuda12 (from versions: 0.4.29, 0.4.30)';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('dependency-local-version', $match['rule'] ?? null);
+        $this->assertStringContainsString('`--extra-index-url <index URL>`', $match['message']);
+        $this->assertStringNotContainsString('download.pytorch.org', $match['message']);
+    }
+
+    /** When PyPI lacks the version itself, dropping the label would not help: still a dependency that was not found. */
+    public function test_a_local_label_on_a_missing_version_stays_dependency_not_found(): void
+    {
+        $output = 'ERROR: Could not find a version that satisfies the requirement torch==1.13.1+cu117 (from versions: 2.2.0, 2.5.1)';
+
+        $this->assertSame('dependency-not-found', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /** waseens/deep-search-pro: pywin32 has Windows wheels only, so pip on Linux lists no version at all. */
+    public function test_a_windows_only_package_is_named(): void
+    {
+        $output = <<<'OUT'
+ERROR: Could not find a version that satisfies the requirement pywin32==311 (from versions: none)
+[notice] A new release of pip is available: 25.0.1 -> 26.3.1
+ERROR: No matching distribution found for pywin32==311
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('dependency-windows-only', $match['rule'] ?? null);
+        $this->assertStringContainsString('requires pywin32, which is published for Windows only', $match['message']);
+        $this->assertStringContainsString('`pywin32==311; sys_platform == "win32"`', $match['message']);
+    }
+
+    /** pywin32-ctypes is pure Python and installs on Linux; chnjames/AIGEOTOOLS's langchain-aliyun is not on PyPI at all. */
+    public function test_other_packages_without_versions_stay_dependency_not_found(): void
+    {
+        foreach (['pywin32-ctypes==0.2.3', 'langchain-aliyun<1,>=0.1.0'] as $requirement) {
+            $output = "ERROR: Could not find a version that satisfies the requirement {$requirement} (from versions: none)";
+
+            $this->assertSame('dependency-not-found', DeployFailureExplainer::match($output)['rule'] ?? null, $requirement);
+        }
+    }
+
     /** A literal platform BuildKit does not know is not a missing argument. */
     public function test_an_unknown_literal_platform_is_not_an_unset_build_arg(): void
     {
