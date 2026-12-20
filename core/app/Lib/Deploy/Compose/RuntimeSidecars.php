@@ -16,7 +16,7 @@ use Symfony\Component\Yaml\Yaml;
  * The services a project's own compose file contributes to a deploy (its runtime datastores, and the env
  * pointing the app at them), without workstation services, host ports or networks; hardened and pinned.
  *
- * @phpstan-type SidecarExtract array{services: array<string, array<string, mixed>>, volumes: array<string, mixed>, env: array<string, string>, app_env: array<string, string>, app_mounts: list<string>, build_image: ?string, app_aliases: list<string>, started_waits?: list<string>, dropped_mounts?: list<string>, replaced_mounts?: list<string>, published_secrets: array<string, list<string>>, dropped_proxies?: list<string>, dropped_test_services?: list<string>, dropped_test_matrix?: array{engines: int, databases: list<string>, services: list<string>}|null, hardening_removed?: list<string>, secrets?: array<string, mixed>, configs?: array<string, mixed>, app_secrets?: list<mixed>}
+ * @phpstan-type SidecarExtract array{services: array<string, array<string, mixed>>, volumes: array<string, mixed>, env: array<string, string>, app_env: array<string, string>, app_mounts: list<string>, build_image: ?string, app_aliases: list<string>, started_waits?: list<string>, dropped_mounts?: list<string>, replaced_mounts?: list<string>, published_secrets: array<string, list<string>>, unmounted_app_env?: list<string>, dropped_proxies?: list<string>, dropped_test_services?: list<string>, dropped_test_matrix?: array{engines: int, databases: list<string>, services: list<string>}|null, hardening_removed?: list<string>, secrets?: array<string, mixed>, configs?: array<string, mixed>, app_secrets?: list<mixed>}
  */
 final class RuntimeSidecars
 {
@@ -85,6 +85,13 @@ final class RuntimeSidecars
      * @var array<string, array<string, string>>
      */
     private array $variantEnv = [];
+
+    /**
+     * Keys left out of a variant's env because they name a file inside one of its checkout binds, by service.
+     *
+     * @var array<string, list<string>>
+     */
+    private array $unmountedEnv = [];
 
     /**
      * Variants in {@see $variantEnv} that run the checkout on a stock image rather than build it; their env is
@@ -485,9 +492,112 @@ final class RuntimeSidecars
      */
     private function noteVariantEnv(string $name, array $service): void
     {
-        $this->variantEnv[$name] = ($this->variantEnv[$name] ?? [])
-            + SidecarCredentials::envFromWorkstationAppService($service, $this->placeholderSeed);
+        [$env, $left] = self::withoutFilesInCheckoutBinds(
+            SidecarCredentials::envFromWorkstationAppService($service, $this->placeholderSeed),
+            $service
+        );
+        $this->variantEnv[$name] = ($this->variantEnv[$name] ?? []) + $env;
+        if ($left !== []) {
+            $this->unmountedEnv[$name] = array_values(array_unique(array_merge($this->unmountedEnv[$name] ?? [], $left)));
+        }
         $this->notePublishedSecrets($name, $service);
+    }
+
+    /**
+     * The variant's env without the keys naming a file inside a directory the variant binds from the checkout
+     * (`LOG_FILE: /var/log/revdeck/web.log` on `./data/logs:/var/log/revdeck`). The build standing in for the
+     * variant gets none of its binds, so that directory does not exist there, and an app opening the file dies
+     * at boot (`FileNotFoundError`) and restart-loops. Without the key the app uses its own default. A directory
+     * value (`DATA_DIR: /data`) stays, since apps create their data directory; so does a bind of the checkout
+     * root (`./:/app`), which is the code the build copies in itself.
+     *
+     * @param  array<string, string>  $env
+     * @param  array<string, mixed>  $service
+     * @return array{0: array<string, string>, 1: list<string>} the env kept, and `KEY (mount)` for each key left out
+     */
+    private static function withoutFilesInCheckoutBinds(array $env, array $service): array
+    {
+        $targets = self::checkoutBindTargets($service);
+        if ($targets === []) {
+            return [$env, []];
+        }
+        $kept = [];
+        $left = [];
+        foreach ($env as $key => $value) {
+            $mount = self::bindHoldingFile(trim($value), $targets);
+            if ($mount === null) {
+                $kept[$key] = $value;
+            } else {
+                $left[] = $key.' ('.$mount.')';
+            }
+        }
+
+        return [$kept, $left];
+    }
+
+    /**
+     * The mount, as written, of the bind whose directory $value names a file inside; null when it names none.
+     *
+     * @param  array<string, string>  $targets  container directory => the mount as written
+     */
+    private static function bindHoldingFile(string $value, array $targets): ?string
+    {
+        if (! str_starts_with($value, '/') || str_ends_with($value, '/')
+            || preg_match('#\.[A-Za-z0-9]{1,8}$#', basename($value)) !== 1
+        ) {
+            return null;
+        }
+        foreach ($targets as $target => $mount) {
+            if (str_starts_with($value, $target.'/')) {
+                return $mount;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The container directories a service binds from inside the checkout (`./data/logs:/var/log/revdeck`, or
+     * the long form with `type: bind`), the checkout root itself left out.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, string> container directory => the mount as written
+     */
+    private static function checkoutBindTargets(array $service): array
+    {
+        if (! is_array($service['volumes'] ?? null)) {
+            return [];
+        }
+        $targets = [];
+        foreach ($service['volumes'] as $volume) {
+            if (is_array($volume)) {
+                if (($volume['type'] ?? null) !== 'bind') {
+                    continue;
+                }
+                $source = trim((string) ($volume['source'] ?? ''));
+                $target = trim((string) ($volume['target'] ?? ''));
+                $written = $source.':'.$target;
+            } elseif (is_string($volume)) {
+                $parts = explode(':', $volume);
+                $source = trim($parts[0]);
+                $target = trim($parts[1] ?? '');
+                $written = $volume;
+            } else {
+                continue;
+            }
+            $inCheckout = (string) preg_replace('#^(\./)+#', '', $source);
+            if (! str_starts_with($source, './') || $inCheckout === '' || $inCheckout === '.'
+                || str_contains($source, '..') || ! str_starts_with($target, '/')
+            ) {
+                continue;
+            }
+            $target = rtrim($target, '/');
+            if ($target !== '') {
+                $targets[$target] = $written;
+            }
+        }
+
+        return $targets;
     }
 
     /**
@@ -514,6 +624,7 @@ final class RuntimeSidecars
             $this->appEnv += $this->variantEnv[$name];
         }
         $this->publishedSecrets = array_intersect_key($this->publishedSecrets, array_flip($chosen));
+        $this->unmountedEnv = array_intersect_key($this->unmountedEnv, array_flip($chosen));
     }
 
     /**
@@ -1028,12 +1139,30 @@ final class RuntimeSidecars
             'started_waits' => $this->startedWaits($services),
             'dropped_mounts' => $this->ofKeptServices($this->droppedMounts),
             'published_secrets' => $this->publishedSecretsNotIn($env),
+            'unmounted_app_env' => $this->unmountedAppEnv(),
             'replaced_mounts' => $this->ofKeptServices($this->replacedMounts),
             'dropped_proxies' => $this->droppedProxies,
             'dropped_test_services' => $this->droppedTestServices,
             'dropped_test_matrix' => $this->droppedTestMatrix,
             'hardening_removed' => $removed,
         ] + $this->declaredFilesOf($hardened, $services, $appSecrets);
+    }
+
+    /**
+     * `service: KEY (mount)` for each key {@see withoutFilesInCheckoutBinds()} left out of the env the app gets.
+     *
+     * @return list<string>
+     */
+    private function unmountedAppEnv(): array
+    {
+        $out = [];
+        foreach ($this->unmountedEnv as $service => $keys) {
+            foreach ($keys as $key) {
+                $out[] = $service.': '.$key;
+            }
+        }
+
+        return $out;
     }
 
     /**

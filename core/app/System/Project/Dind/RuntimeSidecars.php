@@ -144,10 +144,23 @@ class RuntimeSidecars
             $this->dind->shell()->logger()?->info("Dropped the bind {$mount}: installed dependencies are not in a deployment's checkout");
         }
         $this->warnOfPublishedSecrets($extracted['published_secrets'] ?? []);
+        $this->logUnmountedAppEnv($extracted);
         foreach ($extracted['replaced_mounts'] ?? [] as $mount) {
             $this->dind->shell()->logger()?->info("Moved the datastore bind {$mount} to a named volume: its data does not belong in the checkout");
         }
         $this->logHardeningRemovals($extracted);
+    }
+
+    /**
+     * The app's compose env the build does not get, because it names a file in a bind of the checkout.
+     *
+     * @param  array<string, mixed>  $extracted
+     */
+    private function logUnmountedAppEnv(array $extracted): void
+    {
+        foreach ($extracted['unmounted_app_env'] ?? [] as $key) {
+            $this->dind->shell()->logger()?->info("Left out {$key} from the compose env: the file is in a bind the build does not get, so the app uses its own default");
+        }
     }
 
     /**
@@ -222,6 +235,7 @@ class RuntimeSidecars
                     "Adding backing services described in {$candidate}{$note}: {$names}"
                 );
                 $this->warnOfPublishedSecrets($extracted['published_secrets'] ?? []);
+                $this->logUnmountedAppEnv($extracted);
                 $this->logHardeningRemovals($extracted);
 
                 return $extracted;
