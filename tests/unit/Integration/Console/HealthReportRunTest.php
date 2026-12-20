@@ -112,7 +112,7 @@ class HealthReportRunTest extends TestCase
 
         $this->assertSame(0, $code);
         $this->assertDoesNotMatchRegularExpression('/\|\s*alpha\s*\|/', $out);
-        $this->assertMatchesRegularExpression('/\|\s*bravo\s*\|\s*stopped\s*\|\s*the project\'s container is not running/', $out);
+        $this->assertMatchesRegularExpression('/\|\s*bravo\s*\|\s*stopped\s*\|\s*account-stopped \(error\)\s*\|/', $out);
         $this->assertMatchesRegularExpression('/\|\s*charlie\s*\|\s*error_page\s*\|\s*no-server-error \(error\)\s*\|/', $out);
         $this->assertStringContainsString('Swept 3 project(s): 2 not serving themselves, not sent (--local).', $out);
         $this->assertSame([], glob($this->dir . '/outbox/*') ?: []);

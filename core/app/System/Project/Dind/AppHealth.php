@@ -58,6 +58,9 @@ class AppHealth
     /** Nothing answered and Docker holds no container of the project's stack at all. */
     public const CHECK_APP_NO_CONTAINER = 'app-no-container';
 
+    /** The project's own container is down, so the probe inside it ran nothing. */
+    public const CHECK_ACCOUNT_STOPPED = 'account-stopped';
+
     /** What `docker stop` leaves: SIGKILL or SIGTERM, which is not a crash by itself. */
     private const STOP_EXIT_CODES = [137, 143];
 
@@ -251,9 +254,10 @@ class AppHealth
 
     /**
      * The report of a probe docker never ran. A container it says is down is named, not a probe that failed, and is
-     * served as stopped: nothing in it could answer.
+     * served as stopped: nothing in it could answer. It carries a failed check of its own, so a sweep finding says
+     * why it is one (its message and its fingerprint) rather than reading as a stopped container with no detail.
      *
-     * @return array{healthy: false, serving?: string, ports: list<never>, error: string}
+     * @return array{healthy: false, serving?: string, ports: list<never>, checks?: list<array<string, mixed>>, error: string}
      */
     private static function unprobed(\Exception $e): array
     {
@@ -266,7 +270,25 @@ class AppHealth
             'healthy' => false,
             'serving' => CheckRunner::SERVING_STOPPED,
             'ports' => [],
+            'checks' => [self::accountStoppedCheck($reason)],
             'error' => "the project's container is not running, so nothing was probed ({$reason})",
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function accountStoppedCheck(string $reason): array
+    {
+        return [
+            'id' => self::CHECK_ACCOUNT_STOPPED,
+            'group' => 'runtime',
+            'status' => CheckResult::STATUS_FAIL,
+            'severity' => HealthCheck::SEVERITY_ERROR,
+            'title' => "The project's container is not running.",
+            'detail' => "The probe could not run inside it ({$reason}), so the application could not be checked.",
+            'fix' => 'Start the project again, or redeploy it.',
+            'evidence' => ['error' => $reason],
         ];
     }
 

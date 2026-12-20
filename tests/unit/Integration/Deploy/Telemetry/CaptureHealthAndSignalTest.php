@@ -147,6 +147,33 @@ class CaptureHealthAndSignalTest extends TestCase
         $this->assertSame('The site serves a placeholder.', $failure['message']);
     }
 
+    /**
+     * A probe that never ran because the project's own container is down says so, and is signed by the check (like
+     * every other health-stopped cause), instead of arriving as a stopped finding with no message and no check.
+     */
+    public function test_a_stopped_project_container_names_itself_and_is_signed_by_its_check(): void
+    {
+        $this->account();
+
+        Telemetry::captureHealth($this->username, [
+            AppHealth::DETAIL_CHECKED => true,
+            AppHealth::DETAIL_HEALTHY => false,
+            AppHealth::DETAIL_SERVING => 'stopped',
+            AppHealth::DETAIL_PORTS => [],
+            AppHealth::DETAIL_CHECKS => [[
+                'id' => AppHealth::CHECK_ACCOUNT_STOPPED,
+                'severity' => HealthCheck::SEVERITY_ERROR,
+                'message' => "The project's container is not running. The probe could not run inside it (service \"dind\" is not running), so the application could not be checked. Start the project again, or redeploy it.",
+            ]],
+        ]);
+
+        $report = $this->spooled()[0];
+        $this->assertSame('health-stopped', $report['failure']['rule']);
+        $this->assertSame('health-stopped account-stopped', $report['failure']['signature']);
+        $this->assertStringStartsWith("The project's container is not running.", (string) $report['failure']['message']);
+        $this->assertSame([['id' => AppHealth::CHECK_ACCOUNT_STOPPED, 'severity' => 'error']], $report['health']['failed']);
+    }
+
     public function test_a_health_finding_with_telemetry_off_queues_nothing(): void
     {
         config(['telemetry.enabled' => false]);

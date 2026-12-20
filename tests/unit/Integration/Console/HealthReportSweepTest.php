@@ -93,8 +93,9 @@ class HealthReportSweepTest extends TestCase
     }
 
     /**
-     * The probe of an account whose container is down asks nothing and finds no failed check, yet the account serves
-     * nothing: it is listed, served as stopped, with the probe's reason as the cause.
+     * The probe of an account whose container is down asks nothing, and records a failed check naming the stopped
+     * container: it is listed, served as stopped, and the finding carries that check's sentence (not no message at
+     * all) and a signature of its own.
      */
     public function test_an_account_whose_container_is_down_is_listed_with_that_cause(): void
     {
@@ -108,10 +109,11 @@ class HealthReportSweepTest extends TestCase
             [
                 'project' => 'downapp',
                 'serving' => 'stopped',
-                'checks' => 'the project\'s container is not running, so nothing was probed (service "dind" is not running)',
+                'checks' => 'account-stopped (error)',
             ],
             HealthReportCommand::row('downapp', $report, $details),
         );
+        $this->assertStringContainsString("The project's container is not running.", AppHealth::findingSentence($details));
     }
 
     /** A probe that failed for any other reason is no verdict, and is not listed. */
