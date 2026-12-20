@@ -120,6 +120,20 @@ class TemplateSecretHintsTest extends TestCase
         $this->assertArrayNotHasKey('ANTHROPIC_API_KEY', $values);
     }
 
+    /** dale0525/telegramail: "MASTER_KEY must be a base64-encoded 32-byte key". */
+    public function test_a_fill_in_placeholder_gets_the_base64_key_the_comment_describes(): void
+    {
+        [$values, $shaped] = $this->fill(<<<'ENV'
+            # Base64 encoding of exactly 32 random bytes, for example:
+            # python -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"
+            MASTER_KEY=replace_with_a_base64_encoded_32_byte_key
+            ENV);
+
+        $this->assertNotSame('replace_with_a_base64_encoded_32_byte_key', $values['MASTER_KEY']);
+        $this->assertSame(32, strlen((string) base64_decode($values['MASTER_KEY'], true)));
+        $this->assertSame(['MASTER_KEY' => 'base64 of 32 bytes'], $shaped);
+    }
+
     /** A key an app already encrypts with keeps the value every earlier deploy gave it. */
     public function test_a_published_placeholder_with_only_a_command_keeps_the_engines_default(): void
     {
@@ -188,6 +202,8 @@ class TemplateSecretHintsTest extends TestCase
             'openssl rand -hex 16' => '32 hex characters',
             "randomBytes(32).toString('base64')" => 'base64 of 32 bytes',
             'must be a base64-encoded 32-byte key' => 'base64 of 32 bytes',
+            'Base64 encoding of exactly 32 random bytes' => 'base64 of 32 bytes',
+            'base64 of secrets.token_bytes(24)' => 'base64 of 24 bytes',
             'must be 32 bytes, hex or base64 encoded' => 'base64 of 32 bytes',
             'must be exactly 32 bytes long' => '32 characters',
             'a 64-character hex string (32 bytes for AES-256)' => '64 hex characters',

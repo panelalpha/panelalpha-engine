@@ -120,7 +120,8 @@ final class SecretFormat
             static fn (string $t): ?array => self::bytesAs(self::MINIMUM, $t, '/token_urlsafe\s*\(\s*(\d+)/i', 1),
             static fn (string $t): ?array => self::lengthAs(self::HEX, $t, '/(\d+)[\s-]*(?:characters?|chars?)\s+(?:long\s+)?hex|(\d+)\s+hex(?:adecimal)?\s+(?:characters?|chars?|digits?)/i'),
             static fn (string $t): ?array => preg_match('/base[\s_-]?64/i', $t) === 1
-                ? self::lengthAs(self::BASE64, $t, '/(\d+)[\s_-]*bytes?\b/i', self::MAX_BYTES)
+                ? self::lengthAs(self::BASE64, $t, '/(\d+)[\s_-]*(?:random[\s_-]+)?bytes?\b/i', self::MAX_BYTES)
+                    ?? self::lengthAs(self::BASE64, $t, '/token_bytes\s*\(\s*(\d+)\s*\)/i', self::MAX_BYTES)
                 : null,
             static fn (string $t): ?array => preg_match('/\bhex\b/i', $t) === 1
                 ? self::bytesAs(self::HEX, $t, '/(\d+)[\s_-]*bytes?\b/i', 2)
