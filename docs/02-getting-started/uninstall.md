@@ -20,7 +20,7 @@ What else it takes with it:
 
 - the files the installer left in `/opt/panelalpha`: its own script, and, when no panel is installed on the VPS, the wrapper that downloaded it, the install id and the lock file, which the panel's installer reads too;
 - the engine's logs and the directories it uses while unpacking archives and restoring backups (`/home/.panelalpha-*-stage`), and its build caches in `/var/cache`;
-- the engine's own Docker volumes, its databases' included, whichever of its services were turned on and whichever version made them, so an install after it starts on empty databases;
+- the engine's own Docker volumes, its databases' included, whichever of its services were turned on and whichever version made them, so an install after it starts on empty databases. With `--keep-projects` the volumes that hold the projects' MySQL and PostgreSQL databases stay;
 - the three Docker networks it made;
 - the Docker Hub mirror entry it added to `/etc/docker/daemon.json`, and only that entry. A running Docker keeps using it until it restarts, which the restart below does for you. The `daemon.json.bak.*` copies the runtime's setup kept go too;
 - the firewall rules the engine opened (the API on 2011, FTP and its passive ports, SFTP, 80 and 443, the Admin Area's port and every extra route's port) and the bans of its fail2ban jail, with the jail, its filters and its trusted address lists. The rule that lets SSH in stays, and so do the rules you added yourself, so the VPS stays reachable and `ufw` stays on.
@@ -51,7 +51,7 @@ A few things are left behind on purpose. The uninstaller lists them at the end, 
 ## Troubleshooting
 
 **I am moving the data elsewhere and want to keep the projects.**
-This removes the engine software but leaves the project accounts and their files on the disk. You are left with website files on a VPS with nothing running or managing them, so it is a step in a move rather than a way to pause the engine. A later install hands the same user IDs to new projects, so remove the old accounts by hand before you install again.
+This removes the engine software but leaves the project accounts, their files and the volumes with their MySQL and PostgreSQL databases on the disk. You are left with website files on a VPS with nothing running or managing them, so it is a step in a move rather than a way to pause the engine. A later install hands the same user IDs to new projects, so remove the old accounts by hand before you install again.
 
 ```bash
 bash /opt/panelalpha/shared-hosting/uninstall.sh --keep-projects

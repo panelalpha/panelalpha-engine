@@ -8,6 +8,6 @@ services:
       context: ./dockerfiles
       dockerfile: Dockerfile-core
       target: php_nginx_dev
-    image: ghcr.io/panelalpha/engine-core-dev:v2.5.4
+    image: ghcr.io/panelalpha/engine-core-dev:v2.5.4-20261221
     volumes:
       - ./core:/var/www/html

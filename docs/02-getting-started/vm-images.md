@@ -2,7 +2,7 @@
 
 A VM image is a disk with the engine already installed and the panel image already downloaded. You build it once per release and start as many servers from it as you like. Each server sets itself up on its first boot, in about two minutes, with its own passwords, keys, certificate and address. No two servers share a secret.
 
-This page is for whoever starts servers in bulk: a hosting provider, a Proxmox cluster, or a cloud marketplace listing. If you have one VPS and want the engine on it, use the [one-line install](install.md) instead.
+This page is for whoever starts servers in bulk: a hosting provider or a Proxmox cluster. If you have one VPS and want the engine on it, use the [one-line install](install.md) instead.
 
 The flow has three steps:
 
@@ -29,7 +29,7 @@ bash /opt/panelalpha/shared-hosting/scripts/installer.sh --seal
 
 **Do not log in again after the seal.** Shut the VM down and take the snapshot or template. From the seal on, `root` SSH logins print "still setting up" and close, until a server's first boot ends.
 
-An image builder such as Packer runs exactly these two steps, in a VM it starts on the target platform: a Proxmox/KVM qcow2, a DigitalOcean or Vultr snapshot, an AWS AMI.
+An image builder such as Packer runs exactly these two steps, in a VM it starts on the target platform.
 
 Build a new image for each engine release. A server started from an older image can be [updated](updating.md) like any other.
 
@@ -174,7 +174,7 @@ The server needs these ports open to customers: 22, 80, 443, 2011 (engine API), 
 
 ### Proxmox VE
 
-1. Build the qcow2 with the `qemu.proxmox` recipe, or run the two build steps by hand in a VM. Then make it a template:
+1. Run the two build steps in a VM, so you get its disk as `panelalpha-engine.qcow2`. Then make it a template:
 
    ```bash
    qm create 9000 --name panelalpha-2.5.4 --memory 4096 --cores 2 --net0 virtio,bridge=vmbr0 \
@@ -200,43 +200,7 @@ With `--cicustom user=`, Proxmox does not add its own `--sshkeys` and `--ciuser`
 
 To know the panel's address before the server boots, give it a static IP like this. Then `PANELALPHA_PANEL_URL` can be a name you already pointed at that IP.
 
-### AWS EC2
-
-Build the AMI with the `amazon-ebs.marketplace` recipe. It requires IMDSv2. The server finds its public address from the metadata service, because the instance's interface only carries the private one.
-
-```bash
-aws ec2 run-instances --image-id ami-0123456789abcdef0 --instance-type t3.large \
-  --key-name my-key --security-group-ids sg-0123 --subnet-id subnet-0123 \
-  --metadata-options HttpTokens=required,HttpEndpoint=enabled \
-  --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=40,VolumeType=gp3}' \
-  --user-data file://user-data.yaml
-```
-
-Without an Elastic IP, the public address changes on every stop and start; the server follows it (below). Give the server an Elastic IP before its first boot if `PANELALPHA_PANEL_URL` names a host you set up in DNS.
-
-### DigitalOcean
-
-Build the snapshot with the `digitalocean.marketplace` recipe. It also passes DigitalOcean's own `99-img-check.sh`.
-
-```bash
-doctl compute droplet create panel-customer1 --image <snapshot-id> --size s-2vcpu-4gb --region fra1 \
-  --ssh-keys <key-fingerprint> --user-data-file user-data.yaml --wait
-```
-
-The public address comes from DigitalOcean's metadata service. A Reserved IP can be attached at any time, but the engine keeps the Droplet's own address.
-
-### Vultr
-
-Build the snapshot with the `vultr.marketplace` recipe. It installs Vultr's own cloud-init package.
-
-```bash
-vultr-cli instance create --region fra --plan vc2-2c-4gb --snapshot <snapshot-id> \
-  --ssh-keys <key-id> --userdata "$(cat user-data.yaml)"
-```
-
-**As a Vultr Marketplace app**, define an App Variable `setup_token`. Vultr generates it for each deploy and shows it on the instance's *App Instructions* page. The server uses it when `first-boot.env` names no token, so the link Vultr shows works.
-
-### Hetzner Cloud and any other cloud-init host
+### Any other cloud-init host
 
 Any provider that passes cloud-init user-data works the same way. Hetzner, for example:
 
@@ -245,7 +209,7 @@ hcloud server create --name panel-customer1 --image <snapshot-id> --type cx32 --
   --ssh-key my-key --user-data-from-file user-data.yaml
 ```
 
-On a host that is not AWS, DigitalOcean or Vultr, the public address is the default route's source, which is the public one on Hetzner and on most VPS. A server behind NAT, whose interface carries only a private address, takes that private address; move it afterwards with `move-address.sh --ipv4` (below).
+The server takes as its public address the address it uses to reach the internet, which is the public one on Hetzner and on most VPS. A server behind NAT, whose interface carries only a private address, takes that private address; move it afterwards with `move-address.sh --ipv4` (below).
 
 ## When something goes wrong
 

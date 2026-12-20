@@ -2,6 +2,8 @@
 
 Updating replaces the engine software with a newer version. **The websites you host keep running the whole time** and are not rebuilt or changed.
 
+**Before you update, take a snapshot or a full backup of the VPS.** The update does not make one for you. The copy of the old release that it keeps for going back sits on the same disk, so it does not replace a snapshot.
+
 Use the same command as [Install](install.md). If Engine is already on this VPS, that command updates it. If not, it installs.
 
 Update when PanelAlpha releases a fix. If a deploy failed for a reason PanelAlpha has since fixed, updating is how that fix reaches your VPS.
@@ -22,7 +24,7 @@ An update installs only a newer release than the one running. This holds for an 
 - The webserver for your sites is reloaded onto a changed configuration, which keeps every site online. It is restarted, for a few seconds, only when it has to listen on different addresses, when the reload fails or when it is not running.
 - The SFTP service is recreated only when the start-up script a release ships for it changed, so a fix to how uploads are written reaches a server on its own. An SFTP session that is open at that moment ends.
 - The engine's own certificate is not requested again unless it is due for renewal.
-- Container projects stop for a moment only when the update upgrades Sysbox, the runtime their containers run on. Those that were running start again on their own: [Before you update to 2.4](#before-you-update-to-24).
+- Container projects stop for a moment only when the update upgrades Sysbox, the runtime their containers run on. Those that were running start again on their own: [release notes of 2.4.0](https://github.com/panelalpha/panelalpha-engine/releases/tag/v2.4.0).
 - While the engine's database is being migrated, its scheduler and background workers wait, so no job runs new code against the old database.
 - The [app recipes](../07-supported-projects/app-recipes.md) are downloaded again. When that fails the update still finishes, the engine keeps the recipes it has and tries again the next day.
 - The engine's own images are downloaded for the version being installed, and a newer build of them for the same version, such as one with operating system security fixes, is downloaded on the next update. An image is built on the server only when none is published for exactly that version's sources.
@@ -40,51 +42,9 @@ Once the new release is running and has migrated, a later failure leaves the new
 
 Every update is recorded with the versions it moved between, how it ended and why. The engine information your assistant reads shows the last run. Its result is one of `installed`, `updated`, `up_to_date`, `refused`, `rolled_back` or `failed`.
 
-## Before you update to 2.4
+## Read the release notes first
 
-Read this if you update from 2.3 or earlier.
-
-- **The update takes longer.** It builds the engine's images again, which takes about 10 minutes. The engine is down for only a few seconds of that, and your sites keep running.
-- **Sysbox 0.7.2 or newer is required.** Older Sysbox releases have a security issue. The update installs 0.7.2 when the server has an older one, and checks the downloaded package against the checksum GitHub publishes for it. While Sysbox is upgraded, the container projects that are running stop and then start again, so their sites are offline for a moment. A project you stopped stays stopped, and every project still starts after a reboot. Traditional PHP hosting projects are not affected.
-- **Software that calls the engine's API** should check these changes:
-  - A deploy can now be `waiting`: the first deploy of an empty container project, until its files arrive: [How a deploy works](how-a-deploy-works.md).
-  - An API token's `routes` must name at least one operation. `"routes": []` is refused with 422; before, it meant every operation. Leave `routes` out or send `null` for every operation, or revoke the token to stop it.
-  - Limiting the operations of an older all-access (`*`) token keeps it to the REST API, and limiting its commands keeps it to MCP.
-  - A token can no longer be created or changed to reach more than the token that makes the call: [Configure the engine](configure-the-engine.md#from-the-api).
-
-## Before you update to 2.3
-
-Read this if you update from 2.2 or earlier.
-
-- **A paste page opened before the update must be opened again.** The engine's browser cookie on port 2011 changed, so a paste page for a secret that was already open cannot be saved. Open its link again. If `.env-core` has `SESSION_SECURE_COOKIE=false`, remove that line: with it, browsers refuse the new cookie and no paste page can be saved. [Change a setting](install.md#change-a-setting) shows how.
-- **The engine has a new container, the root broker.** It does every step that needs root, so the engine's own container no longer has `sudo` or the Docker socket. It has its own memory cap, 4 GB by default: [Install](install.md#memory-the-engine-keeps-for-itself). How it protects the server: [Security](../05-capabilities/security.md).
-- **The engine's scripts and settings files must belong to root and not be writable by anyone else.** The installer sets this. If you changed ownership or permissions by hand, the broker refuses the file and the message names the `chown` and `chmod` that fix it.
-- **A command that used `sudo` inside the engine's container now fails**, because that container has no `sudo`. Run it on the VPS as `root`.
-- **A hand edit to a project's `docker-compose.yml` under `users/` is refused.** The root broker starts only compose files shaped like the ones the engine writes.
-- **Scripts that pass `--username=` or `--user=` to a `pae` command must pass `--project=`.** The old options are removed from those commands. The recovery script that was in `/usr/local/sbin` is gone. Use the recovery command for a stuck project: [The pae command](../06-commands/pae-cli.md). `pae wordpress:command` now exits with the exit code of WP-CLI.
-- **A Cloudflare API token needs Zone · Zone · Read and must be scoped to one Cloudflare account.** [Cloudflare](../05-capabilities/cloudflare.md).
-- **A new local backup store is refused inside `/opt/panelalpha/shared-hosting`, and at `/home`, `/opt/panelalpha` or `/var/www/html/storage` themselves.** [Backups](../05-capabilities/backups.md).
-- **A project whose `panelalpha.yaml` asks for the server's own name or for public ports must be allowed first.** Run `pae system:public-routing:allow <project> --host-domain` for the name or `--ports` for the ports. The install flag `--full-privileges` does this for the panel it deploys.
-- **A Railpack project must ask for Railpack again.** The general build is no longer chosen on its own, and the choice is not saved. Each redeploy of a project first deployed with Railpack has to ask for it again. A push to your git host cannot ask, so it replaces such a project with the "Project not configured" page. Before you update, give these projects a `Dockerfile`, a Compose file or a `panelalpha.yaml`: [How detection works](../07-supported-projects/how-detection-works.md). A failed Railpack redeploy keeps the running app online.
-- **A project the engine could not recognise answers 404.** Its "Project not configured" page now carries that status and counts as not serving. Software that checks a project's address will see the change.
-
-## Before you update to 2.2
-
-Read this if you update from 2.1 or earlier.
-
-- **Vault references change.** Every vault entry gets a random 24-character key, and a reference is now `vault:<key>`. Old `vault:<id>` references, such as `vault:7`, stop working. After the update, run `pae vault:secret:list` and replace the old references wherever you or your software stored them.
-- **git on traditional PHP hosting.** If the server's git is older than 2.37 (Ubuntu 22.04 ships 2.34), a git pull or push on traditional PHP hosting to a host not listed in `EGRESS_ALLOW_HOSTS` is refused with `host_refused`. The installer warns about it. Upgrade git on the server, or list the git host in `EGRESS_ALLOW_HOSTS`: [Install](install.md). Projects in their own container are not affected.
-- **Software that calls the engine's API** should check these changes:
-  - Project limits: `-1` means unlimited on every limit except memory, and `null` means no limit set. An unlimited project now reports `-1` instead of `null`, and `cpu_limit` and `bandwidth_limit` accept `-1`. A memory limit below 6 MB, or 256 MB for a container project, is refused with `memory_limit_too_small`: [Limits](../05-capabilities/projects.md#limits).
-  - Project name check (`POST /projects/verify-new-username`, `project_verify_name`): a taken or unavailable name answers 200 with `valid: false` and a `reason`, not 422.
-  - Unzip never replaces or merges: an existing entry of the same name is 409 `destination_exists`.
-  - Mail settings (`GET /system/exim-config`) no longer return the SMTP, Mailchannels and SES passwords or the SendGrid token. Each is `null`, with a `<field>_set` flag. Saving an empty value keeps the stored secret; `clear_secrets` names the ones to remove. The user names no longer take a `vault:` reference.
-  - The assistant activity log's `token_name` filter finds names that contain the text, ignoring case, instead of an exact match.
-  - A token limited to some projects must name the new project (`new_username`) when it clones or makes a staging copy, and the name must be on its list.
-  - A staging copy or clone of a WordPress site on traditional PHP hosting without its databases is refused with 422 `wordpress_copy_needs_databases`.
-  - Renaming a main domain to a `panelalpha.online` name is refused (`domain_proxy_zone`), as is renaming one that other tunnels forward to (`domain_has_tunnels`).
-  - An HTTP proxy rule named after a domain alias, or after a traditional PHP project's domain, is refused.
-  - `pae domain:wp-cli` is deprecated in favour of `pae wordpress:command`, and its `domains:wp-cli` alias is removed.
+Each release's notes on [GitHub](https://github.com/panelalpha/panelalpha-engine/releases) say what changes for the server and for software that calls the engine's API. Read the notes of every release between the one you run and the new one, most of all when you skip several releases.
 
 ## From the server
 
