@@ -633,7 +633,7 @@ class JsPackageManager
         $install = $frozenLockfile ? 'pnpm install --frozen-lockfile' : 'pnpm install';
         if (
             self::pnpmSupportsDangerouslyAllowAllBuilds($spec)
-            && ! self::pnpmDeclaresBuildPolicy($package, $projectDir)
+            && ! self::pnpmDeclaresBuildPolicy($package, $projectDir, self::pnpmReadsPackageJsonSettings($spec))
         ) {
             $install .= ' --dangerously-allow-all-builds';
         }
@@ -655,13 +655,14 @@ class JsPackageManager
 
     /**
      * Whether package.json `pnpm` or pnpm-workspace.yaml sets a build policy, which the flag must not override:
-     * pnpm 10 aborts on the conflict.
+     * pnpm 10 aborts on the conflict. pnpm 11 no longer reads package.json `pnpm` ($readsPackageJson false), so a policy
+     * only there is none to it, and without the flag it fails with ERR_PNPM_IGNORED_BUILDS.
      *
      * @param  array<string, mixed>  $package
      */
-    private static function pnpmDeclaresBuildPolicy(array $package, ?string $projectDir): bool
+    private static function pnpmDeclaresBuildPolicy(array $package, ?string $projectDir, bool $readsPackageJson = true): bool
     {
-        $pnpm = $package['pnpm'] ?? null;
+        $pnpm = $readsPackageJson ? ($package['pnpm'] ?? null) : null;
         if (is_array($pnpm)) {
             foreach (self::PNPM_BUILD_POLICY_KEYS as $key) {
                 if (isset($pnpm[$key])) {
@@ -900,6 +901,12 @@ class JsPackageManager
         }
 
         return 'pnpm@'.PnpmMajor::forProject($package, $projectDir);
+    }
+
+    /** pnpm 11 dropped the settings in package.json `pnpm`; they live in pnpm-workspace.yaml. */
+    private static function pnpmReadsPackageJsonSettings(string $spec): bool
+    {
+        return preg_match('/^pnpm@(\d+)/', $spec, $matches) !== 1 || (int) $matches[1] <= 10;
     }
 
     /** pnpm@10 with no minor resolves to the latest 10.x, which includes 10.9+. */

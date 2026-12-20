@@ -347,6 +347,29 @@ class JsPackageManagerTest extends TestCase
         $this->assertStringNotContainsString('--dangerously-allow-all-builds', $command);
     }
 
+    /** pnpm 10 reads package.json `pnpm`: the project's own policy stands, and the flag would conflict with it. */
+    public function test_install_command_pnpm_10_keeps_a_package_json_build_policy(): void
+    {
+        $command = JsPackageManager::installCommand('pnpm', ['pnpm-lock.yaml' => true], [
+            'packageManager' => 'pnpm@10.18.0',
+            'pnpm' => ['onlyBuiltDependencies' => ['esbuild']],
+        ]);
+
+        $this->assertStringNotContainsString('--dangerously-allow-all-builds', $command);
+    }
+
+    /** pnpm 11+ ignores package.json `pnpm`, so that policy is none to it and the install needs the flag. */
+    public function test_install_command_pnpm_11_allows_builds_despite_a_package_json_build_policy(): void
+    {
+        $command = JsPackageManager::installCommand('pnpm', ['pnpm-lock.yaml' => true], [
+            'packageManager' => 'pnpm@11.2.0',
+            'pnpm' => ['onlyBuiltDependencies' => ['better-sqlite3', 'esbuild']],
+        ]);
+
+        $this->assertStringContainsString('corepack prepare pnpm@11.2.0 --activate', $command);
+        $this->assertStringContainsString('--dangerously-allow-all-builds', $command);
+    }
+
     public function test_install_command_pnpm_defaults_to_pnpm_10_when_field_absent(): void
     {
         $command = JsPackageManager::installCommand('pnpm', []);
