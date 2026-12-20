@@ -12,7 +12,8 @@ use Illuminate\Http\Request;
 use OpenApi\Attributes as OA;
 
 /**
- * One-time browser handoff of a secret the API caller will not send.
+ * One-time browser handoff of a secret the API caller will not send: an AI agent asks the user for a secret without
+ * the value passing through the agent's conversation, and passes only its reference. It only carries the value.
  *
  * The flow: `create` mints an entry and returns its reference `vault:<key>`
  * plus the URL of a form the *customer* opens and pastes the secret into. The
