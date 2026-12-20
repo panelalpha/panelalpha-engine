@@ -164,6 +164,34 @@ class DockerfileProbeTest extends ProbeTestCase
         ], $this->probe()->evaluate($this->context()));
     }
 
+    public function test_a_dockerfile_whose_cmd_only_prints_help_starts_as_the_compose_service_building_it(): void
+    {
+        $this->write('docker/Dockerfile', "FROM python:3.12-slim\nEXPOSE 8000 8080\nENTRYPOINT [\"serpscrap\"]\nCMD [\"--help\"]\n");
+        $this->write('docker/compose.yml', "services:\n  app:\n    build:\n      context: ..\n      dockerfile: docker/Dockerfile\n"
+            ."    entrypoint: ['python']\n    command: ['-m', 'serpscrap.api_server']\n    volumes: ['../data/cache:/var/lib/serpscrap/cache']\n");
+
+        $this->assertSame([
+            'dockerfile' => 'docker/Dockerfile',
+            'port_hint' => 8000,
+            'image_service' => [
+                'file' => 'docker/compose.yml',
+                'service' => 'app',
+                'matched_by' => 'build',
+                'port' => null,
+                'volumes' => ['/var/lib/serpscrap/cache'],
+                'start' => ['entrypoint' => ['python'], 'command' => ['-m', 'serpscrap.api_server']],
+            ],
+        ], $this->probe()->evaluate($this->context()));
+    }
+
+    public function test_a_dockerfile_with_its_own_start_keeps_it_whatever_the_compose_service_runs(): void
+    {
+        $this->write('Dockerfile', "FROM node:20\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n");
+        $this->write('compose.yml', "services:\n  app:\n    build: .\n    command: ['npm', 'run', 'dev']\n    volumes: ['uploads:/app/uploads']\nvolumes:\n  uploads:\n");
+
+        $this->assertArrayNotHasKey('start', $this->probe()->evaluate($this->context())['image_service']);
+    }
+
     public function test_no_service_running_the_image_changes_nothing(): void
     {
         $this->write('Dockerfile', "FROM nginx:alpine\n");

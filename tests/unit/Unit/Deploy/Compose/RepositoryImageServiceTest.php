@@ -233,4 +233,62 @@ YAML;
             $this->assertFalse(RepositoryImageService::isComposeFileName($name), $name);
         }
     }
+
+    /** ecoron/SerpScrap docker/compose.yml, trimmed: the image's own CMD is `--help`. */
+    private const SERPSCRAP = <<<'YAML'
+services:
+  serpscrap-app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    entrypoint: ["python"]
+    command: ["-m", "serpscrap.api_server"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://u:${POSTGRES_PASSWORD:?Set it}@serpscrap-db:5432/serpscrap
+    ports: ["${SERPSCRAP_API_BIND:-127.0.0.1:8000}:8000"]
+  serpscrap-ui:
+    image: ${SERPSCRAP_IMAGE:-serpscrap:2.0.0-alpha.3}
+    entrypoint: ["python", "-m", "ui.app"]
+YAML;
+
+    public function test_serpscrap_starts_its_image_with_the_api_server(): void
+    {
+        $service = RepositoryImageService::find('docker/Dockerfile', ['docker/compose.yml' => self::SERPSCRAP], 'ecoron/SerpScrap');
+
+        $this->assertSame('serpscrap-app', $service?->name);
+        $this->assertSame(['entrypoint' => ['python'], 'command' => ['-m', 'serpscrap.api_server']], $service->startCommand());
+    }
+
+    public function test_a_command_alone_and_in_shell_form_is_taken_as_written(): void
+    {
+        $files = ['compose.yml' => "services:\n  app:\n    build: .\n    command: warren serve --addr :8080\n"];
+
+        $this->assertSame(['command' => 'warren serve --addr :8080'], RepositoryImageService::find('Dockerfile', $files, null)?->startCommand());
+    }
+
+    public function test_a_start_naming_a_variable_is_not_taken(): void
+    {
+        $files = ['compose.yml' => "services:\n  app:\n    build: .\n    entrypoint: ['/tool']\n    command: ['serve', '--port', '\${PORT}']\n"];
+
+        $this->assertSame([], RepositoryImageService::find('Dockerfile', $files, null)?->startCommand());
+    }
+
+    public function test_a_workstation_files_start_is_not_taken(): void
+    {
+        $files = ['docker-compose.dev.yml' => "services:\n  app:\n    build: .\n    command: ['npm', 'run', 'dev']\n    ports: ['3000:3000']\n"];
+
+        $service = RepositoryImageService::find('Dockerfile', $files, null);
+
+        $this->assertSame(3000, $service?->containerPort());
+        $this->assertSame([], $service->startCommand());
+    }
+
+    public function test_an_empty_or_odd_start_is_not_taken(): void
+    {
+        foreach (["entrypoint: []\n", "command: ''\n", "command: {a: b}\n", "command: [1, 2]\n"] as $start) {
+            $files = ['compose.yml' => "services:\n  app:\n    build: .\n    {$start}"];
+
+            $this->assertSame([], RepositoryImageService::find('Dockerfile', $files, null)?->startCommand(), $start);
+        }
+    }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Compose;
 
+use App\Lib\Deploy\Detect\DockerfileFinder;
 use App\Lib\Deploy\Port\EnvVarDefault;
 use App\Lib\Deploy\Port\PortMapping;
 use App\Lib\Deploy\Sidecar\ComposeService;
@@ -73,6 +74,59 @@ final class RepositoryImageService
         }
 
         return null;
+    }
+
+    /**
+     * The `entrypoint` and `command` the service runs the image with, each a non-empty string or list of strings, for
+     * an image whose own CMD is no start command ({@see DockerfileFinder::cmdOnlyAsksForHelp()}): ecoron/SerpScrap's
+     * docker/compose.yml runs `python -m serpscrap.api_server` from the image whose CMD is `--help`. Nothing from a file
+     * named for a workstation (its command is a dev server), nor a value naming a variable the engine does not set.
+     *
+     * @return array{entrypoint?: string|list<string>, command?: string|list<string>}
+     */
+    public function startCommand(): array
+    {
+        if (self::isWorkstationFile($this->file)) {
+            return [];
+        }
+        $start = [];
+        foreach (['entrypoint', 'command'] as $key) {
+            $value = self::startValue($this->service[$key] ?? null);
+            if ($value === false) {
+                return [];
+            }
+            if ($value !== null) {
+                $start[$key] = $value;
+            }
+        }
+
+        return $start;
+    }
+
+    /**
+     * A start value as written, null when absent, false when it cannot be taken: empty, not strings, or naming `$`.
+     *
+     * @return string|list<string>|false|null
+     */
+    private static function startValue(mixed $value): string|array|false|null
+    {
+        if ($value === null) {
+            return null;
+        }
+        $parts = is_string($value) ? [$value] : (is_array($value) && array_is_list($value) ? $value : null);
+        if ($parts === null || $parts === []) {
+            return false;
+        }
+        foreach ($parts as $part) {
+            if (! is_string($part) || str_contains($part, '$')) {
+                return false;
+            }
+        }
+        if (is_string($value)) {
+            return trim($value) === '' ? false : $value;
+        }
+
+        return $parts;
     }
 
     /**

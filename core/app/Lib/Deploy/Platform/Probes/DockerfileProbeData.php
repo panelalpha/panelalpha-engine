@@ -13,7 +13,7 @@ use App\Lib\Deploy\Source\GitUrl;
 /**
  * What a found Dockerfile contributes to a decision: its path, its port, and under `image_service` what the
  * repository's compose service running its image adds. That service's port counts only when the stage built
- * exposes none: `EXPOSE` wins.
+ * exposes none: `EXPOSE` wins. Its `entrypoint`/`command` count only when the stage's own CMD just asks for help.
  */
 final class DockerfileProbeData
 {
@@ -27,11 +27,12 @@ final class DockerfileProbeData
         $contents = $context->contents($dockerfile);
         $service = RepositoryImageService::find($dockerfile, self::composeFiles($context, $dockerfile), self::identity($context));
         $servicePort = $contents !== null && self::builtStageExposesNothing($contents) ? $service?->containerPort() : null;
+        $start = $contents !== null && DockerfileFinder::cmdOnlyAsksForHelp($contents) ? $service?->startCommand() ?? [] : [];
 
         return array_filter([
             'dockerfile' => $dockerfile,
             'port_hint' => $servicePort ?? ($contents === null ? null : DockerfileFinder::exposedPortIn($contents)),
-            self::IMAGE_SERVICE => $service === null ? null : self::taken($service, $servicePort),
+            self::IMAGE_SERVICE => $service === null ? null : self::taken($service, $servicePort, $start),
         ], static fn ($value): bool => $value !== null);
     }
 
@@ -41,12 +42,13 @@ final class DockerfileProbeData
     }
 
     /**
-     * @return array{file: string, service: string, matched_by: string, port: ?int, volumes: list<string>}|null
+     * @param  array{entrypoint?: string|list<string>, command?: string|list<string>}  $start
+     * @return array{file: string, service: string, matched_by: string, port: ?int, volumes: list<string>, start?: array{entrypoint?: string|list<string>, command?: string|list<string>}}|null
      */
-    private static function taken(RepositoryImageService $service, ?int $port): ?array
+    private static function taken(RepositoryImageService $service, ?int $port, array $start): ?array
     {
         $volumes = $service->volumePaths();
-        if ($port === null && $volumes === []) {
+        if ($port === null && $volumes === [] && $start === []) {
             return null;
         }
 
@@ -56,7 +58,7 @@ final class DockerfileProbeData
             'matched_by' => $service->matchedBy,
             'port' => $port,
             'volumes' => $volumes,
-        ];
+        ] + ($start === [] ? [] : ['start' => $start]);
     }
 
     /**

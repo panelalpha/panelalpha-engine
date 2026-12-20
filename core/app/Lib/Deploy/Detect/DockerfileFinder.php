@@ -590,11 +590,38 @@ final class DockerfileFinder
     }
 
     /**
-     * What the image runs first: the last `ENTRYPOINT`, else the last `CMD`.
-     *
-     * @return list<string>
+     * Whether the stage the deploy builds ends in a `CMD` that only asks the program for its help: ecoron/SerpScrap's
+     * `ENTRYPOINT ["serpscrap"]` with `CMD ["--help"]`, or `CMD ["serpscrap", "--help"]` with no ENTRYPOINT. Such an
+     * image prints its usage and exits, so its own CMD is no start command; a stage with no CMD of its own may inherit
+     * a working one from its base, and is not this.
      */
-    private static function startArgv(string $contents): array
+    public static function cmdOnlyAsksForHelp(string $contents): bool
+    {
+        $last = self::lastStartLines(DockerfileStages::builtStageText($contents));
+        if ($last['CMD'] === null) {
+            return false;
+        }
+        $argv = self::instructionArgv($last['CMD']);
+        if ($last['ENTRYPOINT'] === null && ! self::hasEntrypoint($contents)) {
+            array_shift($argv);
+        }
+        $help = ['--help', '-help', '-h', 'help', '--usage', 'usage'];
+
+        return $argv !== [] && array_diff(array_map('strtolower', $argv), $help) === [];
+    }
+
+    /** Whether any stage of the file sets an `ENTRYPOINT`, which a later stage built `FROM` it inherits. */
+    private static function hasEntrypoint(string $contents): bool
+    {
+        return self::lastStartLines($contents)['ENTRYPOINT'] !== null;
+    }
+
+    /**
+     * The last `ENTRYPOINT` and the last `CMD` line's arguments as written, continuations joined, heredocs left out.
+     *
+     * @return array{ENTRYPOINT: ?string, CMD: ?string}
+     */
+    private static function lastStartLines(string $contents): array
     {
         $joined = preg_replace('/\\\\[ \t]*\r?\n/', ' ', self::withoutHeredocBodies($contents)) ?? $contents;
         $last = ['ENTRYPOINT' => null, 'CMD' => null];
@@ -603,6 +630,18 @@ final class DockerfileFinder
                 $last[strtoupper($line[1])] = trim($line[2]);
             }
         }
+
+        return $last;
+    }
+
+    /**
+     * What the image runs first: the last `ENTRYPOINT`, else the last `CMD`.
+     *
+     * @return list<string>
+     */
+    private static function startArgv(string $contents): array
+    {
+        $last = self::lastStartLines($contents);
         $line = $last['ENTRYPOINT'] ?? $last['CMD'];
 
         return $line === null ? [] : self::instructionArgv($line);

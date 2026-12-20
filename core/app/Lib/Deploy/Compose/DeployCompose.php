@@ -8,6 +8,7 @@ use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Env\ComposeEnvFiles;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Platform\Probes\DockerfileProbeData;
 use App\Lib\Deploy\Platform\Runtime\HostRunProject;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
@@ -128,6 +129,7 @@ class DeployCompose
         $service = self::withBuiltImageTag($service, $decision);
         [$service, $decision] = self::withAppMounts($service, $decision);
         $service = self::withTerminal($service, $decision);
+        $service = self::withAppStart($service, $decision);
         [$service, $decision] = self::withDeclaredVolumes($service, $decision);
 
         return GeneratedCompose::render($service + self::optional($decision), $decision);
@@ -189,6 +191,27 @@ class DeployCompose
         foreach (['tty', 'stdin_open'] as $key) {
             if (($decision[$key] ?? null) === true) {
                 $service[$key] = true;
+            }
+        }
+
+        return $service;
+    }
+
+    /**
+     * The `entrypoint` and `command` the repository's own compose service runs the image with, when the Dockerfile's
+     * CMD only prints help (`app_start`, {@see DockerfileProbeData}).
+     *
+     * @param  array<string, mixed>  $service
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    private static function withAppStart(array $service, array $decision): array
+    {
+        $start = is_array($decision['app_start'] ?? null) ? $decision['app_start'] : [];
+        foreach (['entrypoint', 'command'] as $key) {
+            $value = $start[$key] ?? null;
+            if ((is_string($value) && trim($value) !== '') || (is_array($value) && $value !== [])) {
+                $service[$key] = $value;
             }
         }
 

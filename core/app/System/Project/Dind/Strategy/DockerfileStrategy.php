@@ -83,6 +83,7 @@ class DockerfileStrategy
         $taken = array_filter([
             self::takenPort($service, $decision),
             self::takenVolumes(self::imageServiceVolumes($decision)),
+            self::takenStart(self::imageServiceStart($decision)),
         ]);
         if ($taken === []) {
             return;
@@ -104,6 +105,48 @@ class DockerfileStrategy
         $port = $service['port'] ?? null;
 
         return is_int($port) && $port === ($decision['port_hint'] ?? null) ? "port {$port}" : null;
+    }
+
+    /**
+     * The `entrypoint`/`command` {@see DockerfileProbeData} took from that service, because the Dockerfile's own CMD
+     * only asks the program for its help.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array{entrypoint?: string|list<string>, command?: string|list<string>}
+     */
+    private static function imageServiceStart(array $decision): array
+    {
+        $start = $decision[DockerfileProbeData::IMAGE_SERVICE]['start'] ?? null;
+        if (! is_array($start)) {
+            return [];
+        }
+        $taken = [];
+        foreach (['entrypoint', 'command'] as $key) {
+            $value = $start[$key] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                $taken[$key] = $value;
+            } elseif (is_array($value) && $value !== [] && array_is_list($value) && array_filter($value, 'is_string') === $value) {
+                $taken[$key] = $value;
+            }
+        }
+
+        return $taken;
+    }
+
+    /**
+     * @param  array{entrypoint?: string|list<string>, command?: string|list<string>}  $start
+     */
+    private static function takenStart(array $start): ?string
+    {
+        if ($start === []) {
+            return null;
+        }
+        $words = [];
+        foreach ($start as $value) {
+            $words[] = is_array($value) ? implode(' ', $value) : $value;
+        }
+
+        return 'the start command `'.implode(' ', $words).'` (the Dockerfile\'s CMD only prints its help)';
     }
 
     /**
@@ -182,6 +225,7 @@ class DockerfileStrategy
                 $this->dind->strategy()->entrypoint()->deployPhaseEnvironment()
             ),
             'dockerfile_volumes' => $this->declaredVolumes($decision, $projectDir, $dockerfile),
+            'app_start' => self::imageServiceStart($decision),
         ] + (isset($database['extra_hosts']) ? ['extra_hosts' => $database['extra_hosts']] : [])
             + $this->terminal($projectDir, $dockerfile);
     }
