@@ -609,6 +609,8 @@ remove_units() { # <unit...>
 # are oneshots with no ExecStop, so stopping one unmounts and turns off nothing.
 remove_boot_units() {
     remove_units panelalpha-home-mounts.service panelalpha-quota.service
+    remove_units panelalpha-first-boot.service panelalpha-address.service panelalpha-ssh-host-keys.service
+    rm -f /etc/profile.d/panelalpha-setup.sh
 }
 
 restore_systemd_resolved_if_requested() {

@@ -1,0 +1,9 @@
+#cloud-config
+# The smallest user-data: an SSH key for root, nothing else.
+# The server takes its own public address for the panel and makes its own setup token.
+# Read the setup link afterwards: ssh root@<server> cat /root/panelalpha-setup.txt
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - <SSH_PUBLIC_KEY>

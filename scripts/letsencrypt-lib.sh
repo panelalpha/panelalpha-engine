@@ -40,16 +40,10 @@ le_error() {
     exit 1
 }
 
-# The address the outside world reaches this host on. The default route's
-# source address, unless that is private, in which case whoever answers on
-# the internet knows better (NAT, cloud hosts with a private primary address).
+# The address the outside world reaches this host on: the cloud's metadata, else the default route's source address,
+# else what the internet sees when that one is private (NAT).
 le_public_ip() {
-    local ip
-    ip=$(ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
-    if [ -z "$ip" ] || le_ip_is_private "$ip"; then
-        ip=$(curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]')
-    fi
-    echo "$ip"
+    bash "${LE_ENGINE_DIR}/scripts/public-address.sh" --no-local-ip || true
 }
 
 le_ip_is_private() {

@@ -1,0 +1,13 @@
+#cloud-config
+# A server that connects itself to PanelAlpha Connect instead of showing a setup wizard.
+# <CONNECT_CODE> is the code PanelAlpha Connect gives you for a new server.
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - <SSH_PUBLIC_KEY>
+write_files:
+  - path: /etc/panelalpha/first-boot.env
+    permissions: "0600"
+    content: |
+      PANELALPHA_HUB_CODE=<CONNECT_CODE>

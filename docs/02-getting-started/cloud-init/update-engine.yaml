@@ -1,0 +1,14 @@
+#cloud-config
+# An image older than the newest engine release: update the engine once the first boot has set
+# the server up. The first boot waits for the update, at most an hour, and needs internet access.
+# PANELALPHA_UPDATE_ENGINE=0 does the opposite for an image built with --update-on-first-boot.
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - <SSH_PUBLIC_KEY>
+write_files:
+  - path: /etc/panelalpha/first-boot.env
+    permissions: "0600"
+    content: |
+      PANELALPHA_UPDATE_ENGINE=1

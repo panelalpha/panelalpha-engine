@@ -24,7 +24,7 @@ trap 'rm -rf "$W"' EXIT
 # install), the same way the other installer-*.test.sh files do.
 for fn in ghcr_tags latest_panel_release_tag resolve_edition_source panel_has_env panel_has_first_admin \
     build_panel_env_args build_panel_compose_archive deploy_retry_command url_host \
-    panel_awaits_setup panel_admin_url panel_setup_url \
+    panel_awaits_setup panel_admin_url panel_setup_url panel_env_value panel_setup_needs_token panel_setup_token random_alnum \
     ensure_panel_admin_domain https_ports_list https_ports_main env_core_set \
     panel_drop_admin_https_port ensure_panel_host_routing is_ip_address core_sees_env_or_restart; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"

@@ -1,0 +1,14 @@
+#cloud-config
+# An image of a paid edition: the licence key and the email it is registered to.
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - <SSH_PUBLIC_KEY>
+write_files:
+  - path: /etc/panelalpha/first-boot.env
+    permissions: "0600"
+    content: |
+      PANELALPHA_LICENSE_KEY=<LICENSE_KEY>
+      PANELALPHA_EMAIL=<EMAIL>
+      PANELALPHA_PANEL_URL=https://<PANEL_HOST>

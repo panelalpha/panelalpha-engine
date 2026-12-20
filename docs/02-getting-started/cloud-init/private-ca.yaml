@@ -1,0 +1,20 @@
+#cloud-config
+# The notify endpoint has a certificate from your own CA: the server must trust it before the
+# first boot sends its result. cloud-init adds the CA before the first boot starts.
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - <SSH_PUBLIC_KEY>
+ca_certs:
+  trusted:
+    - |
+      -----BEGIN CERTIFICATE-----
+      <CA_CERTIFICATE_BODY>
+      -----END CERTIFICATE-----
+write_files:
+  - path: /etc/panelalpha/first-boot.env
+    permissions: "0600"
+    content: |
+      PANELALPHA_NOTIFY_URL=<NOTIFY_URL>
+      PANELALPHA_NOTIFY_SECRET=<NOTIFY_SECRET>

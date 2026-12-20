@@ -1,0 +1,16 @@
+#cloud-config
+# Proxmox VE: a snippet passed with qm set <vmid> --cicustom "user=local:snippets/<this file>".
+# With a custom user-data Proxmox adds neither --sshkeys nor --ciuser, so the key is here.
+# The network still comes from qm set <vmid> --ipconfig0 ip=<address>/<prefix>,gw=<gateway>,
+# so <PANEL_HOST> can be a name you pointed at that address before the server boots.
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - <SSH_PUBLIC_KEY>
+write_files:
+  - path: /etc/panelalpha/first-boot.env
+    permissions: "0600"
+    content: |
+      PANELALPHA_PANEL_URL=https://<PANEL_HOST>
+      PANELALPHA_SETUP_TOKEN=<SETUP_TOKEN>

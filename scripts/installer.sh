@@ -249,6 +249,14 @@ ENGINE_ROLLBACK_RESULT=''
 UPDATE_NOTE=''
 # Set by the download when the target commit is an ancestor of the running one.
 TARGET_BEHIND_RUNNING=0
+IF_MISSING=0
+PREPARE_IMAGE=0
+UPDATE_ON_FIRST_BOOT=0
+SEAL_IMAGE=0
+FIRST_BOOT=0
+PREPARED_IMAGE_DIR="${PANELALPHA_PREPARED_IMAGE_DIR:-/opt/panelalpha/image}"
+SETUP_FILE="${PANELALPHA_SETUP_FILE:-/root/panelalpha-setup.txt}"
+PANEL_SETUP_TOKEN=''
 
 # --- edition image source (the engine-hosted PanelAlpha panel) ---------------
 # An alternative to --repo: instead of cloning and building a git tree, deploy a
@@ -438,6 +446,31 @@ Working on the engine:
                            code.
                            Kept by every later update (CORE_CODE=source in
                            .env); remove that line to go back to the image.
+
+Building a VM image:
+
+      --prepare-image      install everything a later install needs on a fresh
+                           host and stop: packages, Docker, Sysbox, the firewall,
+                           every engine and stock image, the base images, and with
+                           --edition the panel's image. No certificate, no panel,
+                           nothing running at the end; the secrets the run made
+                           are throwaway and --seal removes them
+      --update-on-first-boot
+                           with --prepare-image: every server started from the
+                           image updates its engine to the newest release once
+                           its first boot has set it up. A server's
+                           PANELALPHA_UPDATE_ENGINE=0|1 in
+                           /etc/panelalpha/first-boot.env overrides it
+      --seal               remove everything unique to this host (secrets, keys,
+                           certificates, logs, history, machine-id) and leave it
+                           ready to snapshot: the last step of an image build. On
+                           its own it seals a host prepared earlier
+      --first-boot         on a clone of a prepared image: make this host's
+                           secrets, address and certificates and deploy the panel
+                           the image holds, without downloading anything. Run once
+                           by panelalpha-first-boot.service
+      --if-missing         do nothing when an engine is already installed (for
+                           cloud-init user data that runs on every boot)
 
 Installing into a container (CI, dev):
 
@@ -807,6 +840,26 @@ while true; do
         IMPORT_1X="${1#*=}"
         shift
         ;;
+    --if-missing)
+        IF_MISSING=1
+        shift
+        ;;
+    --prepare-image)
+        PREPARE_IMAGE=1
+        shift
+        ;;
+    --seal)
+        SEAL_IMAGE=1
+        shift
+        ;;
+    --update-on-first-boot)
+        UPDATE_ON_FIRST_BOOT=1
+        shift
+        ;;
+    --first-boot)
+        FIRST_BOOT=1
+        shift
+        ;;
     -h | --help)
         usage
         ;;
@@ -844,6 +897,18 @@ is_ip_address() { # <host>
     esac
 }
 
+# The public address a cloud's metadata service gives this host (public-address.sh --cloud); fails off a known cloud.
+cloud_public_ipv4() {
+    local script="${PANELALPHA_DIR:-/opt/panelalpha}/shared-hosting/scripts/public-address.sh"
+    [ -f "$script" ] || return 1
+    bash "$script" --cloud 2>/dev/null
+}
+
+# The source address of the default IPv6 route.
+route_source_ipv6() {
+    ip route get to 2001:db8:: 2>/dev/null | grep -m 1 -o 'src [0-9a-f:]*' | cut -d ' ' -f 2
+}
+
 # The source address of the default route.
 route_source_ipv4() {
     ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}'
@@ -858,10 +923,11 @@ public_ipv4() {
     printf '%s' "$seen"
 }
 
-# HOST_IPV4: the default route's source, or with --no-local-ip behind a private one, the address the internet sees.
+# HOST_IPV4: the address a cloud's metadata service gives, else the default route's source, or with --no-local-ip behind a private one, the address the internet sees.
 # With 'warn', a public address that cannot be read keeps the route's source and only warns.
 resolve_host_ipv4() { # [warn]
     local route
+    HOST_IPV4=$(cloud_public_ipv4) && [ -n "$HOST_IPV4" ] && return 0
     route=$(route_source_ipv4)
     HOST_IPV4=$route
     ipcalc "$HOST_IPV4" | grep -q 'Private Internet' && [ "$NO_LOCAL_IP" = 1 ] || return 0
@@ -875,6 +941,89 @@ resolve_host_ipv4() { # [warn]
 # An update, or an engine whose .env-core already holds APP_URL, has its address and does not stop on the lookup.
 engine_has_address() {
     [ "${ENGINE_OP:-}" = update ] || grep -q '^APP_URL=.' /opt/panelalpha/shared-hosting/.env-core 2>/dev/null
+}
+
+CLOUDFLARE_RANGE_FILES=(nginx nginx-proxy apache)
+
+# A clone takes the ranges the image was prepared with instead of downloading them again: --seal empties
+# webserver-config, so --prepare-image keeps a copy beside the release. An update refreshes them.
+cloudflare_address_ranges() {
+    local kept="${PREPARED_IMAGE_DIR}/cloudflare" web="${PANELALPHA_DIR}/shared-hosting/webserver-config" f
+    if [ "${FIRST_BOOT:-0}" = 1 ] && [ -s "$kept/nginx.conf" ]; then
+        echo_info "Using the Cloudflare address ranges this image was prepared with"
+        for f in "${CLOUDFLARE_RANGE_FILES[@]}"; do
+            [ ! -s "$kept/$f.conf" ] || { mkdir -p "$web/$f" && cp -f "$kept/$f.conf" "$web/$f/cloudflare-realip.conf"; }
+        done
+        return 0
+    fi
+    echo_info "Fetching Cloudflare's address ranges"
+    bash "${PANELALPHA_DIR}/shared-hosting/scripts/update-cloudflare-ips.sh" || true
+    [ "${PREPARE_IMAGE:-0}" = 1 ] || return 0
+    mkdir -p "$kept"
+    for f in "${CLOUDFLARE_RANGE_FILES[@]}"; do
+        [ ! -s "$web/$f/cloudflare-realip.conf" ] || cp -f "$web/$f/cloudflare-realip.conf" "$kept/$f.conf"
+    done
+}
+
+prepared_image_file() {
+    printf '%s' "${PREPARED_IMAGE_DIR}/prepared.env"
+}
+
+# A host made by --prepare-image whose first boot has not run yet.
+prepared_image_waiting() {
+    [ -f "$(prepared_image_file)" ]
+}
+
+prepared_image_value() { # <key>
+    sed -n "s/^$1=//p" "$(prepared_image_file)" 2>/dev/null | tail -n 1
+}
+
+# The first boot deploys the panel the image was prepared with, and keeps its choices, unless told otherwise.
+load_prepared_image_choices() {
+    prepared_image_waiting || return 0
+    if [ -z "$DEPLOY_EDITION$DEPLOY_IMAGE$DEPLOY_REPO" ]; then
+        DEPLOY_EDITION=$(prepared_image_value EDITION)
+        DEPLOY_IMAGE=$(prepared_image_value IMAGE)
+        DEPLOY_IMAGE_TAG=$(prepared_image_value IMAGE_TAG)
+    fi
+    [ -n "$PHP_WEBSERVER" ] || PHP_WEBSERVER=$(prepared_image_value PHP_WEBSERVER)
+    [ -n "$DIND_RUNTIME" ] || DIND_RUNTIME=$(prepared_image_value DIND_RUNTIME)
+    [ -n "$DOCKER_NETWORK_MTU" ] || DOCKER_NETWORK_MTU=$(prepared_image_value MTU)
+    [ -n "$INSTALL_SYSBOX" ] || INSTALL_SYSBOX=$(prepared_image_value INSTALL_SYSBOX)
+    [ -n "$HARDEN" ] || HARDEN=$(prepared_image_value HARDEN)
+    return 0
+}
+
+image_mode_flags_conflict() {
+    if [ "${PREPARE_IMAGE:-0}" = 1 ] && [ "${FIRST_BOOT:-0}" = 1 ]; then
+        echo "--prepare-image builds the image and --first-boot runs on its clones: use one."
+    elif [ "${PREPARE_IMAGE:-0}" = 1 ] && [ -n "$DEPLOY_REPO$HUB_CODE$IMPORT_1X" ]; then
+        echo "--prepare-image deploys nothing and connects nothing: leave out --repo, --hub-code and --import-1x."
+    elif [ "${PREPARE_IMAGE:-0}" = 1 ] && [ "$MIGRATE_V1$DEPLOY_ONLY$UPDATE_ENGINE" != 000 ]; then
+        echo "--prepare-image needs a fresh host: leave out --migrate-v1, --deploy-only and --update-engine."
+    elif [ "${SEAL_IMAGE:-0}" = 1 ] && [ "${FIRST_BOOT:-0}" = 1 ]; then
+        echo "--seal ends an image build; --first-boot runs on its clones."
+    elif [ "${UPDATE_ON_FIRST_BOOT:-0}" = 1 ] && [ "${PREPARE_IMAGE:-0}" != 1 ]; then
+        echo "--update-on-first-boot is a choice of an image build: give it with --prepare-image."
+    fi
+}
+
+# --prepare-image obtains no certificate: a clone has another address and its own name.
+settle_image_mode_flags() {
+    local conflict
+    conflict=$(image_mode_flags_conflict)
+    if [ -n "$conflict" ]; then
+        echo "$conflict" >&2
+        return 1
+    fi
+    if [ "${PREPARE_IMAGE:-0}" = 1 ]; then
+        NO_CERT_REQUEST=1
+    fi
+    if [ "${FIRST_BOOT:-0}" = 1 ]; then
+        UPGRADE=0
+        load_prepared_image_choices
+    fi
+    return 0
 }
 
 # Every tag of a public GHCR repository (panelalpha/single-server-pro), one per line. The
@@ -999,6 +1148,11 @@ resolve_edition_source() {
         return 1
     fi
 }
+settle_image_mode_flags || {
+    trap - EXIT
+    exit 1
+}
+
 resolve_edition_source || {
     trap - EXIT
     exit 1
@@ -1302,6 +1456,7 @@ panel_install_event() { # <installer exit code> <started_at> <finished_at> <occu
 
 send_update_status() {
     local exit_code=${1:-0}
+    [ "${PREPARE_IMAGE:-0}" != 1 ] || return 0
     local finished_at started_at software_op email error_msg event_type ref repo software deploy_result occurred_at
     started_at=${STARTED_AT:-$(date +%s || echo 0)}
     finished_at=$(date +%s || echo 0)
@@ -1483,6 +1638,11 @@ update_progress() {
 
 # Resolve the git ref to install.
 resolve_engine_version() {
+    if [ "${FIRST_BOOT:-0}" = 1 ]; then
+        PANELALPHA_ENGINE_VERSION=$(prepared_image_value ENGINE_COMMIT)
+        echo_info "Setting up PanelAlpha Engine ${PANELALPHA_ENGINE_VERSION:0:10} from the release this image was prepared with"
+        return
+    fi
     if [ -n "$PANELALPHA_ENGINE_VERSION" ]; then
         return
     fi
@@ -1940,7 +2100,8 @@ ensure_packages() {
 
 check_disk_space() {
     local required_gb=15
-    if [ "$MIGRATE_V1" = 1 ]; then
+    # A prepared image's clone already holds the engine and its images; what is left is the panel's deploy.
+    if [ "$MIGRATE_V1" = 1 ] || [ "${FIRST_BOOT:-0}" = 1 ]; then
         required_gb=10
     elif [ "$ENGINE_OP" != update ]; then
         required_gb=20
@@ -2166,10 +2327,34 @@ remove_retired_composer_images() {
 }
 
 download_panelalpha_engine() {
+    if [ "${FIRST_BOOT:-0}" = 1 ]; then
+        take_prepared_engine_source
+        return
+    fi
     if [ -z "$ENGINE_REPO" ]; then
         echo_error "No engine source configured. Set PANELALPHA_ENGINE_REPO (or use: curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh)"
     fi
     download_engine_from_repository
+    [ "${PREPARE_IMAGE:-0}" != 1 ] || keep_engine_source_for_image
+}
+
+# The release --prepare-image installed, kept so the first boot installs it again without a download.
+keep_engine_source_for_image() {
+    rm -rf "$PREPARED_IMAGE_DIR/engine-src"
+    mkdir -p "$PREPARED_IMAGE_DIR"
+    cp -a "$INSTALL_DIR/src" "$PREPARED_IMAGE_DIR/engine-src"
+}
+
+take_prepared_engine_source() {
+    [ -d "$PREPARED_IMAGE_DIR/engine-src" ] ||
+        echo_error "${PREPARED_IMAGE_DIR}/engine-src is missing: this host was not prepared with --prepare-image"
+    echo_info "Using the release this image was prepared with"
+    mkdir -p "$INSTALL_DIR"
+    rm -rf "$INSTALL_DIR/src"
+    cp -a "$PREPARED_IMAGE_DIR/engine-src" "$INSTALL_DIR/src"
+    : >"$INSTALL_DIR/dropped-files"
+    : >"$INSTALL_DIR/modsecurity-shipped"
+    TARGET_BEHIND_RUNNING=0
 }
 
 # Traditional PHP hosting runs git on the host, pinned to the address the engine
@@ -2431,7 +2616,22 @@ remove_dropped_engine_files() { # <list> <engine dir>
     [ "$kept" = 0 ] || echo_info "Kept ${kept} file(s) at paths earlier releases used, for the reasons above"
 }
 
+# A clone's first boot finds the release it installs already in place: --prepare-image installed it and --seal keeps the
+# engine's own files, removing only host state, where a release ships nothing but .gitkeep.
+image_release_in_place() {
+    [ "${FIRST_BOOT:-0}" = 1 ] || return 1
+    local prepared
+    prepared=$(prepared_image_value ENGINE_COMMIT)
+    [ -n "$prepared" ] &&
+        [ "$(tr -d '\r\n' <"$PANELALPHA_DIR/shared-hosting/version" 2>/dev/null)" = "$prepared" ] &&
+        [ "$(tr -d '\r\n' <"$INSTALL_DIR/src/version" 2>/dev/null)" = "$prepared" ]
+}
+
 unzip_panelalpha_engine() {
+    if image_release_in_place; then
+        echo_info "The release this image was prepared with is already in place"
+        return 0
+    fi
     if [ ! -d "$INSTALL_DIR/src" ]; then
         echo_error "Engine tree missing under ${INSTALL_DIR}/src (expected a git clone)"
     fi
@@ -2711,7 +2911,7 @@ set_default_ip() {
     if docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:exists default_ipv6; then
         echo "Default IPv6 already set"
     else
-        IPV6=$(ip route get to 2001:db8:: 2>/dev/null | grep -m 1 -o 'src [0-9a-f:]*' | cut -d ' ' -f 2)
+        IPV6=$(route_source_ipv6)
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:set default_ipv6 "${IPV6}"
     fi
 }
@@ -3010,6 +3210,15 @@ engine_updating_flag_left() {
         test -e "${ENGINE_UPDATING_FLAG}" >/dev/null 2>&1
 }
 
+# A clone's first boot downloads them once the panel is up, so the download does not slow the panel's deploy; the
+# engine has the ones it ships until then. It retries: the services starting beside it can cut the first download, and
+# a failed one is not tried again for a day.
+update_recipes_in_background() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -d -T core \
+        sh -c 'for try in 1 2 3; do php artisan recipes:update && exit 0; sleep 60; done' >/dev/null 2>&1 ||
+        echo_warning "Could not start the app recipes' download; core's hourly check fetches them"
+}
+
 # A fresh install, and an update on a server with no store, gets a local store to back up into.
 ensure_default_backup_store() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
@@ -3021,6 +3230,7 @@ ensure_default_backup_store() {
 # the same store. A failed download fails neither an install nor an update: the engine keeps the recipes it has (the
 # ones it ships, on a new install) and the daily job tries again.
 update_recipes() {
+    [ "${FIRST_BOOT:-0}" = 1 ] && return 0
     echo_info "Updating the app recipes"
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
         php artisan recipes:update ||
@@ -3418,7 +3628,9 @@ engine_built_images() { # <compose command...>
 }
 
 # The published image's source hash; empty when it is not published, carries none, or the registry cannot be asked.
+# A prepared image's first boot asks nothing: its images are the release's, and the clone may have no network yet.
 engine_published_sources() { # <image>
+    [ "${FIRST_BOOT:-0}" != 1 ] || return 0
     docker buildx imagetools inspect --format '{{ index .Image.Config.Labels "panelalpha.sources.sha256" }}' "$1" 2>/dev/null
 }
 
@@ -3544,7 +3756,9 @@ ensure_engine_images_at_once() { # <engine_built_images lines> <compose command.
 # background. Moving Engine 1.0's accounts in needs their FTP and SFTP logins at once, so that run does not.
 defer_optional_services() {
     DEFERRED_SERVICES=()
-    [ "${ENGINE_OP:-}" = install ] && [ "${MIGRATE_V1:-0}" != 1 ] && ! engine_tree_on_host || return 0
+    [ "${PREPARE_IMAGE:-0}" != 1 ] || return 0
+    [ "${ENGINE_OP:-}" = install ] && [ "${MIGRATE_V1:-0}" != 1 ] || return 0
+    [ "${FIRST_BOOT:-0}" = 1 ] || ! engine_tree_on_host || return 0
     DEFERRED_SERVICES=("${OPTIONAL_SERVICES[@]}")
 }
 
@@ -3842,8 +4056,7 @@ EOF
     bash /opt/panelalpha/shared-hosting/scripts/secure-engine-secrets.sh /opt/panelalpha/shared-hosting ||
         echo_warning "Could not make the engine's SFTP logins and FTP password file readable by root alone"
 
-    echo_info "Fetching Cloudflare's address ranges"
-    bash /opt/panelalpha/shared-hosting/scripts/update-cloudflare-ips.sh || true
+    cloudflare_address_ranges
 
     # create docker network if not exists
     echo_info "Creating the engine's networks"
@@ -3954,7 +4167,7 @@ request_certificates() {
     # $IPV4, and an unset one tests as public. A private address means Let's
     # Encrypt cannot reach :80 -- unless --no-local-ip says the public one
     # forwards here, or the administrator named a domain that does.
-    IPV4=$(route_source_ipv4)
+    IPV4=$(cloud_public_ipv4) || IPV4=$(route_source_ipv4)
     local private=0
     if [ -z "$IPV4" ] || ipcalc "$IPV4" | grep -q 'Private Internet'; then
         private=1
@@ -4152,6 +4365,12 @@ post_install_config() {
     if [ -n "$INSTALL_EMAIL" ]; then
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:set email "$INSTALL_EMAIL" >/dev/null \
             || echo_warning "Could not record the email setting"
+    fi
+    if [ "${PREPARE_IMAGE:-0}" = 1 ]; then
+        echo_info "Building and pulling the base images deploys need"
+        bash /opt/panelalpha/shared-hosting/scripts/prewarm-images.sh --foreground ||
+            echo_error "Could not prepare the base images; the image would download them on every clone"
+        return 0
     fi
     # Register notification email + probe URL with monitoring (best-effort), detached so the run's end does not wait.
     (
@@ -4419,6 +4638,7 @@ core_artisan() {
 }
 
 have_deploy_target() {
+    [ "${PREPARE_IMAGE:-0}" != 1 ] || return 1
     [ -n "$DEPLOY_REPO" ] || [ -n "$DEPLOY_IMAGE" ]
 }
 
@@ -4507,6 +4727,11 @@ panel_adopt_domain() {
 # starts no session for an origin browsers do not use. Empty when none is read.
 panel_host_address() {
     local ip public
+    ip=$(cloud_public_ipv4) || ip=''
+    if [ -n "$ip" ]; then
+        printf '%s' "$ip"
+        return 0
+    fi
     ip=$(route_source_ipv4)
     if [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; then
         public=$(public_ipv4) || public=''
@@ -4767,11 +4992,40 @@ ensure_panel_host_routing() {
 # Where the first admin is made when no one was given: a paid edition's
 # Admin Area setup wizard, or Community's first-run setup on the panel itself.
 panel_setup_url() {
-    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ]; then
+    if [ -n "${PANEL_SETUP_TOKEN:-}" ]; then
+        printf '%s/setup/%s' "${DEPLOY_PROJECT_URL%/}" "$PANEL_SETUP_TOKEN"
+    elif [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ]; then
         panel_admin_url
     else
         printf '%s' "$DEPLOY_PROJECT_URL"
     fi
+}
+
+panel_env_value() { # <key>
+    local pair
+    for pair in "${DEPLOY_ENV_VARS[@]+"${DEPLOY_ENV_VARS[@]}"}"; do
+        if [ "${pair%%=*}" = "$1" ]; then
+            printf '%s' "${pair#*=}"
+            return 0
+        fi
+    done
+    return 0
+}
+
+panel_setup_needs_token() {
+    [ "${PANEL_DEPLOY_OP:-}" = install ] && [ -n "$DEPLOY_IMAGE" ] && [ -z "${PANEL_HUB_CODE:-}" ] || return 1
+    ! panel_has_env PANELALPHA_SETUP_TOKEN_HASH && ! panel_has_env PANELALPHA_USER_PASSWORD &&
+        ! panel_has_env PANELALPHA_HUB_CODE
+}
+
+# The token that opens the setup wizard of a panel created with no first admin: the caller's, else one made here. A
+# redeploy keeps the one the panel was created with; the panel ignores it once its first admin exists.
+panel_setup_token() {
+    PANEL_SETUP_TOKEN=$(panel_env_value PANELALPHA_SETUP_TOKEN)
+    [ -z "${PANEL_SETUP_TOKEN:-}" ] || return 0
+    panel_setup_needs_token || return 0
+    PANEL_SETUP_TOKEN=$(random_alnum 32)
+    PANEL_ENV_ARGS+=("--env-var=PANELALPHA_SETUP_TOKEN=${PANEL_SETUP_TOKEN}")
 }
 
 # A re-run with no --panel-url reuses the existing panel project's domain (so its
@@ -4823,6 +5077,7 @@ build_panel_env_args() {
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         PANEL_ENV_ARGS+=("--env-var=PANELALPHA_HUB_CODE=${PANEL_HUB_CODE}" "--env-var=PANELALPHA_USER_EMAIL=${PANEL_HUB_EMAIL}")
     fi
+    panel_setup_token
 }
 
 # Write the one-service compose that runs the edition image, into an archive the
@@ -5464,7 +5719,7 @@ panel_awaits_setup() {
 # under --background, the terminal of a foreground run, and nowhere without one.
 secret_screen() {
     if [ -z "${RUN_DIR:-}" ] || [ ! -d "$RUN_DIR" ]; then
-        echo stdout
+        if [ "${FIRST_BOOT:-0}" = 1 ]; then echo none; else echo stdout; fi
     elif [ "${INSTALLER_BACKGROUND:-0}" = 1 ]; then
         echo outro
     elif { : >>"$OPERATOR_TTY"; } 2>/dev/null; then
@@ -5617,7 +5872,7 @@ report_deployed_project() {
         echo_info "Admin Area: $(panel_admin_url)"
     fi
     if [ -z "${PANEL_HUB_CODE:-}" ] && panel_awaits_setup; then
-        echo_info "Open $(panel_setup_url) to create your admin account in the panel's setup wizard."
+        report_setup_url
     fi
     local licence_note
     licence_note=$(panel_licence_note)
@@ -5656,6 +5911,19 @@ report_deployed_project() {
     fi
     [ -z "$licence_note" ] || outro_say 221 "$licence_note"
     outro_nl
+}
+
+report_setup_url() {
+    local line
+    line="Open $(panel_setup_url) to create your admin account in the panel's setup wizard."
+    if [ -z "${PANEL_SETUP_TOKEN:-}" ]; then
+        echo_info "$line"
+    elif [ "${FIRST_BOOT:-0}" = 1 ]; then
+        echo_info "The link to the panel's setup wizard is in ${SETUP_FILE}"
+    else
+        say_secret "$line" \
+            "Setup link: shown once on screen, not kept in this log (a new one: php artisan panel:setup-url in the panel's container)"
+    fi
 }
 
 # Connect the engine to PanelAlpha Connect with --hub-code. Like a failed
@@ -5864,6 +6132,7 @@ peek_target_label() {
 # --update-engine / --deploy-only, equal identity, or a no-TTY default.
 decide_repo_deploy_mode() {
     DEPLOY_ONLY=0
+    [ "${FIRST_BOOT:-0}" != 1 ] || return 0
     have_deploy_target || return 0
     [ -f "${PANELALPHA_DIR}/shared-hosting/docker-compose.yml" ] || return 0
 
@@ -6074,6 +6343,167 @@ report_run_time() {
     local dir=${RUN_DIR:-${SHELL_RUN_DIR:-}}
     [ -n "$dir" ] && [ -f "$dir/steps" ] || return 0
     echo_info "Took $((SECONDS / 60))m $((SECONDS % 60))s; when each step started: ${dir}/steps"
+}
+
+# Settled once the lock is held: an image build needs a host with no engine, a first boot a prepared one, and
+# --if-missing leaves an installed engine alone.
+enter_image_mode() {
+    local installed=0
+    [ ! -f "$PANELALPHA_DIR/shared-hosting/docker-compose.yml" ] || installed=1
+    if [ "${SEAL_IMAGE:-0}" = 1 ] && [ "${PREPARE_IMAGE:-0}" != 1 ]; then
+        seal_prepared_image
+        trap - EXIT
+        exit 0
+    fi
+    if [ "${FIRST_BOOT:-0}" = 1 ]; then
+        enter_first_boot "$installed"
+    elif [ "${PREPARE_IMAGE:-0}" = 1 ]; then
+        [ "$installed" = 0 ] ||
+            echo_error "--prepare-image needs a host with no engine, and this one has ${PANELALPHA_DIR}/shared-hosting"
+        ENGINE_OP=install
+    elif prepared_image_waiting; then
+        echo_error "This host is a prepared image waiting for its first boot: run installer.sh --first-boot (panelalpha-first-boot.service does)"
+    elif [ "${IF_MISSING:-0}" = 1 ] && [ "$installed" = 1 ]; then
+        echo_info "PanelAlpha engine is already installed; nothing to do (--if-missing)"
+        trap - EXIT
+        exit 0
+    fi
+}
+
+enter_first_boot() { # <engine installed: 0|1>
+    if ! prepared_image_waiting; then
+        [ "$1" = 1 ] || echo_error "--first-boot runs on a host made with --prepare-image, and ${PREPARED_IMAGE_DIR} holds none"
+        echo_info "This host's first boot already ran; nothing to do"
+        trap - EXIT
+        exit 0
+    fi
+    ENGINE_OP=install
+    export PANELALPHA_APT_UPDATED=1
+}
+
+finish_image_preparation() {
+    update_progress 95 "Stopping the engine for the image"
+    publish_prepared_panel_image
+    echo_info "Stopping the engine: a clone starts its own on its first boot"
+    docker compose -f "$PANELALPHA_DIR/shared-hosting/docker-compose.yml" down --remove-orphans ||
+        echo_error "Could not stop the engine's containers"
+    write_prepared_image_marker
+    bash "$PANELALPHA_DIR/shared-hosting/scripts/image-first-boot.sh" --install-units ||
+        echo_error "Could not install the first-boot units"
+    update_progress 100 "Image prepared"
+    die 0
+    trap - EXIT
+    if [ "${SEAL_IMAGE:-0}" = 1 ]; then
+        seal_prepared_image
+    else
+        echo_info "Prepared. As the last step before the snapshot: bash ${PANELALPHA_DIR}/shared-hosting/scripts/installer.sh --seal"
+    fi
+    exit 0
+}
+
+# The cache registry is the first place an account looks for an image, so the first boot's panel deploy downloads nothing.
+# Under its full name, where an account looks first for any image it seeds: the first boot deploys the panel offline.
+publish_prepared_panel_image() {
+    [ -n "$DEPLOY_IMAGE" ] || return 0
+    local ref="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}"
+    local cached="127.0.0.1:5000/${ref}"
+    echo_info "Putting ${ref} in the cache registry for the first boot's panel deploy"
+    docker pull -q "$ref" >/dev/null && docker tag "$ref" "$cached" && docker push -q "$cached" >/dev/null ||
+        echo_error "Could not put ${ref} in the cache registry"
+    docker rmi "$cached" "$ref" >/dev/null 2>&1 || true
+}
+
+write_prepared_image_marker() {
+    mkdir -p "$PREPARED_IMAGE_DIR"
+    cat >"$(prepared_image_file)" <<EOF
+ENGINE_COMMIT=$(tr -d '\r\n' <"$PANELALPHA_DIR/shared-hosting/version" 2>/dev/null)
+EDITION=${DEPLOY_EDITION}
+IMAGE=${DEPLOY_IMAGE}
+IMAGE_TAG=${DEPLOY_IMAGE_TAG}
+PHP_WEBSERVER=${PHP_WEBSERVER}
+DIND_RUNTIME=${DIND_RUNTIME}
+MTU=${DOCKER_NETWORK_MTU}
+INSTALL_SYSBOX=${INSTALL_SYSBOX}
+HARDEN=${HARDEN}
+UPDATE_ON_FIRST_BOOT=${UPDATE_ON_FIRST_BOOT}
+PREPARED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+}
+
+seal_prepared_image() {
+    prepared_image_waiting || echo_error "--seal seals a host made with --prepare-image, and ${PREPARED_IMAGE_DIR} holds none"
+    echo_info "Sealing the image: removing everything unique to this host"
+    bash "$PANELALPHA_DIR/shared-hosting/scripts/seal-image.sh" || echo_error "Could not seal the image"
+}
+
+# The engine is this host's now: the image's copy of the release is not needed again.
+finish_first_boot() {
+    [ "${FIRST_BOOT:-0}" = 1 ] || return 0
+    write_setup_file
+    write_first_boot_result
+    update_recipes_in_background
+    rm -f "$(prepared_image_file)"
+    rm -rf "$PREPARED_IMAGE_DIR/engine-src"
+}
+
+firewall_open_ports() {
+    ufw status 2>/dev/null | awk '$2 == "ALLOW" && $1 !~ /\(v6\)/ { print $1 }' | sort -u | paste -sd ' ' -
+}
+
+# What a provider's PANELALPHA_NOTIFY_URL gets: the same links as the setup file, for a machine.
+first_boot_result_json() {
+    local status=ready panel_url='' setup_url=''
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${DEPLOY_FAILED:-0}" = 1 ]; then
+        status=panel_failed
+    elif [ -n "$DEPLOY_IMAGE" ]; then
+        panel_url=${DEPLOY_PROJECT_URL:-}
+        [ -z "${PANEL_SETUP_TOKEN:-}" ] || setup_url=$(panel_setup_url)
+    fi
+    jq -n --arg status "$status" --arg ip "${PUBLIC_HOST:-}" --arg engine_url "${CORE_URL:-}" \
+        --arg api_url "${API_URL:-}" --arg panel_url "$panel_url" --arg setup_url "$setup_url" \
+        --arg error "${DEPLOY_ERROR:-}" --arg version "$(detect_installed_engine_version)" \
+        '{status: $status, ip: $ip, engine_url: $engine_url, api_url: $api_url, panel_url: $panel_url,
+          setup_url: $setup_url, engine_version: $version} + (if $error != "" then {error: $error} else {} end)'
+}
+
+write_first_boot_result() {
+    local file="${PANELALPHA_STATE_DIR:-/var/lib/panelalpha}/first-boot.json"
+    mkdir -p "$(dirname "$file")"
+    (
+        umask 077
+        first_boot_result_json >"$file"
+    ) || echo_warning "Could not write ${file}"
+}
+
+write_setup_file() {
+    mkdir -p "$(dirname "$SETUP_FILE")"
+    (
+        umask 077
+        setup_file_lines >"$SETUP_FILE"
+    )
+    chmod 600 "$SETUP_FILE"
+}
+
+setup_file_lines() {
+    echo "PanelAlpha on this server"
+    echo
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${DEPLOY_FAILED:-0}" = 1 ]; then
+        echo "The panel was not deployed: ${DEPLOY_ERROR:-see /var/log/panelalpha/first-boot.log}"
+        echo "Try again:     $(deploy_retry_command)"
+    elif [ -n "$DEPLOY_IMAGE" ]; then
+        echo "Panel:         ${DEPLOY_PROJECT_URL}"
+        if [ -n "${PANEL_SETUP_TOKEN:-}" ]; then
+            echo "Finish setup:  $(panel_setup_url)"
+        elif [ "${PANEL_DEPLOY_OP:-}" = update ]; then
+            echo "Finish setup:  a new link, if no admin exists yet: php artisan panel:setup-url in the panel's container"
+        fi
+    fi
+    echo "Engine API:    ${API_URL}"
+    echo "Open ports:    $(firewall_open_ports)"
+    if [ -n "${PANEL_SETUP_TOKEN:-}" ]; then
+        echo
+        echo "The setup link works once: creating the first admin account closes it."
+    fi
 }
 
 finish_installation() {
@@ -6292,6 +6722,7 @@ fi
 
 define_variables
 hold_installer_lock
+enter_image_mode
 resolve_app_uid
 forget_secrets_of_earlier_runs
 
@@ -6513,6 +6944,11 @@ check_engine_stack
 commit_engine_version
 start_deferred_services
 
+if [ "${PREPARE_IMAGE:-0}" = 1 ]; then
+    finish_image_preparation
+fi
+
+finish_first_boot
 update_progress 100 "Finishing installation"
 finish_installation
 exit_with_deploy_status

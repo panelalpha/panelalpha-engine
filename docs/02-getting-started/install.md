@@ -8,6 +8,8 @@ When it is done, the software lives in `/opt/panelalpha/shared-hosting`, the `pa
 
 ## Before you start
 
+Starting many servers from one disk, or listing the engine on a cloud marketplace: [VM images](vm-images.md).
+
 You need a VPS that meets all five:
 
 | Requirement | What you need |

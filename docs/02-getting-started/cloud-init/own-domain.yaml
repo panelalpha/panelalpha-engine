@@ -1,0 +1,18 @@
+#cloud-config
+# The panel on a name of your own, with a Let's Encrypt certificate.
+#   <PANEL_HOST>   the panel's name, e.g. panel.customer.com. Point its DNS A record at the server's
+#                  address before the server boots, or the panel has a self-signed certificate.
+#   <ENGINE_HOST>  the name the engine's API is handed out under, e.g. engine.customer.com
+#   <EMAIL>        contact and Let's Encrypt email
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - <SSH_PUBLIC_KEY>
+write_files:
+  - path: /etc/panelalpha/first-boot.env
+    permissions: "0600"
+    content: |
+      PANELALPHA_PANEL_URL=https://<PANEL_HOST>
+      PANELALPHA_DOMAIN=<ENGINE_HOST>
+      PANELALPHA_EMAIL=<EMAIL>

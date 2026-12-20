@@ -1,0 +1,21 @@
+#cloud-config
+# For a billing or provisioning system that starts one server per customer.
+# You choose the setup token, so you know the setup link before the server boots:
+#   https://<PANEL_HOST>/setup/<SETUP_TOKEN>
+# When the first boot ends, the server POSTs its result (JSON, with the setup link) to
+# <NOTIFY_URL> (https only), signed as X-PanelAlpha-Signature: sha256=<HMAC-SHA256 of the body>
+# with <NOTIFY_SECRET>.
+# A new token and secret for every server: openssl rand -hex 24 (16-128 of A-Z a-z 0-9 _ -).
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - <SSH_PUBLIC_KEY>
+write_files:
+  - path: /etc/panelalpha/first-boot.env
+    permissions: "0600"
+    content: |
+      PANELALPHA_PANEL_URL=https://<PANEL_HOST>
+      PANELALPHA_SETUP_TOKEN=<SETUP_TOKEN>
+      PANELALPHA_NOTIFY_URL=<NOTIFY_URL>
+      PANELALPHA_NOTIFY_SECRET=<NOTIFY_SECRET>

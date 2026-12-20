@@ -60,6 +60,8 @@ openssl() {
     x509) local c; c=$(cat); [ -n "$c" ] && echo "sha256 Fingerprint=$c" ;;
     esac
 }
+CLOUD_ADDRESS=''
+cloud_public_ipv4() { [ -n "$CLOUD_ADDRESS" ] && printf '%s\n' "$CLOUD_ADDRESS"; }
 ipcalc() { case "$1" in 10.* | 192.168.* | 172.1[6-9].* | 172.2?.* | 172.3[01].*) echo 'Private Internet' ;; *) echo 'Public' ;; esac; }
 echo_info() { printf '%s\n' "$*"; }
 certs() { rm -f "$W"/cert-*; local a; for a in "$@"; do echo "this-host" >"$W/cert-$a"; done; }
@@ -75,6 +77,12 @@ check "  and nothing asked of the internet" "0" "$(grep -c curl "$W/asked" || tr
 ROUTE_SRC=$TN_PRIVATE_10 NO_LOCAL_IP=0
 certs "$TN_LOOPBACK"
 check "behind NAT, a public address that does not answer: this host's own address" "$TN_PRIVATE_10" "$(panel_host_address)"
+
+: >"$W/asked"
+CLOUD_ADDRESS=$TN_DOCUMENTATION_3
+check "on a cloud, the metadata service's public address" "$TN_DOCUMENTATION_3" "$(panel_host_address)"
+check "  and nothing asked of the internet" "0" "$(grep -c curl "$W/asked" || true)"
+CLOUD_ADDRESS=''
 
 echo "someone-else" >"$W/cert-$TN_DOCUMENTATION_3"
 check "behind NAT, a public address another host answers on: this host's own address" "$TN_PRIVATE_10" "$(panel_host_address)"

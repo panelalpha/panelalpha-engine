@@ -98,6 +98,7 @@ docker() {
         ;;
     buildx)
         [ "$2 $3 $4 $5" = 'imagetools inspect --format {{ index .Image.Config.Labels "panelalpha.sources.sha256" }}' ] || return 2
+        echo "registry-asked ${!#}" >>"$TMP/calls"
         [ -f "$TMP/unreadable" ] && return 1
         [ -f "$TMP/slow" ] && sleep 1
         [ -f "$TMP/registry/${!#}" ] && cat "$TMP/registry/${!#}"
@@ -202,6 +203,15 @@ all_local
 touch "$TMP/unreadable"
 out=$(prepare_engine_images)
 check "a host holding every image, with the registry out of reach, neither pulls nor builds" "0||" "$?|$(pulls)|$(builds)"
+
+host
+all_local
+all_published
+FIRST_BOOT=1
+out=$(prepare_engine_images)
+check "a prepared image's first boot uses the images it holds: the registry is not asked, nothing is pulled or built" \
+    "0|0||" "$?|$(grep -c '^registry-asked' "$TMP/calls")|$(pulls)|$(builds)"
+FIRST_BOOT=0
 
 host
 all_local
