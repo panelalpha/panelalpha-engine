@@ -57,6 +57,36 @@ OUT;
         $this->assertStringNotContainsString('Docker Hub login', $message);
     }
 
+    /**
+     * yaojingang/GEORank pins MinIO by digest. Docker Hub no longer has minio/minio, and the mirror answers 500 for a digest
+     * Docker Hub does not have (404 only for a missing tag), so "rate limit, deploy again later" sent the reader the wrong way.
+     */
+    public function test_a_docker_hub_mirror_500_for_a_digest_names_a_withdrawn_image_not_only_a_rate_limit(): void
+    {
+        $output = <<<'OUT'
+Starting application (docker compose up -d)
+Image minio/minio:RELEASE.2025-04-22T22-12-26Z@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e Pulling
+Image minio/minio:RELEASE.2025-04-22T22-12-26Z@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e Error unknown: failed to resolve reference "docker.io/minio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e": unexpected status from HEAD request to http://panelalpha-registry-proxy:5000/v2/minio/minio/manifests/sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e?ns=docker.io: 500 Internal Server Error
+Error response from daemon: unknown: failed to resolve reference "docker.io/minio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e": unexpected status from HEAD request to http://panelalpha-registry-proxy:5000/v2/minio/minio/manifests/sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e?ns=docker.io: 500 Internal Server Error
+.git/info/exclude
+pnpm-lock.yaml
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertSame(
+            'The base image minio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e could not be '
+                .'downloaded: this server\'s registry mirror panelalpha-registry-proxy answered "500 Internal Server Error", and '
+                .'fetching it from Docker Hub directly failed as well. The mirror answers 500 not only for a fault of its own '
+                .'but also for an image pinned by digest that Docker Hub no longer has. If the image\'s repository page on '
+                .'Docker Hub is gone, the publisher has withdrawn it: no tag or digest of it can be pulled, deploying again '
+                .'will not help, and the service needs an equivalent image. If the page is still there, deploy again later; '
+                .'if it repeats, the server administrator should read `docker logs panelalpha-registry-proxy`.',
+            $match['message'] ?? null
+        );
+    }
+
     public function test_a_server_error_from_a_registry_that_is_not_ours_keeps_the_general_sentence(): void
     {
         $output = 'failed to solve: failed to resolve source metadata for registry.example.com/app:1: unexpected status '

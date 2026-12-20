@@ -857,10 +857,27 @@ class DeployFailureExplainer
         if (strcasecmp($mirror, DockerHubLogin::CONTAINER) !== 0) {
             return $sentence." Deploy again later; if it repeats, the server administrator should read `docker logs {$mirror}`.";
         }
+        if (str_starts_with($status, '500') && preg_match('#/manifests/sha256:[0-9a-f]{64}#i', $line) === 1) {
+            return self::mirrorMissingDigest($image, $mirror, $status);
+        }
 
         return $sentence.' Fetching it from Docker Hub directly failed as well, most often because Docker Hub refused both '
             .'on its rate limit for anonymous downloads. Deploy again later; if it repeats, the server administrator can '
             .'raise the limit by giving the mirror a Docker Hub login, and should read `docker logs '.DockerHubLogin::CONTAINER.'`.';
+    }
+
+    /**
+     * The Docker Hub mirror answers 500, not 404, when the digest it is asked for is one Docker Hub no longer has (a missing
+     * tag gets its 404), so a digest-pinned image whose publisher withdrew it reads as the mirror's own fault.
+     */
+    private static function mirrorMissingDigest(string $image, string $mirror, string $status): string
+    {
+        return "{$image} could not be downloaded: this server's registry mirror {$mirror} answered \"{$status}\", and "
+            .'fetching it from Docker Hub directly failed as well. The mirror answers 500 not only for a fault of its own '
+            .'but also for an image pinned by digest that Docker Hub no longer has. If the image\'s repository page on '
+            .'Docker Hub is gone, the publisher has withdrawn it: no tag or digest of it can be pulled, deploying again '
+            .'will not help, and the service needs an equivalent image. If the page is still there, deploy again later; '
+            ."if it repeats, the server administrator should read `docker logs {$mirror}`.";
     }
 
     /**
