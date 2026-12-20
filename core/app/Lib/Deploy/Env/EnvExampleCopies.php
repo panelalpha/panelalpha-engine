@@ -55,6 +55,9 @@ final class EnvExampleCopies
         'next.config.js',
     ];
 
+    /** The Dockerfiles a Dockerfile deploy builds from the project root ({@see dockerfileCopiesEnvLocal()}). */
+    private const ROOT_DOCKERFILES = ['Dockerfile', 'Containerfile'];
+
     /**
      * @return list<array{example: string, dest: string, relative: string}>
      */
@@ -138,6 +141,59 @@ final class EnvExampleCopies
             $raw = AccountHomeRead::contents($path);
             if (is_string($raw) && str_contains($raw, self::LOCAL)) {
                 return true;
+            }
+        }
+
+        return self::dockerfileCopiesEnvLocal($projectDir);
+    }
+
+    /**
+     * A Dockerfile built from the project root that copies `.env.local` into the image (lipi: `COPY .env.local
+     * .env.production`): the file is gitignored, so without a copy from the template the build stops at that line with
+     * "not found". Only a source counts — `COPY .env.example .env.local` writes it — and not a copy from another stage.
+     */
+    private static function dockerfileCopiesEnvLocal(string $projectDir): bool
+    {
+        $dockerfiles = [
+            ...array_map(static fn (string $name): string => $projectDir.'/'.$name, self::ROOT_DOCKERFILES),
+            ...ComposeFileInspector::rootContextBuildDockerfiles($projectDir),
+        ];
+        foreach (array_unique($dockerfiles) as $path) {
+            if (! is_file($path)) {
+                continue;
+            }
+            $raw = AccountHomeRead::contents($path);
+            if (is_string($raw) && self::copiesEnvLocal($raw)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function copiesEnvLocal(string $dockerfile): bool
+    {
+        // Continuation lines joined, so a COPY split over several lines is read as one instruction.
+        $joined = (string) preg_replace('/\\\\[ \t]*\r?\n/', ' ', $dockerfile);
+        if (preg_match_all('/^[ \t]*(?:COPY|ADD)[ \t]+(.+)$/mi', $joined, $m) === 0) {
+            return false;
+        }
+        foreach ($m[1] as $arguments) {
+            if (preg_match('/(?:^|\s)--from=/i', $arguments) === 1) {
+                continue;
+            }
+            // Sources only: every word but the last (shell form) or every element but the last (JSON form).
+            $words = str_starts_with(ltrim($arguments), '[')
+                ? (array) (json_decode(trim($arguments), true) ?? [])
+                : (preg_split('/\s+/', trim($arguments)) ?: []);
+            $words = array_values(array_filter(
+                $words,
+                static fn ($word): bool => is_string($word) && ! str_starts_with($word, '--')
+            ));
+            foreach (array_slice($words, 0, -1) as $source) {
+                if (preg_replace('#^(?:\./)+#', '', $source) === self::LOCAL) {
+                    return true;
+                }
             }
         }
 

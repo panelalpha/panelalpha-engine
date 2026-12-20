@@ -3504,6 +3504,55 @@ OUT;
     }
 
     /**
+     * lipi: `COPY .env.local .env.production` with `.env.local` in `.gitignore`. A developer's environment file is not produced
+     * by CI, and "if the repository does have it" invites committing its secrets.
+     */
+    public function test_a_missing_environment_file_is_not_advised_into_the_repository(): void
+    {
+        $output = <<<'OUT'
+#13 ERROR: failed to calculate checksum of ref u8coats6oieh60tzgrj611y0r::5g54hfnverr439j1loddkidss: "/.env.local": not found
+Dockerfile:17
+--------------------
+15 |     COPY --from=deps /app/node_modules ./node_modules
+16 |     COPY . .
+17 | >>> COPY .env.local .env.production
+18 |
+19 |     RUN npm run build -- --no-lint
+--------------------
+failed to solve: failed to compute cache key: failed to calculate checksum of ref u8coats6oieh60tzgrj611y0r::5g54hfnverr439j1loddkidss: "/.env.local": not found
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('copies `.env.local`', $match['message']);
+        $this->assertStringContainsString('environment file', $match['message']);
+        $this->assertStringContainsString('stay out of the repository', $match['message']);
+        $this->assertStringNotContainsString('usually CI', $match['message']);
+        $this->assertStringNotContainsString('.dockerignore', $match['message']);
+    }
+
+    /** A template is what a repository does commit: a missing `.env.example` keeps the repository sentence. */
+    public function test_a_missing_environment_template_keeps_the_repository_sentence(): void
+    {
+        $output = <<<'OUT'
+#9 ERROR: failed to calculate checksum of ref aaaaaaaaaaaaaaaaaaaaaaaaa::bbbbbbbbbbbbbbbbbbbbbbbbb: "/config/.env.example": not found
+Dockerfile:6
+--------------------
+5 |     WORKDIR /app
+6 | >>> COPY config/.env.example ./.env
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('usually CI', $match['message']);
+        $this->assertStringNotContainsString('environment file', $match['message']);
+    }
+
+    /**
      * LiveTalking: `Copy ../nerfstream /nerfstream` climbs out of the build context, which BuildKit reports as the context-root
      * path `/nerfstream`. No commit and no step before the build can put a file outside the context, so the CI wording is the
      * one advice that cannot work here.

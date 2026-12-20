@@ -236,6 +236,56 @@ class EnvExampleCopiesTest extends TestCase
         $this->assertSame(['.env'], $this->planned());
     }
 
+    public function test_a_dockerfile_that_copies_env_local_gets_one_from_the_example(): void
+    {
+        // lipi: `COPY .env.local .env.production`, `.env.local` gitignored, the README says
+        // "rename .env.example => .env.local". Nothing else in the project names the file.
+        $this->write('.env.example', "NEXTAUTH_SECRET=\n");
+        $this->write('package.json', '{"name":"lipi"}');
+        $this->write('Dockerfile', "FROM node:22-alpine\nCOPY . .\nCOPY .env.local .env.production\nRUN npm run build\n");
+
+        $this->assertContains('.env.local', $this->planned());
+        $this->assertSame($this->dir . '/.env.example', EnvExampleCopies::local($this->dir)[$this->dir . '/.env.local']['example']);
+    }
+
+    public function test_a_compose_built_dockerfile_from_the_root_that_copies_env_local_gets_one(): void
+    {
+        $this->write('.env.example', "X=1\n");
+        $this->write('docker/app.Dockerfile', "FROM node:22-alpine\nCOPY [\"./.env.local\", \"/app/.env\"]\n");
+        $this->write('docker-compose.yml', <<<'YAML'
+        services:
+          app:
+            build:
+              context: .
+              dockerfile: docker/app.Dockerfile
+        YAML);
+
+        $this->assertContains('.env.local', $this->planned());
+    }
+
+    public function test_a_dockerfile_copy_that_does_not_read_env_local_from_the_checkout_gets_none(): void
+    {
+        $this->write('.env.example', "X=1\n");
+        // Written by the copy, taken from another stage, built from another context, or a multi-line copy into it.
+        $this->write('Dockerfile', implode("\n", [
+            'FROM node:22-alpine AS build',
+            'COPY .env.example .env.local',
+            'FROM node:22-alpine',
+            'COPY --from=build /app/.env.local ./.env.local',
+            'COPY package.json \\',
+            '     .env.local',
+            '',
+        ]));
+        $this->write('web/Dockerfile', "FROM node:22-alpine\nCOPY .env.local .env\n");
+        $this->write('docker-compose.yml', <<<'YAML'
+        services:
+          web:
+            build: ./web
+        YAML);
+
+        $this->assertSame(['.env'], $this->planned());
+    }
+
     public function test_an_env_local_the_project_already_has_is_left_alone(): void
     {
         $this->write('.env.local.example', 'X=1');

@@ -3479,15 +3479,37 @@ class DeployFailureExplainer
         }
 
         // A key or a certificate is generated, never committed: "produce it in CI" would tell the reader to put a secret in the
-        // repository, when what the build needs is the file in place before it starts.
-        return "The repository's Dockerfile copies `{$path}`, which is not in the repository. "
-            .(self::isKeyOrCertificate($path)
-                ? 'It is a key or a certificate, which a project generates and does not commit: the build needs it '
-                    .'created before the image is built (a script the project ships, or a step of its CI), and it has '
-                    .'to stay out of the repository.'
-                : 'It is produced by a step that has to run before the image is built (usually CI), so the '
-                    .'image cannot be built from a clean checkout. If the repository does have it, '
-                    .'.dockerignore excludes it.');
+        // repository, when what the build needs is the file in place before it starts. An environment file (`.env.local`) is
+        // the developer's own settings and secrets, which no CI step produces either, and committing it is the same mistake.
+        $sentence = "The repository's Dockerfile copies `{$path}`, which is not in the repository. ";
+
+        if (self::isKeyOrCertificate($path)) {
+            return $sentence.'It is a key or a certificate, which a project generates and does not commit: the build '
+                .'needs it created before the image is built (a script the project ships, or a step of its CI), and it '
+                .'has to stay out of the repository.';
+        }
+
+        if (self::isEnvironmentFile($path)) {
+            return $sentence.'It is an environment file, which holds the settings, and often the secrets, of one '
+                .'machine, so the project keeps it out of the repository and a clean checkout never has it. It has to '
+                .'stay out of the repository: the Dockerfile has to build without it, and the app takes those values as '
+                .'its environment variables (as build arguments where the build itself reads them).';
+        }
+
+        return $sentence.'It is produced by a step that has to run before the image is built (usually CI), so the '
+            .'image cannot be built from a clean checkout. If the repository does have it, .dockerignore excludes it.';
+    }
+
+    /**
+     * A dotenv file a project keeps out of git (`.env`, `.env.local`, `config/.env.production`), not one of the templates
+     * a repository does commit (`.env.example`, `.env.sample`).
+     */
+    private static function isEnvironmentFile(string $path): bool
+    {
+        $name = strtolower(basename($path));
+
+        return preg_match('/^\.env(?:\.[a-z0-9_-]+)*$/', $name) === 1
+            && preg_match('/\.(?:example|sample|template|dist|tpl|default|defaults)$/', $name) !== 1;
     }
 
     /** A path whose file is a generated key or certificate, not a build output the repository should carry. */

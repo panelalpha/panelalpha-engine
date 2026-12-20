@@ -156,6 +156,35 @@ class ComposeFileInspector
     }
 
     /**
+     * The Dockerfiles the project's compose file builds with the project root as their context: a `COPY .env.local` in
+     * one of them reads the checkout's own root file.
+     *
+     * @return list<string> absolute paths of files that exist
+     */
+    public static function rootContextBuildDockerfiles(string $projectDir): array
+    {
+        $compose = self::firstIn($projectDir);
+        $parsed = $compose === null ? null : self::rebasedComposeWithServices($compose, $projectDir);
+        if ($parsed === null) {
+            return [];
+        }
+
+        $paths = [];
+        foreach ($parsed['services'] as $service) {
+            $build = is_array($service) ? ($service['build'] ?? null) : null;
+            if ((! is_string($build) && ! is_array($build)) || ! self::composeBuildContextIsProjectRoot($build)) {
+                continue;
+            }
+            $absolute = ComposeBuildDockerfile::resolve($projectDir, $build)['absolute'] ?? null;
+            if ($absolute !== null && is_file($absolute)) {
+                $paths[] = $absolute;
+            }
+        }
+
+        return array_values(array_unique($paths));
+    }
+
+    /**
      * Every service's build Dockerfile; a file under docker/ builds relative to docker/.
      *
      * @return list<array{relative: string, absolute: string}>
