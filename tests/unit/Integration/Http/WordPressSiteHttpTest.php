@@ -126,7 +126,7 @@ class WordPressSiteHttpTest extends TestCase
     /** Only a PHP literal goes raw, so wp-config.php keeps valid PHP. */
     public function test_a_raw_value_that_is_not_a_php_literal_is_a_422_on_value_and_writes_nothing(): void
     {
-        foreach (['ok', '__DIR__', "'a'.'b'", '"$table_prefix"', "'C:\\\\wp'", '1;phpinfo()'] as $value) {
+        foreach (['ok', '__DIR__', "'a'.'b'", '"$table_prefix"', "'C:\\\\wp'", '1;phpinfo()', '08', '09', '-08', '+009'] as $value) {
             $this->putJson('/api/projects/shop/wp/config/C', ['value' => $value, 'raw' => true])
                 ->assertUnprocessable()
                 ->assertJsonPath('problems.0.field', 'value')
@@ -235,6 +235,44 @@ class WordPressSiteHttpTest extends TestCase
         $this->postJson('/api/projects/shop/wp/core/install', ['url' => 'https://shop.test'])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['title', 'admin_user', 'admin_email', 'admin_password']);
+    }
+
+    /** WordPress creates no administrator for these, and `wp core install` still answered success. */
+    public function test_core_install_refuses_an_admin_wordpress_would_not_create(): void
+    {
+        $email = str_repeat('a', 60).'@'.str_repeat('b', 60).'.'.str_repeat('c', 60).'.com';
+        foreach ([
+            'admin_user' => ['admin_user' => str_repeat('a', 61)],
+            'admin_user ' => ['admin_user' => '...'],
+            'admin_user  ' => ['admin_user' => '-@ .'],
+            'admin_email' => ['admin_email' => $email],
+        ] as $field => $override) {
+            $this->postJson('/api/projects/shop/wp/core/install', [
+                ...['url' => 'https://shop.test', 'title' => 'Shop', 'admin_user' => 'owner', 'admin_email' => 'o@example.com', 'admin_password' => 'owner-password'],
+                ...$override,
+            ])->assertUnprocessable()->assertJsonValidationErrors([trim($field)]);
+        }
+        $this->assertSame([], array_filter($this->wpCalls(), static fn (array $call): bool => array_slice($call, 0, 2) === ['core', 'install']));
+    }
+
+    public function test_core_install_that_created_no_administrator_is_a_422(): void
+    {
+        $this->wp(['user', 'list', '--role=administrator', '--format=count'], "0\n");
+
+        $this->postJson('/api/projects/shop/wp/core/install', [
+            'url' => 'https://shop.test',
+            'title' => 'Shop',
+            'admin_user' => 'owner',
+            'admin_email' => 'o@example.com',
+            'admin_password' => 'owner-password',
+        ])->assertUnprocessable()->assertJsonPath('message', fn (string $message): bool => str_contains($message, 'created no administrator'));
+    }
+
+    public function test_table_prefix_set_as_a_constant_is_a_422_and_writes_nothing(): void
+    {
+        $this->putJson('/api/projects/shop/wp/config/table_prefix', ['value' => 'zz_'])->assertUnprocessable();
+
+        $this->assertSame([], array_filter($this->wpCalls(), static fn (array $call): bool => in_array($call[0] ?? '', ['config', 'db'], true)));
     }
 
     public function test_maintenance_mode_cache_and_language(): void
@@ -346,7 +384,11 @@ class WordPressSiteHttpTest extends TestCase
             $at = array_search('/opt/wp-cli.phar', $values, true);
             if ($at !== false) {
                 // After the phar and the engine's three --exec: the mend, the rewrites and WP-CLI's own deprecations.
-                $calls[] = array_slice($values, $at + 4);
+                $call = array_slice($values, $at + 4);
+                if (str_starts_with($call[0] ?? '', '--exec=')) {
+                    array_shift($call);
+                }
+                $calls[] = $call;
             }
         }
 

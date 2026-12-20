@@ -22,6 +22,16 @@ class JsonOutputTest extends TestCase
         $this->assertSame([['name' => 'akismet', 'status' => 'active']], JsonOutput::decodeList($stdout));
     }
 
+    /** A plugin that echoes when it loads prints ahead of WP-CLI's JSON; the user lists answered 500 on it. */
+    public function test_lines_a_plugin_prints_ahead_of_the_json_are_dropped(): void
+    {
+        $this->assertSame(
+            [['ID' => 1, 'user_login' => 'admin']],
+            JsonOutput::decodeList("NOISE-LINE\n[not json either\n".'[{"ID":1,"user_login":"admin"}]'."\n"),
+        );
+        $this->assertSame(['a' => [1, 2]], JsonOutput::decode("H25J5-NOISE\n{\n\"a\": [1, 2]\n}\n"));
+    }
+
     public function test_output_that_is_not_json_is_a_500(): void
     {
         try {

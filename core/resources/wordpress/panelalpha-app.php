@@ -36,6 +36,29 @@ function panelalpha_is_last_administrator(int $userId): bool
     return $user && in_array('administrator', (array) $user->roles, true) && panelalpha_administrator_ids($userId) === [];
 }
 
+/**
+ * Why WordPress would refuse the administrator wp_install() creates (the checks of wp_insert_user()), or null.
+ * wp_install() ignores that refusal and leaves an installed site with no user, which no later install can fix.
+ */
+function panelalpha_install_admin_problem(string $login, string $email): ?string
+{
+    $kept = trim(sanitize_user($login, true));
+    if ($kept === '' || sanitize_title(mb_substr($kept, 0, 50)) === '') {
+        return 'admin_user must contain a letter or a digit.';
+    }
+    if (mb_strlen($kept) > 60) {
+        return 'admin_user can be at most 60 characters long.';
+    }
+    if (mb_strlen($email) > 100) {
+        return 'admin_email can be at most 100 characters long.';
+    }
+    if (! is_email($email)) {
+        return 'admin_email is not an e-mail address WordPress accepts.';
+    }
+
+    return null;
+}
+
 function panelalpha_fail(string $message): void
 {
     fwrite(STDERR, json_encode(['error' => $message], JSON_PRETTY_PRINT));
@@ -134,8 +157,17 @@ if (PHP_SAPI === 'cli' && (get_included_files()[0] ?? '') === __FILE__) {
             if (is_blog_installed()) {
                 panelalpha_fail('WordPress is already installed. Add administrators as app users instead.');
             }
+            $problem = panelalpha_install_admin_problem($argv[4], $argv[5]);
+            if ($problem !== null) {
+                panelalpha_fail($problem);
+            }
             require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-            wp_install($argv[3], $argv[4], $argv[5], true, '', wp_slash($argv[6]));
+            $installed = wp_install($argv[3], $argv[4], $argv[5], true, '', wp_slash($argv[6]));
+            $adminId = $installed['user_id'] ?? null;
+            if (is_wp_error($adminId) || ! get_user_by('id', (int) $adminId)) {
+                panelalpha_fail('WordPress was installed, but it created no administrator'
+                    . (is_wp_error($adminId) ? ': ' . $adminId->get_error_message() : '.'));
+            }
             // Override whatever siteurl wp_install guessed with the URL we were given.
             update_option('siteurl', rtrim($argv[2], '/'));
             update_option('home', rtrim($argv[2], '/'));

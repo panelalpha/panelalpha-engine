@@ -64,8 +64,9 @@ final class ApplicationPasswords
     }
 
     /**
-     * Extract the one-time plaintext from create stdout: --porcelain prints it alone, the first non-empty line that
-     * is not a Success: banner; when chrome is present it is the "Password: …" line.
+     * Extract the one-time plaintext from create stdout: --porcelain prints it alone, the last non-empty line that
+     * is not a Success: banner, after anything a plugin echoed while WordPress loaded; when chrome is present it is
+     * the "Password: …" line.
      */
     private function parseCreateSecret(string $stdout): string
     {
@@ -81,7 +82,7 @@ final class ApplicationPasswords
             }
         }
 
-        foreach (preg_split("/\r\n|\n|\r/", $trimmed) ?: [] as $line) {
+        foreach (array_reverse(preg_split("/\r\n|\n|\r/", $trimmed) ?: []) as $line) {
             $line = trim($line);
             if ($line === '' || str_starts_with($line, 'Success:')) {
                 continue;

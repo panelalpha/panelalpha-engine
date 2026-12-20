@@ -69,7 +69,11 @@ final class PackageInstall
 
     private function installStaged(string $kind, string $zip, bool $force): string
     {
-        $staged = $this->handover->put($zip);
+        try {
+            $staged = $this->handover->put($zip);
+        } catch (\Exception $e) {
+            throw QuotaExceeded::in($e->getMessage()) ? new QuotaExceeded : $e;
+        }
         try {
             $args = [$kind, 'install', $staged['cli']];
             if ($force) {

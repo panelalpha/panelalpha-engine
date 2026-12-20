@@ -95,6 +95,24 @@ final readonly class RestoreCopy
     }
 
     /**
+     * {@see assertFitsDiskLimit()} for the new project's inode limit.
+     *
+     * @param  Collection<int, BackupItem>  $items
+     * @param  array<int, string>  $stagedPaths  item id => where it was downloaded
+     *
+     * @throws RuntimeException
+     */
+    public function assertFitsInodeLimit(Collection $items, array $stagedPaths): void
+    {
+        (new InodeLimit($this->target))->assertFits(
+            $items,
+            $stagedPaths,
+            "the new project's",
+            'Restore it into a project with a larger inode limit, or -1 for none.',
+        );
+    }
+
+    /**
      * A copy is complete only once its caller has started it, so this records the run and a failure
      * with its reason, never completion.
      */

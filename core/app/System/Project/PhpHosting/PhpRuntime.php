@@ -3,9 +3,11 @@
 namespace App\System\Project\PhpHosting;
 
 use App\System\Project\PhpHosting;
+use App\System\Project\PhpHosting\WordPress\ConfigWriteGuard;
 use App\System\Project\PhpHosting\WordPress\MustUsePlugin;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use App\System\Project\WpCliMemoryHint;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -43,6 +45,21 @@ final class PhpRuntime
 
     /** How long `wp core download` may take: a download and an unpack, well inside the time a caller waits. */
     public const DOWNLOAD_SECONDS = 240;
+
+    /** How long unpacking a downloaded core archive may take. */
+    public const UNPACK_SECONDS = 180;
+
+    /**
+     * Unpacks the core archive `core download --no-extract` left in the install directory ($1), made since $2, and
+     * removes it. WP-CLI 2.8.1 unpacks a .tar.gz with PharData, which ignores the pax headers that carry WordPress's
+     * paths longer than 100 characters, so it cut them short and left core incomplete; tar reads them.
+     */
+    public const UNPACK_SCRIPT = 'a=$(find "$1" -maxdepth 1 -type f -newermt "@$2" \\( -name "wp_*.tar.gz" -o -name "wordpress-*.tar.gz" \\) -print -quit); '
+        .'if [ -z "$a" ]; then echo "WP-CLI left no WordPress archive in $1 to unpack." >&2; exit 1; fi; '
+        .'tar -xzf "$a" --strip-components=1 -C "$1"; s=$?; rm -f -- "$a"; exit $s';
+
+    /** Lines of a failed unpack's output kept in the answer: tar repeats one error for every file it could not write. */
+    private const UNPACK_ERROR_LINES = 5;
 
     /** `%1$d` the MB a download needs, `%2$s` the directory. */
     public const NO_ROOM = 'Error: WordPress core needs about %1$d MB free within the project\'s disk limit to download and '
@@ -110,14 +127,16 @@ final class PhpRuntime
         $download = self::isCoreDownload($args);
         $startedAt = time();
         $startedAtNanoseconds = hrtime(true);
+        $unpackInto = null;
         if ($download) {
             $seconds = self::DOWNLOAD_SECONDS;
             $refusal = $this->downloadRoomRefusal($this->wpPathArgument($args));
             if ($refusal !== null) {
                 return ['stdout' => '', 'stderr' => $refusal, 'exit_code' => 1];
             }
+            $unpackInto = self::unpacksTarball($args) ? $this->wpPathArgument($args) : null;
         }
-        $command = $this->wpCliCommand($args, $seconds);
+        $command = $this->wpCliCommand($unpackInto !== null ? [...$args, '--no-extract'] : $args, $seconds);
 
         $process = $this->project->system()->runProcess($command, [], $seconds + self::ENGINE_GRACE);
         $exitCode = $process->getExitCode();
@@ -133,14 +152,25 @@ final class PhpRuntime
         if ($download && $exitCode !== 0) {
             $this->removeDownloadLeftovers($startedAt);
         }
+        if ($unpackInto !== null && $exitCode === 0) {
+            $unpackError = $this->unpackCore($unpackInto, $startedAt);
+            if ($unpackError !== null) {
+                $exitCode = 1;
+                $stderr = ltrim(rtrim($stderr)."\n".$unpackError);
+            }
+        }
 
         $result = [
             'stdout' => $process->getOutput(),
             'stderr' => $stderr,
             'exit_code' => $exitCode,
         ];
+        $result = $timedOut ? $result : WpCliMemoryHint::appendTo($result, $this->project->system(), $this->project->username());
+        if ($download || WpCli::runsUpgrader($args)) {
+            $this->emptyDownloadCache();
+        }
 
-        return $timedOut ? $result : WpCliMemoryHint::appendTo($result, $this->project->system(), $this->project->username());
+        return $result;
     }
 
     /** Whether `timeout` stopped the run: a SIGKILL before its bound is not its own. */
@@ -165,6 +195,70 @@ final class PhpRuntime
         ], $user->getUid().':'.$user->getGid());
 
         $this->project->system()->runProcess($command, [], 60);
+    }
+
+    /**
+     * Whether the download is a .tar.gz WP-CLI would unpack itself: not a URL, a nightly build (a ZIP) or one the
+     * caller asked to keep packed or to unpack without wp-content (a ZIP too).
+     *
+     * @param  list<string>  $args
+     */
+    private static function unpacksTarball(array $args): bool
+    {
+        $words = array_values(array_filter($args, static fn (string $arg): bool => ! str_starts_with($arg, '-')));
+        if (count($words) > 2) {
+            return false;
+        }
+        foreach ($args as $arg) {
+            if (preg_match('/^--(no-extract|extract|skip-content)(=|$)|^--version=(nightly|trunk)$/i', $arg) === 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** What failed unpacking the archive into $wpPath, or null once core is in place. */
+    private function unpackCore(string $wpPath, int $since): ?string
+    {
+        $user = $this->project->userModel();
+        $command = $this->project->execArgv([
+            'timeout', '-k', (string) self::WP_CLI_KILL_AFTER, (string) self::UNPACK_SECONDS,
+            'sh', '-c', self::UNPACK_SCRIPT, 'unpack', rtrim($wpPath, '/'), (string) $since,
+        ], $user->getUid().':'.$user->getGid());
+
+        $process = $this->project->system()->runProcess($command, [], self::UNPACK_SECONDS + self::ENGINE_GRACE);
+        if ($process->getExitCode() === 0) {
+            return null;
+        }
+        $lines = preg_split('/\R/', trim($process->getErrorOutput()."\n".$process->getOutput())) ?: [];
+        $lines = array_values(array_filter($lines, static fn (string $line): bool => trim($line) !== ''));
+        $shown = array_slice($lines, 0, self::UNPACK_ERROR_LINES);
+        $more = count($lines) > count($shown) ? "\n...and ".(count($lines) - count($shown)).' more line(s).' : '';
+
+        return "Error: The WordPress archive could not be unpacked into {$wpPath}:\n".implode("\n", $shown).$more;
+    }
+
+    /**
+     * WP-CLI keeps every core, plugin, theme and translation package it downloads in ~/.wp-cli/cache and never prunes
+     * it, and the account's disk limit pays for it: 42 MB for a fresh install's core alone. A run that downloads one
+     * takes it out again, as the account, whether it finished or not. A cache that cannot go is logged.
+     */
+    private function emptyDownloadCache(): void
+    {
+        try {
+            $user = $this->project->userModel();
+            $cache = rtrim($this->project->project()->homeDirPath(), '/').'/.wp-cli/cache';
+            $process = $this->project->system()->runProcess(
+                $this->project->execArgv(['rm', '-rf', '--', $cache], $user->getUid().':'.$user->getGid()),
+                [],
+                60,
+            );
+            if (! $process->isSuccessful()) {
+                Log::warning("{$this->project->username()}: could not empty WP-CLI's download cache: ".trim($process->getErrorOutput()));
+            }
+        } catch (\Throwable) {
+        }
     }
 
     /** @param  list<string>  $args */
@@ -232,6 +326,7 @@ final class PhpRuntime
             '--exec='.MustUsePlugin::MEND_ON_LOAD,
             '--exec='.MustUsePlugin::webserverContext($user),
             '--exec='.WpCli::ownDeprecationsDropped(self::WP_CLI_PHAR),
+            ...ConfigWriteGuard::execFor($args),
             ...$args,
         ], "{$uid}:{$gid}");
     }

@@ -4,6 +4,7 @@ namespace App\Lib\Project\Create;
 
 use App\Exceptions\ProblemException;
 use App\Http\Requests\Wp\WpCoreDownloadRequest;
+use App\Http\Requests\Wp\WpCoreInstallRequest;
 use App\Lib\Backup\Stored\ProjectBackupLocation;
 use App\Lib\Backup\Template\TemplateName;
 use App\Lib\Deploy\Source\GitRepoInput;
@@ -401,14 +402,29 @@ final class CreateBody
         $this->checkTemplateAdmin($wordpress);
     }
 
+    /**
+     * The characters WordPress keeps in a login, with a letter or digit among them ({@see WpCoreInstallRequest}).
+     */
+    private const ADMIN_LOGIN = '/^(?=.*[A-Za-z0-9])[A-Za-z0-9 _.@-]{1,'.WpCoreInstallRequest::ADMIN_USER_MAX_LENGTH.'}$/D';
+
+    private const ADMIN_LOGIN_RULE = 'must be 1-'.WpCoreInstallRequest::ADMIN_USER_MAX_LENGTH
+        .' letters, digits, spaces or _ . @ -, with at least one letter or digit.';
+
+    private const ADMIN_EMAIL_RULE = 'must be an email address of at most '.WpCoreInstallRequest::ADMIN_EMAIL_MAX_LENGTH.' characters.';
+
+    private static function adminEmailFits(string $email): bool
+    {
+        return filter_var($email, FILTER_VALIDATE_EMAIL) !== false && mb_strlen($email) <= WpCoreInstallRequest::ADMIN_EMAIL_MAX_LENGTH;
+    }
+
     /** @param array<string, mixed> $admin */
     private function checkTemplateAdmin(array $admin): void
     {
-        if ($this->requireString('source.wordpress.admin_user', $admin['admin_user'] ?? null) && ! preg_match('/^[A-Za-z0-9 _.@-]{1,60}$/', (string) $admin['admin_user'])) {
-            $this->problem('source.wordpress.admin_user', 'source_wordpress_admin_user_invalid', 'source.wordpress.admin_user must be 1-60 letters, digits, spaces or _ . @ -.');
+        if ($this->requireString('source.wordpress.admin_user', $admin['admin_user'] ?? null) && ! preg_match(self::ADMIN_LOGIN, (string) $admin['admin_user'])) {
+            $this->problem('source.wordpress.admin_user', 'source_wordpress_admin_user_invalid', 'source.wordpress.admin_user '.self::ADMIN_LOGIN_RULE);
         }
-        if ($this->requireString('source.wordpress.admin_email', $admin['admin_email'] ?? null) && filter_var($admin['admin_email'], FILTER_VALIDATE_EMAIL) === false) {
-            $this->problem('source.wordpress.admin_email', 'source_wordpress_admin_email_invalid', 'source.wordpress.admin_email must be an email address.');
+        if ($this->requireString('source.wordpress.admin_email', $admin['admin_email'] ?? null) && ! self::adminEmailFits((string) $admin['admin_email'])) {
+            $this->problem('source.wordpress.admin_email', 'source_wordpress_admin_email_invalid', 'source.wordpress.admin_email '.self::ADMIN_EMAIL_RULE);
         }
         if ($this->requireString('source.wordpress.admin_password', $admin['admin_password'] ?? null) && mb_strlen((string) $admin['admin_password']) < 8) {
             $this->problem('source.wordpress.admin_password', 'source_wordpress_admin_password_too_short', 'source.wordpress.admin_password must be at least 8 characters.');
@@ -439,11 +455,11 @@ final class CreateBody
     /** @param array<string, mixed> $admin */
     private function checkWordpressAdmin(array $admin): void
     {
-        if ($this->requireString('source.admin.user', $admin['user'] ?? null) && ! preg_match('/^[A-Za-z0-9 _.@-]{1,60}$/', (string) $admin['user'])) {
-            $this->problem('source.admin.user', 'source_admin_user_invalid', 'source.admin.user must be 1-60 letters, digits, spaces or _ . @ -.');
+        if ($this->requireString('source.admin.user', $admin['user'] ?? null) && ! preg_match(self::ADMIN_LOGIN, (string) $admin['user'])) {
+            $this->problem('source.admin.user', 'source_admin_user_invalid', 'source.admin.user '.self::ADMIN_LOGIN_RULE);
         }
-        if ($this->requireString('source.admin.email', $admin['email'] ?? null) && filter_var($admin['email'], FILTER_VALIDATE_EMAIL) === false) {
-            $this->problem('source.admin.email', 'source_admin_email_invalid', 'source.admin.email must be an email address.');
+        if ($this->requireString('source.admin.email', $admin['email'] ?? null) && ! self::adminEmailFits((string) $admin['email'])) {
+            $this->problem('source.admin.email', 'source_admin_email_invalid', 'source.admin.email '.self::ADMIN_EMAIL_RULE);
         }
         if ($this->requireString('source.admin.password', $admin['password'] ?? null) && mb_strlen((string) $admin['password']) < 8) {
             $this->problem('source.admin.password', 'source_admin_password_too_short', 'source.admin.password must be at least 8 characters.');

@@ -48,6 +48,65 @@ class MaintenanceTest extends TestCase
         $this->assertSame(['enabled' => true], $body);
     }
 
+    /** A crashed update leaves .maintenance behind; WordPress serves the site again ten minutes after its $upgrading. */
+    public function test_get_reports_a_maintenance_file_wordpress_ignores_as_off(): void
+    {
+        $sequence = [];
+        $maintenance = $this->maintenanceWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "NOISE-LINE\npanelalpha-maintenance:off", 'stderr' => ''],
+        ]);
+
+        $this->assertSame(['enabled' => false], $maintenance->get());
+        $this->assertSame(['eval', Maintenance::honouredCode(), '--path=/home/alice/example.test/public_html'], $sequence[1]);
+    }
+
+    public function test_get_keeps_the_file_on_when_wordpress_honours_it_or_cannot_be_asked(): void
+    {
+        foreach ([
+            ['exit_code' => 0, 'stdout' => "\npanelalpha-maintenance:on", 'stderr' => ''],
+            ['exit_code' => 255, 'stdout' => '', 'stderr' => 'PHP Fatal error: broken plugin'],
+        ] as $answer) {
+            $sequence = [];
+            $maintenance = $this->maintenanceWithFakeRunner($sequence, results: [
+                ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
+                $answer,
+            ]);
+
+            $this->assertSame(['enabled' => true], $maintenance->get(), $answer['stdout']);
+        }
+    }
+
+    /** The check reads the file as wp_is_maintenance_mode() does: $upgrading less than ten minutes old, or in the future. */
+    public function test_the_check_honours_a_recent_or_pinned_maintenance_file_only(): void
+    {
+        $dir = sys_get_temp_dir().'/maint-honoured-'.bin2hex(random_bytes(4)).'/';
+        mkdir($dir);
+        try {
+            foreach ([
+                'missing' => [null, 'off'],
+                'left by a crashed update' => ['<?php $upgrading = time() - 10000;', 'off'],
+                'ten minutes old' => ['<?php $upgrading = time() - 600;', 'off'],
+                'without a date' => ['<?php ', 'off'],
+                'from a running update' => ['<?php $upgrading = time() - 30;', 'on'],
+                'turned on by the engine' => [sprintf('<?php $upgrading = %d;', Maintenance::PINNED_UPGRADING), 'on'],
+            ] as $case => [$file, $expected]) {
+                @unlink($dir.'.maintenance');
+                if ($file !== null) {
+                    file_put_contents($dir.'.maintenance', $file);
+                }
+                ob_start();
+                (static function (string $code): void {
+                    eval($code);
+                })(str_replace('ABSPATH', var_export($dir, true), Maintenance::honouredCode()));
+                $this->assertSame('panelalpha-maintenance:'.$expected, trim((string) ob_get_clean()), $case);
+            }
+        } finally {
+            @unlink($dir.'.maintenance');
+            @rmdir($dir);
+        }
+    }
+
     public function test_get_fails_where_there_is_no_wordpress(): void
     {
         $sequence = [];

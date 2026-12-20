@@ -22,17 +22,54 @@ final class Maintenance
         private ?MaintenanceLock $lock = null,
     ) {}
 
+    /** Marks WordPress's own answer in {@see honouredCode()}'s output, after anything a plugin prints. */
+    private const HONOURED_MARKER = 'panelalpha-maintenance:';
+
     /**
+     * Whether WordPress serves the maintenance page.
+     *
      * @return array{enabled: bool}
      */
     public function get(): array
     {
+        return [
+            'enabled' => $this->fileIsActive() && $this->wordPressHonoursFile(),
+        ];
+    }
+
+    /** Whether .maintenance is there, as WP-CLI's is-active reads it; a change of the mode reads it back this way. */
+    private function fileIsActive(): bool
+    {
         $result = $this->cli->run(['maintenance-mode', 'is-active']);
         $this->refuseFailedRun($result);
 
-        return [
-            'enabled' => ($result['exit_code'] ?? 1) === 0,
-        ];
+        return ($result['exit_code'] ?? 1) === 0;
+    }
+
+    /**
+     * WP-CLI's is-active only finds the file, while WordPress ignores one whose $upgrading is ten minutes old, as a
+     * crashed update leaves it. The file is read as wp_is_maintenance_mode() reads it; when that cannot run, the file
+     * counts.
+     */
+    private function wordPressHonoursFile(): bool
+    {
+        $result = $this->cli->run(['eval', self::honouredCode()]);
+        if (preg_match('/'.preg_quote(self::HONOURED_MARKER, '/').'(on|off)\s*$/', $result['stdout'], $match) !== 1) {
+            return true;
+        }
+
+        return $match[1] === 'on';
+    }
+
+    /**
+     * Without WordPress's enable_maintenance_mode filter: the engine's own file lets only web requests to wp-admin
+     * through with it.
+     */
+    public static function honouredCode(): string
+    {
+        return 'echo PHP_EOL . '.var_export(self::HONOURED_MARKER, true).' . (static function () {'
+            .' $upgrading = 0; $f = ABSPATH . ".maintenance"; if (! file_exists($f)) { return "off"; } require $f;'
+            .' return time() - (int) $upgrading >= 600 ? "off" : "on"; })();';
     }
 
     /**
@@ -86,7 +123,7 @@ final class Maintenance
     private function alreadyIs(bool $enabled): bool
     {
         try {
-            return $this->get()['enabled'] === $enabled;
+            return $this->fileIsActive() === $enabled;
         } catch (Exception) {
             return false;
         }
@@ -118,7 +155,7 @@ final class Maintenance
     private function isOn(): bool
     {
         try {
-            return $this->get()['enabled'];
+            return $this->fileIsActive();
         } catch (Throwable) {
             return false;
         }
@@ -215,7 +252,7 @@ final class Maintenance
      */
     private function confirm(bool $enabled): void
     {
-        if ($this->get()['enabled'] === $enabled) {
+        if ($this->fileIsActive() === $enabled) {
             return;
         }
 

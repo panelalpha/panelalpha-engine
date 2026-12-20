@@ -233,6 +233,7 @@ class ConfigTest extends TestCase
         $sequence = [];
         $modes = [];
         $config = $this->configWithFakeRunner($sequence, modes: $modes, results: [
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: 'wp-config.php' not found.\n"],
             ['exit_code' => 0, 'stdout' => "Success: Generated 'wp-config.php' file.\n", 'stderr' => ''],
         ]);
 
@@ -253,7 +254,7 @@ class ConfigTest extends TestCase
             '--dbname=alice_wp', '--dbuser=alice_u', '--dbpass= p@ss ', '--dbhost=localhost:3306',
             '--dbprefix=wp_', '--dbcharset=utf8mb4', '--locale=pl_PL', '--force', '--exec=umask(0077);',
             '--path=/home/alice/example.test/public_html',
-        ], $sequence[0]);
+        ], $sequence[1]);
         $this->assertSame(['message' => "Success: Generated 'wp-config.php' file."], $body);
         $this->assertSame(['/home/alice/example.test/public_html/wp-config.php' => '600'], $modes);
     }
@@ -569,15 +570,151 @@ class ConfigTest extends TestCase
         $this->assertSame(['config', 'set', 'table_prefix', 'zz_', '--type=variable', '--path=/home/alice/example.test/public_html'], $sequence[1]);
     }
 
-    public function test_set_of_a_table_prefix_constant_is_not_checked(): void
+    /**
+     * WordPress never reads a table_prefix constant: the prefix was written unchecked beside $table_prefix, and reading
+     * table_prefix with type all failed on the two.
+     */
+    public function test_table_prefix_is_refused_as_a_constant_before_wp_cli_runs(): void
+    {
+        foreach (['table_prefix', '$table_prefix'] as $name) {
+            $sequence = [];
+            $config = $this->configWithFakeRunner($sequence);
+            try {
+                $config->set($name, 'zz_');
+                $this->fail("{$name} was set as a constant.");
+            } catch (WordPressException $e) {
+                $this->assertSame(422, $e->httpStatus);
+                $this->assertStringContainsString('type variable', $e->getMessage());
+            }
+            $this->assertSame([], $sequence, $name);
+        }
+    }
+
+    /** Integers with a leading 0 are octal: 007 is one, and floats such as 08.5 may start with 0 too. */
+    public function test_a_raw_number_php_parses_is_still_written(): void
+    {
+        foreach (['0', '007', '-7', '10', '08.5', '08e1', '.5', '1e3'] as $value) {
+            $sequence = [];
+            $config = $this->configWithFakeRunner($sequence);
+
+            $config->set('MY_CONST', $value, raw: true);
+
+            $this->assertSame(['config', 'set', 'MY_CONST'], array_slice($sequence[0], 0, 3), $value);
+            eval('$parsed = '.$value.';');
+        }
+    }
+
+    /** With force, an empty or unused prefix sent every visitor of the live site to the WordPress installer. */
+    public function test_create_with_force_refuses_a_prefix_no_table_of_the_live_site_uses(): void
     {
         $sequence = [];
-        $config = $this->configWithFakeRunner($sequence);
+        $config = $this->configWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "alice_wp\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "wp_\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "wp_options\n", 'stderr' => ''],
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: Couldn't find any tables matching: zz_options\n"],
+        ]);
 
-        $config->set('table_prefix', 'zz_');
+        try {
+            $config->create(['dbname' => 'alice_wp', 'dbuser' => 'alice_u', 'dbhost' => 'db.test', 'dbprefix' => 'zz_', 'force' => true]);
+            $this->fail('wp-config.php was generated with an unused prefix.');
+        } catch (WordPressException $e) {
+            $this->assertSame(422, $e->httpStatus);
+            $this->assertStringContainsString('zz_options is missing', $e->getMessage());
+        }
 
-        $this->assertCount(1, $sequence);
-        $this->assertSame('config', $sequence[0][0]);
+        $path = '--path=/home/alice/example.test/public_html';
+        $this->assertSame([
+            ['config', 'get', 'DB_NAME', $path],
+            ['config', 'get', 'table_prefix', '--type=variable', $path],
+            ['db', 'tables', 'wp_options', '--all-tables', $path],
+            ['db', 'tables', 'zz_options', '--all-tables', $path],
+        ], $sequence, 'config create never ran');
+    }
+
+    public function test_create_with_force_and_no_prefix_checks_wp_cli_default_one(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "alice_wp\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "site_\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "site_options\n", 'stderr' => ''],
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+        ]);
+
+        $this->expectException(WordPressException::class);
+        $this->expectExceptionMessage('wp_options is missing');
+
+        $config->create(['dbname' => 'alice_wp', 'dbuser' => 'alice_u', 'dbhost' => 'db.test', 'force' => true]);
+    }
+
+    /** WordPress accepts an empty prefix; over a live site whose tables use another one it is refused like any. */
+    public function test_an_empty_table_prefix_is_checked_against_the_live_site(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "alice_wp\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "wp_\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "wp_options\n", 'stderr' => ''],
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => ''],
+        ]);
+
+        try {
+            $config->create(['dbname' => 'alice_wp', 'dbuser' => 'alice_u', 'dbhost' => 'db.test', 'dbprefix' => '', 'force' => true]);
+            $this->fail('An empty prefix was written over a live site.');
+        } catch (WordPressException $e) {
+            $this->assertSame(422, $e->httpStatus);
+        }
+        $this->assertCount(4, $sequence);
+
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "Success: Generated 'wp-config.php' file.\n", 'stderr' => ''],
+        ]);
+        $config->create(['dbname' => 'alice_wp', 'dbuser' => 'alice_u', 'dbhost' => 'db.test', 'dbprefix' => '']);
+        $this->assertContains('--dbprefix=', $sequence[0]);
+    }
+
+    public function test_create_with_force_writes_a_prefix_the_live_sites_tables_use(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "alice_wp\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "wp_\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "wp_options\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "zz_options\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "Success: Generated 'wp-config.php' file.\n", 'stderr' => ''],
+        ]);
+
+        $config->create(['dbname' => 'alice_wp', 'dbuser' => 'alice_u', 'dbhost' => 'db.test', 'dbprefix' => 'zz_', 'force' => true]);
+
+        $this->assertSame(['config', 'create'], array_slice($sequence[4], 0, 2));
+    }
+
+    /** Another database, the same prefix or a site not installed yet: the file has no live tables to lose. */
+    public function test_create_with_force_has_nothing_to_check_without_a_live_site_on_that_database(): void
+    {
+        foreach ([
+            'no wp-config.php' => [['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: 'wp-config.php' not found.\n"]],
+            'another database' => [['exit_code' => 0, 'stdout' => "alice_old\n", 'stderr' => '']],
+            'the same prefix' => [['exit_code' => 0, 'stdout' => "alice_wp\n", 'stderr' => ''], ['exit_code' => 0, 'stdout' => "zz_\n", 'stderr' => '']],
+            'not installed' => [
+                ['exit_code' => 0, 'stdout' => "alice_wp\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => "wp_\n", 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: Couldn't find any tables matching: wp_options\n"],
+            ],
+        ] as $case => $reads) {
+            $sequence = [];
+            $config = $this->configWithFakeRunner($sequence, results: [
+                ...$reads,
+                ['exit_code' => 0, 'stdout' => "Success: Generated 'wp-config.php' file.\n", 'stderr' => ''],
+            ]);
+
+            $config->create(['dbname' => 'alice_wp', 'dbuser' => 'alice_u', 'dbhost' => 'db.test', 'dbprefix' => 'zz_', 'force' => true]);
+
+            $this->assertCount(count($reads) + 1, $sequence, $case);
+            $this->assertSame(['config', 'create'], array_slice(end($sequence), 0, 2), $case);
+        }
     }
 
     public function test_delete_passes_argv_and_returns_body(): void

@@ -71,7 +71,7 @@ class ConfigDatabaseHostTest extends TestCase
         $this->assertSame(['config', 'get', 'DB_HOST'], $this->runs[0]);
         $this->assertSame(
             ['config', 'create', '--dbname=wordpress', '--dbuser=wordpress', '--dbhost=db', '--force', '--skip-check'],
-            $this->runs[1],
+            end($this->runs),
         );
     }
 

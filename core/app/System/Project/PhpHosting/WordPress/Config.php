@@ -24,9 +24,10 @@ final class Config
 
     /**
      * A raw value WP-CLI writes as it is: true, false or null, a number, or a quoted string with no backslash (WP-CLI
-     * would drop one, see writableValue()) and, in double quotes, no variable to expand.
+     * would drop one, see writableValue()) and, in double quotes, no variable to expand. An integer with a leading 0
+     * is octal in PHP, so 08 is a parse error, while 08.5 and 08e1 are floats.
      */
-    private const PHP_LITERAL = '/^\s*(?:true|false|null|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|\'[^\'\\\\]*\'|"[^"\\\\$]*")\s*$/Di';
+    private const PHP_LITERAL = '/^\s*(?:true|false|null|[-+]?(?:(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+|0[0-7]*|[1-9]\d*)|\'[^\'\\\\]*\'|"[^"\\\\$]*")\s*$/Di';
 
     /** The longest name set() writes, as a new entry's name is capped where it is created. */
     public const MAX_NAME_LENGTH = 255;
@@ -126,7 +127,8 @@ final class Config
         if ($raw) {
             self::assertPhpLiteral($value);
         }
-        if ($type !== 'constant' && ltrim($name, '$') === 'table_prefix') {
+        if (ltrim($name, '$') === 'table_prefix') {
+            self::refuseTablePrefixConstant($type);
             $this->assertTablesUsePrefix($value);
         }
         [$written, $raw] = self::writableValue($value, $raw);
@@ -167,6 +169,9 @@ final class Config
     {
         [$fields['dbname'], $fields['dbuser']] = $this->cli->storedDatabaseLogin($fields['dbname'], $fields['dbuser']);
         $fields['dbhost'] ??= $this->defaultDatabaseHost();
+        if (! empty($fields['force'])) {
+            $this->assertOverwriteKeepsSite($fields['dbname'], $fields['dbprefix'] ?? 'wp_');
+        }
         $options = [];
         foreach (['dbname', 'dbuser', 'dbpass', 'dbhost', 'dbprefix', 'dbcharset', 'dbcollate', 'locale'] as $key) {
             if (isset($fields[$key])) {
@@ -295,6 +300,38 @@ final class Config
                 "No table of this site's database uses the prefix '{$prefix}' ({$prefix}options is missing), so WordPress"
                 .' would start its installer. Rename the tables first.'
             );
+        }
+    }
+
+    /**
+     * Overwriting the wp-config.php of an installed site with a prefix its tables do not use sends every visitor to
+     * the installer on the live database, as {@see assertTablesUsePrefix()} refuses for set(). No wp-config.php yet
+     * (WP-CLI also finds one in the directory above), one that names another database, or a site that is not
+     * installed has no tables to keep.
+     */
+    private function assertOverwriteKeepsSite(string $database, string $prefix): void
+    {
+        $currentDatabase = $this->cli->run(['config', 'get', 'DB_NAME']);
+        if ($currentDatabase['exit_code'] !== 0 || trim($currentDatabase['stdout']) !== $database) {
+            return;
+        }
+        $currentPrefix = $this->cli->run(['config', 'get', 'table_prefix', '--type=variable']);
+        $current = trim($currentPrefix['stdout']);
+        if ($currentPrefix['exit_code'] !== 0 || $current === $prefix) {
+            return;
+        }
+        $installed = $this->cli->run(['db', 'tables', $current.'options', '--all-tables']);
+        if ($installed['exit_code'] !== 0 || trim($installed['stdout']) !== $current.'options') {
+            return;
+        }
+        $this->assertTablesUsePrefix($prefix);
+    }
+
+    /** WordPress reads only the $table_prefix variable; a constant of that name beside it makes type all ambiguous. */
+    private static function refuseTablePrefixConstant(string $type): void
+    {
+        if ($type === 'constant') {
+            throw new Exception('table_prefix is a variable in wp-config.php, not a constant: set it with type variable.');
         }
     }
 

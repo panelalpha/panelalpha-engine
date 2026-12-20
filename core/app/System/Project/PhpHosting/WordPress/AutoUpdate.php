@@ -8,6 +8,7 @@ use App\Exceptions\ProblemException;
  * Auto-updates of core (WP_AUTO_UPDATE_CORE: off|on|minor), plugins and themes (`auto-updates enable|disable --all`),
  * and of single plugins and themes by slug. The read lists every plugin and theme too, since the aggregate cannot show
  * a partly enabled type. It reports the wp-config.php constants that block updates and never fails on an unknown core value.
+ * Constants are read as the PHP values WordPress compares, not as text: the string 'false' is not false.
  */
 final class AutoUpdate
 {
@@ -19,7 +20,10 @@ final class AutoUpdate
     /** The WP-CLI action that gives an item each state. */
     private const ITEM_ACTIONS = ['on' => 'enable', 'off' => 'disable'];
 
-    /** Constants that block automatic updates when true, in the order they are reported. */
+    /** WP_AUTO_UPDATE_CORE values WordPress treats like true: every update, development ones included. */
+    private const CORE_ALL_VALUES = ['beta', 'rc', 'development', 'branch-development'];
+
+    /** Constants that block automatic updates when PHP reads them as true, in the order they are reported. */
     private const BLOCKING_CONSTANTS = ['DISALLOW_FILE_MODS', 'AUTOMATIC_UPDATER_DISABLED'];
 
     public function __construct(
@@ -42,15 +46,15 @@ final class AutoUpdate
         $pluginItems = $this->readItems('plugin');
         $themeItems = $this->readItems('theme');
 
-        $blockedBy = $core === null ? [self::CORE_CONSTANT] : [];
+        $blockedBy = [];
         foreach (self::BLOCKING_CONSTANTS as $name) {
-            if ($this->isConstantTrue($name)) {
+            if ((bool) $this->readConstant($name)) {
                 $blockedBy[] = $name;
             }
         }
 
         return [
-            'core' => $core ?? 'off',
+            'core' => $core,
             'plugins' => $this->aggregate($pluginItems),
             'themes' => $this->aggregate($themeItems),
             'plugin_items' => $pluginItems,
@@ -97,21 +101,18 @@ final class AutoUpdate
     }
 
     /**
-     * An undefined constant reads as minor: WordPress defaults to minor-only core updates. Read as JSON, since WP-CLI
-     * otherwise echoes a false constant as an empty line, which would read as minor too.
-     * Null means the constant has a value WordPress cannot use.
+     * WordPress compares WP_AUTO_UPDATE_CORE strictly: false turns core updates off, true (or a development channel) on,
+     * 'minor' minor only, and anything else, undefined included, leaves its default of minor updates.
      */
-    private function readCore(): ?string
+    private function readCore(): string
     {
-        $result = $this->cli->run(
-            ['config', 'get', self::CORE_CONSTANT, '--type=constant', '--format=json'],
-        );
+        $value = $this->readConstant(self::CORE_CONSTANT);
 
-        if (($result['exit_code'] ?? 1) !== 0) {
-            return 'minor';
-        }
-
-        return $this->mapCoreFromWp(trim($result['stdout']));
+        return match (true) {
+            $value === false => 'off',
+            $value === true, in_array($value, self::CORE_ALL_VALUES, true) => 'on',
+            default => 'minor',
+        };
     }
 
     /**
@@ -132,31 +133,20 @@ final class AutoUpdate
         );
     }
 
-    private function mapCoreFromWp(string $raw): ?string
+    /**
+     * The constant's value as wp-config.php defines it, null when it is not defined. Read as JSON, since WP-CLI prints a
+     * false constant as an empty line; a string JSON cannot carry reads as the plain output.
+     */
+    private function readConstant(string $name): mixed
     {
-        return match ($this->normalize($raw)) {
-            'false', '0', 'off' => 'off',
-            'true', '1', 'on' => 'on',
-            'minor', '' => 'minor',
-            default => null,
-        };
-    }
-
-    /** True when the constant is defined and its value is true, 1 or on. */
-    private function isConstantTrue(string $name): bool
-    {
-        $result = $this->cli->run(['config', 'get', $name, '--type=constant']);
-
+        $result = $this->cli->run(['config', 'get', $name, '--type=constant', '--format=json']);
         if (($result['exit_code'] ?? 1) !== 0) {
-            return false;
+            return null;
         }
+        $output = rtrim($result['stdout'], "\r\n");
+        $value = json_decode($output, true);
 
-        return in_array($this->normalize($result['stdout']), ['true', '1', 'on'], true);
-    }
-
-    private function normalize(string $raw): string
-    {
-        return strtolower(trim($raw, " \t\n\r\0\x0B\"'"));
+        return json_last_error() === JSON_ERROR_NONE ? $value : $output;
     }
 
     /**

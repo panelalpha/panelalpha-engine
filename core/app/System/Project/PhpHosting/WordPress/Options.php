@@ -40,15 +40,17 @@ final class Options
     }
 
     /**
+     * The value as stored: WP-CLI ends it with one newline of its own, and whitespace around it is part of the value.
+     *
      * @return array{option: string, value: string}
      */
     public function get(string $name): array
     {
-        $result = $this->cli->runOrFail(['option', 'get', WpCli::positional($name)]);
+        $stdout = $this->cli->runOrFail(['option', 'get', WpCli::positional($name)])['stdout'];
 
         return [
             'option' => $name,
-            'value' => trim($result['stdout']),
+            'value' => str_ends_with($stdout, "\n") ? substr($stdout, 0, -1) : $stdout,
         ];
     }
 
@@ -116,7 +118,8 @@ final class Options
     /**
      * The value is stored as text, so writing one over an option that holds an array or an object (active_plugins,
      * sidebars_widgets, a plugin's settings) would replace the structure with a string WordPress cannot read.
-     * An option that does not exist yet, or one that cannot be read, is left to the write.
+     * An option that does not exist yet, or one that cannot be read, is left to the write. Output a plugin printed
+     * ahead of the JSON does not hide the structure.
      */
     private function refuseStructuredValue(string $name): void
     {
@@ -124,7 +127,13 @@ final class Options
         if ($current['exit_code'] !== 0) {
             return;
         }
-        if (is_array(json_decode(trim($current['stdout']), true))) {
+        try {
+            JsonOutput::decode($current['stdout']);
+            $structured = true;
+        } catch (Exception) {
+            $structured = false;
+        }
+        if ($structured) {
             throw new Exception("Option '{$name}' holds an array or an object, and this route stores the value as text: it would replace the option with a string WordPress cannot read, so nothing was changed.");
         }
     }

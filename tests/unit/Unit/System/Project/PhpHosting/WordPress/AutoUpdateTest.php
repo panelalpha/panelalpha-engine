@@ -51,11 +51,11 @@ class AutoUpdateTest extends TestCase
             $sequence[2]
         );
         $this->assertSame(
-            ['config', 'get', 'DISALLOW_FILE_MODS', '--type=constant', '--path=/home/alice/example.test/public_html'],
+            ['config', 'get', 'DISALLOW_FILE_MODS', '--type=constant', '--format=json', '--path=/home/alice/example.test/public_html'],
             $sequence[3]
         );
         $this->assertSame(
-            ['config', 'get', 'AUTOMATIC_UPDATER_DISABLED', '--type=constant', '--path=/home/alice/example.test/public_html'],
+            ['config', 'get', 'AUTOMATIC_UPDATER_DISABLED', '--type=constant', '--format=json', '--path=/home/alice/example.test/public_html'],
             $sequence[4]
         );
         $this->assertSame(
@@ -129,14 +129,18 @@ class AutoUpdateTest extends TestCase
         $this->assertSame(['plugins' => 'on'], $auto->set(['plugins' => 'on']));
     }
 
-    public function test_get_unknown_core_value_reads_off_and_is_reported(): void
+    /**
+     * WordPress compares WP_AUTO_UPDATE_CORE strictly, so any value but false, true, a development channel and 'minor'
+     * leaves its default: minor updates on. The string 'false' is what the config route writes without raw.
+     */
+    public function test_get_reads_a_core_value_wordpress_does_not_compare_equal_as_minor(): void
     {
-        foreach (['bogus', "'bogus'"] as $raw) {
+        foreach (['"false"', '"true"', '"off"', '"on"', '1', '0', '"bogus"', 'null'] as $raw) {
             $sequence = [];
             $auto = $this->autoUpdateWithFakeRunner(
                 $sequence,
                 results: [
-                    ['exit_code' => 0, 'stdout' => $raw, 'stderr' => ''],
+                    ['exit_code' => 0, 'stdout' => $raw."\n", 'stderr' => ''],
                     ['exit_code' => 0, 'stdout' => '[{"name":"akismet","status":"enabled"}]', 'stderr' => ''],
                     ['exit_code' => 0, 'stdout' => '[{"name":"twentytwentyfour","status":"disabled"}]', 'stderr' => ''],
                 ],
@@ -144,10 +148,23 @@ class AutoUpdateTest extends TestCase
 
             $body = $auto->get();
 
-            $this->assertSame('off', $body['core'], $raw);
-            $this->assertSame(['WP_AUTO_UPDATE_CORE'], $body['blocked_by'], $raw);
+            $this->assertSame('minor', $body['core'], $raw);
+            $this->assertSame([], $body['blocked_by'], $raw);
             $this->assertSame(['akismet' => 'enabled'], $body['plugin_items'], $raw);
-            $this->assertSame(['twentytwentyfour' => 'disabled'], $body['theme_items'], $raw);
+        }
+    }
+
+    public function test_get_reads_a_development_channel_as_every_update(): void
+    {
+        foreach (['"beta"', '"rc"', '"development"', '"branch-development"'] as $raw) {
+            $sequence = [];
+            $auto = $this->autoUpdateWithFakeRunner($sequence, results: [
+                ['exit_code' => 0, 'stdout' => $raw."\n", 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '[]', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '[]', 'stderr' => ''],
+            ]);
+
+            $this->assertSame('on', $auto->get()['core'], $raw);
         }
     }
 
@@ -174,7 +191,7 @@ class AutoUpdateTest extends TestCase
         $auto = $this->autoUpdateWithFakeRunner(
             $sequence,
             results: [
-                ['exit_code' => 0, 'stdout' => 'bogus', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '"bogus"', 'stderr' => ''],
                 ['exit_code' => 0, 'stdout' => '[]', 'stderr' => ''],
                 ['exit_code' => 0, 'stdout' => '[]', 'stderr' => ''],
                 ['exit_code' => 0, 'stdout' => 'true', 'stderr' => ''],
@@ -183,20 +200,27 @@ class AutoUpdateTest extends TestCase
         );
 
         $this->assertSame(
-            ['WP_AUTO_UPDATE_CORE', 'DISALLOW_FILE_MODS', 'AUTOMATIC_UPDATER_DISABLED'],
+            ['DISALLOW_FILE_MODS', 'AUTOMATIC_UPDATER_DISABLED'],
             $auto->get()['blocked_by'],
         );
     }
 
-    public function test_get_blocking_constant_counts_only_true_values(): void
+    /**
+     * WordPress tests DISALLOW_FILE_MODS and AUTOMATIC_UPDATER_DISABLED as PHP does: any non-empty string but '0'
+     * blocks updates, the string 'false' too.
+     */
+    public function test_get_blocking_constant_counts_what_php_reads_as_true(): void
     {
-        $blocked = ['true', 'TRUE', '1', 'on', '"true"', "'on'"];
+        $blocked = ['true', '1', '"1"', '"true"', '"on"', '"false"', '"off"', '"no"', '2', '0.5', '["x"]'];
         $notBlocked = [
             ['exit_code' => 0, 'stdout' => 'false'],
             ['exit_code' => 0, 'stdout' => '0'],
-            ['exit_code' => 0, 'stdout' => 'off'],
+            ['exit_code' => 0, 'stdout' => '"0"'],
+            ['exit_code' => 0, 'stdout' => '""'],
+            ['exit_code' => 0, 'stdout' => 'null'],
+            ['exit_code' => 0, 'stdout' => '0.0'],
+            ['exit_code' => 0, 'stdout' => '[]'],
             ['exit_code' => 0, 'stdout' => ''],
-            ['exit_code' => 0, 'stdout' => 'yes'],
             ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: Constant DISALLOW_FILE_MODS not defined.'],
             ['stdout' => 'true'],  // no exit_code: treated as a failure
         ];
@@ -287,7 +311,7 @@ class AutoUpdateTest extends TestCase
 
     public function test_get_maps_core_true_false(): void
     {
-        foreach ([['true', 'on'], ['false', 'off'], ['1', 'on'], ['0', 'off']] as [$raw, $expected]) {
+        foreach ([['true', 'on'], ['false', 'off'], ['"minor"', 'minor']] as [$raw, $expected]) {
             $sequence = [];
             $auto = $this->autoUpdateWithFakeRunner(
                 $sequence,

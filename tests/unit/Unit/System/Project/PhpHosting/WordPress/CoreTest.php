@@ -1147,11 +1147,10 @@ class CoreTest extends TestCase
         $user->setDetails(['template' => 'dind']);
         $project = Mockery::mock(Project::class);
         $project->shouldReceive('runWpCli')
-            ->once()
             ->andReturnUsing(function (array $args) use (&$captured): array {
-                $captured = $args;
+                $captured[] = $args;
 
-                return ['exit_code' => 0, 'stdout' => "Success: WordPress installed successfully.\n", 'stderr' => ''];
+                return ['exit_code' => 0, 'stdout' => $args[0] === 'core' ? "Success: WordPress installed successfully.\n" : "1\n", 'stderr' => ''];
             });
         $user->shouldReceive('project')->andReturn($project);
         $core = new Core(WpCli::for($user), function (string $path) use (&$announced): void {
@@ -1167,7 +1166,65 @@ class CoreTest extends TestCase
         ]);
 
         $this->assertSame([], $announced, 'the container runner finds the install itself');
-        $this->assertSame('core', $captured[0]);
+        $this->assertSame('core', $captured[0][0]);
+    }
+
+    /** WordPress refused the administrator (a login or e-mail it does not accept) and WP-CLI still said installed. */
+    public function test_an_install_that_left_no_administrator_fails(): void
+    {
+        foreach (["0\n", "NOISE-LINE\n0\n"] as $count) {
+            $sequence = [];
+            $counts = [];
+            $core = $this->coreWithFakeRunner(
+                $sequence,
+                results: [['exit_code' => 0, 'stdout' => "Success: WordPress installed successfully.\n", 'stderr' => '']],
+                administrators: ['exit_code' => 0, 'stdout' => $count, 'stderr' => ''],
+                administratorCounts: $counts,
+            );
+
+            try {
+                $core->install(self::INSTALL_FIELDS);
+                $this->fail('An install without an administrator answered success.');
+            } catch (WordPressException $e) {
+                $this->assertSame(422, $e->httpStatus);
+                $this->assertStringContainsString('created no administrator', $e->getMessage());
+            }
+            $this->assertSame([['user', 'list', '--role=administrator', '--format=count']], $counts);
+        }
+    }
+
+    public function test_an_install_with_its_administrator_or_an_unreadable_count_succeeds(): void
+    {
+        foreach ([
+            ['exit_code' => 0, 'stdout' => "1\n", 'stderr' => ''],
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: database gone'],
+        ] as $administrators) {
+            $sequence = [];
+            $core = $this->coreWithFakeRunner(
+                $sequence,
+                results: [['exit_code' => 0, 'stdout' => "Success: WordPress installed successfully.\n", 'stderr' => '']],
+                administrators: $administrators,
+            );
+
+            $this->assertSame(['message' => 'Success: WordPress installed successfully.'], $core->install(self::INSTALL_FIELDS));
+        }
+    }
+
+    /** A site that was there already is left to WP-CLI's own answer. */
+    public function test_an_install_over_an_installed_site_counts_nothing(): void
+    {
+        $sequence = [];
+        $counts = [];
+        $core = $this->coreWithFakeRunner(
+            $sequence,
+            results: [['exit_code' => 0, 'stdout' => "WordPress is already installed.\n", 'stderr' => '']],
+            administrators: ['exit_code' => 0, 'stdout' => "0\n", 'stderr' => ''],
+            administratorCounts: $counts,
+        );
+
+        $core->install(self::INSTALL_FIELDS);
+
+        $this->assertSame([], $counts);
     }
 
     public function test_a_refused_or_failed_download_announces_nothing(): void
@@ -1378,6 +1435,8 @@ class CoreTest extends TestCase
         bool $multisite = false,
         array $updateDb = ['exit_code' => 0, 'stdout' => 'Success: WordPress database upgraded successfully from db version 60717 to 64486.', 'stderr' => ''],
         ?FileManager $files = null,
+        array $administrators = ['exit_code' => 0, 'stdout' => "1\n", 'stderr' => ''],
+        array &$administratorCounts = [],
     ): Core {
         $user = Mockery::mock(User::class)->makePartial();
         $user->username = 'alice';
@@ -1394,7 +1453,12 @@ class CoreTest extends TestCase
         $project->shouldReceive('fileManager')->andReturn($files);
         $call = 0;
         $project->shouldReceive('runWpCli')
-            ->andReturnUsing(function (array $args) use (&$sequence, &$call, &$maintenance, &$maintenanceOn, &$databaseUpdates, $results, $notFound, $multisite, $updateDb): array {
+            ->andReturnUsing(function (array $args) use (&$sequence, &$call, &$maintenance, &$maintenanceOn, &$databaseUpdates, $results, $notFound, $multisite, $updateDb, $administrators, &$administratorCounts): array {
+                if ($notFound === null && array_slice($args, 0, 3) === ['user', 'list', '--role=administrator']) {
+                    $administratorCounts[] = array_slice($args, 0, -1);
+
+                    return $administrators;
+                }
                 if ($notFound === null && ($args[1] ?? '') === 'update-db') {
                     $databaseUpdates[] = array_slice($args, 0, -1);
 

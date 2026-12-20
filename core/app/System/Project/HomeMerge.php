@@ -20,6 +20,11 @@ final class HomeMerge
     /** How the broker's merge names a directory it left out, relative to the home. */
     private const string SKIPPED = 'skipped, owned by another user: ';
 
+    /** How much of a failed step's output its error keeps. */
+    private const int OUTPUT_LINES = 5;
+
+    private const int OUTPUT_CHARS = 1000;
+
     /** @var list<string> */
     private array $skipped = [];
 
@@ -163,8 +168,22 @@ final class HomeMerge
             return $process;
         }
 
-        $output = trim($process->getErrorOutput().' '.$process->getOutput());
-        throw new RuntimeException($output !== '' ? "{$context}: {$output}" : $context);
+        $output = trim($process->getErrorOutput()."\n".$process->getOutput());
+        if (stripos($output, 'Disk quota exceeded') !== false) {
+            throw new RuntimeException("{$context}: they do not fit the project's disk space or inode limit. Free some space or raise the project's limits, then restore again.");
+        }
+
+        throw new RuntimeException($output !== '' ? "{$context}: ".self::firstLines($output) : $context);
+    }
+
+    /** tar repeats its error for every file it could not write: over 1 MB on one line ended up in the task and the backup. */
+    private static function firstLines(string $output): string
+    {
+        $lines = preg_split('/\R/', $output) ?: [];
+        $shown = implode(' ', array_slice($lines, 0, self::OUTPUT_LINES));
+        $more = count($lines) > self::OUTPUT_LINES ? ' ...and '.(count($lines) - self::OUTPUT_LINES).' more line(s).' : '';
+
+        return mb_strimwidth($shown, 0, self::OUTPUT_CHARS, '...').$more;
     }
 
     /**

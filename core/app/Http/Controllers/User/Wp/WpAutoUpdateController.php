@@ -21,9 +21,10 @@ class WpAutoUpdateController extends WordPressController
         description: 'Returns core (`off`|`on`|`minor`), plugins (`off`|`on`), and themes '
             .'(`off`|`on`) auto-update settings, plus each plugin and theme\'s own status '
             .'(`enabled`|`disabled`); `on` means every one is enabled. Optional `path` selects the install. '
-            .'`core` is `off` when `WP_AUTO_UPDATE_CORE` holds a value WordPress cannot use. `blocked_by` names '
-            .'the wp-config.php constants that stop automatic updates (that unusable `WP_AUTO_UPDATE_CORE`, '
-            .'`DISALLOW_FILE_MODS` or `AUTOMATIC_UPDATER_DISABLED` set to true), empty when none.',
+            .'`core` follows WordPress\'s strict reading of `WP_AUTO_UPDATE_CORE`: `false` is `off`, `true` `on`, '
+            .'and any other value, such as the string \'false\', leaves WordPress\'s default `minor`. `blocked_by` '
+            .'names the wp-config.php constants that stop automatic updates (`DISALLOW_FILE_MODS` or '
+            .'`AUTOMATIC_UPDATER_DISABLED` with a value PHP reads as true), empty when none.',
         security: [['bearerAuth' => []]],
         tags: ['WP-CLI'],
         parameters: [
@@ -71,7 +72,7 @@ class WpAutoUpdateController extends WordPressController
                     new OA\Property(
                         property: 'blocked_by',
                         type: 'array',
-                        description: 'Constant names that stop automatic updates, in this order: WP_AUTO_UPDATE_CORE, DISALLOW_FILE_MODS, AUTOMATIC_UPDATER_DISABLED. Empty when none.',
+                        description: 'Constant names that stop automatic updates, in this order: DISALLOW_FILE_MODS, AUTOMATIC_UPDATER_DISABLED. Empty when none.',
                         items: new OA\Items(type: 'string'),
                     ),
                 ])],

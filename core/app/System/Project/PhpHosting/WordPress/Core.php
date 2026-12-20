@@ -255,10 +255,33 @@ final class Core
         if (! $this->cli->runsInContainer()) {
             $this->prettyPermalinksIfLeftPlain();
         }
+        if (! str_contains($result['stdout'], 'already installed')) {
+            $this->refuseMissingAdministrator($fields['admin_user']);
+        }
 
         return [
             'message' => trim($result['stdout']),
         ];
+    }
+
+    /**
+     * WordPress ignores its own refusal of the administrator, for a login or e-mail it does not accept, and WP-CLI
+     * still reports the install a success, with no user on the site at all. A count that cannot be read leaves the
+     * install's answer as it is.
+     */
+    private function refuseMissingAdministrator(string $login): void
+    {
+        $count = $this->cli->run(['user', 'list', '--role=administrator', '--format=count']);
+        $lines = preg_split('/\R/', trim($count['stdout'])) ?: [];
+        if ($count['exit_code'] !== 0 || trim((string) end($lines)) !== '0') {
+            return;
+        }
+
+        throw new Exception(
+            "WordPress was installed, but it created no administrator: it did not accept the login '{$login}' or its "
+            .'e-mail address. Use a login of at most 60 characters with a letter or digit, and an e-mail address of at most '
+            .'100 characters.'
+        );
     }
 
     /**

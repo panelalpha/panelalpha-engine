@@ -68,6 +68,17 @@ final class WpCli
         'language' => ['install', 'update'],
     ];
 
+    /**
+     * The commands that remove a plugin's or theme's files. Beside an update of the same item, both would report
+     * success and leave the item gone, so they wait for the upgrader lock too.
+     *
+     * @var array<string, list<string>>
+     */
+    private const REMOVE_COMMANDS = [
+        'plugin' => ['delete', 'uninstall'],
+        'theme' => ['delete'],
+    ];
+
     /** @var array<string, true> the upgrader locks this process holds, so a command run inside another does not wait for itself */
     private static array $heldUpgraderLocks = [];
 
@@ -98,9 +109,9 @@ final class WpCli
         if ($this->service !== null && ! $this->runsInContainer()) {
             throw new Exception('service applies only to WordPress in the project\'s own containers.');
         }
-        $upgrader = self::runsUpgrader($args);
+        $locked = self::runsUpgrader($args) || self::removesExtension($args);
         $args = $this->mergePath($this->withSkips($args));
-        $result = $upgrader
+        $result = $locked
             ? $this->oneUpgraderAtATime(fn (): array => $this->project()->runWpCli($args, $this->service))
             : $this->project()->runWpCli($args, $this->service);
         self::failIfHostDiskFull($result);
@@ -157,6 +168,18 @@ final class WpCli
     }
 
     /**
+     * Whether the command removes a plugin's or theme's files ({@see REMOVE_COMMANDS}).
+     *
+     * @param  list<string>  $args
+     */
+    private static function removesExtension(array $args): bool
+    {
+        $words = array_values(array_filter($args, static fn (string $arg): bool => ! str_starts_with($arg, '-')));
+
+        return in_array($words[1] ?? '', self::REMOVE_COMMANDS[$words[0] ?? ''] ?? [], true);
+    }
+
+    /**
      * One install or update at a time per project ({@see runsUpgrader()}); one still waiting after
      * {@see UPGRADER_LOCK_WAIT_SECONDS} is answered 409, never run on top of the other.
      *
@@ -209,10 +232,24 @@ final class WpCli
     {
         $result = $this->run($args);
         if (($result['exit_code'] ?? 1) !== 0) {
-            throw new Exception($this->failureMessage($result));
+            throw $this->failure($result);
         }
 
         return $result;
+    }
+
+    /**
+     * What a failed run is reported as: {@see QuotaExceeded} when the disk or inode limit stopped it, else its own output.
+     *
+     * @param  array{exit_code?: int, stdout?: string, stderr?: string}  $result
+     */
+    public function failure(array $result): Exception
+    {
+        if (QuotaExceeded::in(($result['stderr'] ?? '')."\n".($result['stdout'] ?? ''))) {
+            return new QuotaExceeded;
+        }
+
+        return new Exception($this->failureMessage($result));
     }
 
     /**

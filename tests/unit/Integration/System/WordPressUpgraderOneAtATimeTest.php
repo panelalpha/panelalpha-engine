@@ -8,6 +8,7 @@ use App\System\Project;
 use App\System\Project\FileManager;
 use App\System\Project\PhpHosting\WordPress\Exception as WordPressException;
 use App\System\Project\PhpHosting\WordPress\Plugins;
+use App\System\Project\PhpHosting\WordPress\Themes;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use Illuminate\Support\Facades\Cache;
 use Mockery;
@@ -79,6 +80,33 @@ class WordPressUpgraderOneAtATimeTest extends TestCase
         $plugins->install('akismet');
 
         $this->assertSame('refused', $second);
+    }
+
+    /** A theme deleted during its update: both answered success and the theme was gone. */
+    public function test_a_plugin_or_theme_delete_sent_while_an_update_runs_is_refused_and_not_run(): void
+    {
+        $other = Cache::lock(WpCli::upgraderLockKey('alice'), 60);
+        $this->assertTrue($other->get());
+
+        $refusals = [
+            $this->refusal(fn () => $this->themes()->delete('astra')),
+            $this->refusal(fn () => $this->plugins()->delete('akismet')),
+        ];
+
+        $other->release();
+        foreach ($refusals as $refused) {
+            $this->assertInstanceOf(WordPressException::class, $refused);
+            $this->assertSame(409, $refused->httpStatus);
+        }
+        $this->assertSame([], $this->ran);
+    }
+
+    public function test_a_delete_runs_once_the_update_has_finished(): void
+    {
+        $this->themes()->delete('astra');
+
+        $this->assertSame([['theme', 'delete', 'astra']], $this->commands());
+        $this->assertTrue(Cache::lock(WpCli::upgraderLockKey('alice'), 60)->get());
     }
 
     public function test_a_read_does_not_wait_for_a_running_install(): void
@@ -167,6 +195,16 @@ class WordPressUpgraderOneAtATimeTest extends TestCase
 
     private function plugins(): Plugins
     {
+        return new Plugins($this->cli());
+    }
+
+    private function themes(): Themes
+    {
+        return new Themes($this->cli());
+    }
+
+    private function cli(): WpCli
+    {
         $user = Mockery::mock(User::class)->makePartial();
         $user->username = 'alice';
         $project = Mockery::mock(Project::class);
@@ -186,6 +224,6 @@ class WordPressUpgraderOneAtATimeTest extends TestCase
         $domain->shouldReceive('getDocumentRoot')->andReturn('/example.test/public_html');
         $user->shouldReceive('getMainDomain')->andReturn($domain);
 
-        return new Plugins(WpCli::for($user));
+        return WpCli::for($user);
     }
 }

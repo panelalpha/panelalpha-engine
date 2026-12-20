@@ -108,6 +108,6 @@ trait RunsExtensionCommands
             // The download's own failure is the one to report.
         }
 
-        throw new Exception($this->cli->failureMessage($result));
+        throw $this->cli->failure($result);
     }
 }

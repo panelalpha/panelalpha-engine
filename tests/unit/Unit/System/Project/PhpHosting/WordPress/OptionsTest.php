@@ -308,6 +308,48 @@ class OptionsTest extends TestCase
         }
     }
 
+    /** A plugin printing ahead of the JSON hid the array, and active_plugins was replaced with a string. */
+    public function test_a_write_over_an_array_option_is_refused_when_a_plugin_prints_output(): void
+    {
+        $sequence = [];
+        $options = $this->optionsWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "H25J5-NOISE\n[\"akismet/akismet.php\"]\n", 'stderr' => ''],
+        ]);
+
+        try {
+            $options->set('active_plugins', 'x');
+            $this->fail('active_plugins was overwritten with text.');
+        } catch (WordPressException $e) {
+            $this->assertSame(422, $e->httpStatus);
+        }
+        $this->assertCount(1, $sequence, 'only the read ran, nothing was written');
+    }
+
+    public function test_a_write_over_a_text_option_still_runs_when_a_plugin_prints_output(): void
+    {
+        $sequence = [];
+        $options = $this->optionsWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "H25J5-NOISE\n\"[1,2]\"\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "Success: Updated 'x' option.\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "new\n", 'stderr' => ''],
+        ]);
+
+        $this->assertSame('new', $options->set('x', 'new')['value']);
+    }
+
+    /** Reading a value and writing it back changed it: the whitespace around it was trimmed. */
+    public function test_get_keeps_the_whitespace_of_the_stored_value(): void
+    {
+        $sequence = [];
+        $options = $this->optionsWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "  spaced value\n\n\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "\n", 'stderr' => ''],
+        ]);
+
+        $this->assertSame("  spaced value\n\n", $options->get('x')['value']);
+        $this->assertSame('', $options->get('empty')['value']);
+    }
+
     /** A text option, a number and an option that does not exist yet are written as before. */
     public function test_a_write_over_text_a_number_or_a_missing_option_is_written(): void
     {

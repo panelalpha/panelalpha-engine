@@ -115,6 +115,18 @@ class ApplicationPasswordsTest extends TestCase
         $this->assertSame('ZG1bxdxdzjTwhsY8vK8l1C65', $body['password']);
     }
 
+    /** The plugin's line came back as the password, and the real one-time secret was lost. */
+    public function test_create_returns_the_secret_after_lines_a_plugin_printed(): void
+    {
+        $captured = [];
+        $passwords = $this->passwordsWithFakeRunner(
+            $captured,
+            result: ['exit_code' => 0, 'stdout' => "NOISE-LINE\nZG1bxdxdzjTwhsY8vK8l1C65\n", 'stderr' => ''],
+        );
+
+        $this->assertSame('ZG1bxdxdzjTwhsY8vK8l1C65', $passwords->create('admin', 'myapp')['password']);
+    }
+
     public function test_create_with_app_id_passes_flag(): void
     {
         $captured = [];

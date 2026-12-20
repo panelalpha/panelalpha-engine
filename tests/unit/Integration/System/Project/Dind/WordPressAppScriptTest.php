@@ -9,7 +9,8 @@ use Symfony\Component\Process\Process;
  * The mu-plugin's users:delete always hands wp_delete_user() a reassignment,
  * the caller's or the first administrator, and refuses when there is nobody or
  * the user is the last administrator; users:add takes only a role the site has,
- * and install runs only on a site not installed yet.
+ * and install runs only on a site not installed yet, with an administrator
+ * WordPress creates.
  */
 class WordPressAppScriptTest extends TestCase
 {
@@ -147,12 +148,65 @@ class WordPressAppScriptTest extends TestCase
         $this->assertSame(['Shop', 'admin'], json_decode((string) file_get_contents($this->tmp.'/installed.json'), true));
     }
 
+    /** WordPress refused these administrators, wp_install() ignored it, and the site was installed with no user. */
+    public function test_an_install_with_an_administrator_wordpress_would_refuse_is_refused_before_it_runs(): void
+    {
+        $longEmail = str_repeat('a', 60).'@'.str_repeat('b', 60).'.'.str_repeat('c', 60).'.com';
+        foreach ([
+            'admin_user' => [str_repeat('a', 61), 'a@example.test'],
+            'admin_user ' => ['...', 'a@example.test'],
+            'admin_user  ' => ['ąę', 'a@example.test'],
+            'admin_email' => ['admin', $longEmail],
+            'admin_email ' => ['admin', 'not-an-address'],
+        ] as $field => [$user, $email]) {
+            $this->state(admins: [], users: [], installed: false);
+
+            $process = $this->runScript('install', 'https://shop.example.test', 'Shop', $user, $email, 'secret-pass');
+
+            $this->assertSame(1, $process->getExitCode(), $field);
+            $this->assertStringContainsString(trim($field), $process->getErrorOutput());
+            $this->assertFileDoesNotExist($this->tmp.'/installed.json');
+        }
+    }
+
+    public function test_an_install_that_created_no_administrator_fails(): void
+    {
+        $this->state(admins: [], users: [], installed: false, refuseAdmin: true);
+
+        $process = $this->runScript('install', 'https://shop.example.test', 'Shop', 'admin', 'a@example.test', 'secret-pass');
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('created no administrator: Sorry, that username is not allowed.', $process->getErrorOutput());
+    }
+
     private const WP_LOAD = <<<'PHP'
         <?php
         define('ABSPATH', __DIR__.'/');
         $GLOBALS['pa_state'] = json_decode((string) file_get_contents(__DIR__.'/state.json'), true) ?: [];
         function is_blog_installed(): bool { return $GLOBALS['pa_state']['installed'] ?? true; }
-        function is_wp_error($thing): bool { return false; }
+        class WP_Error
+        {
+            public function __construct(private string $message) {}
+            public function get_error_message(): string { return $this->message; }
+        }
+        function is_wp_error($thing): bool { return $thing instanceof WP_Error; }
+        function sanitize_user(string $username, bool $strict = false): string
+        {
+            $username = strip_tags($username);
+            if ($strict) {
+                $username = preg_replace('|[^a-z0-9 _.\-@]|i', '', $username);
+            }
+            return preg_replace('|\s+|', ' ', trim($username));
+        }
+        function sanitize_title(string $title): string
+        {
+            $title = preg_replace('/[^a-z0-9 _-]/', '', strtolower($title));
+            return trim(preg_replace('|-+|', '-', preg_replace('/\s+/', '-', $title)), '-');
+        }
+        function is_email(string $email)
+        {
+            return filter_var($email, FILTER_VALIDATE_EMAIL) !== false ? $email : false;
+        }
         function pa_user(int $id): object
         {
             $caps = $GLOBALS['pa_state']['caps'][$id] ?? [];
@@ -211,7 +265,11 @@ class WordPressAppScriptTest extends TestCase
         function wp_install(string $title, string $user, string $email, bool $public, string $deprecated = '', string $password = ''): array
         {
             file_put_contents(dirname(__DIR__, 2).'/installed.json', json_encode([$title, $user]));
-            return [];
+            if ($GLOBALS['pa_state']['refuse_admin'] ?? false) {
+                return ['user_id' => new WP_Error('Sorry, that username is not allowed.')];
+            }
+            $GLOBALS['pa_state']['users'][] = 1;
+            return ['user_id' => 1];
         }
         PHP;
 
@@ -220,13 +278,13 @@ class WordPressAppScriptTest extends TestCase
      * @param  list<int>  $users
      * @param  list<int>  $caseVariants  users whose capability key is "Administrator", which is no role
      */
-    private function state(array $admins, array $users, array $caseVariants = [], bool $installed = true): void
+    private function state(array $admins, array $users, array $caseVariants = [], bool $installed = true, bool $refuseAdmin = false): void
     {
         $caps = [];
         foreach ($users as $id) {
             $caps[$id] = [in_array($id, $admins, true) ? 'administrator' : (in_array($id, $caseVariants, true) ? 'Administrator' : 'subscriber')];
         }
-        file_put_contents($this->tmp.'/state.json', json_encode(['users' => $users, 'caps' => $caps, 'installed' => $installed]));
+        file_put_contents($this->tmp.'/state.json', json_encode(['users' => $users, 'caps' => $caps, 'installed' => $installed, 'refuse_admin' => $refuseAdmin]));
     }
 
     /** @return array{int, int|null} */

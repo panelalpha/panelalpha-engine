@@ -4,7 +4,8 @@ namespace App\System\Project\PhpHosting\WordPress;
 
 /**
  * Decodes WP-CLI `--format=json` output. A PHP warning, notice or deprecation printed ahead of the JSON (exit code
- * still 0) is dropped before a second attempt; anything else that is not JSON is still an error.
+ * still 0) is dropped before a second attempt, and so are lines a plugin prints when it loads; output with no JSON
+ * document at its end is still an error.
  */
 final class JsonOutput
 {
@@ -53,11 +54,37 @@ final class JsonOutput
             static fn (string $line): bool => trim($line) !== '' && preg_match(self::NOISE, trim($line)) !== 1,
         );
         $decoded = json_decode(implode("\n", $kept), true);
-        if (! is_array($decoded)) {
+        if (is_array($decoded)) {
+            return $decoded;
+        }
+        $decoded = self::trailingDocument(array_values($kept));
+        if ($decoded === null) {
             throw new Exception('WP-CLI returned invalid JSON.', 500);
         }
 
         return $decoded;
+    }
+
+    /**
+     * WP-CLI prints the command's JSON last, after anything a plugin echoed while WordPress loaded, so the document is
+     * the longest run of final lines that decodes to an array.
+     *
+     * @param  list<string>  $lines
+     * @return array<mixed>|null
+     */
+    private static function trailingDocument(array $lines): ?array
+    {
+        foreach ($lines as $start => $line) {
+            if (! in_array(ltrim($line)[0] ?? '', ['[', '{'], true)) {
+                continue;
+            }
+            $decoded = json_decode(implode("\n", array_slice($lines, $start)), true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+
+        return null;
     }
 
     /**

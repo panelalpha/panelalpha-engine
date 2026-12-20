@@ -7,7 +7,9 @@ use App\Exceptions\ProjectBusyException;
 use App\Http\Controllers\Controller;
 use App\Lib\Project\WordPressChangeLock;
 use App\System;
+use App\System\Project\FileManager;
 use App\System\Project\PhpHosting\WordPress\Exception as WordPressException;
+use App\System\Project\PhpHosting\WordPress\QuotaExceeded;
 use App\System\Project\PhpHosting\WordPress\WordPress;
 use App\System\Project\PhpHosting\WordPress\WpCliRunFailure;
 use Illuminate\Foundation\Http\FormRequest;
@@ -44,6 +46,8 @@ abstract class WordPressController extends Controller
 
         try {
             return new JsonResponse(['data' => $call($wordpress, $validated)]);
+        } catch (QuotaExceeded $e) {
+            throw ProblemException::one($this->failureField(), FileManager::QUOTA_EXCEEDED, $e->getMessage());
         } catch (WordPressException $e) {
             abort(new JsonResponse(['message' => $e->getMessage()], $e->httpStatus));
         } catch (ProblemException $e) {

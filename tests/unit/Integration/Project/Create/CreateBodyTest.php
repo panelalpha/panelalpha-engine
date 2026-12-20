@@ -104,6 +104,27 @@ class CreateBodyTest extends TestCase
         $this->assertSame('source_admin_email_invalid', $this->wordpressProblems(['email' => 'nope'])[0]['code']);
     }
 
+    /** WordPress creates no administrator for these, and the project still came up as installed. */
+    public function test_wordpress_admin_user_needs_a_letter_or_digit(): void
+    {
+        foreach (['...', '-', '@ .', '_ _'] as $user) {
+            $this->assertSame('source_admin_user_invalid', $this->wordpressProblems(['user' => $user])[0]['code'] ?? null, $user);
+        }
+        $this->assertSame([], $this->wordpressProblems(['user' => '.a.']));
+        $this->assertSame([], $this->wordpressProblems(['user' => '7']));
+    }
+
+    /** wp_users.user_email holds 100 characters; a longer, valid address left the site with no administrator. */
+    public function test_wordpress_admin_email_is_at_most_100_characters(): void
+    {
+        $long = str_repeat('a', 60).'@'.str_repeat('b', 60).'.'.str_repeat('c', 60).'.com';
+        $edge = str_repeat('a', 64).'@'.str_repeat('b', 31).'.com';
+
+        $this->assertSame(100, strlen($edge));
+        $this->assertSame('source_admin_email_invalid', $this->wordpressProblems(['email' => $long])[0]['code'] ?? null);
+        $this->assertSame([], $this->wordpressProblems(['email' => $edge]));
+    }
+
     /** @return array<string, mixed> */
     private function wordpress(): array
     {

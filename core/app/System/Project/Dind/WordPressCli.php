@@ -4,6 +4,7 @@ namespace App\System\Project\Dind;
 
 use App\System\Project\Dind as DindProject;
 use App\System\Project\PhpHosting\PhpRuntime;
+use App\System\Project\PhpHosting\WordPress\ConfigWriteGuard;
 use App\System\Project\PhpHosting\WordPress\DatabaseClientMissing;
 use App\System\Project\PhpHosting\WordPress\MustUsePlugin;
 use App\System\Project\PhpHosting\WordPress\WordPressNotFound;
@@ -279,7 +280,7 @@ class WordPressCli
             'sh', '-c', self::BOUNDED, 'sh', (string) $seconds,
             'php', '-d', 'memory_limit='.self::MEMORY_LIMIT, ...WpCli::PHP_FLAGS, self::CONTAINER_PHAR, '--path='.$path,
             '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::webserverContext($this->dind->userModel()),
-            '--exec='.WpCli::ownDeprecationsDropped(self::CONTAINER_PHAR), ...$allowRoot, ...$rest,
+            '--exec='.WpCli::ownDeprecationsDropped(self::CONTAINER_PHAR), ...ConfigWriteGuard::execFor($rest), ...$allowRoot, ...$rest,
         ], $owner, $path, self::ENVIRONMENT, self::TIMEOUT_SECONDS);
         $result = ['stdout' => $result['stdout'], 'stderr' => $result['stderr'], 'exit_code' => $result['exit_code']];
         if (PhpRuntime::timedOut($result['exit_code'], hrtime(true) - $startedAt, $seconds)) {

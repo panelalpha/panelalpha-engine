@@ -8,6 +8,7 @@ use App\System\Project;
 use App\System\Project\FileManager;
 use App\System\Project\PhpHosting\WordPress\Exception as WordPressException;
 use App\System\Project\PhpHosting\WordPress\Plugins;
+use App\System\Project\PhpHosting\WordPress\QuotaExceeded;
 use App\System\Project\PhpHosting\WordPress\Themes;
 use App\System\Project\PhpHosting\WordPress\WpCli;
 use Mockery;
@@ -15,8 +16,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * A plugin or theme install or update from wordpress.org that fails, such as one the disk or inode quota cut short,
- * empties WP-CLI's package cache, so a truncated archive in it does not fail every later install of the slug. The
- * failure is reported with WP-CLI's own reason.
+ * empties WP-CLI's package cache, so a truncated archive in it does not fail every later install of the slug. A
+ * failure the quota caused is reported as the project's limit, not in WP-CLI's words.
  */
 class ExtensionDownloadCacheTest extends TestCase
 {
@@ -33,7 +34,7 @@ class ExtensionDownloadCacheTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_a_failed_plugin_install_empties_the_cache_and_keeps_its_reason(): void
+    public function test_a_failed_plugin_install_empties_the_cache_and_names_the_limit(): void
     {
         $this->assertFailure(fn () => $this->plugins(1)->install('akismet'));
 
@@ -79,7 +80,8 @@ class ExtensionDownloadCacheTest extends TestCase
             $change();
             $this->fail('the failed WP-CLI change must throw');
         } catch (WordPressException $e) {
-            $this->assertSame(self::QUOTA, $e->getMessage());
+            $this->assertInstanceOf(QuotaExceeded::class, $e);
+            $this->assertSame(QuotaExceeded::MESSAGE, $e->getMessage());
             $this->assertSame(422, $e->httpStatus);
         }
     }
