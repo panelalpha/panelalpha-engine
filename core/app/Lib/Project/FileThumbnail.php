@@ -126,10 +126,10 @@ final class FileThumbnail
     }
 
     /**
-     * The stat of the opened file, refused when too large, or null when it is no regular file.
+     * What identifies this version of the opened file, refused when too large, or null when it is no regular file.
      *
      * @param  resource  $handle
-     * @return array<string, int>|null
+     * @return array{dev: int, ino: int, mtime: int, ctime: int, size: int}|null
      */
     private static function regularFileStat($handle): ?array
     {
@@ -139,7 +139,13 @@ final class FileThumbnail
         }
         self::assertSourceSize((int) $stat['size']);
 
-        return $stat;
+        return [
+            'dev' => $stat['dev'],
+            'ino' => $stat['ino'],
+            'mtime' => $stat['mtime'],
+            'ctime' => $stat['ctime'],
+            'size' => $stat['size'],
+        ];
     }
 
     /**

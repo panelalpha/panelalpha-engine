@@ -103,7 +103,7 @@ final class RelayHost implements ValidationRule
             }
             $values[] = match (true) {
                 $m[1] !== '' => strlen(ltrim($m[1], '0')) > 8 ? PHP_INT_MAX : (int) hexdec($m[1]),
-                ($m[2] ?? '') !== '' => strlen(ltrim($m[2], '0')) > 11 ? PHP_INT_MAX : (int) octdec($m[2]),
+                $m[2] !== '' => strlen(ltrim($m[2], '0')) > 11 ? PHP_INT_MAX : (int) octdec($m[2]),
                 default => strlen($m[3]) > 10 ? PHP_INT_MAX : (int) $m[3],
             };
         }
