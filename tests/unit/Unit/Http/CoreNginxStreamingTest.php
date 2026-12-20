@@ -3,6 +3,7 @@
 namespace Tests\Unit\Http;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\CoreNginxConfig;
 
 /**
  * :2011 proxies to the :80 server, which hides X-Accel-Buffering unless told
@@ -12,12 +13,12 @@ class CoreNginxStreamingTest extends TestCase
 {
     private function config(): string
     {
-        $path = __DIR__ . '/../../../../config/core/nginx.conf';
-        if (!is_file($path)) {
+        $conf = CoreNginxConfig::text();
+        if ($conf === null) {
             $this->markTestSkipped('config/core/nginx.conf is not beside core/ here');
         }
 
-        return (string) file_get_contents($path);
+        return $conf;
     }
 
     public function test_the_php_location_hands_the_buffering_choice_on_to_the_api_port(): void
@@ -32,7 +33,7 @@ class CoreNginxStreamingTest extends TestCase
     public function test_the_api_port_does_not_pass_the_header_on_to_its_client(): void
     {
         $conf = $this->config();
-        $api = substr($conf, (int) strpos($conf, 'listen 2011 ssl;'));
+        $api = substr($conf, (int) strpos($conf, 'listen 2011 ssl default_server;'));
 
         $this->assertStringNotContainsString('proxy_pass_header X-Accel-Buffering;', $api);
     }

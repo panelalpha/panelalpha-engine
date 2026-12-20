@@ -8,6 +8,7 @@ use App\Lib\Deploy\Compose\ComposeHarden;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\Detect\PlaceholderPage;
+use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\Probes\ProcfileWebProbe;
 use App\Lib\Deploy\Sidecar\EnvSidecars;
@@ -15,6 +16,7 @@ use App\Lib\Deploy\Workload\WorkerCompose;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Project\ApiAccess;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
+use App\Lib\Ssl\LocalApiCertificate;
 use App\System\Project\Dind as DindProject;
 
 /**
@@ -201,7 +203,8 @@ class ComposeWriter
 
     /**
      * Point the generated run file's `environment:` at the engine's API address, token and CA, or take them out
-     * when the project is not allowed. A repository's own file reads `.env.panelalpha`, already refreshed.
+     * when the project is not allowed. A repository's own file reads `.env.panelalpha`, already refreshed. Either
+     * way, every service that may call the API gets the engine's internal name pinned when the address is that name.
      *
      * @param  array<string, string>  $values
      * @param  ?string  $path  a run file other than the project's own
@@ -217,25 +220,168 @@ class ComposeWriter
         $fs->assertNotSymlink($path);
         $raw = (string) $fs->fileGetContents($path);
         $compose = ComposeYaml::parse($raw);
-        if ($compose === null || ! self::isEngineGenerated($compose)) {
+        if ($compose === null || ! is_array($compose['services'] ?? null)) {
             return false;
         }
+        $hostEntry = $this->hostEntryFor($values);
+        $changed = self::isEngineGenerated($compose)
+            ? $this->withGeneratedApiAccess($compose, $values, $hostEntry)
+            : self::withEngineHostOnEvery($compose, $hostEntry);
+        if ($changed === null || $changed === $compose) {
+            return false;
+        }
+        $this->writeRunFile($path, ComposeYaml::dump($changed, $raw, 6, 2), $this->project->userModel()->getChownString());
+
+        return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $compose
+     * @param  array<string, string>  $values
+     * @return ?array<string, mixed> null when the app service cannot take them
+     */
+    private function withGeneratedApiAccess(array $compose, array $values, ?string $hostEntry): ?array
+    {
         $service = $compose['services'][GeneratedCompose::APP_SERVICE] ?? null;
         if (! is_array($service)) {
-            return false;
+            return null;
         }
         $environment = $service['environment'] ?? [];
         if (! is_array($environment) || self::isListStyleEnvironment($environment)) {
-            return false;
+            return null;
         }
-        $merged = self::withApiAccessEnv($environment, $values);
-        if ($merged === null) {
-            return false;
-        }
-        $compose['services'][GeneratedCompose::APP_SERVICE]['environment'] = $merged;
-        $this->writeRunFile($path, ComposeYaml::dump($compose, $raw, 6, 2), $this->project->userModel()->getChownString());
+        $service['environment'] = self::withApiAccessEnv($environment, $values) ?? $environment;
+        $compose['services'][GeneratedCompose::APP_SERVICE] = self::withEngineHost($service, $hostEntry);
 
-        return true;
+        return $compose;
+    }
+
+    /** @param  array<string, string>  $values */
+    private function hostEntryFor(array $values): ?string
+    {
+        $host = parse_url((string) ($values[ApiAccess::ENV_URL] ?? ''), PHP_URL_HOST);
+
+        return $host === LocalApiCertificate::NAME
+            ? LocalApiCertificate::hostEntryFor($this->project->system(), $this->project->username())
+            : null;
+    }
+
+    /**
+     * $compose with {@see withEngineHost()} on every service: a repository's own file may call the API from any.
+     *
+     * @param  array<string, mixed>  $compose
+     * @return array<string, mixed>
+     */
+    public static function withEngineHostOnEvery(array $compose, ?string $hostEntry): array
+    {
+        foreach ($compose['services'] ?? [] as $name => $service) {
+            if (is_array($service)) {
+                $compose['services'][$name] = self::withEngineHost($service, $hostEntry);
+            }
+        }
+
+        return $compose;
+    }
+
+    /**
+     * $service with the engine's internal name pinned to $hostEntry's address in `extra_hosts`, or that pin taken out
+     * when $hostEntry is null; every other entry kept as written.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    public static function withEngineHost(array $service, ?string $hostEntry): array
+    {
+        $hosts = $service['extra_hosts'] ?? [];
+        if (is_array($hosts) && ! array_is_list($hosts)) {
+            unset($hosts[LocalApiCertificate::NAME]);
+            if ($hostEntry !== null) {
+                $hosts[LocalApiCertificate::NAME] = substr($hostEntry, strlen(LocalApiCertificate::NAME) + 1);
+            }
+        } else {
+            $hosts = array_values(array_filter(
+                is_array($hosts) ? $hosts : [],
+                static fn (mixed $entry): bool => ! LocalApiCertificate::isHostEntry($entry)
+            ));
+            if ($hostEntry !== null) {
+                $hosts[] = $hostEntry;
+            }
+        }
+        unset($service['extra_hosts']);
+
+        return $hosts === [] ? $service : $service + ['extra_hosts' => $hosts];
+    }
+
+    /** The engine's internal name as the run file pins it, `name:address`; null when no service does. */
+    public function engineHostEntry(): ?string
+    {
+        $compose = $this->runFile();
+        foreach (is_array($compose['services'] ?? null) ? $compose['services'] : [] as $service) {
+            $hosts = is_array($service) ? ($service['extra_hosts'] ?? null) : null;
+            if (! is_array($hosts)) {
+                continue;
+            }
+            if (! array_is_list($hosts) && is_string($hosts[LocalApiCertificate::NAME] ?? null)) {
+                return LocalApiCertificate::NAME.':'.$hosts[LocalApiCertificate::NAME];
+            }
+            foreach ($hosts as $entry) {
+                if (LocalApiCertificate::isHostEntry($entry)) {
+                    return $entry;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** @return ?array<string, mixed> */
+    private function runFile(): ?array
+    {
+        $path = $this->project->userAppComposeFilePath();
+        $fs = $this->project->system()->filesystem();
+
+        return $fs->fileExists($path) ? ComposeYaml::parse((string) $fs->fileGetContents($path)) : null;
+    }
+
+    /**
+     * The Engine API address, token and CA the app holds now: the generated run file's app service, as
+     * {@see mergeApiAccessEnv()} wrote them, or a repository's own file's `.env.panelalpha`. Null when there is no
+     * run file to read.
+     *
+     * @return null|array<string, string>
+     */
+    public function apiAccessEnv(): ?array
+    {
+        $compose = $this->runFile();
+        if ($compose === null) {
+            return null;
+        }
+        if (! self::isEngineGenerated($compose)) {
+            return $this->envOverridesApiAccess();
+        }
+        $environment = $compose['services'][GeneratedCompose::APP_SERVICE]['environment'] ?? null;
+        if (! is_array($environment) || self::isListStyleEnvironment($environment)) {
+            return null;
+        }
+
+        $held = [];
+        foreach (ApiAccess::ENV_KEYS as $key) {
+            if (is_scalar($environment[$key] ?? null)) {
+                $held[$key] = str_replace('$$', '$', (string) $environment[$key]);
+            }
+        }
+
+        return $held;
+    }
+
+    /** @return array<string, string> */
+    private function envOverridesApiAccess(): array
+    {
+        $path = dirname($this->project->userAppComposeFilePath()).'/'.EngineArtifacts::ENV_OVERRIDES;
+        $fs = $this->project->system()->filesystem();
+        $vars = $fs->fileExists($path) ? EnvFile::variables((string) $fs->fileGetContents($path)) : [];
+
+        return array_intersect_key($vars, array_flip(ApiAccess::ENV_KEYS));
     }
 
     /**

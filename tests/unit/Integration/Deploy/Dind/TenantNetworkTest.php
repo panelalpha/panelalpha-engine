@@ -44,6 +44,7 @@ class TenantNetworkTest extends TestCase
 
         $this->assertSame(TestNetwork::add($network, 2), TenantNetwork::sitesDbAddressFor((string) $json));
         $this->assertSame(TestNetwork::add($network, 8), TenantNetwork::sitesPgsqlAddressFor((string) $json));
+        $this->assertSame(TestNetwork::add($network, 1), TenantNetwork::gatewayAddressFor((string) $json));
     }
 
     public function test_an_account_still_on_the_old_network_gets_no_tenant_address(): void
@@ -53,6 +54,7 @@ class TenantNetworkTest extends TestCase
         ]);
 
         $this->assertNull(TenantNetwork::sitesDbAddressFor((string) $json));
+        $this->assertNull(TenantNetwork::gatewayAddressFor((string) $json));
         $this->assertNull(TenantNetwork::sitesDbAddressFor(''));
         $this->assertNull(TenantNetwork::sitesDbAddressFor('null'));
         $this->assertNull(TenantNetwork::sitesDbAddressFor((string) json_encode([

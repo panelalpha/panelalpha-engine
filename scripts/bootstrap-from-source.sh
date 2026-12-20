@@ -578,6 +578,9 @@ update_core_state() {
     step "Escaping the projects' MySQL database grants"
     core_artisan mysql:grants:repair || warn "Some MySQL database grants may still match other projects' databases; 'pae mysql:grants:repair' retries"
 
+    step "Moving projects allowed to use the Engine API to its local address"
+    core_artisan system:api-access:refresh || warn "Projects allowed to use the Engine API may still use its public address; 'pae system:api-access:refresh' retries"
+
     step "Putting stored CPU limits on the accounts"
     core_artisan project:cpu-limit:apply --all || warn "Some accounts take their CPU limit only when their container is next recreated"
 

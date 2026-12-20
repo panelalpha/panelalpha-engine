@@ -13,6 +13,7 @@ use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Project\ApiAccess;
+use App\Lib\Ssl\LocalApiCertificate;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\Dind\Strategy\AppConfigBootstrap;
@@ -146,8 +147,8 @@ class DeployStrategy
     }
 
     /**
-     * Pin the engine's database hosts whenever the app's env names one (a hand-set `DB_HOST`, say):
-     * the nested Docker resolves none of the engine's names.
+     * Pin the engine's database hosts, and its internal API name, whenever the app's env names one (a hand-set
+     * `DB_HOST`, say): the nested Docker resolves none of the engine's names.
      *
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
@@ -160,10 +161,16 @@ class DeployStrategy
             fn (): array => AppDatabase::extraHosts($this->dind)
         );
 
-        return $this->withHostPinned(
+        $decision = $this->withHostPinned(
             $decision,
             $this->engineHostname(Pgsql::hostname(...)),
             fn (): array => PgsqlHostPin::extraHosts($this->dind)
+        );
+
+        return $this->withHostPinned(
+            $decision,
+            LocalApiCertificate::NAME,
+            fn (): array => array_filter([LocalApiCertificate::hostEntryFor($this->dind->system(), $this->dind->username())])
         );
     }
 

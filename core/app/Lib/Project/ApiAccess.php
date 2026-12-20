@@ -8,12 +8,14 @@ use App\Jobs\ApplyEnvVars;
 use App\Lib\Ssl\CertificateFacts;
 use App\Lib\Ssl\CertificateStatus;
 use App\Lib\Ssl\EngineCertificate;
+use App\Lib\Ssl\LocalApiCertificate;
 use App\Models\Admin;
 use App\Models\PersonalAccessToken;
 use App\Models\Setting;
 use App\Models\Task;
 use App\Models\User;
 use App\System;
+use App\System\Project\Dind;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -41,7 +43,14 @@ class ApiAccess
     public const ENV_CA = 'PANELALPHA_ENGINE_CA';
 
     /** @var list<string> */
-    public const ENV_KEYS = [self::ENV_URL, self::ENV_TOKEN, self::ENV_CA];
+    /**
+     * The engine's public API address, as everything outside this server reaches it, beside {@see ENV_URL}, which for a
+     * project on this server is the internal name: what an application shows as the server's address or compares a
+     * user-given host with.
+     */
+    public const ENV_PUBLIC_URL = 'PANELALPHA_ENGINE_PUBLIC_URL';
+
+    public const ENV_KEYS = [self::ENV_URL, self::ENV_TOKEN, self::ENV_CA, self::ENV_PUBLIC_URL];
 
     public const SCOPE_INVALID = 'api_access_scope_invalid';
 
@@ -300,6 +309,12 @@ class ApiAccess
         }
 
         $url = $this->apiUrl();
+        $public = $url === null ? [] : [self::ENV_PUBLIC_URL => $url];
+        $local = $this->localEndpoint($user);
+        if ($local !== null) {
+            return [self::ENV_URL => $local['url'], self::ENV_TOKEN => $token, self::ENV_CA => $local['ca']] + $public;
+        }
+
         $env = $url === null ? [] : [self::ENV_URL => $url];
         $env[self::ENV_TOKEN] = $token;
 
@@ -308,7 +323,93 @@ class ApiAccess
             $env[self::ENV_CA] = $ca;
         }
 
-        return $env;
+        return $env + $public;
+    }
+
+    /**
+     * The projects whose application holds another address or CA than {@see envFor()} gives now: each gets an apply,
+     * with the token it already has. A project that runs no application yet is left to its first deploy.
+     *
+     * @return array<string, int> the apply task of each project, by name
+     */
+    public function refresh(): array
+    {
+        $stale = [];
+        foreach ($this->entries() as $entry) {
+            $user = User::findByUsername((string) $entry['project']);
+            if ($user !== null && $this->deliversOtherAddress($user)) {
+                $stale[$user->username] = $user;
+            }
+        }
+        if ($stale === []) {
+            return [];
+        }
+
+        $this->firewall()->apply(self::allowedProjects($this->entries()), array_keys($stale));
+
+        return array_map(fn (User $user): int => (int) $this->queueApply($user), $stale);
+    }
+
+    /**
+     * The compose `extra_hosts` entry that makes {@see envFor()}'s address resolve in the project's application; null
+     * when the project is not allowed or is given the public address.
+     */
+    public function hostEntryFor(User $user): ?string
+    {
+        return $this->entryOf($user->username) === null ? null : ($this->localEndpoint($user)['host'] ?? null);
+    }
+
+    private function deliversOtherAddress(User $user): bool
+    {
+        $held = $this->heldEnv($user);
+        if ($held === null) {
+            return false;
+        }
+
+        $wanted = $this->envFor($user);
+        foreach ([self::ENV_URL, self::ENV_CA, self::ENV_PUBLIC_URL] as $key) {
+            if (($held[$key] ?? null) !== ($wanted[$key] ?? null)) {
+                return true;
+            }
+        }
+
+        return $this->heldHostEntry($user) !== $this->hostEntryFor($user);
+    }
+
+    /**
+     * What the project's application holds now; null when it runs none the engine generated. A seam, so a test can
+     * choose.
+     *
+     * @return null|array<string, string>
+     */
+    protected function heldEnv(User $user): ?array
+    {
+        $runtime = $user->project($this->system())->runtime();
+
+        return $runtime instanceof Dind ? $runtime->composeWriter()->apiAccessEnv() : null;
+    }
+
+    /** The engine's internal name as the project's run file pins it. A seam, so a test can choose. */
+    protected function heldHostEntry(User $user): ?string
+    {
+        $runtime = $user->project($this->system())->runtime();
+
+        return $runtime instanceof Dind ? $runtime->composeWriter()->engineHostEntry() : null;
+    }
+
+    /**
+     * Where the project reaches the API by the engine's internal name, the CA it pins and the `extra_hosts` entry that
+     * resolves the name; null keeps the public address: no internal certificate, or the account is not on the tenant
+     * network. A seam, so a test can choose.
+     *
+     * @return null|array{url: string, ca: string, host: string}
+     */
+    protected function localEndpoint(User $user): ?array
+    {
+        $endpoint = (new LocalApiCertificate($this->system()))->endpoint();
+        $host = $endpoint === null ? null : LocalApiCertificate::hostEntryFor($this->system(), $user->username);
+
+        return $host === null ? null : $endpoint + ['host' => $host];
     }
 
     /**

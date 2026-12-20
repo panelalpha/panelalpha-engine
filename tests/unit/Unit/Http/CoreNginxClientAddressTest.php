@@ -3,6 +3,7 @@
 namespace Tests\Unit\Http;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\CoreNginxConfig;
 use Tests\Support\TestNetwork;
 
 /**
@@ -15,6 +16,14 @@ class CoreNginxClientAddressTest extends TestCase
 {
     private function file(string $relative): string
     {
+        if ($relative === 'config/core/nginx.conf') {
+            $conf = CoreNginxConfig::text();
+            if ($conf === null) {
+                $this->markTestSkipped("$relative is not beside core/ here");
+            }
+
+            return $conf;
+        }
         $path = __DIR__ . '/../../../../' . $relative;
         if (!is_file($path)) {
             $this->markTestSkipped("$relative is not beside core/ here");
@@ -60,7 +69,7 @@ class CoreNginxClientAddressTest extends TestCase
     public function test_the_api_port_keeps_its_peer_and_starts_the_chain(): void
     {
         $conf = $this->directives($this->file('config/core/nginx.conf'));
-        $api = $this->server($conf, 'listen 2011 ssl;');
+        $api = $this->server($conf, 'listen 2011 ssl default_server;');
 
         // No realip here: $remote_addr on :2011 is whoever connected.
         $this->assertStringNotContainsString('set_real_ip_from', $api);
@@ -72,7 +81,7 @@ class CoreNginxClientAddressTest extends TestCase
 
     public function test_the_api_port_refuses_the_phpmyadmin_credentials_route(): void
     {
-        $api = $this->server($this->directives($this->file('config/core/nginx.conf')), 'listen 2011 ssl;');
+        $api = $this->server($this->directives($this->file('config/core/nginx.conf')), 'listen 2011 ssl default_server;');
 
         $this->assertMatchesRegularExpression(
             '#location ~\* \^\(/index\\\\\.php\)\?/api/mysql/phpmyadmin-sso-token \{\s*default_type application/json;\s*return 404 #',
@@ -94,7 +103,7 @@ class CoreNginxClientAddressTest extends TestCase
      */
     public function test_the_api_port_refuses_the_internal_site_password_routes(): void
     {
-        $api = $this->server($this->directives($this->file('config/core/nginx.conf')), 'listen 2011 ssl;');
+        $api = $this->server($this->directives($this->file('config/core/nginx.conf')), 'listen 2011 ssl default_server;');
 
         $this->assertMatchesRegularExpression(
             '#location ~ \^\(/index\\\\\.php\)\?/api/internal/ \{\s*default_type application/json;\s*return 404 #',

@@ -28,6 +28,9 @@ final class TenantNetwork
         '192.0.0.0/24', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4',
     ];
 
+    /** The gateway's host number in the subnet: the host itself, as an account reaches it. */
+    private const GATEWAY_HOST = 1;
+
     /** sites-db's host number in the subnet; docker-compose.yml pins `<prefix>.0.2`. */
     private const SITES_DB_HOST = 2;
 
@@ -80,6 +83,12 @@ final class TenantNetwork
     public static function sitesDbAddressFor(string $networksJson): ?string
     {
         return self::pinnedAddressFor($networksJson, self::SITES_DB_HOST);
+    }
+
+    /** {@see sitesDbAddressFor()}, for the host itself. */
+    public static function gatewayAddressFor(string $networksJson): ?string
+    {
+        return self::pinnedAddressFor($networksJson, self::GATEWAY_HOST);
     }
 
     /** {@see sitesDbAddressFor()}, for sites-pgsql. */

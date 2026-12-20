@@ -3914,6 +3914,7 @@ move_projects_off_core_network() {
 # carry the directives, and the PHP handlers whose files changed are restarted so they read them now. Each account's
 # stored CPU limit goes on its compose file and container, live. The config mounts apply on each container's next
 # recreate; no site restarts. Stored NAT maps for docker0 and the engine's bridges go, whether or not NAT is rebuilt.
+# Projects allowed to use the Engine API move to its local address, keeping their tokens; only those restart.
 refresh_project_configuration() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan mysql:users:cap-connections ||
         echo_warning "Some MySQL users may still open connections without limit; 'pae mysql:users:cap-connections' retries"
@@ -3928,6 +3929,8 @@ refresh_project_configuration() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:config-mounts:restrict --all ||
         echo_warning "Could not make the config mounts of every PHP hosting project read-only; 'pae projects:config-mounts:restrict --all' retries"
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:nat:prune || true
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:api-access:refresh ||
+        echo_warning "Projects allowed to use the Engine API may still use its public address; 'pae system:api-access:refresh' retries"
 }
 
 install_panelalpha_engine() {

@@ -6,6 +6,7 @@ use App\Exceptions\ProblemException;
 use App\Jobs\ApplyEnvVars;
 use App\Lib\Project\ApiAccess;
 use App\Lib\Project\ApiAccessFirewall;
+use App\Lib\Ssl\LocalApiCertificate;
 use App\Models\Admin;
 use App\Models\PersonalAccessToken;
 use App\Models\Setting;
@@ -80,6 +81,12 @@ FcVCDQ49plxTTZFNyD2BkMwXgMWW3sKMEzRIyz0uXOSO0ke7Oa3vOvDYFFzkg5NZ
 QrLsaYNC5YBfKkIapA==
 -----END CERTIFICATE-----
 PEM;
+
+    private const LOCAL = [
+        'url' => 'https://'.LocalApiCertificate::NAME.':2011/api',
+        'ca' => 'internal CA',
+        'host' => LocalApiCertificate::NAME.':'.TestNetwork::PRIVATE_10,
+    ];
 
     /** A container project: only one of those can be handed the API address and token. */
     private const CONTAINER_DETAILS = ['template' => 'dind', 'UID' => 1000, 'GID' => 1000];
@@ -343,6 +350,19 @@ PEM;
         $env = $access->envFor($this->user('alice'));
 
         $this->assertSame('https://engine.example.test:2011/api', $env[ApiAccess::ENV_URL]);
+        $this->assertSame($env[ApiAccess::ENV_URL], $env[ApiAccess::ENV_PUBLIC_URL]);
+    }
+
+    public function test_a_new_engine_name_reaches_a_project_on_the_internal_address_as_its_public_one(): void
+    {
+        $setup = $this->access(self::SELF_SIGNED_CERT, self::LOCAL);
+        $setup->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+        $held = $setup->envFor($this->user('alice'));
+
+        Setting::set('cert_domain', 'engine.example.test');
+        $refreshed = $this->access(self::SELF_SIGNED_CERT, self::LOCAL, ['alice' => $held], ['alice' => self::LOCAL['host']])->refresh();
+
+        $this->assertSame(['alice'], array_keys($refreshed));
     }
 
     /** A name recorded with --domain whose certificate was never issued: the engine's own address still answers TLS. */
@@ -402,6 +422,83 @@ PEM;
 
         $this->assertArrayNotHasKey(ApiAccess::ENV_CA, $env);
         $this->assertArrayHasKey(ApiAccess::ENV_URL, $env);
+    }
+
+    public function test_a_project_on_this_host_gets_the_local_address_with_the_internal_ca_pinned(): void
+    {
+        Setting::set('cert_domain', '203-0-113-7.panelalpha.direct');
+        $access = $this->access(self::CA_SIGNED_CERT, self::LOCAL);
+        $access->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+
+        $env = $access->envFor($this->user('alice'));
+
+        $this->assertSame(self::LOCAL['url'], $env[ApiAccess::ENV_URL]);
+        $this->assertSame('internal CA', $env[ApiAccess::ENV_CA]);
+        $this->assertSame('https://203-0-113-7.panelalpha.direct:2011/api', $env[ApiAccess::ENV_PUBLIC_URL]);
+        $this->assertArrayHasKey(ApiAccess::ENV_TOKEN, $env);
+    }
+
+    public function test_a_new_public_certificate_or_name_leaves_the_local_address_as_it_was(): void
+    {
+        $before = $this->access(self::SELF_SIGNED_CERT, self::LOCAL);
+        $before->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+        $first = $before->envFor($this->user('alice'));
+
+        Setting::set('cert_domain', 'engine.example.test');
+        $after = $this->access(self::CA_SIGNED_CERT, self::LOCAL)->envFor($this->user('alice'));
+
+        $this->assertSame($first, $after);
+    }
+
+    public function test_a_refresh_queues_an_apply_only_for_a_project_holding_another_address(): void
+    {
+        $setup = $this->access(self::SELF_SIGNED_CERT);
+        $alice = $setup->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+        $setup->allow($this->user('bob'), ApiAccess::SCOPE_SELF, false);
+        $bobHeld = $setup->envFor($this->user('bob'));
+        $bobHeld[ApiAccess::ENV_URL] = self::LOCAL['url'];
+        $bobHeld[ApiAccess::ENV_CA] = 'internal CA';
+        $tasksBefore = Task::query()->count();
+
+        $tasks = $this->access(self::SELF_SIGNED_CERT, self::LOCAL, [
+            'alice' => $setup->envFor($this->user('alice')),
+            'bob' => $bobHeld,
+        ], ['bob' => self::LOCAL['host']])->refresh();
+
+        $this->assertSame(['alice'], array_keys($tasks));
+        $this->assertSame($tasksBefore + 1, Task::query()->count());
+        $this->assertSame(['alice'], $this->firewall->touched[array_key_last($this->firewall->touched)]);
+        $this->assertSame($alice['token_id'], $this->access()->entryFor($this->user('alice'))['token_id']);
+    }
+
+    public function test_a_refresh_queues_an_apply_for_a_project_whose_run_file_lacks_the_name(): void
+    {
+        $setup = $this->access(self::SELF_SIGNED_CERT, self::LOCAL);
+        $setup->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+
+        $tasks = $setup->envFor($this->user('alice'));
+        $refreshed = $this->access(self::SELF_SIGNED_CERT, self::LOCAL, ['alice' => $tasks])->refresh();
+
+        $this->assertSame(['alice'], array_keys($refreshed));
+    }
+
+    public function test_the_name_is_pinned_only_for_an_allowed_project_given_the_local_address(): void
+    {
+        $access = $this->access(self::SELF_SIGNED_CERT, self::LOCAL);
+        $this->assertNull($access->hostEntryFor($this->user('alice')));
+
+        $access->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+        $this->assertSame(self::LOCAL['host'], $access->hostEntryFor($this->user('alice')));
+        $this->assertNull($this->access(self::SELF_SIGNED_CERT)->hostEntryFor($this->user('alice')));
+    }
+
+    public function test_a_refresh_leaves_a_project_that_runs_no_application_yet(): void
+    {
+        $this->access()->allow($this->user('alice'), ApiAccess::SCOPE_SELF, false);
+        $tasksBefore = Task::query()->count();
+
+        $this->assertSame([], $this->access(null, self::LOCAL)->refresh());
+        $this->assertSame($tasksBefore, Task::query()->count());
     }
 
     public function test_the_stored_token_is_not_readable_without_the_app_key(): void
@@ -781,17 +878,42 @@ PEM;
         $this->assertArrayNotHasKey(ApiAccess::ENV_CA, $env);
     }
 
-    private function access(?string $servedCertificate = null): ApiAccess
+    /**
+     * @param  null|array{url: string, ca: string, host: string}  $local
+     * @param  array<string, array<string, string>>  $held  what each project's application holds now, by name
+     * @param  array<string, string>  $heldHosts  the internal name each project's run file pins, by name
+     */
+    private function access(?string $servedCertificate = null, ?array $local = null, array $held = [], array $heldHosts = []): ApiAccess
     {
-        return new class ($this->firewall, $servedCertificate) extends ApiAccess {
-            public function __construct(private ApiAccessFirewall $recorder, private ?string $certificate)
-            {
+        return new class ($this->firewall, $servedCertificate, $local, $held, $heldHosts) extends ApiAccess {
+            public function __construct(
+                private ApiAccessFirewall $recorder,
+                private ?string $certificate,
+                private ?array $local,
+                private array $held,
+                private array $heldHosts,
+            ) {
                 parent::__construct(firewall: $this->recorder);
             }
 
             protected function servedCertificate(): ?string
             {
                 return $this->certificate;
+            }
+
+            protected function localEndpoint(User $user): ?array
+            {
+                return $this->local;
+            }
+
+            protected function heldEnv(User $user): ?array
+            {
+                return $this->held[$user->username] ?? null;
+            }
+
+            protected function heldHostEntry(User $user): ?string
+            {
+                return $this->heldHosts[$user->username] ?? null;
             }
         };
     }

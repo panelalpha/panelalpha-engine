@@ -68,5 +68,27 @@ write_trusted_proxy_conf() {
     printf 'set_real_ip_from %s;\nset $pa_gateway %s;\n' "$gw" "$gw" >/etc/nginx/pa-trusted-proxy.conf
 }
 write_trusted_proxy_conf
+# The API for projects on this host: :2011 under the engine-internal
+# certificate, for a client asking for engine.panelalpha.internal. Without that
+# certificate there is no such server, and those projects keep the public address.
+write_local_api_conf() {
+    rm -f /etc/nginx/pa-local-api.conf
+    php /var/www/html/artisan system:local-api:certificate ||
+        { echo "entrypoint: no local API certificate; projects on this host use the public address" >&2; return 0; }
+    [ -s /root/crt/internal/server.cert ] && [ -s /root/crt/internal/server.key ] || return 0
+    cat >/etc/nginx/pa-local-api.conf <<'CONF'
+server {
+    listen 2011 ssl;
+    http2 on;
+    server_name engine.panelalpha.internal;
+    access_log /var/log/nginx/access.log;
+    access_log /var/log/nginx/api-access.log pa_api;
+    ssl_certificate /root/crt/internal/server.cert;
+    ssl_certificate_key /root/crt/internal/server.key;
+    include /etc/nginx/pa-api.conf;
+}
+CONF
+}
+write_local_api_conf
 
 exec s6-svscan /run/service

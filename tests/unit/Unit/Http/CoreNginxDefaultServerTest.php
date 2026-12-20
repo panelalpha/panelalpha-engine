@@ -2,7 +2,9 @@
 
 namespace Tests\Unit\Http;
 
+use App\Lib\Ssl\LocalApiCertificate;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\CoreNginxConfig;
 use Tests\Support\TestNetwork;
 
 /**
@@ -14,12 +16,12 @@ class CoreNginxDefaultServerTest extends TestCase
 {
     private function config(): string
     {
-        $path = __DIR__.'/../../../../config/core/nginx.conf';
-        if (! is_file($path)) {
+        $conf = CoreNginxConfig::text();
+        if ($conf === null) {
             $this->markTestSkipped('config/core/nginx.conf is not beside core/ here');
         }
 
-        return (string) file_get_contents($path);
+        return $conf;
     }
 
     public function test_no_server_from_the_packages_conf_d_is_loaded(): void
@@ -29,6 +31,20 @@ class CoreNginxDefaultServerTest extends TestCase
             $this->config(),
             'the nginx package keeps a server named localhost in conf.d/default.conf'
         );
+    }
+
+    public function test_port_2011_serves_the_public_certificate_to_every_name_but_the_internal_one(): void
+    {
+        $entrypoint = (string) file_get_contents(__DIR__.'/../../../../dockerfiles/entrypoint-core.sh');
+        $local = substr($entrypoint, (int) strpos($entrypoint, 'pa-local-api.conf <<'));
+
+        $this->assertSame(1, substr_count($this->config(), 'listen 2011 ssl default_server;'));
+        $this->assertStringContainsString('include /etc/nginx/pa-local-api*.conf;', $this->config());
+        $this->assertStringContainsString('listen 2011 ssl;', $local);
+        $this->assertStringContainsString('server_name '.LocalApiCertificate::NAME.';', $local);
+        $this->assertStringContainsString('ssl_certificate /root/crt/internal/server.cert;', $local);
+        $this->assertStringContainsString('include /etc/nginx/pa-api.conf;', $local);
+        $this->assertStringContainsString('access_log /var/log/nginx/api-access.log pa_api;', $local);
     }
 
     public function test_the_api_server_on_port_80_answers_every_host(): void

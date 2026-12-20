@@ -4,6 +4,7 @@ namespace Tests\Unit\Http;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\CoreNginxConfig;
 use Tests\Support\TestNetwork;
 
 /**
@@ -15,12 +16,12 @@ class CoreNginxPathEscapeTest extends TestCase
 {
     private function config(): string
     {
-        $path = __DIR__.'/../../../../config/core/nginx.conf';
-        if (! is_file($path)) {
+        $conf = CoreNginxConfig::text();
+        if ($conf === null) {
             $this->markTestSkipped('config/core/nginx.conf is not beside core/ here');
         }
 
-        return (string) file_get_contents($path);
+        return $conf;
     }
 
     private function refuses(string $requestUri): bool
@@ -85,7 +86,7 @@ class CoreNginxPathEscapeTest extends TestCase
 
     public function test_the_api_port_hands_the_path_on_as_the_client_sent_it(): void
     {
-        $api = substr($this->config(), (int) strpos($this->config(), 'listen 2011 ssl;'));
+        $api = substr($this->config(), (int) strpos($this->config(), 'listen 2011 ssl default_server;'));
 
         $this->assertStringContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.';', $api);
         $this->assertStringNotContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.'/;', $api);

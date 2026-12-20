@@ -29,6 +29,7 @@ services:
       - ./tests/coverage:/var/www/tests/coverage
       - ./.env-core:/var/www/html/.env
       - ./config/core/nginx.conf:/etc/nginx/nginx.conf
+      - ./config/core/nginx-api.conf:/etc/nginx/pa-api.conf:ro
       - ./crt:/root/crt
       - ./config/core/images.yaml:/var/www/config/core/images.yaml:ro
       - ./config/core/php.ini:/etc/php/8.4/cli/conf.d/90-panelalpha.ini

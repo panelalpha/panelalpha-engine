@@ -3,6 +3,7 @@
 namespace Tests\Unit\Http;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\CoreNginxConfig;
 use Tests\Support\TestNetwork;
 
 /**
@@ -15,12 +16,12 @@ class CoreNginxForwardedSchemeTest extends TestCase
 {
     private function config(): string
     {
-        $path = __DIR__ . '/../../../../config/core/nginx.conf';
-        if (!is_file($path)) {
+        $conf = CoreNginxConfig::text();
+        if ($conf === null) {
             $this->markTestSkipped('config/core/nginx.conf is not beside core/ here');
         }
 
-        return (string) file_get_contents($path);
+        return $conf;
     }
 
     public function test_the_forwarded_scheme_is_taken_only_from_hops_realip_trusts(): void
@@ -52,7 +53,7 @@ class CoreNginxForwardedSchemeTest extends TestCase
     public function test_the_api_port_forwards_its_scheme_and_keeps_its_port_in_host(): void
     {
         $conf = $this->config();
-        $api = substr($conf, (int) strpos($conf, 'listen 2011 ssl;'));
+        $api = substr($conf, (int) strpos($conf, 'listen 2011 ssl default_server;'));
 
         $this->assertStringContainsString('proxy_set_header Host $host:$server_port;', $api);
         $this->assertStringContainsString('proxy_set_header X-Forwarded-Proto $scheme;', $api);
