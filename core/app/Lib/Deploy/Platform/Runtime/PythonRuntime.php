@@ -6,6 +6,7 @@ use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\Python\ApplicationObject;
+use App\Lib\Deploy\Platform\Runtime\Python\ChainlitScript;
 use App\Lib\Deploy\Platform\Runtime\Python\StreamlitScript;
 use App\Lib\Deploy\Platform\SampleDirectory;
 use App\Lib\Deploy\Platform\TomlTable;
@@ -558,7 +559,7 @@ final class PythonRuntime implements Runtime
     }
 
     /**
-     * A declared server over a root application module, a Streamlit app, a root entry script, then a declared server over
+     * A declared server over a root application module, a Streamlit or Chainlit app, a root entry script, then a declared server over
      * a nested module: what the project states it runs, before its scripts.
      *
      * @param  list<string>  $manifests
@@ -573,6 +574,7 @@ final class PythonRuntime implements Runtime
         }
 
         $script = self::streamlitCommand($projectDir, $manifests)
+            ?? self::chainlitCommand($projectDir, $manifests)
             ?? ($server === null ? self::flaskCommand($projectDir, $manifests) : null)
             ?? self::rootScriptCommand($projectDir);
         if ($script !== null || $server === null) {
@@ -633,6 +635,23 @@ final class PythonRuntime implements Runtime
 
         return $script === null ? null : self::VENV.'/bin/streamlit run '.self::shellPath(self::notAnOption($script))
             .' --server.address 0.0.0.0 --server.port '.self::PORT.' --server.headless true';
+    }
+
+    /**
+     * A declared Chainlit app under its own server, on the published port and address, headless so it does not try to open a
+     * browser. `python app.py` serves on 127.0.0.1 only, or imports the handlers and exits.
+     *
+     * @param  list<string>  $manifests
+     */
+    private static function chainlitCommand(string $projectDir, array $manifests): ?string
+    {
+        if (! self::declares($manifests, 'chainlit')) {
+            return null;
+        }
+        $script = ChainlitScript::find($projectDir);
+
+        return $script === null ? null : self::VENV.'/bin/chainlit run '.self::shellPath(self::notAnOption($script))
+            .' --host 0.0.0.0 --port '.self::PORT.' --headless';
     }
 
     /**

@@ -32,7 +32,7 @@ final class WorkloadReport
 
     private const PYTHON_WEB = [
         'django', 'flask', 'fastapi', 'starlette', 'gunicorn', 'uvicorn', 'tornado', 'sanic', 'bottle', 'falcon',
-        'quart', 'streamlit', 'gradio', 'litestar', 'pyramid',
+        'quart', 'streamlit', 'chainlit', 'gradio', 'litestar', 'pyramid',
     ];
 
     private const RUBY_WORKERS = ['sidekiq', 'resque', 'delayed_job', 'shoryuken', 'sneakers', 'discordrb', 'telegram-bot-ruby'];
