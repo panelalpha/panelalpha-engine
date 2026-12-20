@@ -40,6 +40,9 @@ class DatabaseImporterTest extends TestCase
     /** @var list<string> databases gone after the import */
     private array $gone = [];
 
+    /** @var list<string> databases already gone before the import */
+    private array $missing = [];
+
     /** @var list<string> databases the importer created */
     private array $created = [];
 
@@ -138,6 +141,27 @@ class DatabaseImporterTest extends TestCase
         }
 
         $this->assertSame(['shop_logs'], $this->created);
+    }
+
+    /**
+     * A database of the project the server no longer had before the import, as an earlier import that dropped its own
+     * database leaves it, failed every later import into another database as if this dump had dropped it.
+     */
+    public function test_a_database_already_missing_before_the_import_is_not_blamed_on_the_dump(): void
+    {
+        $this->bootInMemoryDatabase();
+        $user = $this->makeUser('shop', ['UID' => 1001, 'GID' => 1002]);
+        MysqlDatabase::query()->create(['user_id' => $user->id, 'database' => 'shop_db']);
+        MysqlDatabase::query()->create(['user_id' => $user->id, 'database' => 'shop_x']);
+        $this->missing = ['shop_x'];
+        $logged = [];
+
+        $this->importer(successful: true)->import($user, new MysqlDatabase(['database' => 'shop_db']), '/home/shop/dump.sql', function (string $line, string $level) use (&$logged): void {
+            $logged[] = [$level, $line];
+        });
+
+        $this->assertSame([], $this->created);
+        $this->assertContains(['info', 'No warnings'], $logged);
     }
 
     public function test_the_import_account_holds_the_target_database_alone_until_the_import_ends(): void
@@ -252,31 +276,38 @@ class DatabaseImporterTest extends TestCase
     /** @param array<string, array{rows: int, exact: bool}> $tables what counting the database's rows answers */
     private function importer(bool $successful, bool $provisions = true, array $tables = [], ?SsoAccount $account = null): DatabaseImporter
     {
-        $mysql = new class($this->recordingSystem($successful), $tables, $this->gone, $this->created) extends Mysql
+        $imported = fn (): bool => $this->recorded !== [];
+        $mysql = new class($this->recordingSystem($successful), $tables, $this->gone, $this->missing, $imported, $this->created) extends Mysql
         {
             /**
              * @param  array<string, array{rows: int, exact: bool}>  $counts
              * @param  list<string>  $gone
+             * @param  list<string>  $missing
+             * @param  \Closure(): bool  $imported
              * @param  list<string>  $created
              */
-            public function __construct(System $system, private readonly array $counts, private readonly array $gone, private array &$created)
+            public function __construct(System $system, private readonly array $counts, private readonly array $gone, private readonly array $missing, private readonly \Closure $imported, private array &$created)
             {
                 parent::__construct($system);
             }
 
             public function databases(): Databases
             {
-                return new class($this->gone, $this->created) extends Databases
+                return new class($this->gone, $this->missing, $this->imported, $this->created) extends Databases
                 {
                     /**
                      * @param  list<string>  $gone
+                     * @param  list<string>  $missing
+                     * @param  \Closure(): bool  $imported
                      * @param  list<string>  $created
                      */
-                    public function __construct(private readonly array $gone, private array &$created) {}
+                    public function __construct(private readonly array $gone, private readonly array $missing, private readonly \Closure $imported, private array &$created) {}
 
+                    /** A database the dump drops is there until the import has run. */
                     public function databaseExists(string $name): bool
                     {
-                        return ! in_array($name, $this->gone, true);
+                        return ! in_array($name, $this->missing, true)
+                            && ! (($this->imported)() && in_array($name, $this->gone, true));
                     }
 
                     public function createDatabase(string $name): void

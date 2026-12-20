@@ -125,7 +125,7 @@ class RefusalTest(unittest.TestCase):
         copy = engineservices.sites_db_copy('alice_wp', 'bob_wp', '', 'bob_app')
         restore_copy = engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app')
         for script in (copy, restore_copy):
-            self.assertTrue(script.endswith(' | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user="$A" -- "$D" | warnings'))
+            self.assertTrue(script.endswith(' | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --xml --user="$A" -- "$D" | warnings'))
             self.assertIn("A='bob_app'\nD='bob_wp'\n", script)
             self.assertNotIn('export', script)
         self.assertIn('MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb-dump ', copy)
@@ -147,7 +147,7 @@ class RefusalTest(unittest.TestCase):
                 found.plan(found.check([directory, 'bob_wp']), self.scratch.policy, False)
 
 
-@unittest.skipUnless(shutil.which('sed'), 'needs sed')
+@unittest.skipUnless(shutil.which('perl'), 'needs perl')
 class RewriteTest(unittest.TestCase):
     def rewrite(self, dump, source='alice_wp', target='bob_wp', account=ACCOUNT):
         script = engineservices.schema_rewrite(source, target)
@@ -193,7 +193,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(lines[index], 'CREATE DEFINER=`bob_app`@`%` ' + routine)
         self.assertEqual(lines[6], '/*!50013 DEFINER=`bob_app`@`%` SQL SECURITY DEFINER */')
         self.assertTrue(lines[7].startswith('/*!50003 CREATE*/ /*!50017 DEFINER=`bob_app`@`%`*/'))
-        self.assertIn("SET @x = 'DEFINER=`bob_app`@`%`'", lines[7])
+        self.assertIn("SET @x = 'DEFINER=`alice_wp`@`%`'", lines[7])
         self.assertTrue(lines[8].startswith('/*!50106 CREATE*/ /*!50117 DEFINER=`bob_app`@`%`*/'))
         self.assertEqual(lines[10], "(1,'DEFINER=`root`@`localhost`');")
         for line in lines[:9]:
@@ -214,12 +214,54 @@ class RewriteTest(unittest.TestCase):
                 self.assertEqual(quoting(out), quoting(own + body))
                 self.assertTrue(out.endswith(body.split('`c`', 1)[1]))
 
-    def test_a_database_name_is_escaped_for_the_pattern(self):
+    def test_a_database_name_reaches_the_rewrite_as_an_argument(self):
         script = engineservices.schema_rewrite('alice-wp', 'bob-wp')
-        self.assertIn('alice\\-wp', script)
-        self.assertNotIn('s/\\balice-wp\\.', script)
+        self.assertTrue(script.endswith(' -- "$A" \'alice-wp\' \'bob-wp\''))
         self.assertEqual(self.rewrite('CREATE TABLE `alice-wp`.`t` (x int);', 'alice-wp', 'bob-wp'),
                          'CREATE TABLE `bob-wp`.`t` (x int);')
+        self.assertEqual(self.rewrite('SELECT 1 FROM alice_wpx.t, xalice_wp.t, `alice_wpx`.t;'),
+                         'SELECT 1 FROM alice_wpx.t, xalice_wp.t, `alice_wpx`.t;')
+
+    def test_a_definer_in_single_quotes_without_quotes_or_with_spaces_goes_to_the_import_account(self):
+        """A dump written by hand or by another tool quotes the definer in any way MariaDB accepts; the parts keep
+        their single or double quotes, so no string moves."""
+        lines = self.rewrite('\n'.join([
+            "CREATE DEFINER='root'@'localhost' VIEW v1 AS SELECT 1;",
+            'CREATE DEFINER=root@localhost VIEW v2 AS SELECT 1;',
+            'CREATE DEFINER = `root`@`localhost` VIEW v3 AS SELECT 1;',
+            'CREATE DEFINER="root"@"localhost" PROCEDURE p() SELECT 1;',
+            "CREATE DEFINER='root'@`localhost` VIEW v4 AS SELECT 1;",
+            'create definer=CURRENT_USER() trigger trg before insert on t for each row set @a = 1;',
+            "CREATE ALGORITHM=UNDEFINED DEFINER = 'root' @ 'localhost' SQL SECURITY DEFINER VIEW v5 AS SELECT 1;",
+        ])).split('\n')
+        self.assertEqual(lines, [
+            "CREATE DEFINER='bob_app'@'%' VIEW v1 AS SELECT 1;",
+            'CREATE DEFINER=`bob_app`@`%` VIEW v2 AS SELECT 1;',
+            'CREATE DEFINER = `bob_app`@`%` VIEW v3 AS SELECT 1;',
+            'CREATE DEFINER="bob_app"@"%" PROCEDURE p() SELECT 1;',
+            "CREATE DEFINER='bob_app'@`%` VIEW v4 AS SELECT 1;",
+            'create definer=`bob_app`@`%` trigger trg before insert on t for each row set @a = 1;',
+            "CREATE ALGORITHM=UNDEFINED DEFINER = 'bob_app'@'%' SQL SECURITY DEFINER VIEW v5 AS SELECT 1;",
+        ])
+
+    def test_string_literals_of_any_statement_stay_as_written(self):
+        """Only a CREATE's own DEFINER clause and the schema outside strings change: an UPDATE, a lowercase or
+        INSERT IGNORE row and a view's literal kept being rewritten."""
+        literal = 'DEFINER=`root`@`localhost`'
+        dump = [
+            f"UPDATE t SET v='{literal}';",
+            f"insert into t values ('{literal}', 'alice_wp.y');",
+            f"INSERT IGNORE INTO t VALUES ('{literal}', '`alice_wp`.z');",
+            f"CREATE VIEW v1 AS SELECT '{literal}' AS x;",
+            f"CREATE DEFINER=`root`@`localhost` VIEW v2 AS SELECT '{literal}' AS x, 'alice_wp.' AS y FROM `alice_wp`.`t`;",
+            "SELECT 'it''s alice_wp.', \"alice_wp.\", alice_wp.t2 FROM `it's`;",
+        ]
+        self.assertEqual(self.rewrite('\n'.join(dump)).split('\n'), [
+            *dump[:4],
+            f"CREATE DEFINER=`bob_app`@`%` VIEW v2 AS SELECT '{literal}' AS x, 'alice_wp.' AS y FROM `bob_wp`.`t`;",
+            "SELECT 'it''s alice_wp.', \"alice_wp.\", bob_wp.t2 FROM `it's`;",
+        ])
+        self.assertEqual(self.rewrite('\n'.join(dump), 'bob_wp', 'bob_wp').split('\n')[:4], dump[:4])
 
 
 STUB_MARIADB = r'''#!/bin/bash
@@ -333,7 +375,7 @@ class ImportScriptTest(unittest.TestCase):
                 temporary = added.rsplit("PASSWORD('", 1)[1].rstrip("')")
                 self.assertRegex(temporary, r'\A[A-Za-z0-9]{32}\Z')
                 self.assertIn(f"IDENTIFIED VIA mysql_native_password USING '{HASH}' OR mysql_native_password USING", added)
-                imported = f'import pwd={temporary} --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user=bob_app -- bob_wp'
+                imported = f'import pwd={temporary} --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --xml --user=bob_app -- bob_wp'
                 self.assertLess(lines.index(added), lines.index(imported))
                 self.assertIn('lock held during import', lines)
                 self.assertEqual(lines[-1], f"query pwd=r00t ALTER USER 'bob_app'@'%' IDENTIFIED VIA mysql_native_password USING '{HASH}'")
@@ -357,11 +399,30 @@ class ImportScriptTest(unittest.TestCase):
     def test_only_the_first_warnings_and_their_count_leave_the_import(self):
         """A dump's SELECT prints its rows to the client's output, beside the warnings the import's task log keeps."""
         shown = [f'Warning (Code 1265): Data truncated for column \'c{i}\' at row 1' for i in range(engineservices.IMPORT_WARNINGS + 5)]
-        self.flag('import-output', '\n'.join(['secret_row\tvalue', 'Note (Code 1051): Unknown table', *shown]) + '\n')
+        rows = ['<?xml version="1.0"?>', '', '<resultset statement="SELECT * FROM secret" xmlns:xsi="x">', '  <row>',
+                '\t<field name="secret_row">value</field>', '  </row>', '</resultset>']
+        self.flag('import-output', '\n'.join([*rows, 'Note (Code 1051): Unknown table', *shown]) + '\n')
         result, _ = self.run_script(engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app'))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.decode().splitlines(),
                          [*shown[:engineservices.IMPORT_WARNINGS], f'warnings {engineservices.IMPORT_WARNINGS + 5}'])
+
+    def test_a_row_of_the_dump_that_reads_like_a_warning_is_not_one(self):
+        """`SELECT 'Warning (Code 4242): from dump'` reported a warning MySQL never gave, twice with its column name."""
+        fake = 'Warning (Code 4242): from dump'
+        self.flag('import-output', '\n'.join([
+            '<?xml version="1.0"?>', '', f'<resultset statement="SELECT \'{fake}\'" xmlns:xsi="x">', '  <row>',
+            f'\t<field name="{fake}">{fake}</field>', '  </row>', '</resultset>',
+            '<?xml version="1.0"?>', '', '<resultset statement="SELECT \'a\\n x\'" xmlns:xsi="x">', '  <row>',
+            '\t<field name="x">a', f'{fake}</field>', '  </row>', '</resultset>',
+            '<?xml version="1.0"?>', '', '<resultset statement="SELECT 1 WHERE 0" xmlns:xsi="x"></resultset>',
+            "Warning (Code 1264): Out of range value for column 'c' at row 1",
+        ]) + '\n')
+        result, lines = self.run_script(engineservices.sites_db_restore_copy('bob_wp', 'bob_wp', 'bob_app'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode().splitlines(),
+                         ["Warning (Code 1264): Out of range value for column 'c' at row 1", 'warnings 1'])
+        self.assertIn(' --xml ', next(line for line in lines if line.startswith('import pwd=')))
 
     def test_the_account_has_every_privilege_on_the_target_while_importing_and_its_own_grant_back_after(self):
         result, lines = self.copy()
@@ -457,7 +518,7 @@ class ImportScriptTest(unittest.TestCase):
                 self.assertRegex(name, r'\Apa\.import\.[0-9a-f]{16}\Z')
                 self.assertRegex(password, r'\A[A-Za-z0-9]{32}\Z')
                 self.assertIn(f"query pwd=r00t GRANT ALL PRIVILEGES ON `bob\\_wp`.* TO '{name}'@'%'", lines)
-                self.assertIn(f'import pwd={password} --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user={name} -- bob_wp', lines)
+                self.assertIn(f'import pwd={password} --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --xml --user={name} -- bob_wp', lines)
                 self.assertIn('lock held during import', lines)
                 self.assertIn(f'DEFINER=`{name}`@`%`', self.read('imported'))
                 self.assertNotIn('`root`', self.read('imported'))

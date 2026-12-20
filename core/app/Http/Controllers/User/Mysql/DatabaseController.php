@@ -276,15 +276,19 @@ class DatabaseController extends Controller
         }
 
         $this->refuseSiteDatabase($user, $db);
+
         // A restore, backup or rename of the project reads or writes its databases; dropping one under it answered
         // 200 and the job then failed on "Unknown database" after it had been reported started.
-        $this->assertIdle($user);
+        ProjectIdle::holding($user, function () use ($user, $db): void {
+            $this->assertIdle($user);
+            Projects::assertNotBeingCopied($user);
 
-        try {
-            app(MysqlDatabaseDeletion::class)->delete($user, $db);
-        } catch (MysqlDatabaseInUseException $e) {
-            abort(new JsonResponse(['message' => $e->getMessage(), 'code' => MysqlDatabaseInUseException::CODE], 409));
-        }
+            try {
+                app(MysqlDatabaseDeletion::class)->delete($user, $db);
+            } catch (MysqlDatabaseInUseException $e) {
+                abort(new JsonResponse(['message' => $e->getMessage(), 'code' => MysqlDatabaseInUseException::CODE], 409));
+            }
+        });
 
         return new MysqlDatabaseResource($db);
     }

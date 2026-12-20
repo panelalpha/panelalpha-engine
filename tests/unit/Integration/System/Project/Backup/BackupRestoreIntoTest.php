@@ -2,15 +2,20 @@
 
 namespace Tests\Integration\System\Project\Backup;
 
+use App\Lib\Limits\ResourceLimit;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem;
 use App\System\Project;
+use App\System\Services\Mysql;
+use App\System\Services\Mysql\Privileges;
+use App\System\Services\Mysql\Users;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PDO;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
@@ -98,6 +103,14 @@ class BackupRestoreIntoTest extends TestCase
             $table->id();
             $table->bigInteger('user_id')->index();
             $table->string('user');
+            $table->json('details')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('mysql_sso_users', function (Blueprint $table) {
+            $table->id();
+            $table->bigInteger('user_id')->index();
+            $table->string('username');
             $table->json('details')->nullable();
             $table->timestamps();
         });
@@ -217,7 +230,8 @@ class BackupRestoreIntoTest extends TestCase
 
     /**
      * A PHP hosting copy: each dump loads under the new project's prefix, never into the source's database, and the
-     * backup's home is swapped into the new project's home, staged under the new project's own name.
+     * backup's home is swapped into the new project's home, staged under the new project's own name. Each dump is loaded
+     * as the new project's SSO account, which holds every privilege on the database ensureRow() recorded first.
      */
     public function test_a_php_hosting_copy_restores_the_databases_under_the_new_prefix_and_the_home_into_the_new_home(): void
     {
@@ -226,6 +240,9 @@ class BackupRestoreIntoTest extends TestCase
         $storage = new FakeStorage();
         $backup = $this->completedBackup($source, $storage, ['alice_wp', 'alice_shop']);
         $system = $this->recordingSystem();
+        foreach (['bob_wp', 'bob_shop'] as $database) {
+            DB::table('mysql_databases')->insert(['user_id' => $target->id, 'database' => $database]);
+        }
 
         $copy = $this->copy($source, $target, $backup, $storage, $system);
         $copy->restoreInto($this->project($target, $system));
@@ -304,6 +321,114 @@ class BackupRestoreIntoTest extends TestCase
         $this->assertContains("swapHome:.restore-{$backup->id}:.pre-restore-{$backup->id}", $copy->calls);
     }
 
+    /**
+     * Root unpacks past the account's inode quota as it does past its disk quota: a copy of a 3000-file home into a
+     * project with a 100-inode limit completed, and the new account could not create a single file.
+     */
+    public function test_a_copy_whose_files_unpack_past_the_new_projects_inode_limit_is_refused_before_anything_is_written(): void
+    {
+        $source = $this->makeUser('alice', 'default');
+        $target = $this->makeUser('bob', 'default', inodesLimit: 100);
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($source, $storage, ['alice_wp'], filesContents: $this->tarOf(150));
+        $system = $this->recordingSystem();
+
+        $copy = $this->copy($source, $target, $backup, $storage, $system);
+        $copy->restoreInto($this->project($target, $system));
+
+        $target->refresh();
+        $this->assertSame('failed', $target->asyncStatus()['restore']);
+        $this->assertStringContainsString("the new project's inode limit of 100", (string) $target->getDetails()['error']);
+        $this->assertSame([], array_values(array_filter(
+            $copy->calls,
+            static fn (string $call): bool => str_starts_with($call, 'extractHomeArchive')
+                || str_starts_with($call, 'swapHome')
+                || str_starts_with($call, 'restoreDatabase'),
+        )));
+    }
+
+    public function test_a_copy_whose_files_fit_the_new_projects_inode_limit_is_restored(): void
+    {
+        $source = $this->makeUser('alice', 'default');
+        $target = $this->makeUser('bob', 'default', inodesLimit: 500);
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($source, $storage, ['alice_wp'], filesContents: $this->tarOf(150));
+        $system = $this->recordingSystem();
+
+        $copy = $this->copy($source, $target, $backup, $storage, $system);
+        $copy->restoreInto($this->project($target, $system));
+
+        $this->assertSame('running', $target->fresh()->asyncStatus()['restore']);
+        $this->assertContains("swapHome:.restore-{$backup->id}:.pre-restore-{$backup->id}", $copy->calls);
+    }
+
+    /** A volume lands in the inner Docker store under its own uids, which the account's inode quota never counts. */
+    public function test_a_copy_whose_volume_holds_more_entries_than_the_new_projects_inode_limit_is_restored(): void
+    {
+        $source = $this->makeUser('alice');
+        $target = $this->makeUser('bob', inodesLimit: 100);
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($source, $storage, ['alice_wp'], filesContents: $this->tarOf(10), volumeContents: $this->tarOf(150));
+        $system = $this->recordingSystem();
+
+        $copy = $this->copy($source, $target, $backup, $storage, $system);
+        $copy->restoreInto($this->project($target, $system));
+
+        $this->assertNotSame('failed', $target->fresh()->asyncStatus()['restore'], (string) ($target->fresh()->getDetails()['error'] ?? ''));
+        $this->assertContains('restoreVolume:proj_dbdata', $copy->calls);
+    }
+
+    /** The same in place: the backup holds 150 entries, the inode limit was lowered to 50 since. */
+    public function test_an_in_place_restore_that_replaces_the_files_is_refused_past_the_projects_inode_limit(): void
+    {
+        $user = $this->makeUser('alice', 'default');
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($user, $storage, ['alice_wp'], filesContents: $this->tarOf(148));
+        $user->setLimit(ResourceLimit::byKey('inodes_limit'), 50);
+        $user->save();
+        $system = $this->recordingSystem();
+
+        $restore = new BackupDouble($this->project($user->fresh(), $system), $backup, $storage);
+        $restore->restore();
+
+        $backup->refresh();
+        $this->assertSame('failed', $backup->restoreStatus());
+        $this->assertStringContainsString("the project's inode limit of 50", (string) $backup->error);
+        $this->assertSame([], array_values(array_filter(
+            $restore->calls,
+            static fn (string $call): bool => str_starts_with($call, 'extractHomeArchive')
+                || str_starts_with($call, 'swapHome')
+                || str_starts_with($call, 'restoreDatabase'),
+        )));
+    }
+
+    /** A restore that keeps the files there now is unpacked by the account, whose own quota stops it. */
+    public function test_an_in_place_restore_that_keeps_the_files_is_left_to_the_accounts_quota(): void
+    {
+        $user = $this->makeUser('alice', 'default', inodesLimit: 50);
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($user, $storage, ['alice_wp'], filesContents: $this->tarOf(148));
+        $system = $this->recordingSystem();
+
+        $restore = new BackupDouble($this->project($user, $system), $backup, $storage);
+        $restore->restore([], [], false);
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertContains("mergeIntoHome:.restore-{$backup->id}", $restore->calls);
+    }
+
+    /** An uncompressed tar of a home with a public_html of $files files: $files + 2 entries with . and the folder. */
+    private function tarOf(int $files): string
+    {
+        $dir = $this->tmpRoot.'/home-'.bin2hex(random_bytes(4));
+        mkdir($dir.'/public_html', 0777, true);
+        for ($i = 0; $i < $files; $i++) {
+            file_put_contents("{$dir}/public_html/f{$i}.txt", (string) $i);
+        }
+
+        return (new Process(['tar', '-cf', '-', '-C', $dir, '.']))->mustRun()->getOutput();
+    }
+
     private function copy(
         User $source,
         User $target,
@@ -321,11 +446,12 @@ class BackupRestoreIntoTest extends TestCase
     }
 
     /** @param list<string> $databases */
-    private function completedBackup(User $source, FakeStorage $storage, array $databases = ['alice_app'], ?string $filesContents = null): BackupRecord
+    private function completedBackup(User $source, FakeStorage $storage, array $databases = ['alice_app'], ?string $filesContents = null, ?string $volumeContents = null): BackupRecord
     {
         $record = BackupRecord::prepare($source, $this->makeContainer(), 'artisan');
         $backup = new BackupDouble($this->project($source, $this->recordingSystem()), $record, $storage, databases: $databases);
         $backup->filesContents = $filesContents;
+        $backup->volumeContents = $volumeContents;
         $backup->run();
 
         return $record->fresh(['items']);
@@ -342,7 +468,7 @@ class BackupRestoreIntoTest extends TestCase
     }
 
     /** A PHP hosting account is made without a Linux user, so handing its home over runs nothing here. */
-    private function makeUser(string $username, string $template = 'dind', ?int $diskLimitMb = null): User
+    private function makeUser(string $username, string $template = 'dind', ?int $diskLimitMb = null, ?int $inodesLimit = null): User
     {
         $user = new User();
         $user->username = $username;
@@ -352,7 +478,8 @@ class BackupRestoreIntoTest extends TestCase
         $user->status = 'active';
         $user->details = ['template' => $template, 'mysql_prefix' => $username.'_']
             + ($template === 'dind' ? ['UID' => 1000, 'GID' => 1000] : [])
-            + ($diskLimitMb !== null ? ['disk_space_limit' => $diskLimitMb] : []);
+            + ($diskLimitMb !== null ? ['disk_space_limit' => $diskLimitMb] : [])
+            + ($inodesLimit !== null ? ['inodes_limit' => $inodesLimit] : []);
         $user->save();
 
         return $user;
@@ -393,7 +520,17 @@ class CopyRecordingSystem extends System
     /** @var list<list<string>> */
     public array $commands = [];
 
-    public function __construct(private string $engineRoot) {}
+    public CopyRecordingMysql $mysql;
+
+    public function __construct(private string $engineRoot)
+    {
+        $this->mysql = new CopyRecordingMysql;
+    }
+
+    public function mysql(): Mysql
+    {
+        return $this->mysql;
+    }
 
     public function engineDirPath(): string
     {
@@ -429,5 +566,68 @@ class CopyRecordingSystem extends System
         $process->run();
 
         return $process;
+    }
+}
+
+/** The accounts and grants a copy's import account is given; sites-db has none of them yet. */
+class CopyRecordingMysql extends Mysql
+{
+    /** @var list<string> */
+    public array $users = [];
+
+    /** @var list<array{0: string, 1: string, 2: string}> */
+    public array $granted = [];
+
+    public function __construct()
+    {
+        parent::__construct(null);
+    }
+
+    public function users(): Users
+    {
+        return new class ($this) extends Users {
+            public function __construct(private CopyRecordingMysql $server)
+            {
+                parent::__construct(new PDO('sqlite::memory:'), '%');
+            }
+
+            public function userExists(string $name): bool
+            {
+                return in_array($name, $this->server->users, true);
+            }
+
+            public function createUser(string $name, string $password): void
+            {
+                $this->server->users[] = $name;
+            }
+        };
+    }
+
+    public function privileges(): Privileges
+    {
+        return new class ($this) extends Privileges {
+            public function __construct(private CopyRecordingMysql $server)
+            {
+                parent::__construct(new PDO('sqlite::memory:'), '%');
+            }
+
+            public function showPrivileges(string $user): array
+            {
+                return [];
+            }
+
+            public function revokeAll(string $user): void
+            {
+                $this->server->granted = array_values(array_filter(
+                    $this->server->granted,
+                    static fn (array $grant): bool => $grant[0] !== $user,
+                ));
+            }
+
+            public function updatePrivileges(string $user, string $database, string $privileges): void
+            {
+                $this->server->granted[] = [$user, $database, $privileges];
+            }
+        };
     }
 }

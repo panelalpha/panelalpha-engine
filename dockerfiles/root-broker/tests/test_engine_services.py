@@ -16,6 +16,7 @@ import urllib.parse
 import support
 from rootbroker import dockerapi, hostdaemon
 from rootbroker.actions import Policy, compose, engineservices, registry, webserver
+from rootbroker.actions.shell import escapeshellarg
 from rootbroker.refused import Refused
 from test_account_docker import Hijack, HijackReadingStdin, frame, serve
 
@@ -126,11 +127,8 @@ LIGHTHOUSE = [
 ]
 SITES_DB_DUMP = ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb-dump --single-transaction --routines '
                               '--triggers --events -uroot -- \'alice_wp\'']
-SITES_DB_REWRITE = (
-    'sed -e \'/^INSERT INTO /!{/^(/!s/`alice_wp`\\./`bob_wp`./g}\' '
-    '-e \'/^INSERT INTO /!{/^(/!s/\\balice_wp\\./bob_wp./g}\' '
-    '-e \'/^INSERT INTO /!{/^(/!s/DEFINER=`\\([^`\'\\\'\'"\\\\]\\|``\\)*`\\(@`\\([^`\'\\\'\'"\\\\]\\|``\\)*`\\)\\{0,1\\}/DEFINER=`\'\"$A\"\'`@`%`/g}\''
-)
+SITES_DB_REWRITE = ('LC_ALL=C perl -e ' + escapeshellarg(engineservices.SCHEMA_REWRITE)
+                    + ' -- "$A" \'alice_wp\' \'bob_wp\'')
 SITES_DB_COPY = ['bash', '-c', engineservices.import_as(
     'bob_app', 'bob_wp',
     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb-dump --single-transaction --routines --triggers --events -uroot -- '

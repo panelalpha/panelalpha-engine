@@ -5,6 +5,7 @@ namespace App\System;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Exceptions\RollbackIncompleteException;
+use App\Http\Middleware\EnsureProjectNotSuspended;
 use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
 use App\Jobs\FillProject;
@@ -18,6 +19,7 @@ use App\Lib\Project\Create\CreateShape;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\Restore\RestoredContainerSite;
 use App\Models\Domain as DomainModel;
+use App\Models\MysqlDatabase;
 use App\Models\Task;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
@@ -1226,17 +1228,16 @@ class Projects
     {
         $copier = $this->databaseCopier();
         $userMap = AccountMap::between($from, $to);
-        $sourcePrefix = $from->getMysqlPrefix();
-        $targetPrefix = $to->getMysqlPrefix();
         $owned = $to->mysqlDatabases()->pluck('database')->all();
 
         if ($from->mysqlDatabases->isEmpty()) {
             return new DatabaseCopyResult;
         }
 
+        $destinations = self::pushedDatabaseNames($from, $to);
         $accounts = [];
         foreach ($from->mysqlDatabases as $row) {
-            $dest = DatabaseCopier::mapName($row->database, $sourcePrefix, $targetPrefix);
+            $dest = $destinations[$row->database];
             if (in_array($dest, $owned, true)) {
                 $accounts[$dest] = $this->system->mysql()->importAccount($to, $dest);
             }
@@ -1248,7 +1249,7 @@ class Projects
         $warnings = [];
         foreach ($from->mysqlDatabases as $row) {
             $source = $row->database;
-            $dest = DatabaseCopier::mapName($source, $sourcePrefix, $targetPrefix);
+            $dest = $destinations[$source];
             if (in_array($dest, $owned, true)) {
                 $this->replacePushedDatabase($copier, $accounts[$dest], $to, $source, $dest, $rollbackDir, $rollbacks);
             } else {
@@ -1258,6 +1259,46 @@ class Projects
         }
 
         return new DatabaseCopyResult($databases, warnings: $warnings);
+    }
+
+    /**
+     * The target database each source database is pushed into: the one under the name mapped onto the target's prefix,
+     * or the one the engine renamed that name to, which the target's site runs on. A renamed database another source
+     * database maps onto by its own name stays that one's.
+     *
+     * @return array<string, string> source database => target database
+     */
+    private static function pushedDatabaseNames(ModelsUser $from, ModelsUser $to): array
+    {
+        $sourcePrefix = $from->getMysqlPrefix();
+        $targetPrefix = $to->getMysqlPrefix();
+        $mapped = [];
+        foreach ($from->mysqlDatabases as $row) {
+            $mapped[$row->database] = DatabaseCopier::mapName($row->database, $sourcePrefix, $targetPrefix);
+        }
+
+        $owned = [];
+        $renamedTo = [];
+        /** @var MysqlDatabase $row */
+        foreach ($to->mysqlDatabases()->get() as $row) {
+            $owned[] = $row->database;
+            $oldNames = $row->getDetails()[MysqlDatabase::RENAMED_FROM] ?? [];
+            foreach (is_array($oldNames) ? $oldNames : [] as $old) {
+                if (is_string($old)) {
+                    $renamedTo[$old] = $row->database;
+                }
+            }
+        }
+
+        $names = [];
+        foreach ($mapped as $source => $dest) {
+            $current = $renamedTo[$dest] ?? null;
+            $names[$source] = ! in_array($dest, $owned, true) && $current !== null && ! in_array($current, $mapped, true)
+                ? $current
+                : $dest;
+        }
+
+        return $names;
     }
 
     /**
@@ -2047,8 +2088,7 @@ class Projects
 
     private function copyWhileSourcePaused(CopyAttempt $copy): void
     {
-        $this->pauseAppForCopy($copy->sourceProject);
-        $copy->sourcePaused = true;
+        $copy->sourcePaused = $copy->sourceProject->copyVolumesForClone()?->pauseSourceForCopy() ?? false;
 
         try {
             $this->copyHomeAndApp($copy);
@@ -2295,9 +2335,10 @@ class Projects
         }
     }
 
+    /** The clone of a suspended project is suspended too, and runs no containers. */
     private function startCopiedApp(CopyAttempt $copy): void
     {
-        if (($copy->dest->hasGitProject() || $copy->dest->getTemplate() === 'dind') && $copy->destProject->hasUserApp()) {
+        if (! $copy->dest->isSuspended() && ($copy->dest->hasGitProject() || $copy->dest->getTemplate() === 'dind') && $copy->destProject->hasUserApp()) {
             $result = $copy->destProject->startUserApp();
             if (($result['exit_code'] ?? 1) !== 0) {
                 $output = trim(($result['stderr'] ?? '').' '.($result['stdout'] ?? ''));
@@ -2584,6 +2625,9 @@ class Projects
     {
         self::assertSameTemplate($source, $dest);
         self::assertNotPending($source);
+        if ($source->isSuspended()) {
+            throw new \RuntimeException(self::suspendedStagingSource($source), 422);
+        }
         if ($source->isStaging()) {
             throw new \RuntimeException(
                 "Project '{$source->username}' is a staging project and cannot create staging.",
@@ -2615,6 +2659,12 @@ class Projects
         return $problems;
     }
 
+    /** A suspension is the operator's (abuse, an unpaid service): a staging copy, made active, would serve the site. */
+    public static function suspendedStagingSource(ModelsUser $source): string
+    {
+        return "Project '{$source->username}' is suspended, and a staging copy would serve its site; unsuspend it first.";
+    }
+
     /**
      * @return list<array{field: string, code: string, message: string}>
      */
@@ -2626,6 +2676,13 @@ class Projects
                 'field' => 'project',
                 'code' => 'project_pending',
                 'message' => "Project '{$source->username}' is pending.",
+            ];
+        }
+        if ($source->isSuspended()) {
+            $problems[] = [
+                'field' => 'project',
+                'code' => EnsureProjectNotSuspended::CODE,
+                'message' => self::suspendedStagingSource($source),
             ];
         }
         if ($source->isStaging()) {
@@ -2858,10 +2915,12 @@ class Projects
             return AppDatabase::isOwnedBy($from) && AppDatabase::isOwnedBy($to) ? [AppDatabase::nameFor($to)] : [];
         }
 
-        $sources = $tables === null
-            ? $from->mysqlDatabases()->pluck('database')->all()
-            : array_map(static fn (mixed $selection): mixed => is_array($selection) ? ($selection['database'] ?? null) : null, $tables);
         $owned = $to->mysqlDatabases()->pluck('database')->all();
+        if ($tables === null) {
+            return array_values(array_unique(array_intersect(self::pushedDatabaseNames($from, $to), $owned)));
+        }
+
+        $sources = array_map(static fn (mixed $selection): mixed => is_array($selection) ? ($selection['database'] ?? null) : null, $tables);
         $targets = [];
         foreach ($sources as $source) {
             $target = is_string($source) ? DatabaseCopier::mapName($source, $from->getMysqlPrefix(), $to->getMysqlPrefix()) : null;

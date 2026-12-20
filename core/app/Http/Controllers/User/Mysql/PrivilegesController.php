@@ -5,10 +5,12 @@ namespace App\Http\Controllers\User\Mysql;
 use App\Exceptions\ProblemException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MysqlPrivilegesUpdateRequest;
+use App\Lib\Project\ProjectIdle;
 use App\Models\MysqlDatabase;
 use App\Models\MysqlUser;
 use App\Models\User;
 use App\System;
+use App\System\Project\Dind\AppDatabase;
 use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
@@ -84,8 +86,8 @@ class PrivilegesController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Privileges updated', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, the database server no longer has the account (code mysql_user_missing), or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'Another change of this grant is still running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, the grant the site or the deploy\'s application runs on (code managed_database), the database server no longer has the account (code mysql_user_missing), or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Another change of this grant is still running, the project is queueing a job, or a rename of one of its databases is queued or running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     /**
@@ -124,10 +126,29 @@ class PrivilegesController extends Controller
         $mysql = app(System::class)->mysql();
         // A save is a REVOKE and then a GRANT, so concurrent saves could leave the union of two grants.
         // One save of a user's grant on a database at a time; one still waiting after the wait is a 409.
-        $this->holdingGrant($dbuser, $db, fn () => $mysql->privileges()->updatePrivileges($dbuser->user, $db->database, $params['privileges']));
+        $this->changingGrant($user, $dbuser, $db, fn () => $mysql->privileges()->updatePrivileges($dbuser->user, $db->database, $params['privileges']));
         $dbuser->touch();
 
         return new JsonResponse(['success' => true]);
+    }
+
+    /**
+     * $change of a grant, made holding the project's job lock as a database delete is, and refused while a rename of
+     * one of its databases is queued or running: a save racing a delete or rename was kept on the dropped name, where a
+     * database created again later inherited it. The user and the database are looked up again under the lock, as a
+     * delete or rename may have taken either away since.
+     */
+    private function changingGrant(User $user, MysqlUser $dbuser, MysqlDatabase $db, callable $change): void
+    {
+        ProjectIdle::holding($user, function () use ($user, $dbuser, $db, $change): void {
+            ProjectIdle::assertNoMysqlRename($user);
+            if (! $user->mysqlUsers()->getQuery()->whereKey($dbuser->getKey())->where('user', $dbuser->user)->exists()
+                || ! $user->mysqlDatabases()->getQuery()->whereKey($db->getKey())->where('database', $db->database)->exists()) {
+                abort(404, 'Not found');
+            }
+
+            $this->holdingGrant($dbuser, $db, $change);
+        });
     }
 
     /** Runs $change holding the lock of one user's grant on one database; 409 when another change keeps it past the wait. */
@@ -162,7 +183,7 @@ class PrivilegesController extends Controller
             new OA\Response(response: 200, description: 'Privileges revoked', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'sites-db refused the statement (code mysql_user_refused), or the grant is the one the project\'s WordPress runs on (code managed_database)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 409, description: 'Another change of this grant is still running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Another change of this grant is still running, the project is queueing a job, or a rename of one of its databases is queued or running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     /**
@@ -191,7 +212,7 @@ class PrivilegesController extends Controller
 
         $mysql = app(System::class)->mysql();
         // A revoke between a save's REVOKE and its GRANT would be undone by that GRANT.
-        $this->holdingGrant($dbuser, $db, fn () => $mysql->privileges()->revokeAllOnDatabase($dbuser->user, $db->database));
+        $this->changingGrant($user, $dbuser, $db, fn () => $mysql->privileges()->revokeAllOnDatabase($dbuser->user, $db->database));
         $dbuser->touch();
 
         return new JsonResponse(['success' => true]);
@@ -200,10 +221,20 @@ class PrivilegesController extends Controller
     /**
      * 422 for the grant the site runs on: the user wp-config.php connects as, on the database it names. Revoking it
      * takes the site down (deleting that user or that database is refused too), and narrowing it to read-only stops
-     * WordPress saving posts, comments and options while its pages still serve.
+     * WordPress saving posts, comments and options while its pages still serve. The deploy's application user on its
+     * database is refused alike: the running app connects with it until the next deploy.
      */
     private function refuseSiteGrant(User $user, MysqlUser $dbuser, MysqlDatabase $db, string $change): void
     {
+        if (AppDatabase::isManagedUser($user, $dbuser->user) && $db->database === AppDatabase::nameFor($user)) {
+            throw ProblemException::one(
+                'privileges',
+                'managed_database',
+                "The privileges of '{$dbuser->user}' on '{$db->database}' are the application's, managed by the "
+                ."deploy, and cannot be {$change}."
+            );
+        }
+
         $site = app(SiteDatabase::class);
         if ($site->nameOf($user) !== $db->database || $site->userOf($user) !== $dbuser->user) {
             return;

@@ -16,6 +16,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Name('mysql_user_rename')]
 #[Description(<<<'MARKDOWN'
     Rename a MySQL user
+
+    One rename of the project's users at a time, none while a database rename moves their grants by the names it
+    read when it started, and the user looked up again under the lock.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]

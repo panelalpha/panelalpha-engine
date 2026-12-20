@@ -150,6 +150,16 @@ final class AppDatabase
         return self::nameForPrefix($user->getMysqlPrefix());
     }
 
+    /**
+     * Whether $name is the user {@see provision()} gives a container or git project's application: the running app
+     * connects as it with the password it was deployed with, so renaming it, changing its password or its grant on
+     * the application database cuts the app off until the next deploy.
+     */
+    public static function isManagedUser(User $user, string $name): bool
+    {
+        return ($user->getTemplate() === 'dind' || $user->hasGitProject()) && $name === self::nameFor($user);
+    }
+
     /** The application database of a project whose MySQL prefix is $prefix. */
     public static function nameForPrefix(string $prefix): string
     {

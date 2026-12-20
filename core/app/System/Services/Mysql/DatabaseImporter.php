@@ -80,6 +80,7 @@ class DatabaseImporter
         Mysql::assertDatabaseName($database->database);
         [$uid, $gid] = $user->linuxIds();
         $read = Privileged::account()->readRegularFile($uid, $gid, $file);
+        $present = $this->presentDatabases($user, $database->database);
         $account = new ImportAccount($this->account->provision($user, $database->database));
 
         try {
@@ -95,7 +96,7 @@ class DatabaseImporter
             } catch (RuntimeException $e) {
                 throw self::unreadable($e, $file);
             }
-            $this->makeDroppedAgain($user, $database->database);
+            $this->makeDroppedAgain($user, $present);
         } finally {
             $this->account->endImport($user);
         }
@@ -121,36 +122,31 @@ class DatabaseImporter
     }
 
     /**
+     * The project's databases the server has before the import: one already missing then was not dropped by the dump.
+     *
+     * @return list<string>
+     */
+    private function presentDatabases(User $user, string $target): array
+    {
+        $databases = $this->mysql->databases();
+
+        return array_values(array_filter(
+            (new DroppedDatabases($this->mysql, $user))->listed([$target]),
+            static fn (string $name): bool => $databases->databaseExists($name),
+        ));
+    }
+
+    /**
      * The import account holds every privilege on the database it imports into, DROP included, so a dump's DROP DATABASE
-     * can remove it. It is made again, empty, so the engine lists no database that is gone, and the import fails.
+     * can remove it.
+     *
+     * @param  list<string>  $present  {@see presentDatabases()}
      *
      * @throws RuntimeException naming the databases the dump dropped
      */
-    private function makeDroppedAgain(User $user, string $target): void
+    private function makeDroppedAgain(User $user, array $present): void
     {
-        $databases = $this->mysql->databases();
-        $names = array_unique([$target, ...$user->mysqlDatabases->map(static fn (MysqlDatabase $row): string => (string) $row->database)->all()]);
-        $dropped = array_values(array_filter($names, static fn (string $name): bool => ! $databases->databaseExists($name)));
-        if ($dropped === []) {
-            return;
-        }
-
-        $notMade = [];
-        foreach ($dropped as $name) {
-            try {
-                $databases->createDatabase($name);
-            } catch (\Throwable) {
-                $notMade[] = $name;
-            }
-        }
-
-        throw new RuntimeException(sprintf(
-            'database import failed: the dump dropped %s (DROP DATABASE). %s Import a dump that does not drop its database.',
-            implode(', ', $dropped),
-            $notMade === []
-                ? (count($dropped) === 1 ? 'It was created again, empty.' : 'They were created again, empty.')
-                : 'Could not create again: '.implode(', ', $notMade).'.',
-        ));
+        (new DroppedDatabases($this->mysql, $user))->makeAgain($present);
     }
 
     /** @param callable(string, string): void $log */

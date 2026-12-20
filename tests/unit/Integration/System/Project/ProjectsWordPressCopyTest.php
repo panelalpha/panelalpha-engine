@@ -431,6 +431,11 @@ class ProjectsWordPressCopyTest extends TestCase
                                 parent::__construct(new PDO('sqlite::memory:'), '%');
                             }
 
+                            public function userExists(string $name): bool
+                            {
+                                return in_array($name, $this->record->users, true);
+                            }
+
                             public function createUser(string $name, string $password): void
                             {
                                 $this->record->users[] = $name;
@@ -457,6 +462,11 @@ class ProjectsWordPressCopyTest extends TestCase
                             public function updatePrivileges(string $user, string $database, string $privileges): void
                             {
                                 $this->record->grants[$user][$database] = $privileges;
+                            }
+
+                            public function revokeAll(string $user): void
+                            {
+                                unset($this->record->grants[$user]);
                             }
                         };
                     }

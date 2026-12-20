@@ -10,6 +10,7 @@ use App\Http\Requests\MysqlUserStoreRequest;
 use App\Http\Resources\MysqlUserCollection;
 use App\Http\Resources\MysqlUserResource;
 use App\Lib\Limits\CreateLock;
+use App\Lib\Project\ProjectIdle;
 use App\Models\MysqlUser;
 use App\Models\User;
 use App\System;
@@ -199,10 +200,14 @@ class UserController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'MySQL user renamed', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, the database server no longer has the account (code mysql_user_missing), or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Another rename of the project\'s users, or a rename of one of its databases, is queued or running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, the deploy\'s application user (code managed_database), the database server no longer has the account (code mysql_user_missing), or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
+     * One rename of the project's users at a time, none while a database rename moves their grants by the names it
+     * read when it started, and the user looked up again under the lock.
+     *
      * @param  string  $username
      * @param  string  $dbuser
      * @return MysqlUserResource
@@ -238,12 +243,22 @@ class UserController extends Controller
             ]);
         }
 
-        $mysql = app(System::class)->mysql();
-        $mysql->users()->renameUser($dbuser->user, $newName);
-        $dbuser->update([
-            'user' => $newName,
-        ]);
-        (new Logins($user, $mysql))->lockIfSuspended($newName);
+        $this->refuseAppDatabaseUser($user, $dbuser, 'renamed');
+
+        ProjectIdle::holding($user, function () use ($user, $dbuser, $newName): void {
+            ProjectIdle::assertNoMysqlRename($user);
+            if (! $user->mysqlUsers()->getQuery()->whereKey($dbuser->getKey())->where('user', $dbuser->user)->exists()) {
+                abort(404, 'Not found');
+            }
+            $this->refuseUnusableName($user, $newName, $dbuser->user);
+
+            $mysql = app(System::class)->mysql();
+            $mysql->users()->renameUser($dbuser->user, $newName);
+            $dbuser->update([
+                'user' => $newName,
+            ]);
+            (new Logins($user, $mysql))->lockIfSuspended($newName);
+        });
 
         return new MysqlUserResource($dbuser);
     }
@@ -264,7 +279,7 @@ class UserController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Password changed; when the project\'s WordPress connects as this user (DB_USER in wp-config.php), DB_PASSWORD there is changed with it', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, the database server no longer has the account (code mysql_user_missing), sites-db refused the statement (code mysql_user_refused), or the site\'s wp-config.php could not be given the new password (code site_config_unwritable)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, the database server no longer has the account (code mysql_user_missing), sites-db refused the statement (code mysql_user_refused), the deploy\'s application user (code managed_database), or the site\'s wp-config.php could not be given the new password (code site_config_unwritable)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -284,6 +299,7 @@ class UserController extends Controller
          * } $params
          */
         $params = $request->validated();
+        $this->refuseAppDatabaseUser($user, $dbuser, 'given a new password here');
 
         $mysql = app(System::class)->mysql();
         $this->keepSitePassword($user, $dbuser, $params['password'], fn () => $mysql->users()->changeUserPassword($dbuser->user, $params['password']));
@@ -302,13 +318,7 @@ class UserController extends Controller
      */
     private function refuseSiteDatabaseUser(User $user, MysqlUser $dbuser): void
     {
-        if (($user->getTemplate() === 'dind' || $user->hasGitProject()) && $dbuser->user === AppDatabase::nameFor($user)) {
-            throw ProblemException::one(
-                'user',
-                'managed_database',
-                "The MySQL user '{$dbuser->user}' is the application's, managed by the deploy, and cannot be deleted."
-            );
-        }
+        $this->refuseAppDatabaseUser($user, $dbuser, 'deleted');
 
         if (app(SiteDatabase::class)->userOf($user) === $dbuser->user) {
             throw ProblemException::one(
@@ -316,6 +326,21 @@ class UserController extends Controller
                 'managed_database',
                 "The MySQL user '{$dbuser->user}' is the one the project's WordPress connects as (DB_USER in wp-config.php) "
                 .'and cannot be deleted while the site uses it.'
+            );
+        }
+    }
+
+    /**
+     * 422 for the deploy's application user: the running app connects as it with the password in its compose
+     * environment until the next deploy, which made the user again when it had been renamed.
+     */
+    private function refuseAppDatabaseUser(User $user, MysqlUser $dbuser, string $change): void
+    {
+        if (AppDatabase::isManagedUser($user, $dbuser->user)) {
+            throw ProblemException::one(
+                'user',
+                'managed_database',
+                "The MySQL user '{$dbuser->user}' is the application's, managed by the deploy, and cannot be {$change}."
             );
         }
     }

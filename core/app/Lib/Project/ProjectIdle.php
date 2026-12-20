@@ -3,6 +3,7 @@
 namespace App\Lib\Project;
 
 use App\Exceptions\ProjectBusyException;
+use App\Jobs\RenameMysqlDatabase;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Models\Task;
 use App\Models\User;
@@ -31,15 +32,51 @@ final class ProjectIdle
      */
     public static function queue(User $user, callable $queue): Task
     {
+        return self::holding($user, static function () use ($user, $queue): Task {
+            self::assert($user);
+
+            return $queue();
+        });
+    }
+
+    /**
+     * $change run holding the lock queue() takes, so no job of the project is queued while it runs: a database delete
+     * whose check passed just before an import or rename was queued answered 200, and that task then failed.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $change
+     * @return T
+     *
+     * @throws ProjectBusyException
+     */
+    public static function holding(User $user, callable $change): mixed
+    {
         $wait = (int) config('projects.queue_lock_wait_seconds', self::LOCK_WAIT_SECONDS);
         try {
-            return Cache::lock(self::lockKey($user), self::LOCK_SECONDS)->block($wait, function () use ($user, $queue): Task {
-                self::assert($user);
-
-                return $queue();
-            });
+            return Cache::lock(self::lockKey($user), self::LOCK_SECONDS)->block($wait, $change);
         } catch (LockTimeoutException) {
             throw ProjectBusyException::queueing($user->username);
+        }
+    }
+
+    /**
+     * Refuses while a rename of one of the project's MySQL databases is queued or running: it moves every grant on the
+     * database by the names it read when it started, so a grant saved or a user renamed meanwhile was lost or left on
+     * the old name. Checked holding {@see holding()}, as the rename is queued holding it.
+     *
+     * @throws ProjectBusyException
+     */
+    public static function assertNoMysqlRename(User $user): void
+    {
+        $rename = Task::query()
+            ->where('username', $user->username)
+            ->where('job_type', RenameMysqlDatabase::class)
+            ->whereIn('status', [Task::STATUS_QUEUED, Task::STATUS_RUNNING])
+            ->orderBy('id')
+            ->first();
+        if ($rename !== null) {
+            throw ProjectBusyException::taskRunning($user->username, $rename);
         }
     }
 

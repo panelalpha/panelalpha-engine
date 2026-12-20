@@ -32,11 +32,32 @@ LITESPEED_PASSWORD = 'PA_LITESPEED_ADMIN_PASSWORD'
 SITES_DB_PASSWORD = 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; '
 IMPORT_LOCK_DIR = '/run/lock'
 IMPORT_WARNINGS = 20
-ACCOUNT_WORD = '@A@'
-# a definer never spans a quote or a backslash, so rewriting one inside a string cannot move where the string ends
-DEFINER_PART = r'''\([^`'"\\]\|``\)*'''
-ANY_DEFINER = 'DEFINER=`' + DEFINER_PART + '`\\(@`' + DEFINER_PART + '`\\)\\{0,1\\}'
-PREG_SPECIAL = set('.\\+*?[^]$(){}=!<>|:-#/')
+# Perl in sites-db, reading lines and given the import's account, the source schema and the target schema. Only the
+# DEFINER clause a CREATE, ALTER or versioned-comment line opens with, before any quote, is a definer: one in a string,
+# an UPDATE or a row stays as written. Each part keeps its ' or " (a bare or backticked one gets backticks), so a line
+# that is really inside a string literal keeps every string where it ends. The schema is renamed outside strings only.
+SCHEMA_REWRITE = r'''use strict;
+use warnings;
+my ($account, $from, $to) = @ARGV;
+my $part = qr/`(?:[^`]|``)*`|'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|[^\s@'"`\\*\/;(),=]+/;
+sub quoted {
+    my ($given, $value) = @_;
+    my $quote = defined $given && $given =~ /\A(['"])/ ? $1 : '`';
+    return $quote . $value . $quote;
+}
+sub renamed {
+    my ($code) = @_;
+    $code =~ s/(?<![\w\$])\Q$from\E\./$to./g;
+    return $code;
+}
+while (my $line = <STDIN>) {
+    $line =~ s{\A(\s*(?:(?:CREATE|ALTER)\b|/\*!)[^'"`\\]*?\bDEFINER\s*=\s*)(?:CURRENT_USER(?:\s*\(\s*\))?(?![\w\$])|($part)(?:\s*\@\s*($part))?)}
+        {$1 . quoted($2, $account) . '@' . quoted($3, '%')}ie if $line =~ /definer/i;
+    $line =~ s{('(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")|`((?:[^`]|``)*)`(?=(\.?))|([^'"`]+)|(.)}
+        {defined $1 ? $1 : defined $2 ? ($2 eq $from && $3 eq '.' ? "`$to`" : "`$2`") : defined $4 ? renamed($4) : $5}gse
+        if $from ne $to && index($line, $from) >= 0;
+    print $line;
+}'''
 
 IMPORT_SCRIPT = r'''set -o pipefail
 A=@ACCOUNT@
@@ -44,8 +65,9 @@ D=@DATABASE@
 W=@GRANTDATABASE@
 TEMPORARY= G0= GSET= GRANTED=
 query() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -N -B -r -e "$1" </dev/null; }
-# a dump's own SELECTs print to the client's output too: only the first warnings and their count leave sites-db
-warnings() { awk '/^Warning \(Code [0-9]+\): / { if (++n <= @WARNINGS@) print } END { print "warnings " n + 0 }'; }
+# a dump's own SELECTs print to the client's output too: only the first warnings and their count leave sites-db. The
+# client prints rows as XML, where a value's `<` is escaped, so a row that reads like a warning is inside a result set.
+warnings() { awk '/^<resultset statement="/ { rows = 1 } !rows && /^Warning \(Code [0-9]+\): / { if (++n <= @WARNINGS@) print } /<\/resultset>$/ { rows = 0 } END { print "warnings " n + 0 }'; }
 secret() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot; }
 own() {
     local method
@@ -107,7 +129,7 @@ fi
 GRANTED=1
 query "GRANT ALL PRIVILEGES ON \`$W\`.* TO '$A'@'%'" || exit
 [ -n "$TEMPORARY" ] || { grant || exit; GSET=$G; }
-@STREAM@ | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --user="$A" -- "$D" | warnings'''
+@STREAM@ | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --xml --user="$A" -- "$D" | warnings'''
 
 MODSECURITY_CHECK_SCRIPT = '''T=$1
 nginx -t -q -c "$T/nginx.conf" || exit
@@ -415,29 +437,10 @@ def lighthouse_audit(context, address, desktop, rules):
     ]
 
 
-def preg_quote(value):
-    """PHP's preg_quote() with `/` as the delimiter."""
-    return ''.join('\\' + c if c in PREG_SPECIAL else ('\\000' if c == '\0' else c) for c in value)
-
-
-def definer(user):
-    return f'`{user}`@`%`'
-
-
 def schema_rewrite(source, target):
-    """sed renaming the schema and giving every DEFINER to the import's account `$A`, on schema lines only, so a data
-    row holding `source.` survives."""
-    replacement = target.replace('\\', '\\\\').replace('&', '\\&').replace('/', '\\/')
-    pattern = preg_quote(source)
-    expressions = [
-        f's/`{pattern}`\\./`{replacement}`./g',
-        f's/\\b{pattern}\\./{replacement}./g',
-        f's/{ANY_DEFINER}/DEFINER={definer(ACCOUNT_WORD)}/g',
-    ]
-    return 'sed' + ''.join(
-        ' -e ' + escapeshellarg(f'/^INSERT INTO /!{{/^(/!{expression}}}').replace(ACCOUNT_WORD, '\'"$A"\'')
-        for expression in expressions
-    )
+    """The stream with `source` renamed to `target` and every DEFINER given to the import's account `$A`."""
+    return ('LC_ALL=C perl -e ' + escapeshellarg(SCHEMA_REWRITE) + ' -- "$A" '
+            + escapeshellarg(source) + ' ' + escapeshellarg(target))
 
 
 def sites_db_dump(name, only):
