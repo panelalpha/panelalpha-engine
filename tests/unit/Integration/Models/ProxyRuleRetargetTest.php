@@ -180,7 +180,7 @@ class ProxyRuleRetargetTest extends TestCase
         $suspendPos = strpos($controller, 'function suspend(string $username)', $updatePos);
         $this->assertNotFalse($suspendPos);
         $this->assertStringContainsString(
-            'MainDomainRename::apply(',
+            'MainDomainRename::applyAndRedeploy(',
             substr($controller, $updatePos, $suspendPos - $updatePos),
             'project_update must rename the main domain through MainDomainRename'
         );

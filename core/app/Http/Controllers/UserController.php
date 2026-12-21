@@ -1316,8 +1316,7 @@ class UserController extends Controller
         if ($renames) {
             // Not under a running backup or restore, and none starts while the main domain moves.
             app(ProjectRebuild::class)->whileNoBackup($user, static function () use ($user, $params): void {
-                MainDomainRename::apply($user, (string) $params['domain']);
-                $user->save();
+                MainDomainRename::applyAndRedeploy($user, (string) $params['domain']);
             });
         }
 

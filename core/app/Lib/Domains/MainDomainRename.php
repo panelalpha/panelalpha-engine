@@ -10,13 +10,16 @@ use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Integrations\Tunnels\TunnelManager;
 use App\Lib\Limits\CreateLock;
 use App\Lib\Project\ProjectDeleter;
+use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Lib\Ssl\KeptCertificate;
 use App\Models\Domain;
 use App\Models\ProxyRule;
+use App\Models\Task;
 use App\Models\Tunnel;
 use App\Models\User;
 use App\System;
+use App\System\Project\Dind\Networking;
 use App\System\Project\Domain as ProjectDomain;
 use App\System\Project\PhpHosting\PhpErrorLogConfig;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -66,6 +69,23 @@ final class MainDomainRename
     }
 
     /**
+     * {@see apply()}, saved, then a redeploy of a container project whose public URL moved, so the running app starts
+     * with the address its env overrides now carry. A deploy that renames as it routes needs none: it starts the app
+     * itself.
+     */
+    public static function applyAndRedeploy(User $user, string $newFqdn): ?Task
+    {
+        $publicUrlBefore = Networking::publicUrlOf($user);
+        self::apply($user, $newFqdn);
+        $user->save();
+        if ($user->getAppPort() === null || Networking::publicUrlOf($user) === $publicUrlBefore) {
+            return null;
+        }
+
+        return app(ProjectRebuild::class)->queue($user, ProjectRebuild::REBUILD, null, null, null);
+    }
+
+    /**
      * For a delete, which holds the project's deploy lock by now: a rename that starts after this check sees that lock.
      *
      * @throws ProjectBusyException while a rename of the project's main domain runs
@@ -102,6 +122,7 @@ final class MainDomainRename
         $newDomain = self::replacement($domain, $requested);
 
         $previous = $user->getOriginal('domain');
+        $oldPublicUrl = Networking::publicUrlOf($user);
         $routing = self::routingOf($user, $oldFqdn);
         self::claimNameUnderNamesLock($user, $requested, $newFqdn);
 
@@ -120,6 +141,7 @@ final class MainDomainRename
             KeptCertificate::keep($user, $oldFqdn);
         }
         PhpErrorLogConfig::followDomains($user);
+        PublicUrlOverrides::follow($user, $oldPublicUrl, Networking::publicUrlOf($user));
     }
 
     /**
