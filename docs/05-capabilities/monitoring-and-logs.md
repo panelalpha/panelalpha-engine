@@ -187,7 +187,7 @@ In an app container, `memory.max` is that service's own limit. The container's m
 
 ## 5. Lighthouse: "is it fast?"
 
-An optional performance and quality report against a site the engine hosts. Only the engine's own domains, their aliases and tunnel hostnames are accepted. Any other address, including an IP address, is refused. If the site redirects somewhere that is not one of those domains, no report comes back.
+An optional performance and quality report against a site the engine hosts. Only the engine's own domains, their aliases and tunnel hostnames are accepted. Any other address, including an IP address, is refused. If the site redirects somewhere that is not one of those domains, no report comes back, and the refusal names only the host it went to. The browser that runs the report is on a network of its own, so a page cannot make it reach the engine's own services.
 
 ```text
 Run a Lighthouse report on this site.

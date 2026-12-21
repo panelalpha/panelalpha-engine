@@ -134,6 +134,21 @@ class LighthouseTargetTest extends TestCase
         $this->assertStringNotContainsString('SECRET', (string)$response->getContent());
     }
 
+    public function test_the_refusal_names_the_host_it_ended_on_but_not_the_path_that_host_chose(): void
+    {
+        $this->journal->report = [
+            'mainDocumentUrl' => 'http://172-25-0-13.nip.io/signon.php?token=internal',
+            'finalDisplayedUrl' => 'http://172-25-0-13.nip.io/signon.php?token=internal',
+            'audits' => [],
+        ];
+
+        $response = $this->postJson('/api/lighthouse/generate-report', ['url' => 'https://shop.example/redirect']);
+
+        $response->assertStatus(422);
+        $this->assertStringContainsString('http://172-25-0-13.nip.io,', (string) $response->json('message'));
+        $this->assertStringNotContainsString('signon', (string) $response->getContent());
+    }
+
     public function test_a_hop_chrome_refused_ends_on_chrome_error_and_is_reported(): void
     {
         // What a redirect to the metadata address looks like once the rules block it

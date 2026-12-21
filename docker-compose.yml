@@ -518,6 +518,11 @@ services:
       - ./data/lighthouse:/data
     mem_limit: ${MEM_LIMIT_LIGHTHOUSE:-3G}
     memswap_limit: ${MEMSWAP_LIMIT_LIGHTHOUSE:-0}
+    # Chrome loads pages tenants write, and a name may resolve to any address:
+    # on a network of its own it reaches none of the engine's services. Core
+    # runs it with docker exec, so nothing connects to it.
+    networks:
+      - lighthouse
 volumes:
   cache-registry-data: {}
   core-storage: {}
@@ -536,3 +541,7 @@ networks:
   tenants:
     name: pash-tenants
     external: true
+  lighthouse:
+    name: pash-lighthouse
+    driver_opts:
+      com.docker.network.driver.mtu: ${DOCKER_NETWORK_MTU:-1500}

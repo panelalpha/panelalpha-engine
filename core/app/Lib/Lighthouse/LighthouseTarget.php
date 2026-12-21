@@ -110,8 +110,9 @@ final class LighthouseTarget
     }
 
     /**
-     * The address the run ended on when it is not one of this engine's domains: a redirect the resolver rules missed.
-     * A hop they did block ends on chrome-error://, which carries nothing, and passes.
+     * The scheme and host the run ended on when they are not one of this engine's domains: a redirect the resolver
+     * rules missed. Never the path or query, which a service the page reached may have chosen. A hop they did block
+     * ends on chrome-error://, which carries nothing, and passes.
      *
      * @param  array<string, mixed>  $report
      */
@@ -135,7 +136,7 @@ final class LighthouseTarget
                 || filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false
                 || ! ($this->isOwnDomain)($host)
             ) {
-                return $url;
+                return "{$scheme}://{$host}";
             }
         }
 
