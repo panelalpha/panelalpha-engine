@@ -5,7 +5,9 @@ namespace App\System\Project\Git;
 use App\Exceptions\DeployCancelledException;
 use App\Exceptions\DockerErrorException;
 use App\Exceptions\ProblemException;
+use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Checkout\InstallLockfiles;
+use App\Lib\Deploy\Platform\ManifestPath;
 use App\Lib\Deploy\Source\GitRemoteProbe;
 use App\Lib\Deploy\Source\GitRepoInput;
 use App\Lib\Deploy\Source\GitTransport;
@@ -370,7 +372,7 @@ abstract class WorkTree
     {
         $this->requireRepository();
 
-        if (! is_file($this->absolutePath.'/.gitmodules') || $paths === []) {
+        if ($this->gitmodules() === null || $paths === []) {
             return false;
         }
 
@@ -386,11 +388,20 @@ abstract class WorkTree
      */
     private function submoduleUrlRewrites(): array
     {
-        if (DeployKey::stored($this->user()) !== null) {
+        $gitmodules = $this->gitmodules();
+        if ($gitmodules === null || DeployKey::stored($this->user()) !== null) {
             return [];
         }
 
-        return SshSubmoduleRewrite::configArgs((string) @file_get_contents($this->absolutePath.'/.gitmodules'));
+        return SshSubmoduleRewrite::configArgs((string) AccountHomeRead::contents($gitmodules));
+    }
+
+    /** The checkout's `.gitmodules`, or null when there is none or a link carries it out of the checkout. */
+    private function gitmodules(): ?string
+    {
+        $path = ManifestPath::resolve($this->absolutePath, '.gitmodules');
+
+        return $path !== null && is_file($path) ? $path : null;
     }
 
     /**

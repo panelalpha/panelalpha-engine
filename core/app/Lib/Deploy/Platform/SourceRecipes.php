@@ -136,13 +136,14 @@ final class SourceRecipes
 
     /**
      * Where a recipe directory keeps its own health checks: `checks/` beside `panelalpha.yaml`, only when it exists, as a recipe
-     * with no checks of its own must reach `CheckRegistry` as "no directory".
+     * with no checks of its own must reach `CheckRegistry` as "no directory". One linked out of the recipe directory is none,
+     * as a repository's `.panelalpha/` is tenant input.
      */
     public static function checksDirectory(string $dir): ?string
     {
-        $path = rtrim($dir, '/').'/checks';
+        $path = ManifestPath::resolve($dir, 'checks');
 
-        return is_dir($path) ? $path : null;
+        return $path !== null && is_dir($path) ? $path : null;
     }
 
     /**

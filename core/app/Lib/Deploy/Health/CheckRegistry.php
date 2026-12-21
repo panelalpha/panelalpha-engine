@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Health;
 
+use App\Lib\Deploy\AccountHomeRead;
+use App\Lib\Deploy\Platform\ManifestPath;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
@@ -20,6 +22,9 @@ final class CheckRegistry
         PlatformManifest::RUNTIME_COMPOSE => PlatformManifest::RUNTIME_COMMAND,
         PlatformManifest::RUNTIME_DOCKERFILE => PlatformManifest::RUNTIME_COMMAND,
     ];
+
+    /** Why a recipe's group or check file is not read. */
+    private const LINK_OUT = 'a link out of the checks directory is not followed';
 
     /** @var array<string, list<HealthCheck>>|null group => checks */
     private static ?array $groups = null;
@@ -59,7 +64,7 @@ final class CheckRegistry
             if (! is_dir($path) || str_starts_with($group, '.')) {
                 continue;
             }
-            $groups[$group] = self::load($path, $group);
+            $groups[$group] = self::load($root, $group);
         }
 
         return self::$groups = $groups;
@@ -210,6 +215,8 @@ final class CheckRegistry
     }
 
     /**
+     * A recipe's groups, which may come from a tenant's checkout: a group linked out of the checks directory is refused.
+     *
      * @return array<string, list<HealthCheck>>
      *
      * @throws CheckException
@@ -222,7 +229,10 @@ final class CheckRegistry
             if (! is_dir($path) || str_starts_with($group, '.')) {
                 continue;
             }
-            $groups[$group] = self::load($path, $group, $source);
+            if (ManifestPath::resolve($directory, $group) === null) {
+                throw new CheckException("{$source} {$group}: ".self::LINK_OUT);
+            }
+            $groups[$group] = self::load($directory, $group, $source);
             if ($groups[$group] === []) {
                 unset($groups[$group]);
             }
@@ -239,24 +249,25 @@ final class CheckRegistry
     }
 
     /**
-     * A recipe's check is named as such in errors, and a file must be named for its id.
+     * The checks of `$directory/$group`. A recipe's check is named as such in errors, and a file must be named for its id.
      *
      * @return list<HealthCheck>
      *
      * @throws CheckException
      */
-    private static function load(string $path, string $group, string $origin = 'shipped'): array
+    private static function load(string $directory, string $group, string $origin = 'shipped'): array
     {
         $checks = [];
-        foreach (self::sorted($path) as $entry) {
+        foreach (self::sorted($directory.'/'.$group) as $entry) {
             if (! str_ends_with($entry, '.yaml')) {
                 continue;
             }
-            $file = $path.'/'.$entry;
             $source = ($origin === 'shipped' ? '' : "{$origin} ").$group.'/'.$entry;
 
             try {
-                $raw = Yaml::parseFile($file);
+                $raw = $origin === 'shipped'
+                    ? Yaml::parseFile($directory.'/'.$group.'/'.$entry)
+                    : Yaml::parse(self::recipeFile($directory, $group.'/'.$entry, $source));
             } catch (ParseException $e) {
                 throw new CheckException("{$source}: ".$e->getMessage());
             }
@@ -272,6 +283,25 @@ final class CheckRegistry
         }
 
         return $checks;
+    }
+
+    /**
+     * A recipe check file's contents, read only inside the checks directory and never through a link into another account.
+     *
+     * @throws CheckException
+     */
+    private static function recipeFile(string $directory, string $relative, string $source): string
+    {
+        $file = ManifestPath::resolve($directory, $relative);
+        if ($file === null) {
+            throw new CheckException("{$source}: ".self::LINK_OUT);
+        }
+        $contents = is_file($file) ? AccountHomeRead::contents($file) : false;
+        if ($contents === false) {
+            throw new CheckException("{$source}: cannot be read");
+        }
+
+        return $contents;
     }
 
     /**
