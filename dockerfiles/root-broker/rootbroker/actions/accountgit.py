@@ -141,11 +141,12 @@ def local(words, *checks):
 
 
 def remote(words, *checks):
-    """`words` run in the checkout against its origin, with the credentials, pins and HTTP version given."""
+    """`words` run in the checkout against its origin, with the credentials, pins and HTTP version given, and never
+    into a submodule, whose remote the checkout's own config names and no pin covers."""
     return Action(
         (ACCOUNT_VALUE, CHECKOUT, *REACHED_WITH, *checks, PINS),
         lambda tree, askpass, key, known, http11, *given: [
-            *environment(askpass, key, known), 'git', *outbound(given[-1], http11), *in_checkout(tree),
+            *environment(askpass, key, known), 'git', *outbound(given[-1], http11), *NO_SUBMODULES, *in_checkout(tree),
             *words(*given[:-1]),
         ],
         identity=USER, host_only=True, verify=checkout_reached,
@@ -237,11 +238,11 @@ ACTIONS = {
     'fetchUnshallow': remote(lambda: ['fetch', '--unshallow', '--tags', 'origin']),
     'fetchShallow': remote(lambda r: ['fetch', '--depth=1', 'origin', r], REF),
     'deepen': remote(
-        lambda count, b: [*NO_SUBMODULES, 'fetch', '--deepen=' + count, 'origin', refspec(b)],
+        lambda count, b: ['fetch', '--deepen=' + count, 'origin', refspec(b)],
         plain(values.positive), BRANCH,
     ),
-    'fetchOrigin': remote(lambda: [*NO_SUBMODULES, 'fetch', 'origin']),
-    'fetchBranch': remote(lambda b: [*NO_SUBMODULES, 'fetch', 'origin', refspec(b)], BRANCH),
+    'fetchOrigin': remote(lambda: ['fetch', 'origin']),
+    'fetchBranch': remote(lambda b: ['fetch', 'origin', refspec(b)], BRANCH),
     'headsAt': Action(
         (ACCOUNT_VALUE, *REACHED_WITH, plain(remote_url), PINS),
         lambda askpass, key, known, http11, url, pins: [

@@ -371,13 +371,13 @@ final class Commands
 
     public function fetchTags(): GitCommand
     {
-        return $this->remote(['fetch', '--tags', 'origin'], fn (AccountGit $git, GitRemote $remote) => $git->fetchTags($this->checkout, $remote));
+        return $this->remote([...self::NO_SUBMODULES, 'fetch', '--tags', 'origin'], fn (AccountGit $git, GitRemote $remote) => $git->fetchTags($this->checkout, $remote));
     }
 
     public function fetchUnshallow(): GitCommand
     {
         return $this->remote(
-            ['fetch', '--unshallow', '--tags', 'origin'],
+            [...self::NO_SUBMODULES, 'fetch', '--unshallow', '--tags', 'origin'],
             fn (AccountGit $git, GitRemote $remote) => $git->fetchUnshallow($this->checkout, $remote),
         );
     }
@@ -385,7 +385,7 @@ final class Commands
     public function fetchShallow(string $ref): GitCommand
     {
         return $this->remote(
-            ['fetch', '--depth=1', 'origin', $ref],
+            [...self::NO_SUBMODULES, 'fetch', '--depth=1', 'origin', $ref],
             fn (AccountGit $git, GitRemote $remote) => $git->fetchShallow($this->checkout, $remote, $ref),
         );
     }
