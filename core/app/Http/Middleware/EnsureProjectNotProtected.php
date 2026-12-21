@@ -58,6 +58,7 @@ class EnsureProjectNotProtected
         'POST /projects/{username}/source',
         'PUT /projects/{username}/source',
         'POST /projects/{username}/git/pull',
+        'POST /projects/{username}/git/push',
         'PUT /projects/{username}/git/change-branch',
         'POST /projects/{username}/git/revert',
         'PUT /projects/{username}/env-vars',
@@ -175,26 +176,47 @@ class EnsureProjectNotProtected
     }
 
     /**
-     * Making a domain the main one, or changing the main domain's HTTPS ports, moves the address the app is built
-     * for, which redeploys it.
+     * Making another domain the main one, or changing the main domain's HTTPS ports, moves the address the app is
+     * built for, which redeploys it. Sending back what is already there moves nothing.
      */
     private function movesTheAppAddress(Request $request): bool
     {
+        $domain = $this->ownMainDomain($request);
         if ($request->boolean('main')) {
-            return true;
+            return $domain === null;
         }
-        $portsAsked = $request->has(HttpsPorts::PORTS_KEY) || $request->has(HttpsPorts::MAIN_KEY);
 
-        return $portsAsked && $this->isMainDomain($request);
+        return $domain !== null && $this->changesPorts($request, $domain);
+    }
+
+    private function changesPorts(Request $request, Domain $domain): bool
+    {
+        $current = HttpsPorts::of($domain);
+        $asked = $request->has(HttpsPorts::PORTS_KEY) ? (array) $request->input(HttpsPorts::PORTS_KEY) : $current;
+        $askedMain = $request->has(HttpsPorts::MAIN_KEY) ? $request->input(HttpsPorts::MAIN_KEY) : HttpsPorts::main($domain);
+        $sorted = static function (array $ports): array {
+            $ints = array_map('intval', $ports);
+            sort($ints);
+
+            return $ints;
+        };
+
+        return $sorted($asked) !== $sorted($current) || (int) $askedMain !== HttpsPorts::main($domain);
     }
 
     private function isMainDomain(Request $request): bool
+    {
+        return $this->ownMainDomain($request) !== null;
+    }
+
+    private function ownMainDomain(Request $request): ?Domain
     {
         $domain = Domain::findByName((string) $request->route('domain'));
 
         return $domain !== null
             && $domain->type === 'main'
-            && strcasecmp((string) $domain->user?->username, (string) $request->route('username')) === 0;
+            && strcasecmp((string) $domain->user?->username, (string) $request->route('username')) === 0
+            ? $domain : null;
     }
 
     private function refuse(string $username): JsonResponse

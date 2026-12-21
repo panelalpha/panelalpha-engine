@@ -54,6 +54,7 @@ class EnsureProjectNotProtectedTest extends TestCase
             'git pull' => ['POST', 'api/projects/{username}/git/pull', ['username' => 'alice'], []],
             'change branch' => ['PUT', 'api/projects/{username}/git/change-branch', ['username' => 'alice'], []],
             'git revert' => ['POST', 'api/projects/{username}/git/revert', ['username' => 'alice'], []],
+            'git push, which an existing deploy hook brings back' => ['POST', 'api/projects/{username}/git/push', ['username' => 'alice'], []],
             'env vars, apply defaults to recreate' => ['PUT', 'api/projects/{username}/env-vars', ['username' => 'alice'], []],
             'env vars, apply recreate' => ['PUT', 'api/projects/{username}/env-vars', ['username' => 'alice'], ['apply' => 'recreate']],
             'stop the containers' => ['POST', 'api/projects/{username}/containers/action', ['username' => 'alice'], ['action' => 'stop']],
@@ -230,6 +231,40 @@ class EnsureProjectNotProtectedTest extends TestCase
             'api/projects/{username}/domains/{domain}',
             ['username' => 'alice', 'domain' => 'addon.alice.example.test'],
             ['https_port' => '8443']
+        )));
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function mainDomainSentBackAsItIs(): array
+    {
+        return [
+            'main again' => [['main' => true]],
+            'the HTTPS port it has' => [['https_port' => 443]],
+            'the HTTPS ports it has' => [['https_ports' => [443], 'https_port' => 443]],
+        ];
+    }
+
+    /** @param array<string, mixed> $body */
+    #[DataProvider('mainDomainSentBackAsItIs')]
+    public function test_the_main_domain_sent_back_as_it_is_is_allowed(array $body): void
+    {
+        $this->assertSame(200, $this->statusOf($this->request(
+            'PUT',
+            'api/projects/{username}/domains/{domain}',
+            ['username' => 'alice', 'domain' => 'alice.example.test'],
+            $body
+        )));
+    }
+
+    public function test_more_https_ports_on_the_main_domain_are_refused(): void
+    {
+        $this->assertSame(409, $this->statusOf($this->request(
+            'PUT',
+            'api/projects/{username}/domains/{domain}',
+            ['username' => 'alice', 'domain' => 'alice.example.test'],
+            ['https_ports' => [443, 8443]]
         )));
     }
 
