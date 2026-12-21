@@ -742,12 +742,13 @@ class Projects
         $this->refuseTargetNotRunning($push->toProject);
     }
 
-    /** A container target's pushed files name its own MySQL databases again, where they named the source's. */
+    /** A container target's pushed files name its own application database login and MySQL databases again, where they named the source's. */
     private function pointPushedFilesAtTarget(PushAttempt $push): void
     {
         if (! $push->files || ! $push->isDindDest) {
             return;
         }
+        $push->toProject->repointCopiedAppFiles($push->from);
         $logins = $this->copiedDatabaseLogins()->forPush($push->from, $push->to, self::pushedDatabaseNames($push->from, $push->to));
         $push->loginRenames = $logins['names'];
         $push->result = $push->result->withWarnings([

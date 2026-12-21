@@ -7,6 +7,7 @@ use App\Models\User;
 use App\System;
 use App\System\Project;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Project\Dind\CopiedAppFiles;
 use App\System\Project\Dind\CopyVolumes;
 use App\System\Projects;
 use App\System\Services\Mysql;
@@ -71,6 +72,21 @@ class ProjectsContainerAppDatabasePushTest extends TestCase
         $this->assertSame("root:x:0:\napp:x:1001:\n", file_get_contents($this->root.'/live/project/'.EngineArtifacts::RUN_GROUP));
         $this->assertDirectoryDoesNotExist($this->root.'/rollbacks/live');
         $this->assertSame('completed', User::findByUsernameOrFail('live')->getDetails()['async_status']['push'] ?? null);
+    }
+
+    public function test_a_file_the_pushed_application_wrote_names_the_targets_database_login(): void
+    {
+        [$stg, $live] = $this->stagingPair();
+        $this->writeRunFile('stg', $stg);
+        $this->writeRunFile('live', $live);
+        file_put_contents($this->root.'/stg/project/config.ini.php', "db.name = \"stg_app\"\ndb.username = \"stg_app\"\ndb.password = \"stg-secret\"\n");
+
+        (new Projects($this->system()))->pushToApp('stg', 'live');
+
+        $this->assertSame(
+            "db.name = \"live_app\"\ndb.username = \"live_app\"\ndb.password = \"live-secret\"\n",
+            file_get_contents($this->root.'/live/project/config.ini.php')
+        );
     }
 
     public function test_a_failed_push_restores_the_targets_database_from_its_dump(): void
@@ -390,6 +406,15 @@ class ProjectsContainerAppDatabasePushTest extends TestCase
             {
                 $argv = LocalRoot::plain($argv);
                 $path = (string) end($argv);
+
+                $su = array_search('su', $argv, true);
+                $asAccount = is_int($su) ? (string) ($argv[$su + 5] ?? '') : '';
+                if (str_contains($asAccount, escapeshellarg(CopiedAppFiles::command('', '', [])[2]))) {
+                    $rewrite = new Process(['bash', '-c', $asAccount]);
+                    $rewrite->run();
+
+                    return new PushAppDatabaseProcess((int) $rewrite->getExitCode(), $rewrite->getOutput());
+                }
 
                 return match (array_slice($argv, 0, 2)) {
                     ['test', '-d'] => new PushAppDatabaseProcess(is_dir($path) ? 0 : 1),

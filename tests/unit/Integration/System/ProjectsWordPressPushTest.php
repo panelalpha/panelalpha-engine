@@ -519,6 +519,8 @@ class ProjectsWordPressPushTest extends TestCase
 
                     public function handStagedHomeToAccount(string $stagedHome): void {}
 
+                    public function repointCopiedAppFiles(User $source): void {}
+
                     public function repointCopiedRunFile(User $source, ?string $path = null): void {}
 
                     public function holdCopiedImage(string $path): ?HeldImage
