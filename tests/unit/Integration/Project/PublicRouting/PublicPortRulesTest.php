@@ -170,6 +170,45 @@ class PublicPortRulesTest extends TestCase
         $this->assertNull(Setting::get(PublicRoutingGrants::SETTING));
     }
 
+    public function test_a_privileged_port_is_refused_even_when_ports_are_allowed(): void
+    {
+        $this->grants->allow('game', [PublicRoutingGrants::PORTS]);
+
+        $states = $this->rules()->apply('game', $this->routing(
+            new PublicPort(53, 3000, PublicPort::UDP),
+            new PublicPort(1023, 3000),
+            new PublicPort(1024, 3000),
+        ));
+
+        $this->assertSame(
+            [PublicPortRules::REFUSED, PublicPortRules::REFUSED, PublicPortRules::OPEN],
+            array_column($states, 'state')
+        );
+        $this->assertStringContainsString('privileged port', (string) $states[0]['reason']);
+        $this->assertSame([1024], ProxyRule::query()->pluck('listen_port')->map(fn ($p) => (int) $p)->all());
+    }
+
+    public function test_a_privileged_rule_stored_by_an_earlier_version_is_removed(): void
+    {
+        $this->grants->allow('game', [PublicRoutingGrants::PORTS]);
+        $old = ProxyRule::query()->create([
+            'owner_scope' => 'user',
+            'username' => 'game',
+            'enabled' => true,
+            'transport' => 'tcp',
+            'listen_port' => 1023,
+            'upstream_host' => 'game',
+            'upstream_port' => 3000,
+            'is_generated' => false,
+            'metadata' => ['source' => PublicPortRules::SOURCE, 'to' => 3000],
+        ]);
+
+        $states = $this->rules()->apply('game', $this->routing(new PublicPort(1023, 3000)));
+
+        $this->assertSame(PublicPortRules::REFUSED, $states[0]['state']);
+        $this->assertNull(ProxyRule::query()->find($old->id));
+    }
+
     private function routing(PublicPort ...$ports): PublicRouting
     {
         return new PublicRouting(PublicRouting::DOMAIN_GENERATED, array_values($ports));

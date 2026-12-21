@@ -88,6 +88,11 @@ class PublicPortRules
 
     private function refusal(PublicPort $port, ?ProxyRule $rule): ?string
     {
+        $floor = ProxyListenPort::projectPortRefusal('user', $port->transport, $port->listen);
+        if ($floor !== null) {
+            return $floor;
+        }
+
         if ($rule !== null && $rule->enabled) {
             return ProxyRuleDuplicate::ruleRefusal($port->transport, '*', $port->listen, null, (int) $rule->id);
         }
