@@ -747,7 +747,7 @@ final class ServiceHardener
         $service = self::withoutMemlockUlimit($service);
         $service = self::withNofileWithinAccount($service);
         $service = self::withNamespacedSysctls($service);
-        if (($service['network_mode'] ?? null) === 'host') {
+        if (self::mayShareTheHostNetwork($service, $env)) {
             unset($service['network_mode']);
         }
 
@@ -1078,7 +1078,7 @@ final class ServiceHardener
     public static function escapesIn(array $service, array $env = [], ?string $accountUser = null, ?string $projectDir = null): array
     {
         $escapes = array_values(array_intersect(self::FORBIDDEN_KEYS, array_keys($service)));
-        if (($service['network_mode'] ?? null) === 'host') {
+        if (self::mayShareTheHostNetwork($service, $env)) {
             $escapes[] = 'network_mode: host';
         }
         foreach (self::capabilitiesBeyondDefaults($service) as $capability) {
@@ -1095,6 +1095,23 @@ final class ServiceHardener
         }
 
         return [...$escapes, ...self::forbiddenBuildSources($service, $env, $accountUser, $projectDir)];
+    }
+
+    /**
+     * `network_mode` as Compose will read it: a variable that may become `host`, or one that cannot be told, counts.
+     *
+     * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env
+     */
+    private static function mayShareTheHostNetwork(array $service, array $env): bool
+    {
+        $mode = $service['network_mode'] ?? null;
+        if (! is_string($mode)) {
+            return false;
+        }
+        $candidates = ComposeInterpolation::candidates($mode, $env);
+
+        return $candidates === null || in_array('host', array_map(static fn (string $c): string => strtolower(trim($c)), $candidates), true);
     }
 
     /**
