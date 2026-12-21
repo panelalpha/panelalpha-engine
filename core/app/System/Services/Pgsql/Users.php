@@ -32,12 +32,20 @@ class Users
      */
     public function copyUser(string $from, string $to): void
     {
-        $query = $this->pgsql->connection()->prepare('SELECT rolpassword FROM pg_catalog.pg_authid WHERE rolname = ?');
-        $query->execute([$from]);
-        $verifier = $query->fetchColumn();
+        $verifier = $this->passwordVerifier($from);
         $pdo = $this->pgsql->connection();
         $role = 'CREATE ROLE '.Pgsql::quoteIdentifier($to).' LOGIN';
-        $pdo->exec(is_string($verifier) && $verifier !== '' ? $role.' PASSWORD '.$pdo->quote($verifier) : $role);
+        $pdo->exec($verifier !== null ? $role.' PASSWORD '.$pdo->quote($verifier) : $role);
+    }
+
+    /** The stored verifier $name logs in with, null when it has no password. */
+    public function passwordVerifier(string $name): ?string
+    {
+        $query = $this->pgsql->connection()->prepare('SELECT rolpassword FROM pg_catalog.pg_authid WHERE rolname = ?');
+        $query->execute([$name]);
+        $verifier = $query->fetchColumn();
+
+        return is_string($verifier) && $verifier !== '' ? $verifier : null;
     }
 
     /**

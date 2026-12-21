@@ -742,7 +742,7 @@ class Projects
         $this->refuseTargetNotRunning($push->toProject);
     }
 
-    /** A container target's pushed files name its own application database login and MySQL databases again, where they named the source's. */
+    /** A container target's pushed files name its own application database login, MySQL and PostgreSQL databases again, where they named the source's. */
     private function pointPushedFilesAtTarget(PushAttempt $push): void
     {
         if (! $push->files || ! $push->isDindDest) {
@@ -1908,7 +1908,7 @@ class Projects
 
     private function copiedDatabaseLogins(): CopiedDatabaseLogins
     {
-        return new CopiedDatabaseLogins($this->system->mysql());
+        return new CopiedDatabaseLogins($this->system->mysql(), $this->system->pgsql());
     }
 
     private function appDatabaseCopy(): AppDatabaseCopy
@@ -2137,11 +2137,26 @@ class Projects
             $copy->destProject->repointCopiedRunFile($copy->source);
             $copy->destProject->adoptCopiedEnvVars($copy->source);
             $copy->destProject->repointCopiedAppFiles($copy->source);
-            if ($copy->databaseResult !== null) {
-                $copy->databaseResult = $this->copiedDatabaseLogins()->pointCopyAtItsOwn($copy->destProject, $copy->source, $copy->databaseResult);
+            $logins = self::copiedLogins($copy);
+            if ($logins !== null) {
+                $copy->databaseResult = $this->copiedDatabaseLogins()->pointCopyAtItsOwn($copy->destProject, $copy->source, $logins);
             }
             $copy->destProject->buildCopiedImages();
         }
+    }
+
+    /**
+     * The MySQL databases copied so far and the PostgreSQL ones {@see copyPgsqlDatabases()} copies after them, under
+     * the names it gives them: the files are pointed at both before the copy's images are built.
+     */
+    private static function copiedLogins(CopyAttempt $copy): ?DatabaseCopyResult
+    {
+        $pgsql = $copy->copyDatabases ? ProjectDatabaseCopier::namesInCopy($copy->source, $copy->dest) : new DatabaseCopyResult;
+        if (! $pgsql->hasPgsqlNames()) {
+            return $copy->databaseResult;
+        }
+
+        return ($copy->databaseResult ?? new DatabaseCopyResult)->merge($pgsql);
     }
 
     /**

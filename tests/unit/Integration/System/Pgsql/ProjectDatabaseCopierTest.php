@@ -57,6 +57,20 @@ class ProjectDatabaseCopierTest extends TestCase
         $this->assertSame(['Copying PostgreSQL database shop_app to stage_app', 'Copying PostgreSQL user shop_web to stage_web'], $lines);
     }
 
+    public function test_the_names_a_copy_gives_are_known_before_it_runs_and_are_the_ones_it_creates(): void
+    {
+        $live = $this->projectWith('shop', ['shop_shop'], ['shop_web']);
+        $staging = $this->makeUser('stage', ['mysql_prefix' => 'stage_']);
+
+        $names = ProjectDatabaseCopier::namesInCopy($live, $staging);
+        $copied = (new ProjectDatabaseCopier($this->pgsql))->copyProjectDatabases($live, $staging, static function (string $line): void {});
+
+        $this->assertSame(['shop_shop' => 'stage_shop'], $names->pgsqlDatabases);
+        $this->assertSame(['shop_web' => 'stage_web'], $names->pgsqlUsers);
+        $this->assertSame($names->pgsqlDatabases, $copied);
+        $this->assertSame(['stage_web'], $staging->pgsqlUsers()->pluck('user')->all());
+    }
+
     public function test_a_push_replaces_an_owned_database_under_its_rollback_dump_and_keeps_its_grants(): void
     {
         $staging = $this->projectWith('stage', ['stage_app'], []);

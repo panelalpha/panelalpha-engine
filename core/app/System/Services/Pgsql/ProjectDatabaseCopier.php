@@ -7,6 +7,7 @@ use App\Models\PgsqlUser;
 use App\Models\User;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\DatabaseCopier;
+use App\System\Services\Mysql\DatabaseCopyResult;
 use App\System\Services\Pgsql;
 use Illuminate\Support\Facades\Log;
 
@@ -34,31 +35,58 @@ class ProjectDatabaseCopier
      */
     public function copyProjectDatabases(User $source, User $dest, callable $log): array
     {
-        $fromPrefix = $source->getMysqlPrefix();
-        $toPrefix = $dest->getMysqlPrefix();
+        $names = self::namesInCopy($source, $dest);
 
-        $databases = [];
-        foreach ($source->pgsqlDatabases as $row) {
-            $to = DatabaseCopier::mapName($row->database, $fromPrefix, $toPrefix);
+        foreach ($names->pgsqlDatabases as $from => $to) {
             PgsqlDatabase::create(['user_id' => $dest->id, 'database' => $to]);
-            $log("Copying PostgreSQL database {$row->database} to {$to}");
+            $log("Copying PostgreSQL database {$from} to {$to}");
             $this->pgsql->databases()->createDatabase($to);
-            $this->pgsql->copyDatabase($row->database, $to);
-            $databases[$row->database] = $to;
+            $this->pgsql->copyDatabase((string) $from, $to);
         }
 
-        foreach ($source->pgsqlUsers as $row) {
-            $to = DatabaseCopier::mapName($row->user, $fromPrefix, $toPrefix);
+        foreach ($names->pgsqlUsers as $from => $to) {
             PgsqlUser::create(['user_id' => $dest->id, 'user' => $to]);
-            $log("Copying PostgreSQL user {$row->user} to {$to}");
-            $this->pgsql->users()->copyUser($row->user, $to);
-            $held = $this->pgsql->privileges()->showPrivileges($row->user, array_keys($databases));
+            $log("Copying PostgreSQL user {$from} to {$to}");
+            $this->pgsql->users()->copyUser((string) $from, $to);
+            $held = $this->pgsql->privileges()->showPrivileges((string) $from, array_keys($names->pgsqlDatabases));
             foreach ($held as $database => $privileges) {
-                $this->pgsql->privileges()->updatePrivileges($to, $databases[$database], $privileges);
+                $this->pgsql->privileges()->updatePrivileges($to, $names->pgsqlDatabases[$database], $privileges);
             }
         }
 
-        return $databases;
+        return $names->pgsqlDatabases;
+    }
+
+    /** The databases and users {@see copyProjectDatabases()} gives $dest, known before anything is copied. */
+    public static function namesInCopy(User $source, User $dest): DatabaseCopyResult
+    {
+        $fromPrefix = $source->getMysqlPrefix();
+        $toPrefix = $dest->getMysqlPrefix();
+        $databases = [];
+        foreach ($source->pgsqlDatabases as $row) {
+            $databases[$row->database] = DatabaseCopier::mapName($row->database, $fromPrefix, $toPrefix);
+        }
+        $users = [];
+        foreach ($source->pgsqlUsers as $row) {
+            $users[$row->user] = DatabaseCopier::mapName($row->user, $fromPrefix, $toPrefix);
+        }
+
+        return new DatabaseCopyResult(pgsqlDatabases: $databases, pgsqlUsers: $users);
+    }
+
+    /**
+     * The target database each source database is pushed into ({@see pushInto()}).
+     *
+     * @return array<string, string> source database => target database
+     */
+    public static function pushedNames(User $from, User $to): array
+    {
+        $names = [];
+        foreach ($from->pgsqlDatabases()->pluck('database') as $database) {
+            $names[(string) $database] = DatabaseCopier::mapName((string) $database, $from->getMysqlPrefix(), $to->getMysqlPrefix());
+        }
+
+        return $names;
     }
 
     /**

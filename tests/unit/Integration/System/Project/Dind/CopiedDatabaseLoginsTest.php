@@ -6,24 +6,32 @@ use App\Models\User;
 use App\System\Project;
 use App\System\Project\Dind\CopiedDatabaseLogins;
 use App\System\Services\Mysql\DatabaseCopyResult;
+use App\System\Services\Pgsql\ProjectDatabaseCopier;
+use Tests\Support\FakePgsqlServer;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * A container staging copy or clone has its own MySQL databases beside the application's, with the same passwords, so
- * its files name them and not the live ones; a push points the files it brings at the other side's own again.
+ * A container staging copy or clone has its own MySQL databases beside the application's and its own PostgreSQL
+ * databases, with the same passwords, so its files name them and not the live ones; a push points the files it brings
+ * at the other side's own again.
  */
 class CopiedDatabaseLoginsTest extends TestCase
 {
     use InMemoryDatabase;
 
+    private const VERIFIER = 'SCRAM-SHA-256$4096:c2FsdA==$a:b';
+
     private RecordingAppMysql $mysql;
+
+    private FakePgsqlServer $pgsql;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->bootInMemoryDatabase();
         $this->mysql = new RecordingAppMysql;
+        $this->pgsql = new FakePgsqlServer;
     }
 
     public function test_a_copy_names_its_own_databases_and_users_but_not_its_application_database(): void
@@ -50,7 +58,7 @@ class CopiedDatabaseLoginsTest extends TestCase
         $result = $this->logins()->pointCopyAtItsOwn($copy, $this->user('live'), new DatabaseCopyResult(['live_shop' => 'stg_shop']));
 
         $this->assertSame(
-            ["The files could not all be pointed at this project's MySQL databases, so some still name live's: sed: permission denied"],
+            ["The files could not all be pointed at this project's databases, so some still name live's: sed: permission denied"],
             $result->warnings
         );
     }
@@ -80,6 +88,58 @@ class CopiedDatabaseLoginsTest extends TestCase
         );
     }
 
+    public function test_a_copy_names_its_own_postgresql_database_and_role_and_a_push_names_the_targets_again(): void
+    {
+        [$shop, $stg] = $this->pgsqlPair(self::VERIFIER, self::VERIFIER);
+        $live = 'postgres://shop_web:secret@database-pgsql.shared-hosting.palocal:5432/shop_shop';
+        $url = $live;
+        $copy = $this->createMock(Project::class);
+        $copy->expects($this->once())->method('renameDatabaseLoginsInFiles')->with(['shop_shop' => 'stg_shop', 'shop_web' => 'stg_web']);
+        $copy->expects($this->once())->method('renameDatabaseLoginsInEnvVars')->willReturnCallback(
+            static function (array $names) use (&$url): void {
+                $url = strtr($url, $names);
+            }
+        );
+
+        $this->logins()->pointCopyAtItsOwn($copy, $shop, ProjectDatabaseCopier::namesInCopy($shop, $stg));
+        $this->assertSame('postgres://stg_web:secret@database-pgsql.shared-hosting.palocal:5432/stg_shop', $url);
+
+        $logins = $this->logins()->forPush($stg, $shop, []);
+        $this->assertSame(['stg_shop' => 'shop_shop', 'stg_web' => 'shop_web'], $logins['names']);
+        $this->assertSame([], $logins['warnings']);
+        $this->assertSame($live, strtr($url, $logins['names']));
+    }
+
+    public function test_a_push_whose_postgresql_role_has_another_password_renames_no_postgresql_name(): void
+    {
+        [$shop, $stg] = $this->pgsqlPair('SCRAM-SHA-256$4096:bmV3$c:d', self::VERIFIER);
+
+        $logins = $this->logins()->forPush($stg, $shop, []);
+
+        $this->assertSame([], $logins['names']);
+        $this->assertSame(
+            ["Where the pushed files name stg's PostgreSQL databases, they still do: user 'stg_web' signs in with another "
+                ."password than 'shop_web' on shop, so the files' login would not work under shop's names. Give both the "
+                ."same password and push again, or change the names in shop's settings."],
+            $logins['warnings']
+        );
+    }
+
+    /** @return array{0: User, 1: User} the live project and its staging copy, each with its PostgreSQL database and role */
+    private function pgsqlPair(string $liveVerifier, string $copyVerifier): array
+    {
+        $shop = $this->user('shop');
+        $stg = $this->user('stg');
+        foreach ([[$shop, $liveVerifier], [$stg, $copyVerifier]] as [$project, $verifier]) {
+            $prefix = $project->username;
+            $project->pgsqlDatabases()->create(['database' => "{$prefix}_shop"]);
+            $project->pgsqlUsers()->create(['user' => "{$prefix}_web"]);
+            $this->pgsql->roles["{$prefix}_web"] = ['login' => true, 'password' => $verifier];
+        }
+
+        return [$shop, $stg];
+    }
+
     /** @return array{0: User, 1: User} the push's source and target */
     private function pushPair(string $stgPassword, string $livePassword, bool $reversed = false): array
     {
@@ -103,6 +163,6 @@ class CopiedDatabaseLoginsTest extends TestCase
 
     private function logins(): CopiedDatabaseLogins
     {
-        return new CopiedDatabaseLogins($this->mysql);
+        return new CopiedDatabaseLogins($this->mysql, $this->pgsql->pgsql());
     }
 }
