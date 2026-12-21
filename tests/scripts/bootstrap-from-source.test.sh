@@ -220,5 +220,73 @@ expect_check "a commented example is not a choice" grep -qx CORE_CODE=source .en
 expect_check "docker-compose.yml's core reads CORE_CODE" \
     grep -qF 'file: docker-compose.yml-core-${CORE_CODE:-image}' "$SCRIPT_DIR/../docker-compose.yml"
 
+# The upload skips users/, .env and docker-compose.override.yml, so the bootstrap leaves them as installer.sh does: a
+# group-writable users/ made the broker refuse every account deploy. Checked by the broker's own code, with this user
+# standing in for root and the engine; chown is asked about instead of run, as no one but root may.
+HOST="$WORK_DIR/host/shared-hosting"
+(
+    umask 002
+    mkdir -p "$HOST/users/alice" "$WORK_DIR/bin"
+    for f in docker-compose.yml docker-compose.override.yml .env users/alice/docker-compose.yml; do
+        echo 'services: {}' >"$HOST/$f"
+    done
+)
+# The engine directory and docker-compose.yml as the upload leaves them (--chown=root:root --chmod=go-w).
+chmod 0755 "$HOST" && chmod 0644 "$HOST/docker-compose.yml"
+chmod 0775 "$HOST/users" "$HOST/users/alice"
+# shellcheck disable=SC2016 # the stub's own $1 and $@
+printf '#!/bin/bash\n[ "$1" = root:root ] && shift && printf "%%s\\n" "$@" >>"%s/chowned"\n' "$WORK_DIR" >"$WORK_DIR/bin/chown"
+chmod +x "$WORK_DIR/bin/chown"
+touch "$WORK_DIR/chowned"
+broker_checks() {
+    PYTHONPATH="$SCRIPT_DIR/../dockerfiles/root-broker" python3 - "$HOST" <<'PY'
+import os
+import sys
+
+from rootbroker import composefiles, paths
+from rootbroker.actions import Policy
+from rootbroker.refused import Refused
+
+engine = sys.argv[1]
+me = {os.getuid()}
+policy = Policy({'engine': engine}, owners=me, script_owners=me, engine_owners=me, host_root='')
+try:
+    directory = composefiles.walk(engine, ['users', 'alice'], policy.owners)
+    os.close(composefiles.owned_file(composefiles.open_file(directory, 'users/alice/docker-compose.yml'),
+                                     'users/alice/docker-compose.yml', policy.owners))
+    os.close(directory)
+    directory = os.open(engine, paths.DIRECTORY)
+    composefiles.check_engine_start(directory, engine, policy)
+    os.close(directory)
+    print('ok')
+except Refused as e:
+    print(f'refused: {e}')
+PY
+}
+expect_check "before the bootstrap the broker refuses the group-writable users directory" \
+    grep -qF "refused: '$HOST/users' could have been written by someone other than root and the engine" <(broker_checks)
+# shellcheck disable=SC2034,SC2317 # step, warn and ENGINE_DIR are read by the extracted function
+(
+    eval "$(sed -n '/^hand_host_files_to_root() {/,/^}/p' "$SCRIPT_DIR/bootstrap-from-source.sh")"
+    step() { :; }
+    warn() { echo "warning: $1" >>"$WORK_DIR/host-warnings"; }
+    ENGINE_DIR="$HOST"
+    PATH="$WORK_DIR/bin:$PATH"
+    cd "$SCRIPT_DIR/.." && hand_host_files_to_root
+)
+expect_check "after it the broker takes the account compose file and the engine's start" test "$(broker_checks)" = ok
+expect_check "  with nothing warned about" test ! -e "$WORK_DIR/host-warnings"
+for f in users users/alice users/alice/docker-compose.yml .env docker-compose.override.yml; do
+    expect_check "  $f is not group-writable" test "$(($(stat -c '0%a' "$HOST/$f") & 022))" = 0
+done
+expect_check "  .env and the override are handed to root" \
+    test "$(grep -cxE "$HOST/(\.env|docker-compose\.override\.yml)" "$WORK_DIR/chowned")" = 2
+expect_check "  users/, at this user's uid as a workstation upload leaves it, is handed to root" \
+    grep -qxF "$HOST/users" "$WORK_DIR/chowned"
+expect_check "  the account directories below it keep their owner" test "$(grep -c "/users/" "$WORK_DIR/chowned")" = 0
+expect_check "the bootstrap does it before the stack starts" test "$(sed -n '/^parse_args "\$@"$/,$p' \
+    "$SCRIPT_DIR/bootstrap-from-source.sh" | grep -oxE 'hand_host_files_to_root|start_stack' | tr '\n' ' ')" = \
+    "hand_host_files_to_root start_stack "
+
 [ "$failures" -eq 0 ] && echo "All passed." || echo "${failures} failed."
 exit "$failures"

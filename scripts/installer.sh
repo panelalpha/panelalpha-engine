@@ -2684,10 +2684,17 @@ hand_engine_files_to_root() { # <panelalpha dir>
             find "$engine/scripts" ! -type l -exec chown root:root {} + -exec chmod go-w {} + &&
             { [ ! -d "$engine/dockerfiles" ] ||
                 find "$engine/dockerfiles" ! -type l -exec chown root:root {} + -exec chmod go-w {} +; } &&
-            find "$engine" -mindepth 1 -maxdepth 1 -type f \( -name '*.sh' -o -name '*compose*.y*ml*' -o -name .env \) \
-                -exec chown root:root {} + -exec chmod go-w {} + &&
-            hand_account_compose_files "$engine/users"
+            hand_engine_host_files_to_root "$engine"
     } || echo_warning "Could not leave the engine's scripts and compose files in ${engine} writable by root alone; the root broker refuses them until it is"
+}
+
+# The files the broker reads beside the engine's compose file, and the account compose files below users/. A release
+# ships none of them but users/.gitkeep, so a source deploy (bootstrap-from-source.sh) runs this too: its upload skips
+# them and they keep whatever mode an earlier upload, a workstation's tar or a 002 umask gave them.
+hand_engine_host_files_to_root() { # <engine dir>
+    find "$1" -mindepth 1 -maxdepth 1 -type f \( -name '*.sh' -o -name '*compose*.y*ml*' -o -name .env \) \
+        -exec chown root:root {} + -exec chmod go-w {} + &&
+        hand_account_compose_files "$1/users"
 }
 
 hand_account_compose_files() { # <users dir>

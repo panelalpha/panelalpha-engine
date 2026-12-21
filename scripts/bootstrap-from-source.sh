@@ -683,6 +683,19 @@ print_token_hint() {
     fi
 }
 
+# installer.sh's own. The upload skips .env, docker-compose.override.yml and users/, so they keep the mode they had; the
+# root broker refuses every account deploy while users/ is group-writable ("pa-root: refused: '.../users' could have been
+# written by someone other than root and the engine"). Before the stack: the broker checks them on its first action.
+hand_host_files_to_root() {
+    local fn
+    step "Leaving the engine's host files and account compose files writable by root alone"
+    for fn in hand_engine_host_files_to_root hand_account_compose_files hand_engine_written_directory; do
+        source <(sed -n "/^${fn}() {/,/^}\$/p" scripts/installer.sh)
+    done
+    hand_engine_host_files_to_root "$ENGINE_DIR" ||
+        warn "Could not leave ${ENGINE_DIR}/users and the engine's .env and compose files writable by root alone; the root broker refuses them until they are"
+}
+
 print_summary() {
     echo
     step "Engine is up."
@@ -712,6 +725,7 @@ install_composer_dependencies
 install_sysbox
 harden_host
 configure_account_isolation
+hand_host_files_to_root
 start_stack
 wait_for_database
 clear_cached_bootstrap_files
