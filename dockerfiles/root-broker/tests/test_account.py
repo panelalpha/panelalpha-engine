@@ -46,7 +46,7 @@ class CasesTest(unittest.TestCase):
             if '-c' in sudo and sudo[sudo.index('-c') - 1] in ('sh', 'bash'):
                 self.assertIn(sudo[sudo.index('-c') + 1], known, case['method'])
                 seen.add(sudo[sudo.index('-c') + 1])
-        self.assertEqual(seen, known - {scripts.ENTRY_FIELDS, scripts.ENTER_FOLDER})
+        self.assertEqual(seen, known - {scripts.ENTRY_FIELDS, scripts.ENTER_FOLDER, scripts.PINNED_SOURCE})
 
     @unittest.skipUnless(os.path.isdir(PRIVILEGED), 'needs the engine checkout around the broker')
     def test_every_gateway_method_has_an_action_and_a_case(self):

@@ -243,12 +243,12 @@ final class AccountBrokerTest extends TestCase
             self::asked('zip', '1004', '1005', '/home/u/my.zip', '/home/u/my dir', '6', '2026-01-01'),
         ];
         yield 'zipFrom' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->zipFrom('/home/u/sub dir', '/home/u/my.zip', 'my dir', null, null),
-            self::asked('zipFrom', '1004', '1005', '/home/u/sub dir', '/home/u/my.zip', 'my dir', '', ''),
+            fn () => Privileged::accountFileManager(1004, 1005)->zipFrom('/home/u/sub dir', '/home/u/my.zip', 'my dir', null, null, '/home/u'),
+            self::asked('zipFrom', '1004', '1005', '/home/u/sub dir', '/home/u/my.zip', 'my dir', '', '', '/home/u'),
         ];
         yield 'copyArchiveToStage' => [
-            fn () => Privileged::accountFileManager(1004, 1005)->copyArchiveToStage('/home/u/my app.zip', '/home/.panelalpha-unzip-stage/ab12/my app.zip'),
-            self::asked('copyArchiveToStage', '1004', '1005', '/home/u/my app.zip', '/home/.panelalpha-unzip-stage/ab12/my app.zip'),
+            fn () => Privileged::accountFileManager(1004, 1005)->copyArchiveToStage('/home/u/my app.zip', '/home/.panelalpha-unzip-stage/ab12/my app.zip', '/home/u'),
+            self::asked('copyArchiveToStage', '1004', '1005', '/home/u/my app.zip', '/home/.panelalpha-unzip-stage/ab12/my app.zip', '/home/u'),
         ];
         yield 'unzipInto' => [
             fn () => Privileged::accountFileManager(1004, 1005)->unzipInto('/home/.panelalpha-unzip-stage/ab12/my app.zip', '/home/.panelalpha-unzip-stage/ab12/unpacked'),

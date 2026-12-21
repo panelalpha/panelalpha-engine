@@ -767,7 +767,7 @@ class FileManager
             if (! $this->isDirectory($workdir)) {
                 throw $this->nothingToZip($path);
             }
-            $command = $this->commands()->zipFrom($workdir, $partial, basename($path), $compressionLevel, $fromDate);
+            $command = $this->commands()->zipFrom($workdir, $partial, basename($path), $compressionLevel, $fromDate, $this->homeDirPath());
         }
         // zip names a missing entry only as "nothing to do", which ignore_empty would take for an empty selection.
         if (in_array($this->entryType($path), ['missing', 'dangling'], true)) {
@@ -980,7 +980,7 @@ class FileManager
         $system = $this->project->system();
         $system->exec(Privileged::files()->makeDirectories($stageDir));
         $system->exec(Privileged::files()->changeOwner(implode(':', $this->accountIds()), $stageDir));
-        $this->assertSucceeded($this->runAsAccount($this->commands()->copyArchiveToStage($zipPath, $staged)));
+        $this->assertSucceeded($this->runAsAccount($this->commands()->copyArchiveToStage($zipPath, $staged, $this->homeDirPath())));
         $system->exec(Privileged::files()->changeOwner('root:root', $stageDir, $staged));
         $system->exec(Privileged::files()->changeMode('0755', $stageDir));
         $system->exec(Privileged::files()->changeMode('0444', $staged));

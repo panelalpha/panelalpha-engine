@@ -190,38 +190,51 @@ exec mkdir -- "$n"'''
 # it, so the names it is given there are the folder's, whatever a link swapped in since says.
 IN_FOLDER_SCRIPT = ENTER_FOLDER + r'''f=$2; enter "$1" "$f" 0 || { echo "No such folder: $f" >&2; exit 1; }; shift 2; exec "$@"'''
 
-# `mv` or `cp -a` ($3) of $1 to $2, in $2's folder entered from the home ($4): into the folder $2 names when it is one,
-# entered and checked too, otherwise onto the name itself, so a link swapped in for it is replaced, never followed.
-# A copy that fails part-way (a path over PATH_MAX, a full quota) is removed again when its name was new.
-MOVE_OR_COPY_SCRIPT = ENTER_FOLDER + r'''src=$1; dest=${2%/}; op=$3
+# A command run on an entry of a folder held open as descriptor 9: its messages name the folder as it was given ($1),
+# never the descriptor.
+PINNED_SOURCE = r'''pinned=/proc/self/fd/9
+said() { err=$("${@:2}" 2>&1 >&3); status=$?; [ -z "$err" ] || printf '%s\n' "${err//"$pinned"/"$1"}" >&2; return "$status"; } 3>&1
+'''
+
+# `mv` or `cp -a` ($3) of $1 to $2, both folders entered from the home ($4), the source's held open: into the folder
+# $2 names when it is one, entered and checked too, otherwise onto the name itself, so a link swapped in for it is
+# replaced, never followed. A copy that fails part-way (a path over PATH_MAX, a full quota) is removed again when its
+# name was new.
+MOVE_OR_COPY_SCRIPT = ENTER_FOLDER + PINNED_SOURCE + r'''src=${1%/}; dest=${2%/}; op=$3; from=$(dirname -- "$src"); name=$(basename -- "$src")
+enter "$4" "$from" 0 || { echo "No such folder: $from" >&2; exit 1; }
+exec 9<.
 enter "$4" "$(dirname -- "$dest")" 0 || { echo "No such folder: $(dirname -- "$dest")" >&2; exit 1; }
 n=./$(basename -- "$dest"); t=-T
 if [ -d "$n" ]; then cd -P -- "$n" || exit 1; inside "$2"; n=.; t=; fi
-if [ "$op" = mv ]; then exec mv $t -- "$src" "$n"; fi
-made=$n; [ -n "$t" ] || made=./$(basename -- "$src")
+if [ "$op" = mv ]; then said "$from" mv $t -- "$pinned/$name" "$n"; exit; fi
+made=$n; [ -n "$t" ] || made=./$name
 fresh=1; if [ -e "$made" ] || [ -L "$made" ]; then fresh=0; fi
-cp -a --remove-destination $t -- "$src" "$n" && exit 0
+said "$from" cp -a --remove-destination $t -- "$pinned/$name" "$n" && exit 0
 status=$?; [ "$fresh" = 0 ] || rm -rf -- "$made"; exit "$status"'''
 
-# The entries of the folder $3 moved into the folder $2, entered from the home ($1), with --force ($4 = 1) or
-# --no-clobber. A name new to the folder adds an entry to it, which is where a full quota stops mv part-way: those names
-# are moved first and, when one fails, every one of them is moved back, so the quota leaves both folders as they were.
-MOVE_ENTRIES_SCRIPT = ENTER_FOLDER + r'''f=$2; enter "$1" "$f" 0 || { echo "No such folder: $f" >&2; exit 1; }
-src=${3%/}; force=$4; new=(); old=()
+# The entries of the folder $3 moved into the folder $2, both entered from the home ($1) and $3 held open, with --force
+# ($4 = 1) or --no-clobber. A name new to the folder adds an entry to it, which is where a full quota stops mv part-way:
+# those names are moved first and, when one fails, every one of them is moved back, so the quota leaves both folders as
+# they were.
+MOVE_ENTRIES_SCRIPT = ENTER_FOLDER + PINNED_SOURCE + r'''f=$2; src=${3%/}; force=$4; new=(); old=()
+enter "$1" "$src" 0 || { echo "No such folder: $src" >&2; exit 1; }
+exec 9<.
+enter "$1" "$f" 0 || { echo "No such folder: $f" >&2; exit 1; }
 while IFS= read -r -d '' e; do
     n=./${e##*/}
     if [ -e "$n" ] || [ -L "$n" ]; then old+=("$e"); else new+=("$e"); fi
-done < <(find "$src" -mindepth 1 -maxdepth 1 -print0)
+done < <(find "$pinned/" -mindepth 1 -maxdepth 1 -print0)
 if [ ${#new[@]} -gt 0 ] && ! err=$(printf '%s\0' "${new[@]}" | xargs -0 mv -t . -- 2>&1); then
     for e in "${new[@]}"; do
         n=./${e##*/}
         if { [ -e "$n" ] || [ -L "$n" ]; } && [ ! -e "$e" ] && [ ! -L "$e" ]; then mv -T -- "$n" "$e"; fi
     done
-    case $err in *'Disk quota exceeded'*) echo "mv: Disk quota exceeded; nothing was moved" >&2 ;; *) printf '%s\n' "$err" >&2 ;; esac
+    case $err in *'Disk quota exceeded'*) echo "mv: Disk quota exceeded; nothing was moved" >&2 ;; *) printf '%s\n' "${err//"$pinned"/"$src"}" >&2 ;; esac
     exit 1
 fi
 [ "$force" = 1 ] && [ ${#old[@]} -gt 0 ] || exit 0
-printf '%s\0' "${old[@]}" | xargs -0 mv --force -t . --'''
+moveOver() { printf '%s\0' "${old[@]}" | xargs -0 mv --force -t . --; }
+said "$src" moveOver'''
 
 # the folder the archive goes into, when it is not one the account can write to, is printed with exit 6 before zip runs:
 # zip itself fails there with a bare I/O error. zip keeps a descriptor open for every folder level it is in and leaves
@@ -229,6 +242,20 @@ printf '%s\0' "${old[@]}" | xargs -0 mv --force -t . --'''
 ZIP_INTO_SCRIPT = r'''d=$(dirname -- "$1"); shift; [ -d "$d" ] && [ -w "$d" ] || { printf %s "$d"; exit 6; }
 n=$(ulimit -Hn); case $n in ''|*[!0-9]*) n=1048576 ;; esac; ulimit -n "$n" 2>/dev/null
 exec "$@"'''
+
+# account.zipFrom's: the folder the archive goes into ($2's) is entered from the home ($6) and held open, then the
+# folder zip runs in ($1), so a link swapped in for either is never followed. The folder the archive cannot be written
+# into is printed with exit 6, as ZIP_INTO_SCRIPT does, and zip gets every descriptor it may have.
+ZIP_FROM_SCRIPT = ENTER_FOLDER + r'''work=$1; zip=$2; name=$3; level=$4; date=$5; d=$(dirname -- "$zip")
+enter "$6" "$d" 0 && [ -w . ] || { printf %s "$d"; exit 6; }
+exec 8<.
+enter "$6" "$work" 0 || { echo "No such folder: $work" >&2; exit 1; }
+n=$(ulimit -Hn); case $n in ''|*[!0-9]*) n=1048576 ;; esac; ulimit -n "$n" 2>/dev/null
+set -- -y "-r$level"; [ -z "$date" ] || set -- "$@" --from-date "$date"
+pinned=/proc/self/fd/8
+{ err=$(zip "$@" "$pinned/$(basename -- "$zip")" "$name" 2>&1 >&3); status=$?; } 3>&1
+[ -z "$err" ] || printf '%s\n' "${err//"$pinned"/"$d"}" >&2
+exit "$status"'''
 
 # the folder the entry is unlinked from, when the account cannot write to it, is printed with exit 6 before rm runs;
 # with $2 = 1 so is the first folder of the tree it cannot list or empty, since `rm -r` removes everything it can and
@@ -240,6 +267,13 @@ if [ "$r" = 1 ] && [ -d "$p" ] && [ ! -L "$p" ]; then
 fi
 exec rm "$@"'''
 
-STAGE_COPY_SCRIPT = r'''[ -f "$1" ] || { echo "Not a regular file: $1" >&2; exit 1; }; cat -- "$1" > "$2"'''
+# The archive ($1) is opened in its folder, entered from the home ($3), and what was opened must still be a regular
+# file in the home: a link swapped in for the folder or the file is refused.
+STAGE_COPY_SCRIPT = ENTER_FOLDER + r'''n=./$(basename -- "$1")
+enter "$3" "$(dirname -- "$1")" 0 && [ -f "$n" ] || { echo "Not a regular file: $1" >&2; exit 1; }
+exec 9<"$n"
+[ -f /proc/self/fd/9 ] || { echo "Not a regular file: $1" >&2; exit 1; }
+case $(realpath -- /proc/self/fd/9) in "$real"/*) ;; *) echo "Refusing $1: it resolves outside the project home" >&2; exit 3 ;; esac
+cat <&9 > "$2"'''
 
 GUNZIP_SCRIPT = r'''gzip -dc -- "$1" > "$2"'''

@@ -181,11 +181,11 @@ ACCOUNT_FILE_MANAGER = {
     ),
     'moveEntry': as_account(
         (given(HOME), given(HOME), path(ROOT_ITSELF, HOME)),
-        lambda a, b, h: script(scripts.MOVE_OR_COPY_SCRIPT)(a, b, 'mv', h),
+        lambda a, b, h: script(scripts.MOVE_OR_COPY_SCRIPT, 'bash')(a, b, 'mv', h),
     ),
     'copyEntry': as_account(
         (given(HOME), given(HOME), path(ROOT_ITSELF, HOME)),
-        lambda a, b, h: script(scripts.MOVE_OR_COPY_SCRIPT)(a, b, 'cp', h),
+        lambda a, b, h: script(scripts.MOVE_OR_COPY_SCRIPT, 'bash')(a, b, 'cp', h),
     ),
     'zip': as_account(
         (given(HOME), given(HOME), plain(values.optional(values.count)), plain(values.optional(values.operand))),
@@ -193,12 +193,12 @@ ACCOUNT_FILE_MANAGER = {
     ),
     'zipFrom': as_account(
         (given(HOME), given(HOME), plain(lambda name: values.operand(values.entry_name(name))),
-         plain(values.optional(values.count)), plain(values.optional(values.operand))),
-        lambda workdir, zip_path, *rest: script(scripts.ZIP_INTO_SCRIPT)(
-            zip_path, ['env', '--chdir=' + workdir, *zip_command(zip_path, *rest)],
-        ),
+         plain(values.optional(values.count)), plain(values.optional(values.operand)), path(ROOT_ITSELF, HOME)),
+        script(scripts.ZIP_FROM_SCRIPT, 'bash'),
     ),
-    'copyArchiveToStage': as_account((given(HOME), given(UNZIP_STAGE)), script(scripts.STAGE_COPY_SCRIPT)),
+    'copyArchiveToStage': as_account(
+        (given(HOME), given(UNZIP_STAGE), path(ROOT_ITSELF, HOME)), script(scripts.STAGE_COPY_SCRIPT),
+    ),
     'unzipInto': as_account((given(UNZIP_STAGE), given(UNZIP_STAGE)), script(scripts.EXTRACT_ZIP)),
     'untarInto': as_account((given(UNZIP_STAGE), given(UNZIP_STAGE)), lambda a, d: ['tar', '-zxvf', a, '-C', d]),
     'gunzipTo': as_account((given(UNZIP_STAGE), given(UNZIP_STAGE)), script(scripts.GUNZIP_SCRIPT)),

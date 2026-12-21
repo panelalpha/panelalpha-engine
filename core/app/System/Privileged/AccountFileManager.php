@@ -85,15 +85,15 @@ final class AccountFileManager
     }
 
     /** @return list<string> */
-    public function zipFrom(string $workdir, string $zipPath, string $name, ?int $compressionLevel, ?string $fromDate): array
+    public function zipFrom(string $workdir, string $zipPath, string $name, ?int $compressionLevel, ?string $fromDate, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$workdir, $zipPath, $name, ...self::zipValues($compressionLevel, $fromDate)]);
+        return $this->asAccount(__FUNCTION__, [$workdir, $zipPath, $name, ...self::zipValues($compressionLevel, $fromDate), $home]);
     }
 
     /** @return list<string> */
-    public function copyArchiveToStage(string $archive, string $staged): array
+    public function copyArchiveToStage(string $archive, string $staged, string $home): array
     {
-        return $this->asAccount(__FUNCTION__, [$archive, $staged]);
+        return $this->asAccount(__FUNCTION__, [$archive, $staged, $home]);
     }
 
     /** @return list<string> */
