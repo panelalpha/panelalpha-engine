@@ -131,7 +131,7 @@ Root on the server can run the same actions with `pae-broker`, which the install
   pae projects:config-mounts:restrict --all --recreate
   ```
 
-- **A project's own compose file** may mount only the project's folder (`~/project`) and its `~/.panelalpha` folder from the server. Any other mount from the server is dropped, and the deploy log names it. The Docker socket is never allowed.
+- **A project's own compose file** may mount only the project's folder (`~/project`) and its `~/.panelalpha` folder from the server. Any other mount from the server is dropped, and the deploy log names it. The Docker socket is never allowed. A named volume keeps its `driver_opts` only when they make it a tmpfs. The check covers every value the file's variables may take, and an environment variable changed later is checked again before it is applied.
 - **Rollback database dumps** that a push makes, and the copies a container restore works from, are kept outside the project's home, so the project cannot read or change them.
 - **`wp-config.php`** of a PHP hosting project, which holds the database password, is readable only by that project. The update applies it to every project. To apply it yourself: `pae projects:wp-config:restrict --all`.
 - **The engine's own login cookie** is set so that a browser sends it only over HTTPS and only to the exact address that set it.

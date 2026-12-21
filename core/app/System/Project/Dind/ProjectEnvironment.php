@@ -8,6 +8,7 @@ use App\Lib\Deploy\Compose\ComposeInterpolation;
 use App\Lib\Deploy\Compose\ComposePlaceholders;
 use App\Lib\Deploy\Compose\ComposeRequiredEnv;
 use App\Lib\Deploy\Compose\ComposeYaml;
+use App\Lib\Deploy\Compose\InterpolatedSources;
 use App\Lib\Deploy\Compose\NestedCompose;
 use App\Lib\Deploy\Compose\PublicUrlEnvironment;
 use App\Lib\Deploy\DeployLog\DeployLogger;
@@ -786,6 +787,28 @@ class ProjectEnvironment
         $env['PWD'] = [$projectDir];
 
         return $env;
+    }
+
+    /**
+     * What the account's compose files would reach through their variables, with the values they may have now,
+     * that a deploy refuses.
+     *
+     * @return list<string>
+     */
+    public function refusedInComposeFiles(): array
+    {
+        $env = $this->forInterpolation();
+        $username = $this->dind->userModel()->username;
+        $projectDir = $this->dind->userAppDirPath();
+        $refused = [];
+        foreach ($this->dind->userAppComposeFiles() as $file) {
+            $raw = $this->dind->projectTree()->read($file);
+            if ($raw !== null) {
+                $refused = [...$refused, ...InterpolatedSources::refusedIn($raw, $env, $username, $projectDir)];
+            }
+        }
+
+        return array_values(array_unique($refused));
     }
 
     /**

@@ -84,7 +84,7 @@ class ComposeHarden
                 $compose['services'][$name] = ServiceHardener::harden((string) $name, $service, $accountMemoryMb, $keepLoopback, $env, $accountUser, $projectDir, $imageEnvironment, $systemProject);
             }
         }
-        [$compose, $entries] = ServiceHardener::withoutVolumeDriverOptions($compose);
+        [$compose, $entries] = ServiceHardener::withoutVolumeDriverOptions($compose, $env);
 
         return ['compose' => self::withProcMounts($compose, $procFiles), 'removed' => [...$removed, ...$entries]];
     }

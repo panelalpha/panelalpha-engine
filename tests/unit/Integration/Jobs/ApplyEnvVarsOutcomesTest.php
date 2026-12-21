@@ -13,6 +13,7 @@ use App\Models\User;
 use App\System;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
+use App\System\Project\Dind\ProjectEnvironment;
 use App\System\Project\Dind\ComposeWriter;
 use App\System\Project\Runtime;
 use Mockery;
@@ -139,6 +140,7 @@ class ApplyEnvVarsOutcomesTest extends TestCase
         $writer->shouldReceive('mergeApiAccessEnv')->once()->andReturn(false);
 
         $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('environment')->andReturn(Mockery::mock(ProjectEnvironment::class, ['refusedInComposeFiles' => []]));
         $runtime->shouldReceive('applyProjectEnvVars')->once();
         $runtime->shouldReceive('composeWriter')->andReturn($writer);
         $runtime->shouldReceive('system')->andReturn(new RecordingSystem());

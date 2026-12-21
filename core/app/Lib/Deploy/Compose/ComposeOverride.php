@@ -45,7 +45,7 @@ final class ComposeOverride
         [$parsed, $sources] = self::withIncludesMerged($parsed, $read);
         [$parsed, $tags] = self::withBlocksUntagged($parsed);
         [$parsed, $rewritten] = CheckoutBindVolumes::asServiceBinds($parsed);
-        [$parsed, $removed] = ServiceHardener::withoutVolumeDriverOptions($parsed);
+        [$parsed, $removed] = ServiceHardener::withoutVolumeDriverOptions($parsed, $env);
         [$parsed, $removed] = self::withServicesHardened($parsed, $removed, $env, $accountUser, $projectDir);
         [$parsed, $removed, $held] = self::withServicesBounded($parsed, $removed, $env, $accountUser, $projectDir, $tags, [
             'memory' => $accountMemoryMb,

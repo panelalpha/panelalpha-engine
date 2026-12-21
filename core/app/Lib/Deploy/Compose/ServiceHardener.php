@@ -692,17 +692,19 @@ final class ServiceHardener
 
     /**
      * Top-level volumes mount a path of their own, and a service only names them, so its mount
-     * checks never see it: each keeps its name and loses `driver_opts` unless they are a tmpfs.
+     * checks never see it: each keeps its name and loses `driver_opts` unless they are a tmpfs
+     * whatever compose interpolates them to.
      *
      * @param  array<string, mixed>  $compose
+     * @param  array<string, list<?string>|string>  $env
      * @return array{0: array<string, mixed>, 1: list<string>} the file, and what was removed
      */
-    public static function withoutVolumeDriverOptions(array $compose): array
+    public static function withoutVolumeDriverOptions(array $compose, array $env = []): array
     {
         $removed = [];
         foreach ((is_array($compose['volumes'] ?? null) ? $compose['volumes'] : []) as $name => $volume) {
             $options = is_array($volume) ? ($volume['driver_opts'] ?? null) : null;
-            if ($options !== null && ! self::isTmpfsDriverOptions($options)) {
+            if ($options !== null && ! self::isTmpfsDriverOptions($options, $env)) {
                 unset($compose['volumes'][$name]['driver_opts']);
                 $removed[] = "volume {$name}: driver_opts";
             }
@@ -711,11 +713,20 @@ final class ServiceHardener
         return [$compose, $removed];
     }
 
-    private static function isTmpfsDriverOptions(mixed $options): bool
+    /** @param  array<string, list<?string>|string>  $env */
+    private static function isTmpfsDriverOptions(mixed $options, array $env): bool
     {
-        return is_array($options)
-            && strtolower(trim((string) ($options['type'] ?? ''))) === 'tmpfs'
-            && preg_match('/(^|,)\s*r?bind\s*(,|$)/', (string) ($options['o'] ?? '')) !== 1;
+        if (! is_array($options) || ! is_scalar($options['type'] ?? '') || ! is_scalar($options['o'] ?? '')) {
+            return false;
+        }
+        $types = ComposeInterpolation::candidates((string) ($options['type'] ?? ''), $env);
+        $mountOptions = ComposeInterpolation::candidates((string) ($options['o'] ?? ''), $env);
+        if ($types === null || $mountOptions === null) {
+            return false;
+        }
+
+        return array_filter($types, static fn (string $type): bool => strtolower(trim($type)) !== 'tmpfs') === []
+            && array_filter($mountOptions, static fn (string $o): bool => preg_match('/(^|,)\s*r?bind\s*(,|$)/i', $o) === 1) === [];
     }
 
     /**

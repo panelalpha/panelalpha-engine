@@ -438,6 +438,38 @@ class DeployStrategy
     }
 
     /**
+     * The app config's override is hardened before the strategy and the final `.env` are known; what they make
+     * it reach is taken out once they are.
+     */
+    public function hardenOverrideWithFinalEnvironment(?string $chown): void
+    {
+        $override = $this->dind->userAppComposeOverridePath();
+        $fs = $this->dind->system()->filesystem();
+        if (! $fs->fileExists($override)) {
+            return;
+        }
+        $fs->assertNotSymlink($override);
+        $user = $this->dind->userModel();
+        $hardened = ComposeOverride::harden(
+            $fs->fileGetContents($override),
+            null,
+            $this->dind->environment()->forInterpolation(),
+            $user->username,
+            $this->dind->userAppDirPath(),
+            $user->effectiveMemoryLimit(),
+        );
+        if ($hardened['yaml'] === null || $hardened['removed'] === []) {
+            return;
+        }
+        foreach ($hardened['removed'] as $what) {
+            $this->dind->shell()->logger()?->warn(
+                "Removed from the app config's compose override, not allowed in hosting: {$what}"
+            );
+        }
+        $fs->writeFileReplacingPath($override, $hardened['yaml'], $chown, '644');
+    }
+
+    /**
      * An app config's override may name a service the run file no longer has,
      * with nothing to build it from; compose would refuse the whole project.
      */

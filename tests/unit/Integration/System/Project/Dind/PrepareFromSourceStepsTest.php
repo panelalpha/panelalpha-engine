@@ -231,7 +231,7 @@ class PrepareFromSourceStepsTest extends TestCase
     private function dind(ModelsUser $user, RecordingSystem $host): Dind&MockInterface
     {
         $strategy = Mockery::mock(DeployStrategy::class);
-        $strategy->shouldReceive('bootstrap', 'apply', 'dropUndefinedOverrideServices', 'installRailsHostInitializer', 'keepEngineFilesOutOfBuildContext');
+        $strategy->shouldReceive('bootstrap', 'apply', 'dropUndefinedOverrideServices', 'hardenOverrideWithFinalEnvironment', 'installRailsHostInitializer', 'keepEngineFilesOutOfBuildContext');
         $credentials = Mockery::mock(AppCredentialDelivery::class);
         $credentials->shouldReceive('deliver');
         $networking = Mockery::mock(Networking::class);

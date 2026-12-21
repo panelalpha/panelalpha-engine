@@ -119,6 +119,7 @@ class ApplyEnvVars implements ShouldQueue
     {
         $api = new ApiAccess($runtime->system());
         $this->logTaskStep('Writing the environment variables');
+        self::refuseWhatComposeWouldReach($runtime);
         $replaced = ProjectEnvironment::keysToReplace($user, $this->replaced);
         $runtime->applyProjectEnvVars();
         $runtime->composeWriter()->mergeAccountEnv($user->getEnvVars(), $replaced);
@@ -140,6 +141,17 @@ class ApplyEnvVars implements ShouldQueue
         self::takeBackNotRunning($user);
 
         $api->confirmDelivery($this->username, $apiEnv);
+    }
+
+    private static function refuseWhatComposeWouldReach(Dind $runtime): void
+    {
+        $refused = $runtime->environment()->refusedInComposeFiles();
+        if ($refused !== []) {
+            throw new RuntimeException(
+                'Not applied: with these values the compose file would reach what hosting does not allow ('
+                .implode('; ', $refused).'). Change the value or the compose file; the running app is unchanged.'
+            );
+        }
     }
 
     private static function notRunning(Dind $runtime): ?string

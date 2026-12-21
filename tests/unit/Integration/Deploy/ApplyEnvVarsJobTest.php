@@ -15,6 +15,7 @@ use App\Models\User;
 use App\System;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
+use App\System\Project\Dind\ProjectEnvironment;
 use App\System\Project\Dind\AbstractApplication;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\ComposeWriter;
@@ -84,6 +85,22 @@ class ApplyEnvVarsJobTest extends TestCase
         $task = $this->runJob($user, $runtime, ['OLD'], 'compose up boom');
 
         $this->assertSame(Task::STATUS_FAILED, $task->status);
+    }
+
+    public function test_values_that_make_the_compose_file_reach_a_refused_path_are_not_applied(): void
+    {
+        $user = $this->deployedDindUser(['ESCAPE_DIR' => '/var/run']);
+        $environment = Mockery::mock(ProjectEnvironment::class);
+        $environment->shouldReceive('refusedInComposeFiles')->once()->andReturn(['app: ${ESCAPE_DIR:-./safe}:/srv/escape']);
+        $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('environment')->andReturn($environment);
+        $runtime->shouldReceive('system')->andReturn(new RecordingSystem);
+        $runtime->shouldNotReceive('applyProjectEnvVars', 'composeWriter', 'projectAction');
+
+        $task = $this->runJob($user, $runtime, [], 'Not applied: with these values the compose file would reach what hosting does not allow (app: ${ESCAPE_DIR:-./safe}:/srv/escape)');
+
+        $this->assertSame(Task::STATUS_FAILED, $task->status);
+        $this->assertSame('success', $user->refresh()->getDeploymentStatus());
     }
 
     /** A PATH or PORT the app cannot run with: compose starts the container and nothing serves. */
@@ -168,6 +185,7 @@ class ApplyEnvVarsJobTest extends TestCase
         $writer->shouldReceive('mergeApiAccessEnv')->once()->andReturn(false);
 
         $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('environment')->andReturn(Mockery::mock(ProjectEnvironment::class, ['refusedInComposeFiles' => []]));
         $runtime->shouldReceive('applyProjectEnvVars')->once()->andReturnUsing(function () use ($user): void {
             $this->assertSame(DeployLock::HOLDER_ENV_VARS, DeployLock::heldBy($user->username));
         });
@@ -297,6 +315,7 @@ class ApplyEnvVarsJobTest extends TestCase
         $user = $this->dindUser(['FOO' => 'bar']);
 
         $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('environment')->andReturn(Mockery::mock(ProjectEnvironment::class, ['refusedInComposeFiles' => []]));
         $runtime->shouldNotReceive('applyProjectEnvVars');
 
         $lock = DeployLock::acquireFor($user->username, DeployLock::HOLDER_DELETE);
@@ -342,6 +361,7 @@ class ApplyEnvVarsJobTest extends TestCase
             return true;
         });
         $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('environment')->andReturn(Mockery::mock(ProjectEnvironment::class, ['refusedInComposeFiles' => []]));
         $runtime->shouldReceive('applyProjectEnvVars')->once();
         $runtime->shouldReceive('composeWriter')->andReturn($writer);
         $runtime->shouldReceive('system')->andReturn(new RecordingSystem);
@@ -364,6 +384,7 @@ class ApplyEnvVarsJobTest extends TestCase
     {
         $user = $this->dindUser([]);
         $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('environment')->andReturn(Mockery::mock(ProjectEnvironment::class, ['refusedInComposeFiles' => []]));
         $runtime->shouldNotReceive('applyProjectEnvVars');
         $delete = $this->holdLockElsewhere($user->username, DeployLock::HOLDER_DELETE, 10);
         $started = microtime(true);
@@ -451,6 +472,7 @@ class ApplyEnvVarsJobTest extends TestCase
         $writer->shouldReceive('mergeApiAccessEnv')->once()->andReturn(false);
 
         $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('environment')->andReturn(Mockery::mock(ProjectEnvironment::class, ['refusedInComposeFiles' => []]));
         $runtime->shouldReceive('applyProjectEnvVars')->once();
         $runtime->shouldReceive('composeWriter')->twice()->andReturn($writer);
         $runtime->shouldReceive('system')->andReturn(new RecordingSystem);

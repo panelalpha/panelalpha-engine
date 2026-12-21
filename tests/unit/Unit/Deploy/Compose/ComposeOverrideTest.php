@@ -146,6 +146,16 @@ class ComposeOverrideTest extends TestCase
         $this->assertSame(['image' => 'nginx:alpine'], $web->getValue());
     }
 
+    public function test_an_override_volume_whose_options_interpolate_to_a_bind_loses_them(): void
+    {
+        $raw = "volumes:\n  hostroot:\n    driver_opts:\n      type: tmpfs\n      o: \"\${MOUNT_OPTS}\"\n      device: /\n";
+
+        $result = ComposeOverride::harden($raw, null, ['MOUNT_OPTS' => ['rbind']]);
+
+        $this->assertSame(['volume hostroot: driver_opts'], $result['removed']);
+        $this->assertStringNotContainsString('device', (string) $result['yaml']);
+    }
+
     public function test_a_tag_on_one_named_volume_does_not_keep_its_driver_options(): void
     {
         $raw = "volumes:\n  myvol: !override\n    driver_opts:\n      type: none\n      o: bind\n      device: /\n";

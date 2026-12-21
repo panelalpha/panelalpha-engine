@@ -571,6 +571,26 @@ class ServiceHardenerTest extends TestCase
         $this->assertSame(['volume sock: driver_opts', 'volume lower: driver_opts', 'volume sneaky: driver_opts'], $removed);
     }
 
+    public function test_a_volume_whose_driver_options_interpolate_to_a_bind_loses_them(): void
+    {
+        [$compose, $removed] = ServiceHardener::withoutVolumeDriverOptions([
+            'volumes' => [
+                'defaulted' => ['driver_opts' => ['type' => 'tmpfs', 'o' => '${PAYLOAD_OPTS:-rbind}', 'device' => '/']],
+                'fromEnv' => ['driver_opts' => ['type' => 'tmpfs', 'o' => '${MOUNT_OPTS}', 'device' => '/']],
+                'typed' => ['driver_opts' => ['type' => '${KIND:-tmpfs}', 'o' => 'size=10m', 'device' => '/']],
+                'unknowable' => ['driver_opts' => ['type' => 'tmpfs', 'o' => '${HOME}', 'device' => '/']],
+                'sized' => ['driver_opts' => ['type' => 'tmpfs', 'o' => 'size=${SIZE:-100m}', 'device' => 'tmpfs']],
+            ],
+        ], ['MOUNT_OPTS' => ['size=1m', 'bind'], 'KIND' => ['none']]);
+
+        $this->assertSame([], $compose['volumes']['defaulted']);
+        $this->assertSame([], $compose['volumes']['fromEnv']);
+        $this->assertSame([], $compose['volumes']['typed']);
+        $this->assertSame([], $compose['volumes']['unknowable']);
+        $this->assertSame(['type' => 'tmpfs', 'o' => 'size=${SIZE:-100m}', 'device' => 'tmpfs'], $compose['volumes']['sized']['driver_opts']);
+        $this->assertSame(['volume defaulted: driver_opts', 'volume fromEnv: driver_opts', 'volume typed: driver_opts', 'volume unknowable: driver_opts'], $removed);
+    }
+
     /** Compose bind-mounts a file-backed secret or config into the service. */
     public function test_secrets_and_configs_from_a_forbidden_file_are_removed(): void
     {

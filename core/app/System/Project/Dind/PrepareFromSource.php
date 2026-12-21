@@ -412,6 +412,7 @@ class PrepareFromSource
 
         $user->setAppPortScheme($decision['port_scheme'] ?? $appConfig?->portScheme());
         $this->dind->applyProjectEnvVars(is_string($decision['compose_path'] ?? null) ? $decision['compose_path'] : null);
+        $this->dind->strategy()->hardenOverrideWithFinalEnvironment($chown);
         $this->route($user);
         $this->dind->strategy()->keepEngineFilesOutOfBuildContext($decision, $projectDir, $chown);
     }
