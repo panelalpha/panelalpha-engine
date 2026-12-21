@@ -811,12 +811,22 @@ class ProjectEnvironment
      */
     public function refusedInComposeFiles(): array
     {
-        $env = $this->forInterpolation();
+        return $this->refusedInComposeFilesIn($this->dind->userAppDirPath(), $this->dind->userAppComposeFiles());
+    }
+
+    /**
+     * {@see refusedInComposeFiles()} for $files in $projectDir, such as a copy's or a push's incoming one.
+     *
+     * @param  list<string>  $files
+     * @return list<string>
+     */
+    public function refusedInComposeFilesIn(string $projectDir, array $files): array
+    {
+        $env = $this->forInterpolationIn($projectDir);
         $model = $this->dind->userModel();
-        $projectDir = $this->dind->userAppDirPath();
         $composerCache = PhpHostBuild::accountCacheDirFor($model->getHomeDir());
         $refused = [];
-        foreach ($this->dind->userAppComposeFiles() as $file) {
+        foreach ($files as $file) {
             $raw = $this->dind->projectTree()->read($file);
             if ($raw !== null) {
                 $escapes = RunFileEscapes::in(ComposeYaml::parse($raw), $env, $model->username, $projectDir, $composerCache);

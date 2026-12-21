@@ -84,9 +84,26 @@ class CopyVolumesRunFileTest extends TestCase
             $this->fail('a volume binding the account container\'s root was made');
         } catch (\RuntimeException $e) {
             $this->assertSame(
-                'Failed to prepare volumes: their options reach what hosting does not allow (docker-compose.panelalpha.yml: volume data: driver_opts).',
+                'Failed to prepare volumes: the compose files reach what hosting does not allow (docker-compose.panelalpha.yml: volume data: driver_opts).',
                 $e->getMessage()
             );
+        }
+        $this->assertSame([], $this->execLog);
+    }
+
+    public function test_containers_whose_mounts_reach_the_account_container_are_not_made(): void
+    {
+        $dind = $this->dindProject('gabe', Strategies::DOCKERFILE);
+        file_put_contents(
+            $this->appDir('gabe') . '/' . EngineArtifacts::RUN_COMPOSE,
+            "services:\n  app:\n    image: hardened\n    volumes: ['/var/run/docker.sock:/var/run/docker.sock']\n"
+        );
+
+        try {
+            (new CopyVolumes($dind, new ContainerOperations($dind, $dind->shell()), new Paths($dind)))->prepareVolumes();
+            $this->fail('a container binding the account\'s docker socket was made');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('volume /var/run/docker.sock:/var/run/docker.sock', $e->getMessage());
         }
         $this->assertSame([], $this->execLog);
     }

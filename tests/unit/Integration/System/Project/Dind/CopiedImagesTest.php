@@ -13,6 +13,7 @@ use App\System\Project\Dind\CopiedImages;
 use App\System\Project\Dind\DeployStrategy;
 use App\System\Project\Dind\Inner\ImageSeeding;
 use App\System\Project\Dind\InnerDocker;
+use App\System\Project\Dind\ProjectEnvironment;
 use App\System\Project\Dind\RegistryLogin;
 use App\System\Project\Dind\ShellOperations;
 use App\System\Project\Dind\Strategy\RailpackStrategy;
@@ -39,6 +40,12 @@ class CopiedImagesTest extends TestCase
     private array $missing = [];
 
     private bool $railpackBuilds = true;
+
+    /** @var list<string> */
+    private array $refused = [];
+
+    /** @var list<string> */
+    private array $checkedDirs = [];
 
     protected function setUp(): void
     {
@@ -163,6 +170,23 @@ class CopiedImagesTest extends TestCase
         $this->assertSame(['railpack ' . $this->root . '/project 1002:1002 panelalpha-live-app:latest'], $this->calls);
     }
 
+    public function test_a_copied_run_file_that_reaches_past_the_checkout_is_not_built(): void
+    {
+        $this->writeRunFile("services:\n  app:\n    build:\n      context: /\n");
+        $this->refused = ['docker-compose.panelalpha.yml: service app: build context /'];
+
+        try {
+            $this->images($this->user(Strategies::DOCKERFILE, null, null))->build($this->path());
+            $this->fail('a run file building from / was built');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(
+                'Failed to build the copied application: the compose files reach what hosting does not allow (docker-compose.panelalpha.yml: service app: build context /).',
+                $e->getMessage(),
+            );
+        }
+        $this->assertSame([$this->root . '/project'], $this->checkedDirs);
+    }
+
     public function test_a_project_without_a_run_file_asks_for_nothing(): void
     {
         $this->images($this->user(Strategies::PHP, 'php', 'panelalpha/php:8.3'))->provide($this->path());
@@ -183,6 +207,13 @@ class CopiedImagesTest extends TestCase
         $dind->method('innerDocker')->willReturn($this->innerDocker());
         $dind->method('strategy')->willReturn($this->strategy());
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
+        $environment = $this->createStub(ProjectEnvironment::class);
+        $environment->method('refusedInComposeFilesIn')->willReturnCallback(function (string $dir): array {
+            $this->checkedDirs[] = $dir;
+
+            return $this->refused;
+        });
+        $dind->method('environment')->willReturn($environment);
 
         return new CopiedImages($dind);
     }

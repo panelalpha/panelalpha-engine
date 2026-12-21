@@ -42,7 +42,12 @@ final class CopiedImages
         if (! $fs->fileExists($composePath) || ! self::buildsAny($fs->fileGetContents($composePath))) {
             return;
         }
-        $cmd = Privileged::accountCompose($this->project->username(), (new Paths($this->project))->composeStackIn(dirname($composePath)))->build();
+        $stack = (new Paths($this->project))->composeStackIn(dirname($composePath));
+        $refused = $this->project->environment()->refusedInComposeFilesIn(dirname($composePath), $stack->files);
+        if ($refused !== []) {
+            throw new \RuntimeException('Failed to build the copied application: the compose files reach what hosting does not allow ('.implode('; ', $refused).').');
+        }
+        $cmd = Privileged::accountCompose($this->project->username(), $stack)->build();
         try {
             $this->project->innerBuildGuard()->during(fn (): string => $this->project->shell()->execAsUser($cmd, [], 600));
         } catch (\Throwable $e) {

@@ -48,6 +48,7 @@ class DindCopyVolumesTest extends TestCase
         parent::setUp();
         $this->tmpRoot = sys_get_temp_dir() . '/pa-dind-vol-' . bin2hex(random_bytes(4));
         $this->homeRoot = $this->tmpRoot . '/home';
+        putenv('PA_ROOT_LOCAL_ROOTS=' . json_encode(['homes' => $this->homeRoot]));
         $this->processLog = [];
         $this->rootLog = [];
         mkdir($this->tmpRoot . '/users/alice', 0777, true);
@@ -56,6 +57,7 @@ class DindCopyVolumesTest extends TestCase
 
     protected function tearDown(): void
     {
+        putenv('PA_ROOT_LOCAL_ROOTS');
         $this->removeTree($this->tmpRoot);
         parent::tearDown();
     }
@@ -316,6 +318,10 @@ class DindCopyVolumesTest extends TestCase
 
                 if ($action === 'files.isDirectory') {
                     return is_dir($values[0]) ? FakeProcess::ok() : FakeProcess::failed();
+                }
+
+                if ($action === 'files.isFile') {
+                    return is_file($values[0]) ? FakeProcess::ok() : FakeProcess::failed();
                 }
 
                 if ($action === 'files.listNames') {
