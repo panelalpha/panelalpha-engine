@@ -316,7 +316,7 @@ class DomainController extends Controller
         $this->refusePanelAddress($user, $params['domain'], $params['aliases']);
         $this->refuseNameProblem($params['domain'], $params['aliases']);
         $this->refuseClaimProblem($user, $params['domain'], $params['aliases']);
-        $this->refuseProxyZone($params['domain']);
+        $this->refuseProxyZone($params['domain'], $params['aliases']);
         $this->refuseZoneProblem($user, $params['domain'], $params['aliases']);
 
         try {
@@ -960,12 +960,22 @@ class DomainController extends Controller
         }
     }
 
-    /** @throws ProblemException */
-    private function refuseProxyZone(string $name): void
+    /**
+     * @param  array<mixed>  $aliases
+     *
+     * @throws ProblemException
+     */
+    private function refuseProxyZone(?string $name, array $aliases = []): void
     {
-        $problem = NewDomain::proxyZoneProblem($name);
-        if ($problem !== null) {
-            throw ProblemException::one('domain', $problem['code'], $problem['message']);
+        $names = $name === null ? [] : [$name];
+        foreach (array_merge($names, $aliases) as $candidate) {
+            if (! is_string($candidate)) {
+                continue;
+            }
+            $problem = NewDomain::proxyZoneProblem($candidate);
+            if ($problem !== null) {
+                throw ProblemException::one('domain', $problem['code'], $problem['message']);
+            }
         }
     }
 
@@ -1398,6 +1408,7 @@ class DomainController extends Controller
             ]);
         }
         $this->refuseClaimProblem($domain->getUser(), $domain->domain, [$alias]);
+        $this->refuseProxyZone(null, [$alias]);
         $this->refuseZoneProblem($domain->getUser(), null, [$alias]);
     }
 }

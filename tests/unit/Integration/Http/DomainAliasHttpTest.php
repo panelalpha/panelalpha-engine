@@ -59,6 +59,24 @@ class DomainAliasHttpTest extends TestCase
         $this->assertSame([], $this->shop->fresh()?->getAliases());
     }
 
+    public function test_an_alias_under_the_shared_proxy_zone_is_refused_on_alias_update(): void
+    {
+        $this->putJson('/api/projects/alice/domains/shop.test', ['aliases' => ['evil.panelalpha.online']])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.code', NewDomain::PROXY_ZONE);
+
+        $this->assertSame([], $this->shop->fresh()?->getAliases());
+    }
+
+    public function test_an_alias_under_the_shared_proxy_zone_is_refused_on_domain_create(): void
+    {
+        $this->postJson('/api/projects/alice/domains', ['domain' => 'second.test', 'type' => 'addon', 'aliases' => ['evil.panelalpha.online']])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.code', NewDomain::PROXY_ZONE);
+
+        $this->assertNull(Domain::query()->where('domain', 'second.test')->first());
+    }
+
     /**
      * `{"aliases": {"a": "b"}}` passed `array`, its values became the alias list and the `www.` alias
      * stopped being served. An object is not a list of names.

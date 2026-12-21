@@ -87,7 +87,8 @@ class DomainsCreate extends Command
 
         $refusal = $this->typeRefusal($user, $project, $type, $domainName, $parentDomain)
             ?? $this->nameRefusal($domainName, $aliases)
-            ?? NewDomain::claimProblem($project, $domainName, $aliases)['message'] ?? null;
+            ?? NewDomain::claimProblem($project, $domainName, $aliases)['message']
+            ?? $this->proxyZoneRefusal($domainName, $aliases);
         if ($refusal !== null) {
             $this->error($refusal);
 
@@ -262,6 +263,22 @@ class DomainsCreate extends Command
             NewDomain::SELF_ALIAS => "Alias '{$name}' is the domain itself.",
             NewDomain::ALIAS_EXISTS => "Alias '{$name}' already exists.",
         };
+    }
+
+    /** @param  array<mixed>  $aliases */
+    private function proxyZoneRefusal(string $domainName, array $aliases): ?string
+    {
+        foreach (array_merge([$domainName], $aliases) as $name) {
+            if (! is_string($name)) {
+                continue;
+            }
+            $problem = NewDomain::proxyZoneProblem($name);
+            if ($problem !== null) {
+                return $problem['message'];
+            }
+        }
+
+        return null;
     }
 
     /** @param CreateRequest $request */
