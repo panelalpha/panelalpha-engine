@@ -386,14 +386,15 @@ final class TaskReconciler
         if (! is_string($source) || $source === '' || ! is_string($target) || $target === '') {
             return null;
         }
-        $to = User::findByUsername($target);
-        if ($to === null || ($to->asyncStatus()['push'] ?? null) !== 'running') {
+        $from = self::projectTheTaskMade($task, $source);
+        $to = self::projectTheTaskMade($task, $target);
+        if ($from === null || $to === null || ($to->asyncStatus()['push'] ?? null) !== 'running') {
             return null;
         }
 
         return new PushState(
-            $source,
-            $target,
+            $from->username,
+            $to->username,
             (bool) ($details['files'] ?? true),
             (bool) ($details['databases'] ?? true),
             is_array($details['tables'] ?? null) ? $details['tables'] : null,

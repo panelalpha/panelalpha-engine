@@ -76,6 +76,7 @@ class InterruptedJobWordingTest extends TestCase
                 return $project;
             }
         });
+        User::query()->whereIn('username', ['livew', 'stgw'])->update(['created_at' => now()->subHour()]);
         $this->runningTask(PushState::class, 'stgw', [
             'action' => 'push', 'source' => 'livew', 'target' => 'stgw', 'files' => true, 'databases' => true, 'tables' => null,
         ]);

@@ -43,6 +43,12 @@ class InterruptedBackupAndStagingTest extends TestCase
     }
 
     /** @param array<string, mixed> $details */
+    /** A push's projects exist before it is queued: the reconciler settles none made after. */
+    private function madeBeforeTheTask(string ...$usernames): void
+    {
+        User::query()->whereIn('username', $usernames)->update(['created_at' => now()->subHour()]);
+    }
+
     private function runningTask(string $jobType, string $username, array $details): Task
     {
         $task = Task::start(jobType: $jobType, queue: 'default', username: $username, details: $details);
@@ -193,6 +199,7 @@ class InterruptedBackupAndStagingTest extends TestCase
         $this->makeUser('live1', ['template' => 'default', 'async_status' => ['push' => 'completed']]);
         $this->makeUser('stg1', ['template' => 'default', 'async_status' => ['staging' => 'completed', 'push' => 'running']]);
         $this->fakeProjects();
+        $this->madeBeforeTheTask('stg1', 'live1');
         $task = $this->runningTask(PushState::class, 'stg1', [
             'action' => 'push', 'source' => 'live1', 'target' => 'stg1', 'files' => true, 'databases' => true, 'tables' => null,
         ]);
@@ -225,6 +232,7 @@ class InterruptedBackupAndStagingTest extends TestCase
         $this->makeUser('stg3', ['template' => 'default']);
         $this->makeUser('live3', ['template' => 'default', 'async_status' => ['push' => 'running']]);
         $this->fakeProjects(settledPush: 'completed');
+        $this->madeBeforeTheTask('stg3', 'live3');
         $task = $this->runningTask(PushState::class, 'live3', [
             'action' => 'push', 'source' => 'stg3', 'target' => 'live3', 'files' => true, 'databases' => true, 'tables' => null,
         ]);
@@ -241,6 +249,7 @@ class InterruptedBackupAndStagingTest extends TestCase
         $this->makeUser('stg4', ['template' => 'default']);
         $this->makeUser('live4', ['template' => 'default', 'async_status' => ['push' => 'running']]);
         $this->fakeProjects(settledPush: 'rolled_back');
+        $this->madeBeforeTheTask('stg4', 'live4');
         $task = $this->runningTask(PushState::class, 'live4', [
             'action' => 'push', 'source' => 'stg4', 'target' => 'live4', 'files' => true, 'databases' => true, 'tables' => null,
         ]);
