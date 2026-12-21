@@ -120,6 +120,18 @@ class AccountCheckTest(support.Serving):
         self.refused('account.lastLinesOfLog', U, G, self.path('engine', 'users', 'v', 'log', 'php', 'php_error.log'), '1')
         self.refused('account.read', U, G, log)
 
+    def test_a_log_that_is_a_link_is_not_followed(self):
+        target = self.make('engine', 'users/u/other.log', b'not the log\n')
+        log = self.path('engine', 'users', 'u', 'log', 'php', 'php_error.log')
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        os.symlink(target, log)
+        self.refused('account.lastLinesOfLog', U, G, log, '1')
+
+    def test_a_missing_log_has_no_lines(self):
+        self.directory('engine', 'users/u/log/php')
+        result = self.pa_root('account.lastLinesOfLog', U, G, self.path('engine', 'users', 'u', 'log', 'php', 'php_error.log'), '1')
+        self.assertEqual((result.returncode, result.stdout), (3, b''), result.stderr)
+
     def test_a_log_handed_to_another_owner_is_refused(self):
         log = self.make('engine', 'users/u/log/php/php_error.log')
         self.assertIn(b'is not uid:gid', self.refused('account.ensureLogFile', U, G, log, f'{support.OTHER_UID}:{support.OTHER_UID}'))

@@ -132,7 +132,7 @@ ACCOUNT_COMMANDS = {
     'ensureDirectoryBelow': as_account(
         (path(ROOT_ITSELF, HOME), plain(values.relative_path), plain(values.octal_mode)), script(scripts.ENTER_DIRECTORY),
     ),
-    'lastLinesOfLog': as_account((path(ENTRY, ACCOUNT_ENGINE), plain(values.count)), script(scripts.TAIL_LOG)),
+    'lastLinesOfLog': as_account((path(EXISTING, ACCOUNT_ENGINE), plain(values.count)), script(scripts.TAIL_LOG)),
     'ensureLogFile': as_account(
         (path(ENTRY, ACCOUNT_ENGINE), plain(values.owner_ids)), script(scripts.ENSURE_LOG_FILE),
         verify=owned_by_the_account,

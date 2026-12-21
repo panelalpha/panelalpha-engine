@@ -380,7 +380,7 @@ class PhpErrorLogConfigTest extends TestCase
         file_put_contents($this->logFile(), "written by the master\n");
         $inode = fileinode($this->logFile());
         $path = (string) getenv('PATH');
-        $this->setPath($this->unreadingCat() . ':' . $path);
+        $this->setPath($this->unreadingCopy() . ':' . $path);
 
         [$system, $project] = $this->hostingProject(true);
         try {
@@ -432,13 +432,13 @@ class PhpErrorLogConfigTest extends TestCase
         return $found[0];
     }
 
-    /** A `cat` that fails as an account without read permission does; the suite runs as root, which reads anything. */
-    private function unreadingCat(): string
+    /** A `dd` that fails as an account without read permission does; the suite runs as root, which reads anything. */
+    private function unreadingCopy(): string
     {
         $dir = $this->root . '/bin';
         mkdir($dir);
-        file_put_contents($dir . '/cat', "#!/bin/sh\necho 'cat: Permission denied' >&2\nexit 1\n");
-        chmod($dir . '/cat', 0755);
+        file_put_contents($dir . '/dd', "#!/bin/sh\necho 'dd: Permission denied' >&2\nexit 1\n");
+        chmod($dir . '/dd', 0755);
 
         return $dir;
     }

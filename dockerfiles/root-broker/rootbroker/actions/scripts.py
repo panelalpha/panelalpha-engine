@@ -33,16 +33,18 @@ find -P "${names[@]}" -type d -exec bash -c 't=$0/${1#./}; [ -d "$t" ] && [ ! -L
     | tar --null --no-recursion -T - -cf - \
     | tar -C "$2" -xpf - --no-same-owner --no-overwrite-dir'''
 
+# The log arrives as the file the broker opened without following a link, so a link swapped in at its name afterwards
+# is never read: `$p` names that open file, not the name.
 TAIL_LOG = (
     r'''p=$1; '''
-    r'''[ -f "$p" ] && [ ! -L "$p" ] && [ "$(stat -c %h -- "$p" 2>/dev/null)" = 1 ] && exec tail -n "$2" -- "$p"; '''
+    r'''[ -f "$p" ] && [ "$(stat -L -c %h -- "$p" 2>/dev/null)" = 1 ] && exec tail -n "$2" -- "$p"; '''
     r'''exit 3'''
 )
 
 ENSURE_LOG_FILE = (
     r'''f=$1; if [ -L "$f" ]; then rm -f -- "$f" || exit 1; fi; if [ -e "$f" ] && [ ! -f "$f" ]; '''
     r'''then exit 0; fi; if [ -f "$f" ] && [ "$(stat -c %u:%g -- "$f")" != "$2" ]; '''
-    r'''then t=$(mktemp -- "$f.XXXXXX") || exit 1; cat -- "$f" > "$t" 2>/dev/null || { rm -f -- "$t"; '''
+    r'''then t=$(mktemp -- "$f.XXXXXX") || exit 1; dd if="$f" of="$t" iflag=nofollow status=none 2>/dev/null || { rm -f -- "$t"; '''
     r'''echo "cannot read $f, left it as it is" >&2; exit 1; }; mv -f -- "$t" "$f" || exit 1; fi; '''
     r'''touch -- "$f" && chmod 664 -- "$f"'''
 )

@@ -106,7 +106,7 @@ Work in an account's home, run as that account once its uid and gid are checked 
 | `account.isFile` | `AccountFileManager::isFile` | command | the account | `test -f '/home/u/my dir/a.txt'` |
 | `account.isRealDirectory` | `AccountFiles::isRealDirectory` | command | the account | `sh -c '[ -d "$1" ] && [ ! -L "$1" ]' sh '/home/u/public html'` |
 | `account.isSymlink` | `AccountFiles::isSymlink` | command | the account | `test -L '/home/u/my site/x'` |
-| `account.lastLinesOfLog` | `AccountCommands::lastLinesOfLog` | command | the account | `sh -c 'p=$1; [ -f "$p" ] && [ ! -L "$p" ] && [ "$(stat -c %h -- "$p" 2>/dev/null)" = 1 ] && exec tail -n "$2" -- "$p"; exit 3' sh /opt/panelalpha/shared-hosting …` |
+| `account.lastLinesOfLog` | `AccountCommands::lastLinesOfLog` | command | the account | `sh -c 'p=$1; [ -f "$p" ] && [ "$(stat -L -c %h -- "$p" 2>/dev/null)" = 1 ] && exec tail -n "$2" -- "$p"; exit 3' sh /opt/panelalpha/shared-hosting/users/u/log/p …` |
 | `account.listAllNames` | `AccountFiles::listAllNames` | command | the account | `ls -1A -- '/home/u/.restore 9'` |
 | `account.listEntryTypes` | `AccountFiles::listEntryTypes` | command | the account | `find /home/u/.panelalpha/archive-extract-1 -mindepth 1 -maxdepth 1 -printf '%y %f\0'` |
 | `account.listPage` | `AccountFileManager::listPage` | command | the account | `sh -c 'cd -- "$1" && [ -r . ] \|\| exit 1; limit=$2; shift 2; total=$(find . -mindepth 1 -maxdepth 1 "$@" -printf x \| wc -c) \|\| exit 1; [ "$total" -gt 0 ] \|\| exit …` |
