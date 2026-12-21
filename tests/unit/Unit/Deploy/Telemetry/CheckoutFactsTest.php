@@ -139,4 +139,23 @@ class CheckoutFactsTest extends TestCase
 
         $this->assertSame(CheckoutFacts::MAX_BRANCH_BYTES, strlen((string) $facts['branch']));
     }
+
+    public function test_each_read_is_git_in_the_checkout_with_the_settings_that_start_a_program_off(): void
+    {
+        $this->assertSame(
+            ['git', '-c', 'safe.directory=/home/u/my project', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false',
+                '-C', '/home/u/my project', 'log', '-1', '--format=%H %ct'],
+            CheckoutFacts::command(CheckoutFacts::HEAD_COMMIT, '/home/u/my project'),
+        );
+        foreach ([CheckoutFacts::IS_WORK_TREE, CheckoutFacts::REMOTE_URL, CheckoutFacts::BRANCH, CheckoutFacts::IS_SHALLOW] as $read) {
+            $this->assertSame(['git', '-c', 'safe.directory='.self::DIR], array_slice(CheckoutFacts::command($read, self::DIR), 0, 3));
+        }
+    }
+
+    public function test_a_name_that_is_no_read_is_refused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        CheckoutFacts::command('--exec-path=/tmp', self::DIR);
+    }
 }

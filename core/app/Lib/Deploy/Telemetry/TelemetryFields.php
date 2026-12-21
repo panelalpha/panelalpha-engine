@@ -13,7 +13,8 @@ use App\Models\Domain;
 use App\Models\Setting;
 use App\Models\User;
 use App\System;
-use App\System\Privileged;
+use App\System\Project;
+use App\System\Project\AsAccount;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -174,39 +175,27 @@ final class TelemetryFields
     }
 
     /**
-     * Runs a {@see CheckoutFacts} read as the account. Null on failure or for an account without a uid and gid.
+     * Runs a {@see CheckoutFacts} read as the account where the project's own code runs. Null when it could not run,
+     * a stopped container included, or failed.
      *
      * @return callable(string, string): ?string
      */
     private function gitRunner(): callable
     {
-        $system = app(System::class);
-        $ids = self::safely(fn (): ?array => $this->user?->linuxIds(), null);
+        $account = self::safely(
+            fn (): ?AsAccount => $this->user === null ? null : new AsAccount(new Project(app(System::class), $this->user)),
+            null,
+        );
 
-        return static function (string $read, string $dir) use ($system, $ids): ?string {
-            if ($ids === null) {
+        return static function (string $read, string $dir) use ($account): ?string {
+            if ($account === null) {
                 return null;
             }
             try {
-                return $system->exec(self::checkoutRead($read, $ids[0], $ids[1], $dir), [], self::GIT_TIMEOUT);
-            } catch (\Throwable $e) {
+                return $account->execQuiet(CheckoutFacts::command($read, $dir), self::GIT_TIMEOUT);
+            } catch (\Throwable) {
                 return null;
             }
-        };
-    }
-
-    /** @return list<string> */
-    private static function checkoutRead(string $read, int $uid, int $gid, string $dir): array
-    {
-        $account = Privileged::account();
-
-        return match ($read) {
-            CheckoutFacts::IS_WORK_TREE => $account->checkoutIsWorkTree($uid, $gid, $dir),
-            CheckoutFacts::REMOTE_URL => $account->checkoutRemoteUrl($uid, $gid, $dir),
-            CheckoutFacts::HEAD_COMMIT => $account->checkoutHeadCommit($uid, $gid, $dir),
-            CheckoutFacts::BRANCH => $account->checkoutBranch($uid, $gid, $dir),
-            CheckoutFacts::IS_SHALLOW => $account->checkoutIsShallow($uid, $gid, $dir),
-            default => throw new \InvalidArgumentException('Not a checkout read: '.$read),
         };
     }
 

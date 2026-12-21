@@ -131,9 +131,9 @@ unchanged.
 | Where | Area | How |
 |---|---|---|
 | A Site Git checkout, classic or DinD | `account-container` | `exec` of the git argv core builds, as the account in the project's own container |
-| Facts of an account's `~/project` for a deploy report | `account` | `checkoutIsWorkTree`, `checkoutRemoteUrl`, `checkoutHeadCommit`, `checkoutBranch`, `checkoutIsShallow`, as the account |
+| Facts of an account's `~/project` for a deploy report | `account-container` | `exec` of the read-only git argv core builds, the same way |
 
-Site Git has no action of its own: git runs as the account in the project's own container, so whatever a checkout's
+Neither has an action of its own: git runs as the account in the project's own container, so whatever a checkout's
 `.git/config` makes it start (a hook, `core.fsmonitor`, a filter) has the project's reach, never the host's. `relay.py` splits Docker's 8-byte-headed stream
 frames, and relays a hijacked exec or attach stream both ways, the client's stdin included.
 

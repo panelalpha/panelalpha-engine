@@ -110,26 +110,6 @@ final class AccountBrokerTest extends TestCase
             fn () => Privileged::account()->readInHome('/home/u', '/home/u/my dir/.env'),
             self::asked('readInHome', '/home/u', '/home/u/my dir/.env'),
         ];
-        yield 'checkoutIsWorkTree' => [
-            fn () => Privileged::account()->checkoutIsWorkTree(1004, 1005, '/home/u/my project'),
-            self::asked('checkoutIsWorkTree', '1004', '1005', '/home/u/my project'),
-        ];
-        yield 'checkoutRemoteUrl' => [
-            fn () => Privileged::account()->checkoutRemoteUrl(1004, 1005, '/home/u/my project'),
-            self::asked('checkoutRemoteUrl', '1004', '1005', '/home/u/my project'),
-        ];
-        yield 'checkoutHeadCommit' => [
-            fn () => Privileged::account()->checkoutHeadCommit(1004, 1005, '/home/u/my project'),
-            self::asked('checkoutHeadCommit', '1004', '1005', '/home/u/my project'),
-        ];
-        yield 'checkoutBranch' => [
-            fn () => Privileged::account()->checkoutBranch(1004, 1005, '/home/u/my project'),
-            self::asked('checkoutBranch', '1004', '1005', '/home/u/my project'),
-        ];
-        yield 'checkoutIsShallow' => [
-            fn () => Privileged::account()->checkoutIsShallow(1004, 1005, '/home/u/my project'),
-            self::asked('checkoutIsShallow', '1004', '1005', '/home/u/my project'),
-        ];
         yield 'copyReplacingAsAccount' => [
             fn () => Privileged::account()->copyReplacingAsAccount(1004, 1005, '/home/u/.pre-push/my site/wp-config.php', '/home/u/my site/wp-config.php'),
             self::asked('copyReplacingAsAccount', '1004', '1005', '/home/u/.pre-push/my site/wp-config.php', '/home/u/my site/wp-config.php'),
@@ -371,10 +351,6 @@ final class AccountBrokerTest extends TestCase
         yield 'rename target climbing out' => [fn (AccountCommands $commands) => $commands->renameInHome('/home', '/home/.stage/a', '/home/alice/../bob/x')];
         yield 'relative homes dir' => [fn (AccountCommands $commands) => $commands->renameInHome('home', '/home/.stage/a', '/home/alice/x')];
         yield 'read path climbing out' => [fn (AccountCommands $commands) => $commands->readInHome('/home/alice', '/home/alice/../../etc/shadow')];
-        yield 'git checkout that is an option' => [fn (AccountCommands $commands) => $commands->checkoutBranch(1004, 1005, '--exec-path=/tmp')];
-        yield 'git checkout climbing out' => [fn (AccountCommands $commands) => $commands->checkoutRemoteUrl(1004, 1005, '/home/a/../b')];
-        yield 'git checkout over two lines' => [fn (AccountCommands $commands) => $commands->checkoutHeadCommit(1004, 1005, "/home/a\nb")];
-        yield 'git as a negative uid' => [fn (AccountCommands $commands) => $commands->checkoutIsWorkTree(-1, 1005, '/home/a')];
         yield 'copy as the account, a relative source' => [fn (AccountCommands $commands) => $commands->copyReplacingAsAccount(1004, 1005, 'wp-config.php', '/home/a/wp-config.php')];
         yield 'copy as the account, a target that is an option' => [fn (AccountCommands $commands) => $commands->copyReplacingAsAccount(1004, 1005, '/home/a/.pre-push/wp-config.php', '--target-directory=/etc')];
         yield 'copy as the account, a target climbing out' => [fn (AccountCommands $commands) => $commands->copyReplacingAsAccount(1004, 1005, '/home/a/x', '/home/a/../b/x')];

@@ -19,15 +19,6 @@ class CheckoutFactsTest extends TestCase
 {
     use CheckoutFactsFixtures;
 
-    /** What the broker's `account.checkout…` action of each read runs after `git -C <dir>`. */
-    private const READS = [
-        CheckoutFacts::IS_WORK_TREE => ['rev-parse', '--is-inside-work-tree'],
-        CheckoutFacts::REMOTE_URL => ['config', '--get', 'remote.origin.url'],
-        CheckoutFacts::HEAD_COMMIT => ['log', '-1', '--format=%H %ct'],
-        CheckoutFacts::BRANCH => ['rev-parse', '--abbrev-ref', 'HEAD'],
-        CheckoutFacts::IS_SHALLOW => ['rev-parse', '--is-shallow-repository'],
-    ];
-
     /**
      * The whole point of the lfs field: a clone whose large files arrived as
      * pointer stubs deploys green and serves nothing, and no other field in a
@@ -75,7 +66,7 @@ class CheckoutFactsTest extends TestCase
             return is_string($out) && trim($out) !== '' ? $out : null;
         };
 
-        $read = fn (string $name, string $in): ?string => $run(['git', '-c', 'safe.directory='.$in, '-C', $in, ...self::READS[$name]]);
+        $read = fn (string $name, string $in): ?string => $run(CheckoutFacts::command($name, $in));
 
         $this->assertSame(['present' => false], CheckoutFacts::read($dir, $read));
 

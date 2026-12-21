@@ -146,11 +146,6 @@ class AccountCheckTest(support.Serving):
         result = self.pa_root('account.resolvedFile', U, G, inside)
         self.assertEqual((result.returncode, result.stdout.decode().strip()), (0, self.mine), result.stderr)
 
-    def test_a_checkout_read_takes_the_checkout_and_nothing_to_run(self):
-        self.refused('account.checkoutRemoteUrl', U, G, self.theirs)
-        self.refused('account.checkoutHeadCommit', U, G, self.home, '--format=%G?')
-        self.refused('account.checkoutBranch', U, G, '--exec-path=/tmp')
-
     def test_the_audit_line_names_the_account_values(self):
         self.pa_root('account.read', U, G, self.mine)
         entry = json.loads(self.audit_lines()[-1].removeprefix('pa-root-audit '))

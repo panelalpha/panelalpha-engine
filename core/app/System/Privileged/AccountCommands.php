@@ -52,45 +52,6 @@ final class AccountCommands
     }
 
     /**
-     * Whether $checkout is in a work tree. Each checkout read runs with the config settings a read could use to run a
-     * program overridden.
-     *
-     * @return list<string>
-     */
-    public function checkoutIsWorkTree(int $uid, int $gid, string $checkout): array
-    {
-        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
-    }
-
-    /** @return list<string> */
-    public function checkoutRemoteUrl(int $uid, int $gid, string $checkout): array
-    {
-        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
-    }
-
-    /**
-     * HEAD's commit and the second it was committed, on one line.
-     *
-     * @return list<string>
-     */
-    public function checkoutHeadCommit(int $uid, int $gid, string $checkout): array
-    {
-        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
-    }
-
-    /** @return list<string> */
-    public function checkoutBranch(int $uid, int $gid, string $checkout): array
-    {
-        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
-    }
-
-    /** @return list<string> */
-    public function checkoutIsShallow(int $uid, int $gid, string $checkout): array
-    {
-        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
-    }
-
-    /**
      * Copies as the account, a link as a link.
      *
      * @return list<string>

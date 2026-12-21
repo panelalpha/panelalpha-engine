@@ -25,8 +25,6 @@ ZIP_STAGES = ('archive-stage', 'unzip-stage')
 FILE_STREAM = '/usr/local/lib/panelalpha/pa-file-stream'
 UTF8_UNZIP = ['env', 'LC_ALL=C.UTF-8', 'unzip']
 
-GIT_OVERRIDES = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false']
-
 
 def given(roots):
     return Param(values.path, AS_GIVEN, roots)
@@ -44,11 +42,6 @@ def disk_usage(given_values, placed, excluded):
 
 def within(candidate, directory):
     return candidate == directory or candidate.startswith(directory + '/')
-
-
-def checkout_read(*words):
-    """One read of a checkout's facts, with the config settings a read could use to run a program overridden."""
-    return as_account((given(HOME),), lambda c: ['git', '-c', 'safe.directory=' + c, *GIT_OVERRIDES, '-C', c, *words])
 
 
 def owned_by_the_account(account, _path, owner):
@@ -113,11 +106,6 @@ ACCOUNT_COMMANDS = {
          path(NOFOLLOW, ('home', 'account-engine'))),
         lambda given, mode, p, root: [FILE_STREAM, mode, p, given[2], root], with_values=True,
     ),
-    'checkoutIsWorkTree': checkout_read('rev-parse', '--is-inside-work-tree'),
-    'checkoutRemoteUrl': checkout_read('config', '--get', 'remote.origin.url'),
-    'checkoutHeadCommit': checkout_read('log', '-1', '--format=%H %ct'),
-    'checkoutBranch': checkout_read('rev-parse', '--abbrev-ref', 'HEAD'),
-    'checkoutIsShallow': checkout_read('rev-parse', '--is-shallow-repository'),
     'copyReplacingAsAccount': as_account(
         (path(ENTRY, HOME), path(ENTRY, HOME)), lambda a, b: ['cp', '-P', '--remove-destination', '--', a, b],
     ),

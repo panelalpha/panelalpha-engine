@@ -32,6 +32,31 @@ final class CheckoutFacts
     /** What `rev-parse --abbrev-ref HEAD` prints when nothing is checked out. */
     private const DETACHED = 'HEAD';
 
+    /** The settings a read could use to start a program, off for every read. */
+    private const OVERRIDES = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false'];
+
+    private const WORDS = [
+        self::IS_WORK_TREE => ['rev-parse', '--is-inside-work-tree'],
+        self::REMOTE_URL => ['config', '--get', 'remote.origin.url'],
+        self::HEAD_COMMIT => ['log', '-1', '--format=%H %ct'],
+        self::BRANCH => ['rev-parse', '--abbrev-ref', 'HEAD'],
+        self::IS_SHALLOW => ['rev-parse', '--is-shallow-repository'],
+    ];
+
+    /**
+     * The git argv of one read in $dir.
+     *
+     * @return list<string>
+     *
+     * @throws \InvalidArgumentException for a name that is no read
+     */
+    public static function command(string $read, string $dir): array
+    {
+        $words = self::WORDS[$read] ?? throw new \InvalidArgumentException('Not a checkout read: '.$read);
+
+        return ['git', '-c', 'safe.directory='.$dir, ...self::OVERRIDES, '-C', $dir, ...$words];
+    }
+
     /**
      * Read one checkout.
      *
