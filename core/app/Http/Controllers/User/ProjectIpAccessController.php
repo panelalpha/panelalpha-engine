@@ -70,7 +70,7 @@ class ProjectIpAccessController extends Controller
                 new OA\Property(property: 'data', ref: '#/components/schemas/IpAccessRule'),
             ])),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Another change of the project\'s site protection (rules or password) is still being applied: problems code `ip_access_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'Another change of the project\'s site protection (rules or password) is still being applied: problems code `ip_access_busy`; or the webserver in front of the project does not apply IP rules (a PHP hosting project behind an edge server): `ip_access_not_enforced`', content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'An invalid action or address, a duplicate rule, or 200 rules already', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

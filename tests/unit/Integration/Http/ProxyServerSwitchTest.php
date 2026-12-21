@@ -4,6 +4,7 @@ namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
 use App\System;
+use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 use App\System\Services\Webserver;
 use Tests\Support\InMemoryDatabase;
@@ -67,6 +68,22 @@ class ProxyServerSwitchTest extends TestCase
         $this->putJson('/api/system/proxy-server', ['proxy_server' => 'nginx-proxy'])->assertOk();
 
         $this->assertSame(['nginx-proxy'], $system->proxySwitches);
+    }
+
+    /** The edge server's own vhosts for PHP sites apply no IP rules either. */
+    public function test_an_edge_server_is_refused_while_a_php_site_has_ip_rules(): void
+    {
+        $system = $this->use();
+        $rules = [SiteIpAccess::DETAIL => [['id' => 'r1', 'action' => 'deny', 'address' => '2001:db8::/32', 'note' => null, 'created_at' => '2026-12-21T00:00:00Z']]];
+        $this->makeUser('shop', $rules);
+        $this->makeUser('app', ['template' => 'dind'] + $rules);
+
+        $this->putJson('/api/system/proxy-server', ['proxy_server' => 'apache'])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'ip_access_not_enforced')
+            ->assertJsonPath('problems.0.projects', ['shop']);
+
+        $this->assertSame([], $system->proxySwitches);
     }
 
     public function test_the_proxy_server_already_active_runs_nothing(): void

@@ -36,6 +36,7 @@ use App\System\AccountContainers;
 use App\System\HostScriptReport;
 use App\System\Network;
 use App\System\PanelEditionSwitch;
+use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\PhpServer;
@@ -753,6 +754,13 @@ class SystemController extends Controller
                     .'hosting sites itself and does not apply site passwords, so these sites would answer without '
                     .'one: '.implode(', ', $protected).'. Remove their site passwords first, or keep nginx-proxy.',
                     null, ['projects' => $protected]);
+            }
+            $restricted = SiteIpAccess::phpProjectsWithRules();
+            if ($restricted !== []) {
+                return Refusal::json(409, 'proxy_server', SiteIpAccess::NOT_ENFORCED, 'An edge server serves PHP '
+                    .'hosting sites itself and does not apply IP access rules, so these sites would answer every '
+                    .'address: '.implode(', ', $restricted).'. Remove their IP access rules first, or keep nginx-proxy.',
+                    null, ['projects' => $restricted]);
             }
         }
 

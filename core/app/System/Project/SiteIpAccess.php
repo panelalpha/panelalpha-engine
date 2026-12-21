@@ -23,6 +23,8 @@ final class SiteIpAccess
 
     public const int MAX_RULES = 200;
 
+    public const string NOT_ENFORCED = 'ip_access_not_enforced';
+
     public const int NOTE_MAX_LENGTH = 255;
 
     /** The length of the ::ffff:0:0/96 block that maps IPv4 into IPv6. */
@@ -65,6 +67,37 @@ final class SiteIpAccess
         return self::rules($user) !== [];
     }
 
+    /** @return list<string> the PHP hosting projects with IP rules, which only nginx-proxy applies */
+    public static function phpProjectsWithRules(): array
+    {
+        return User::query()->orderBy('username')->get()
+            ->filter(static fn (User $user): bool => $user->getTemplate() !== 'dind' && self::hasRules($user))
+            ->map(static fn (User $user): string => (string) $user->username)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The edge server's own vhosts carry no IP rules, so a rule stored for a site it serves would be reported on
+     * while every address can open the site.
+     *
+     * @throws ProblemException 409 `ip_access_not_enforced`
+     */
+    private static function refuseUnlessEnforced(User $user): void
+    {
+        if (SitePasswordProtection::enforcedFor($user)) {
+            return;
+        }
+
+        throw ProblemException::conflict(
+            'address',
+            self::NOT_ENFORCED,
+            "The webserver in front of project '{$user->username}' does not apply IP access rules: only nginx-proxy "
+            .'does, and behind an edge server only for Docker projects. Choose nginx-proxy as the proxy server to '
+            .'restrict this site by address.',
+        );
+    }
+
     /**
      * Adds one rule and applies it before answering.
      *
@@ -81,6 +114,7 @@ final class SiteIpAccess
         if ($normalized === null) {
             throw ValidationException::withMessages(['address' => 'The address must be an IPv4 or IPv6 address or a CIDR range.']);
         }
+        self::refuseUnlessEnforced($user);
 
         return self::locked($user, static function () use ($user, $action, $normalized, $note): array {
             return self::append($user, $action, $normalized, $note);

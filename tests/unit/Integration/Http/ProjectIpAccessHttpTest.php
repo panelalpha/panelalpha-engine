@@ -192,6 +192,20 @@ class ProjectIpAccessHttpTest extends TestCase
         (new \ReflectionProperty(Webserver::class, 'edge'))->setValue(null, null);
     }
 
+    public function test_a_rule_the_webserver_would_not_apply_is_refused_and_not_stored(): void
+    {
+        $this->answerBrokerWith('apache');
+        (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, 'apache');
+        (new \ReflectionProperty(Webserver::class, 'edge'))->setValue(null, true);
+
+        $this->postJson('/api/projects/shop/ip-access/rules', ['action' => 'deny', 'address' => TestNetwork::private(1)])
+            ->assertStatus(409)
+            ->assertJsonPath('problems.0.code', 'ip_access_not_enforced');
+
+        (new \ReflectionProperty(Webserver::class, 'edge'))->setValue(null, null);
+        $this->getJson('/api/projects/shop/ip-access')->assertOk()->assertJsonPath('data.rules', []);
+    }
+
     public function test_the_rules_stay_out_of_the_project_details(): void
     {
         SiteIpAccess::add($this->shop, 'deny', TestNetwork::public3(1));
