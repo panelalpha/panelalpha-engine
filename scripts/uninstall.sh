@@ -263,6 +263,7 @@ uninstall_firewall() {
 remove_fail2ban_jail() {
     local files=("$FAIL2BAN_DIR/jail.d/panelalpha.local" "$FAIL2BAN_DIR/action.d/panelalpha-ufw.conf"
         "$FAIL2BAN_DIR/action.d/panelalpha-ufw-port.conf"
+        "$FAIL2BAN_DIR/action.d/panelalpha-ufw-sites.conf"
         "$FAIL2BAN_DIR"/filter.d/panelalpha-*.conf "$FAIL2BAN_DIR/panelalpha-ignoreip" "$FAIL2BAN_DIR/panelalpha-api-ignoreip")
     local f found=0
     for f in "${files[@]}"; do

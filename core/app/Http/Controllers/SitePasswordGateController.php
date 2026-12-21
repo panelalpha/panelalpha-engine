@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\System\Project\SitePasswordOwnAccount;
 use App\System\Project\SitePasswordProtection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -31,11 +32,14 @@ class SitePasswordGateController extends Controller
         }
 
         $credentials = SitePasswordProtection::credentialsFromBasicHeader($request->header('Authorization'));
-        if ($credentials !== null && SitePasswordProtection::verifyCredentials($user, $credentials[0], $credentials[1])) {
+        if ($credentials === null) {
+            return new Response('', 401);
+        }
+        if (SitePasswordProtection::verifyCredentials($user, $credentials[0], $credentials[1])) {
             return new Response('', 200);
         }
 
-        return new Response('', 401);
+        return SitePasswordOwnAccount::marked($user, $request->header('X-Real-IP'), new Response('', 401));
     }
 
     /**
@@ -73,10 +77,11 @@ class SitePasswordGateController extends Controller
         $redirect = self::redirectOnTheSite($request->input('redirect', '/'));
 
         if (! SitePasswordProtection::verifyCredentials($user, is_string($siteUsername) ? $siteUsername : null, $password)) {
-            return new Response($this->formHtml(true, SitePasswordProtection::username($user) !== null), 401, [
-                'Content-Type' => 'text/html; charset=UTF-8',
-                'Cache-Control' => 'no-store',
-            ]);
+            return SitePasswordOwnAccount::marked($user, $request->header('X-Real-IP'), new Response(
+                $this->formHtml(true, SitePasswordProtection::username($user) !== null),
+                401,
+                ['Content-Type' => 'text/html; charset=UTF-8', 'Cache-Control' => 'no-store'],
+            ));
         }
 
         $secure = $request->isSecure()

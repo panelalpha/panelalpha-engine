@@ -279,6 +279,10 @@ api_access_rules() {
 exec 9>"${PA_TENANT_LOCK:-/run/pa-tenant-network.lock}"
 flock 9
 
+# The site-password jail's bans of an account's address, which fail2ban keeps:
+# declared below, the chain would be emptied on every run.
+iptables -N PA-TENANT-SITE-BANS 2>/dev/null || true
+
 # Each chain is emptied and refilled in one iptables-restore transaction, so
 # there is no moment where it is empty and an account's traffic falls through.
 {
@@ -299,6 +303,7 @@ flock 9
     done
     echo '-A PA-TENANT-NET -j ACCEPT'
     echo '-A PA-TENANT-INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'
+    echo '-A PA-TENANT-INPUT -p tcp -m multiport --dports 80,443 -j PA-TENANT-SITE-BANS'
     echo '-A PA-TENANT-INPUT -p tcp -m multiport --dports 25,80,443 -j ACCEPT'
     echo '-A PA-TENANT-INPUT -j REJECT --reject-with icmp-host-prohibited'
     echo 'COMMIT'

@@ -317,6 +317,10 @@ expect "sites-pgsql on its own address and port" "1" "$(grep -c -- "-d $T50.0.8/
 expect "DOCKER-USER made for Docker to keep" "1" "$(grep -c '^iptables -N DOCKER-USER' "$W/calls")"
 expect "and jumped to before Docker's own rules" "1" "$(grep -c '^iptables -I DOCKER-USER -i br-pa-tenants -j PA-TENANT-NET' "$W/calls")"
 expect "every iptables call waits for the xtables lock" "0|-w 30 --noflush" "$(cat "$W/no-wait" 2>/dev/null | wc -l)|$(cat "$W/restore.args")"
+expect "the site-password bans' chain made" "1" "$(grep -c '^iptables -N PA-TENANT-SITE-BANS$' "$W/calls")"
+expect "and never emptied: fail2ban fills it" "0" "$(grep -c '^:PA-TENANT-SITE-BANS' "$W/restore.in")"
+expect "an account's requests to the sites take it before they are accepted" "1" \
+    "$(awk '/-A PA-TENANT-INPUT -p tcp -m multiport --dports 80,443 -j PA-TENANT-SITE-BANS/ { bans = NR } /-A PA-TENANT-INPUT -p tcp -m multiport --dports 25,80,443 -j ACCEPT/ { accept = NR } END { print (bans && accept && bans < accept) ? 1 : 0 }' "$W/restore.in")"
 expect "no port bound" "0|arp_ok ip_ok||" "$(grep -c 'elements' "$W/nft.in")|$(sets)|$(bound arp_ok)|$(bound ip_ok)"
 expect "so every port of the bridge is dropped" "1" "$(grep -c 'counter drop' "$W/nft.in")"
 expect "and says so" "1" "$(grep -c 'closed until its ports are bound' "$W/out")"

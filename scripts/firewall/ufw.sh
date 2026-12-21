@@ -1158,6 +1158,29 @@ actionunban = <ufwlock>
 [Init]
 protocol = tcp
 EOF
+    # An account reaches the sites on the host past ufw (PA-TENANT-INPUT), so
+    # a site-password ban of its address is refused in PA-TENANT-SITE-BANS too.
+    # fail2ban reads " ;" as the start of a comment: no command here has one.
+    cat >"$F2B_DIR/action.d/panelalpha-ufw-sites.conf" <<EOF
+# Written by the PanelAlpha engine: panelalpha-ufw-port.conf, and the address
+# refused to the accounts' bridge as well.
+[INCLUDES]
+before = panelalpha-ufw.conf
+[Definition]
+actionban = <ufwlock>
+            ufw prepend deny proto <protocol> from <ip> to any port <port> comment "<comment>"
+            ufw route prepend deny proto <protocol> from <ip> to any port <port> comment "<comment>"
+            <tenantban>
+actionunban = <ufwlock>
+              ufw delete deny proto <protocol> from <ip> to any port <port> comment "<comment>"
+              ufw route delete deny proto <protocol> from <ip> to any port <port> comment "<comment>"
+              <tenantunban>
+
+[Init]
+protocol = tcp
+tenantban = echo "<ip>" | grep -q : || { iptables -w 30 -N PA-TENANT-SITE-BANS 2>/dev/null; iptables -w 30 -C PA-TENANT-SITE-BANS -s <ip> -j REJECT 2>/dev/null || iptables -w 30 -I PA-TENANT-SITE-BANS -s <ip> -j REJECT; }
+tenantunban = echo "<ip>" | grep -q : || while iptables -w 30 -D PA-TENANT-SITE-BANS -s <ip> -j REJECT 2>/dev/null; do :; done
+EOF
 }
 
 write_f2b_jails() { # <ignoreip> <docker subnets> <api log> <site-password log> <api ignoreip>
@@ -1232,18 +1255,19 @@ ignoreip = ${api_ignore}${containers:+ ${containers}}
 # Any site's visitors, often many behind one address (a shared office or NAT
 # egress). A ban closes 80 and 443 alone, so SSH, the panel and the engine API
 # stay reachable for everyone behind it. No increment: a fixed hour is enough to
-# stop guessing.
+# stop guessing. Another account guessing is banned too: a project's own
+# account (its tunnel) is never logged against its own sites instead.
 [site-password]
 enabled = true
 filter = panelalpha-site-password
 logpath = $site_log
 backend = auto
-banaction = panelalpha-ufw-port
+banaction = panelalpha-ufw-sites
 port = $SITE_PORTS
 protocol = tcp
 maxretry = 10
 bantime.increment = false
-ignoreip = ${ignore}${containers:+ ${containers}}
+ignoreip = ${ignore}
 EOF
 }
 
@@ -1263,7 +1287,8 @@ reload_fail2ban() { # <ban actions before> <trusted, or "">
 # What fail2ban bans with: the jails' ban actions and the engine's action files.
 ban_actions() {
     grep '^banaction' "$F2B_DIR/jail.d/panelalpha.local" 2>/dev/null
-    cat "$F2B_DIR/action.d/panelalpha-ufw.conf" "$F2B_DIR/action.d/panelalpha-ufw-port.conf" 2>/dev/null
+    cat "$F2B_DIR/action.d/panelalpha-ufw.conf" "$F2B_DIR/action.d/panelalpha-ufw-port.conf" \
+        "$F2B_DIR/action.d/panelalpha-ufw-sites.conf" 2>/dev/null
 }
 
 # What ends the hook: ufw's default for routed traffic, but never an accept --
@@ -1558,6 +1583,7 @@ remove_engine_rules() {
 # it trusted: none of it means anything without the engine.
 remove_fail2ban_files() {
     rm -f "$F2B_DIR/jail.d/panelalpha.local" "$F2B_DIR/action.d/panelalpha-ufw.conf" "$F2B_DIR/action.d/panelalpha-ufw-port.conf" \
+        "$F2B_DIR/action.d/panelalpha-ufw-sites.conf" \
         "$F2B_DIR"/filter.d/panelalpha-*.conf "$F2B_DIR/panelalpha-ignoreip" "$F2B_DIR/panelalpha-api-ignoreip"
     systemctl restart fail2ban >/dev/null 2>&1 || true
 }

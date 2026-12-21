@@ -360,6 +360,7 @@ class SitePasswordProtection
             'site_password_enabled' => true,
             'site_password_auth_mode' => $mode,
             'site_password_auth_request' => "auth_request /_pa_site_auth;\n"
+                .'            auth_request_set $pa_site_password_own_account $upstream_http_x_pa_site_own_account;'."\n"
                 .'            error_page 401 = @pa_site_auth_fail;',
             'site_password_locations' => self::gateLocations($mode, $user->username),
         ];
@@ -390,10 +391,14 @@ class SitePasswordProtection
         proxy_set_header Authorization \$http_authorization;
         proxy_set_header Cookie \$http_cookie;
         proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-PA-Auth-Mode {$mode};
     }
     location @pa_site_auth_fail {
         set \$pa_site_password_basic_failed \$pa_site_password_basic;
+        if (\$pa_site_password_own_account = "1") {
+            set \$pa_site_password_basic_failed 0;
+        }
         {$failBody}
     }
     location = /_pa_site_password {

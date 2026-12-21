@@ -373,8 +373,8 @@ expect "the API takes more retries" "maxretry = 10" "$(section engine-api | grep
 expect "and a past ban does not make one 401 ban again" "bantime.increment = false" "$(section engine-api | grep '^bantime.increment')"
 expect "site-password jail on sites-http's shared log" "filter = panelalpha-site-password|logpath = $W/engine/webserver-logs/nginx-proxy/site-password.log|port = 80,443|maxretry = 10|bantime.increment = false" "$(section site-password | grep -E '^(filter|logpath|port|maxretry|bantime.increment)' | tr '\n' '|' | sed 's/|$//')"
 expect "which exists before fail2ban looks" "yes" "$([ -f "$W/engine/webserver-logs/nginx-proxy/site-password.log" ] && echo yes)"
-expect "a ban by the site-password jail closes 80 and 443 alone, SSH and the API stay open" "banaction = panelalpha-ufw-port|port = 80,443|protocol = tcp" "$(section site-password | grep -E '^(banaction|port|protocol)' | tr '\n' '|' | sed 's/|$//')"
-expect "nor the host's containers, a tunnel's cloudflared among them" "ignoreip = $TN_LOOPBACK/8 ::1 $PUB14 $PUB5 $(sorted "$PRIV_NET" "$TN_DOCKER_BRIDGE_CIDR" fd00:1::/64)" "$(section site-password | grep '^ignoreip')"
+expect "a ban by the site-password jail closes 80 and 443 alone, SSH and the API stay open" "banaction = panelalpha-ufw-sites|port = 80,443|protocol = tcp" "$(section site-password | grep -E '^(banaction|port|protocol)' | tr '\n' '|' | sed 's/|$//')"
+expect "but not the host's containers: another account's guesses are banned too" "ignoreip = $TN_LOOPBACK/8 ::1 $PUB14 $PUB5" "$(section site-password | grep '^ignoreip')"
 # The filter's regex as fail2ban applies it, <HOST> being the address.
 site_re=$(sed -n 's/^failregex = //p' "$W/etc/fail2ban/filter.d/panelalpha-site-password.conf" | sed 's/<HOST>/([^ ]+)/')
 expect "a wrong password counts, by the visitor's address" "$PUB2_4" "$(printf '%s\n' "$PUB2_4 [10/Oct/2026:12:00:00 +0000] \"shop.example.test\" site-password 401 \"POST /_pa_site_password\"" | grep -oE "$site_re" | cut -d' ' -f1)"
@@ -475,6 +475,28 @@ expect "an API ban denies :2011 alone, on the host and published" "proto tcp fro
 expect "under the lock" "" "$(cat "$W/unlocked" 2>/dev/null)"
 store_ufw sh -c "$(f2b_port_action actionunban)"
 expect "and lifting it deletes both" "" "$(stored)"
+# The site-password jail's action: the same pair, and the address refused on the
+# accounts' bridge, which reaches the sites past ufw.
+sites_action="$W/etc/fail2ban/action.d/panelalpha-ufw-sites.conf"
+f2b_sites_action() { # <actionban|actionunban> <ip>
+    f2b_action "$1" >/dev/null
+    local tenant
+    tenant=$(sed -n "s/^tenant${1#action} = //p" "$sites_action" | sed 's/[&|]/\\&/g')
+    awk -v k="$1" '$1 == k { on = 1; sub(/^[^=]*= /, ""); print; next } on && /^[[:space:]]/ { sub(/^[[:space:]]+/, ""); print; next } { on = 0 }' "$sites_action" |
+        sed "s|<tenant${1#action}>|$tenant|; s|<ufwlock>|$(sed -n 's/^ufwlock = //p' "$action" | sed 's/[&|]/\\&/g')|; s|<ip>|$2|g; s|<comment>|by Fail2Ban|; s|<protocol>|tcp|; s|<port>|80,443|"
+}
+expect "no ' ;' in it, which fail2ban would read as a comment" "0" "$(grep -c ' ;' "$sites_action")"
+rm -f "$W/ufw-store" "$W/calls"
+store_ufw sh -c "$(f2b_sites_action actionban $PRIV10)"
+expect "a site-password ban denies 80 and 443, on the host and published" "proto tcp from $PRIV10 to any port 80,443|deny|by Fail2Ban;route proto tcp from $PRIV10 to any port 80,443|deny|by Fail2Ban;" "$(stored)"
+expect "and refuses the address on the accounts' bridge" "1" "$(calls "iptables -I PA-TENANT-SITE-BANS -s $PRIV10 -j REJECT")"
+store_ufw sh -c "$(f2b_sites_action actionunban $PRIV10)"
+expect "lifting it deletes both" "" "$(stored)"
+expect "and the bridge's refusal" "1" "$(calls "iptables -D PA-TENANT-SITE-BANS -s $PRIV10 -j REJECT")"
+: >"$W/calls"
+store_ufw sh -c "$(f2b_sites_action actionban 2001:db8::7)"
+expect "an IPv6 visitor is not put on the IPv4-only bridge" "0" "$(calls 'PA-TENANT-SITE-BANS')"
+store_ufw sh -c "$(f2b_sites_action actionunban 2001:db8::7)"
 # Held elsewhere for longer than the wait: nothing is written, and it says so.
 rules "allow tcp 22 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: ssh')"
 rm -f "$W/calls" "$W/held"
@@ -527,7 +549,7 @@ expect "a stopped fail2ban is started instead" "1|0" "$(calls 'systemctl restart
 reset
 printf "$TN_DOCKER_BRIDGE_CIDR \n" >"$W/docker-subnets"
 PA_DOCKER_SUBNETS="$CONT2_NET fd00:2::/64" run fail2ban >/dev/null
-expect "the broker's Docker subnets are never banned" "ignoreip = $TN_LOOPBACK/8 ::1 $CONT2_NET fd00:2::/64" "$(section site-password | grep '^ignoreip')"
+expect "the broker's Docker subnets are never banned" "ignoreip = $TN_LOOPBACK/8 ::1 $CONT2_NET fd00:2::/64" "$(section engine-api | grep '^ignoreip')"
 expect "and docker's CLI is not asked for them" "0" "$(calls '^docker')"
 
 # CSF stays until ufw can take over: a failure before that leaves it running.
@@ -1201,6 +1223,7 @@ expect "removes the hooks" "no" "$([ -e "$W/etc/ufw/before.init" ] || [ -e "$W/e
 expect "and the jail" "no" "$([ -e "$W/etc/fail2ban/jail.d/panelalpha.local" ] && echo yes || echo no)"
 expect "and its action" "no" "$([ -e "$W/etc/fail2ban/action.d/panelalpha-ufw.conf" ] && echo yes || echo no)"
 expect "and the API's" "no" "$([ -e "$W/etc/fail2ban/action.d/panelalpha-ufw-port.conf" ] && echo yes || echo no)"
+expect "and the sites'" "no" "$([ -e "$W/etc/fail2ban/action.d/panelalpha-ufw-sites.conf" ] && echo yes || echo no)"
 
 # scripts/firewall.sh: the provider comes from FIREWALL_PROVIDER in the engine's .env.
 dispatch() { env_run bash "$(cd "$DIR/.." && pwd)/firewall.sh" "$@" >"$W/out" 2>&1; echo $?; }

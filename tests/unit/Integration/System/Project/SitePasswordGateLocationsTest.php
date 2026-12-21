@@ -34,7 +34,12 @@ class SitePasswordGateLocationsTest extends TestCase
 
         $vars = SitePasswordProtection::nginxTemplateVars($this->protectedUser());
 
-        $this->assertSame("auth_request /_pa_site_auth;\n            error_page 401 = @pa_site_auth_fail;", $vars['site_password_auth_request']);
+        $this->assertSame(
+            "auth_request /_pa_site_auth;\n"
+            ."            auth_request_set \$pa_site_password_own_account \$upstream_http_x_pa_site_own_account;\n"
+            .'            error_page 401 = @pa_site_auth_fail;',
+            $vars['site_password_auth_request']
+        );
         $this->assertSame($this->gate('custom', implode("\n", [
             "resolver {$dns} valid=30s;",
             '        set $enginehost core.shared-hosting.palocal;',
@@ -68,10 +73,14 @@ class SitePasswordGateLocationsTest extends TestCase
             '        proxy_set_header Authorization $http_authorization;',
             '        proxy_set_header Cookie $http_cookie;',
             '        proxy_set_header X-Forwarded-Proto $scheme;',
+            '        proxy_set_header X-Real-IP $remote_addr;',
             "        proxy_set_header X-PA-Auth-Mode {$mode};",
             '    }',
             '    location @pa_site_auth_fail {',
             '        set $pa_site_password_basic_failed $pa_site_password_basic;',
+            '        if ($pa_site_password_own_account = "1") {',
+            '            set $pa_site_password_basic_failed 0;',
+            '        }',
             "        {$failBody}",
             '    }',
             '    location = /_pa_site_password {',

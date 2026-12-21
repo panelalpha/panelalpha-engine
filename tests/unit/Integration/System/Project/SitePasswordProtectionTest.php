@@ -153,10 +153,12 @@ class SitePasswordProtectionTest extends TestCase
                 $locations,
                 $mode
             );
-            // Raised only where the auth check's failure ends, from the Basic-header map.
-            $this->assertSame(2, substr_count($locations, 'set $pa_site_password_basic_failed '), $mode);
+            $this->assertSame(3, substr_count($locations, 'set $pa_site_password_basic_failed '), $mode);
             $this->assertStringContainsString(
-                'set $pa_site_password_basic_failed $pa_site_password_basic;',
+                "set \$pa_site_password_basic_failed \$pa_site_password_basic;\n"
+                ."        if (\$pa_site_password_own_account = \"1\") {\n"
+                ."            set \$pa_site_password_basic_failed 0;\n"
+                .'        }',
                 $this->locationBody($locations, '@pa_site_auth_fail'),
                 $mode
             );
@@ -179,7 +181,7 @@ class SitePasswordProtectionTest extends TestCase
                 $file
             );
             $this->assertMatchesRegularExpression(
-                '/map "\$request_method \$status \$uri" \$pa_site_password_form_failed \{\s*"POST 401 \/_pa_site_password" 1;\s*default 0;\s*\}/',
+                '/map "\$request_method \$status \$uri \$upstream_http_x_pa_site_own_account" \$pa_site_password_form_failed \{\s*"POST 401 \/_pa_site_password " 1;\s*default 0;\s*\}/',
                 $conf,
                 $file
             );
