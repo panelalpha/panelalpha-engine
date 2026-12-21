@@ -6,8 +6,10 @@ use App\Models\PgsqlDatabase;
 use App\Models\PgsqlUser;
 use App\Models\User;
 use App\System\Services\Mysql;
+use App\System\Services\Mysql\AccountMap;
 use App\System\Services\Mysql\DatabaseCopier;
 use App\System\Services\Mysql\DatabaseCopyResult;
+use App\System\Services\Mysql\RenamedNames;
 use App\System\Services\Pgsql;
 use Illuminate\Support\Facades\Log;
 
@@ -75,18 +77,42 @@ class ProjectDatabaseCopier
     }
 
     /**
-     * The target database each source database is pushed into ({@see pushInto()}).
+     * The target database each source database is pushed into ({@see pushInto()}): the one its name maps onto, or the
+     * one the engine renamed that one to.
      *
      * @return array<string, string> source database => target database
      */
     public static function pushedNames(User $from, User $to): array
     {
-        $names = [];
+        $mapped = [];
         foreach ($from->pgsqlDatabases()->pluck('database') as $database) {
-            $names[(string) $database] = DatabaseCopier::mapName((string) $database, $from->getMysqlPrefix(), $to->getMysqlPrefix());
+            $mapped[(string) $database] = DatabaseCopier::mapName((string) $database, $from->getMysqlPrefix(), $to->getMysqlPrefix());
         }
 
-        return $names;
+        /** @var list<PgsqlDatabase> $rows */
+        $rows = $to->pgsqlDatabases()->get()->all();
+
+        return RenamedNames::follow($mapped, $rows, 'database');
+    }
+
+    /**
+     * The target's role each source role is pushed onto: the one its name maps onto, or the one the engine renamed that
+     * one to. A role the target has under neither name is left out.
+     *
+     * @return array<string, string> source role => target role
+     */
+    public static function pushedUsers(User $from, User $to): array
+    {
+        $mapped = [];
+        foreach ($from->pgsqlUsers()->pluck('user') as $user) {
+            $mapped[(string) $user] = DatabaseCopier::mapName((string) $user, $from->getMysqlPrefix(), $to->getMysqlPrefix());
+        }
+
+        /** @var list<PgsqlUser> $rows */
+        $rows = $to->pgsqlUsers()->get()->all();
+        $owned = array_map(static fn (PgsqlUser $row): string => $row->user, $rows);
+
+        return AccountMap::of(RenamedNames::follow($mapped, $rows, 'user'), $owned)->accounts();
     }
 
     /**
@@ -103,10 +129,11 @@ class ProjectDatabaseCopier
     {
         $owned = $to->pgsqlDatabases()->pluck('database')->all();
         $users = $to->pgsqlUsers()->pluck('user')->all();
+        $destinations = self::pushedNames($from, $to);
         $warnings = [];
 
         foreach ($from->pgsqlDatabases as $row) {
-            $dest = DatabaseCopier::mapName($row->database, $from->getMysqlPrefix(), $to->getMysqlPrefix());
+            $dest = $destinations[$row->database];
             if (in_array($dest, $owned, true)) {
                 $dump = self::rollbackPath($rollbackDir, $dest);
                 $this->pgsql->dumpToGzip($dest, $dump);

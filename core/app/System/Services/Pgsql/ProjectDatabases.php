@@ -12,6 +12,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\System;
 use App\System\Projects;
+use App\System\Services\Mysql\RenamedNames;
 
 /**
  * A project's PostgreSQL databases as the API manages them: each one held on
@@ -108,7 +109,7 @@ class ProjectDatabases
             throw new \RuntimeException("Database '{$to}' already exists");
         }
         $databases->renameDatabase($database->database, $to);
-        $database->update(['database' => $to]);
+        RenamedNames::rename($database, 'database', $to);
     }
 
     private function refuseOverLimit(User $user): void

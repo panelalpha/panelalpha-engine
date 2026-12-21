@@ -52,6 +52,7 @@ use App\System\Services\Mysql\AccountMap;
 use App\System\Services\Mysql\DatabaseCopier;
 use App\System\Services\Mysql\DatabaseCopyResult;
 use App\System\Services\Mysql\ImportAccount;
+use App\System\Services\Mysql\RenamedNames;
 use App\System\Services\Mysql\TableBaseline;
 use App\System\Services\Mysql\TableReplacement;
 use App\System\Services\Mysql\Tables;
@@ -1296,28 +1297,10 @@ class Projects
             $mapped[$row->database] = DatabaseCopier::mapName($row->database, $sourcePrefix, $targetPrefix);
         }
 
-        $owned = [];
-        $renamedTo = [];
-        /** @var MysqlDatabase $row */
-        foreach ($to->mysqlDatabases()->get() as $row) {
-            $owned[] = $row->database;
-            $oldNames = $row->getDetails()[MysqlDatabase::RENAMED_FROM] ?? [];
-            foreach (is_array($oldNames) ? $oldNames : [] as $old) {
-                if (is_string($old)) {
-                    $renamedTo[$old] = $row->database;
-                }
-            }
-        }
+        /** @var list<MysqlDatabase> $rows */
+        $rows = $to->mysqlDatabases()->get()->all();
 
-        $names = [];
-        foreach ($mapped as $source => $dest) {
-            $current = $renamedTo[$dest] ?? null;
-            $names[$source] = ! in_array($dest, $owned, true) && $current !== null && ! in_array($current, $mapped, true)
-                ? $current
-                : $dest;
-        }
-
-        return $names;
+        return RenamedNames::follow($mapped, $rows, 'database');
     }
 
     /**

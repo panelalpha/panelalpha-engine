@@ -8,6 +8,7 @@ use App\Models\PgsqlDatabase;
 use App\Models\PgsqlUser;
 use App\Models\User;
 use App\System;
+use App\System\Services\Mysql\RenamedNames;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -70,7 +71,7 @@ class ProjectUsers
 
         if ($newName !== $row->user) {
             $this->system->pgsql()->users()->renameUser($row->user, $newName);
-            $row->update(['user' => $newName]);
+            RenamedNames::rename($row, 'user', $newName);
         }
     }
 

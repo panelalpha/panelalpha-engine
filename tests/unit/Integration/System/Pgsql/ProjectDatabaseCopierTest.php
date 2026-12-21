@@ -2,10 +2,14 @@
 
 namespace Tests\Integration\System\Pgsql;
 
+use App\Models\PgsqlDatabase;
+use App\Models\PgsqlUser;
 use App\Models\User;
 use App\System;
 use App\System\Services\Pgsql;
 use App\System\Services\Pgsql\ProjectDatabaseCopier;
+use App\System\Services\Pgsql\ProjectDatabases;
+use App\System\Services\Pgsql\ProjectUsers;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakePgsqlServer;
 use Tests\Support\InMemoryDatabase;
@@ -14,7 +18,8 @@ use Tests\TestCase;
 /**
  * A staging copy gets every PostgreSQL database and user of the source under
  * its own prefix; a push replaces the target's databases under a rollback
- * dump, and a failed push puts them back.
+ * dump, under the names the target renamed them to, and a failed push puts
+ * them back.
  */
 class ProjectDatabaseCopierTest extends TestCase
 {
@@ -107,6 +112,62 @@ class ProjectDatabaseCopierTest extends TestCase
         $this->assertSame(0, $live->pgsqlDatabases()->count());
     }
 
+    public function test_a_rename_keeps_every_name_the_database_and_role_had(): void
+    {
+        $live = $this->projectWith('live', ['live_app'], ['live_web']);
+
+        $this->renameDatabase($live, 'live_app', 'live_mid');
+        $this->renameDatabase($live, 'live_mid', 'live_prod');
+        $this->renameUser($live, 'live_web', 'live_admin');
+
+        $this->assertSame([PgsqlDatabase::RENAMED_FROM => ['live_app', 'live_mid']], $live->pgsqlDatabases()->sole()->getDetails());
+        $this->assertSame([PgsqlUser::RENAMED_FROM => ['live_web']], $live->pgsqlUsers()->sole()->getDetails());
+    }
+
+    public function test_a_push_lands_on_the_database_and_role_the_target_renamed(): void
+    {
+        $staging = $this->projectWith('stage', ['stage_app'], ['stage_web']);
+        $live = $this->projectWith('live', ['live_app'], ['live_web']);
+        $this->pgsql->privileges()->updatePrivileges('live_web', 'live_app', 'ALL PRIVILEGES');
+        $this->renameDatabase($live, 'live_app', 'live_prod');
+        $this->renameUser($live, 'live_web', 'live_admin');
+        $rollbacks = [];
+        $created = [];
+
+        $warnings = (new ProjectDatabaseCopier($this->pgsql))->pushInto($staging, $live->refresh(), '/home/live/.pre-push-db', $rollbacks, $created);
+
+        $this->assertSame(['stage_app' => 'live_prod'], ProjectDatabaseCopier::pushedNames($staging, $live));
+        $this->assertSame(['stage_web' => 'live_admin'], ProjectDatabaseCopier::pushedUsers($staging, $live));
+        $this->assertSame([], $warnings);
+        $this->assertSame([], $created);
+        $this->assertSame(['live_prod' => '/home/live/.pre-push-db/pgsql-live_prod.sql.gz'], $rollbacks);
+        $this->assertArrayNotHasKey('live_app', $this->server->databases);
+        $this->assertSame(['live_prod'], $live->pgsqlDatabases()->pluck('database')->all());
+        $this->assertSame(['live_prod' => 'ALL PRIVILEGES'], $this->pgsql->privileges()->showPrivileges('live_admin', ['live_prod']));
+    }
+
+    public function test_a_never_renamed_database_and_role_are_pushed_onto_their_mapped_names(): void
+    {
+        $staging = $this->projectWith('stage', ['stage_app', 'stage_new'], ['stage_web', 'stage_gone']);
+        $live = $this->projectWith('live', ['live_app'], ['live_web']);
+
+        $this->assertSame(['stage_app' => 'live_app', 'stage_new' => 'live_new'], ProjectDatabaseCopier::pushedNames($staging, $live));
+        $this->assertSame(['stage_web' => 'live_web'], ProjectDatabaseCopier::pushedUsers($staging, $live));
+    }
+
+    public function test_a_name_the_target_has_again_keeps_its_own_push(): void
+    {
+        $staging = $this->projectWith('stage', ['stage_app'], ['stage_web']);
+        $live = $this->projectWith('live', ['live_app'], ['live_web']);
+        $this->renameDatabase($live, 'live_app', 'live_prod');
+        $this->renameUser($live, 'live_web', 'live_admin');
+        $this->addDatabase($live, 'live_app');
+        $this->addUser($live, 'live_web');
+
+        $this->assertSame(['stage_app' => 'live_app'], ProjectDatabaseCopier::pushedNames($staging, $live));
+        $this->assertSame(['stage_web' => 'live_web'], ProjectDatabaseCopier::pushedUsers($staging, $live));
+    }
+
     public function test_names_that_would_not_fit_the_new_prefix_are_reported(): void
     {
         $long = 'shop_'.str_repeat('a', 50);
@@ -125,15 +186,36 @@ class ProjectDatabaseCopierTest extends TestCase
     {
         $user = $this->makeUser($username, ['mysql_prefix' => $username.'_']);
         foreach ($databases as $database) {
-            $this->pgsql->databases()->createDatabase($database);
-            $user->pgsqlDatabases()->create(['database' => $database]);
+            $this->addDatabase($user, $database);
         }
         foreach ($users as $name) {
-            $this->pgsql->users()->createUser($name, 'password1');
-            $user->pgsqlUsers()->create(['user' => $name]);
+            $this->addUser($user, $name);
         }
 
         return $user->refresh();
+    }
+
+    private function addDatabase(User $user, string $database): void
+    {
+        $this->pgsql->databases()->createDatabase($database);
+        $user->pgsqlDatabases()->create(['database' => $database]);
+    }
+
+    private function addUser(User $user, string $name): void
+    {
+        $this->pgsql->users()->createUser($name, 'password1');
+        $user->pgsqlUsers()->create(['user' => $name]);
+    }
+
+    private function renameDatabase(User $user, string $from, string $to): void
+    {
+        (new ProjectDatabases($this->server->system()))->renameByName($user->username, $from, $to);
+    }
+
+    private function renameUser(User $user, string $from, string $to): void
+    {
+        $row = $user->pgsqlUsers()->getQuery()->where('user', $from)->sole();
+        (new ProjectUsers($this->server->system()))->rename($user, $row, $to);
     }
 
     private function recordingSystem(): System

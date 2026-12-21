@@ -6,6 +6,7 @@ use App\Models\User;
 use App\System\Project;
 use App\System\Project\Dind\CopiedDatabaseLogins;
 use App\System\Services\Mysql\DatabaseCopyResult;
+use App\System\Services\Mysql\RenamedNames;
 use App\System\Services\Pgsql\ProjectDatabaseCopier;
 use Tests\Support\FakePgsqlServer;
 use Tests\Support\InMemoryDatabase;
@@ -108,6 +109,20 @@ class CopiedDatabaseLoginsTest extends TestCase
         $this->assertSame(['stg_shop' => 'shop_shop', 'stg_web' => 'shop_web'], $logins['names']);
         $this->assertSame([], $logins['warnings']);
         $this->assertSame($live, strtr($url, $logins['names']));
+    }
+
+    public function test_a_push_names_the_postgresql_database_and_role_the_target_renamed(): void
+    {
+        [$shop, $stg] = $this->pgsqlPair(self::VERIFIER, self::VERIFIER);
+        RenamedNames::rename($shop->pgsqlDatabases()->sole(), 'database', 'shop_prod');
+        RenamedNames::rename($shop->pgsqlUsers()->sole(), 'user', 'shop_admin');
+        $this->pgsql->roles['shop_admin'] = $this->pgsql->roles['shop_web'];
+        unset($this->pgsql->roles['shop_web']);
+
+        $logins = $this->logins()->forPush($stg, $shop, []);
+
+        $this->assertSame(['stg_shop' => 'shop_prod', 'stg_web' => 'shop_admin'], $logins['names']);
+        $this->assertSame([], $logins['warnings']);
     }
 
     public function test_a_push_whose_postgresql_role_has_another_password_renames_no_postgresql_name(): void

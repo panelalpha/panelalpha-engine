@@ -33,11 +33,26 @@ final class AccountMap
      */
     public static function map(string $fromPrefix, string $toPrefix, array $sourceUsers, array $destUsers): self
     {
-        $accounts = [];
+        $names = [];
         foreach ($sourceUsers as $user) {
-            $mapped = DatabaseCopier::mapName($user, $fromPrefix, $toPrefix);
-            if (self::isPlainName($user) && self::isPlainName($mapped) && in_array($mapped, $destUsers, true)) {
-                $accounts[$user] = $mapped;
+            $names[$user] = DatabaseCopier::mapName($user, $fromPrefix, $toPrefix);
+        }
+
+        return self::of($names, $destUsers);
+    }
+
+    /**
+     * Source users already named on the destination: only those the destination owns.
+     *
+     * @param  array<string, string>  $names  source user => destination user
+     * @param  list<string>  $destUsers
+     */
+    public static function of(array $names, array $destUsers): self
+    {
+        $accounts = [];
+        foreach ($names as $user => $target) {
+            if (self::isPlainName((string) $user) && self::isPlainName($target) && in_array($target, $destUsers, true)) {
+                $accounts[$user] = $target;
             }
         }
 

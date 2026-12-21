@@ -67,12 +67,7 @@ final class CopiedDatabaseLogins
             $to,
             ProjectDatabaseCopier::pushedNames($from, $to),
             $to->pgsqlDatabases()->pluck('database')->all(),
-            AccountMap::map(
-                $from->getMysqlPrefix(),
-                $to->getMysqlPrefix(),
-                array_values($from->pgsqlUsers()->pluck('user')->map(strval(...))->all()),
-                array_values($to->pgsqlUsers()->pluck('user')->map(strval(...))->all()),
-            )->accounts(),
+            ProjectDatabaseCopier::pushedUsers($from, $to),
             fn (string $user): ?string => $this->pgsql->users()->passwordVerifier($user),
         );
 

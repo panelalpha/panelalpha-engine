@@ -16,6 +16,9 @@ class PgsqlUser extends Model
 {
     use HasDetails, HasFactory;
 
+    /** details key: the names the engine renamed this user from, oldest first. */
+    public const RENAMED_FROM = 'renamed_from';
+
     protected $fillable = [
         'user_id',
         'user',
