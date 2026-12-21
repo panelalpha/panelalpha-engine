@@ -253,10 +253,10 @@ class SitePasswordProtectionSetTest extends TestCase
         $user->details = ['site_password_version' => 4];
 
         config(['app.key' => 'plain-key']);
-        $this->assertSame('4.' . hash_hmac('sha256', 'shop|4', 'plain-key'), SitePasswordProtection::cookieValue($user));
+        $this->assertSame('4.' . hash_hmac('sha256', 'shop||4|', 'plain-key'), SitePasswordProtection::cookieValue($user));
 
         config(['app.key' => '']);
-        $this->assertSame('4.' . hash_hmac('sha256', 'shop|4', 'pa-site-password'), SitePasswordProtection::cookieValue($user));
+        $this->assertSame('4.' . hash_hmac('sha256', 'shop||4|', 'pa-site-password'), SitePasswordProtection::cookieValue($user));
     }
 
     /** @return list<string> */

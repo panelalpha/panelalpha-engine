@@ -335,7 +335,14 @@ class SitePasswordProtection
 
     private static function cookieSignature(User $user, int $version): string
     {
-        return hash_hmac('sha256', $user->username.'|'.$version, self::cookieSigningKey());
+        $payload = implode('|', [
+            $user->username,
+            (string) $user->getKey(),
+            (string) $version,
+            self::passwordHash($user) ?? '',
+        ]);
+
+        return hash_hmac('sha256', $payload, self::cookieSigningKey());
     }
 
     /**
