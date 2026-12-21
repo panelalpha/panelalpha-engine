@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Compose;
 
+use App\Lib\Deploy\Platform\ManifestPath;
+
 /**
  * The manifest's `app_root`, the subtree that becomes /app, in one place so {@see FrameworkService} and the
  * stage-script writer agree. Validated, not trusted: anything that could leave the checkout falls back to the root.
@@ -54,5 +56,23 @@ final class AppRoot
         $root = self::relative($decision);
 
         return $root === '' ? $projectDir : rtrim($projectDir, '/').'/'.$root;
+    }
+
+    /**
+     * {@see path()} for a caller that writes there: refused when a link in the checkout leads the subtree out of it.
+     *
+     * @param  array<string, mixed>  $decision
+     *
+     * @throws \RuntimeException
+     */
+    public static function inside(string $projectDir, array $decision): string
+    {
+        $root = self::relative($decision);
+        if ($root === '') {
+            return $projectDir;
+        }
+
+        return ManifestPath::resolve($projectDir, $root)
+            ?? throw new \RuntimeException("app_root '{$root}' leads out of the project");
     }
 }

@@ -9,6 +9,7 @@ use App\Lib\Deploy\Compose\FrameworkService;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
+use App\Lib\Deploy\Platform\ManifestPath;
 use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\Php\AccountUserFiles;
@@ -325,13 +326,30 @@ class PhpStrategy
      */
     private function documentRoot(array $decision, PhpBuild $build): array
     {
-        $root = $this->dind->userAppDirPath()
-            .($build->appRoot === '' ? '' : '/'.trim($build->appRoot, '/'));
+        $root = ManifestPath::resolve($this->dind->userAppDirPath(), $build->appRoot)
+            ?? throw new \RuntimeException("app_root '{$build->appRoot}' leads out of the project");
 
         return PhpDocroot::environment(
-            $decision['docroot'] ?? null,
+            self::docrootInside($root, $decision['docroot'] ?? null),
             fn (string $relative): bool => $this->dind->system()->filesystem()->fileExists($root.'/'.$relative)
         );
+    }
+
+    /**
+     * The manifest's docroot, refused when a link in the checkout leads it out of the application.
+     *
+     * @throws \RuntimeException
+     */
+    private static function docrootInside(string $appDir, mixed $declared): mixed
+    {
+        if (! is_string($declared) || in_array(trim($declared, '/'), ['', PhpDocroot::ROOT], true)) {
+            return $declared;
+        }
+        if (ManifestPath::resolve($appDir, $declared) === null) {
+            throw new \RuntimeException("docroot '{$declared}' leads out of the application");
+        }
+
+        return $declared;
     }
 
     /**

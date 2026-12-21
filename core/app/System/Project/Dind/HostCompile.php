@@ -19,6 +19,7 @@ use App\Lib\Deploy\Engine\HostBuilder;
 use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\DeployPlanContext;
+use App\Lib\Deploy\Platform\ManifestPath;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
@@ -616,12 +617,30 @@ class HostCompile
             return;
         }
         $system = $this->project->system();
-        foreach (array_unique($dirs) as $dir) {
-            $path = rtrim($projectDir, '/').'/'.$dir;
+        foreach (self::compiledInside($projectDir, $dirs) as $path) {
             if ($system->filesystem()->directoryExists($path)) {
                 $system->exec(Privileged::files()->changeOwnerRecursively($chown, $path), [], 60);
             }
         }
+    }
+
+    /**
+     * The compiled directories a root chown may follow: the build wrote them, so one may be a link out of the checkout.
+     *
+     * @param  list<string>  $dirs  relative to the checkout
+     * @return list<string>
+     */
+    private static function compiledInside(string $projectDir, array $dirs): array
+    {
+        $paths = [];
+        foreach (array_unique($dirs) as $dir) {
+            $path = ManifestPath::resolve($projectDir, $dir);
+            if ($path !== null) {
+                $paths[] = $path;
+            }
+        }
+
+        return $paths;
     }
 
     /**
@@ -633,11 +652,8 @@ class HostCompile
         if ($appRoot === '') {
             return $projectDir;
         }
-        $dir = rtrim($projectDir, '/').'/'.$appRoot;
-        clearstatcache(true);
-        $real = realpath($dir);
-        $base = realpath($projectDir);
-        if ($real === false || $base === false || ! is_dir($real) || ! str_starts_with($real, rtrim($base, '/').'/')) {
+        $dir = ManifestPath::resolve($projectDir, $appRoot);
+        if ($dir === null || $dir === rtrim($projectDir, '/') || ! is_dir($dir)) {
             throw new \Exception("app_root '{$appRoot}' is not a directory inside the project");
         }
 
@@ -660,7 +676,7 @@ class HostCompile
         ?string $phpImage = null
     ): bool {
         $appRoot = AppRoot::relative(['app_root' => $appRoot]);
-        $appDir = $appRoot === '' ? $projectDir : rtrim($projectDir, '/').'/'.$appRoot;
+        $appDir = AppRoot::inside($projectDir, ['app_root' => $appRoot]);
         $logger = $this->project->shell()->logger();
         if ($frontendBuild === false) {
             $logger?->info('Frontend build turned off by the recipe (frontend_build: false)');

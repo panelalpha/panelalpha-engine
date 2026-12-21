@@ -365,7 +365,7 @@ final class PlatformValues
             return $default;
         }
 
-        $partial = self::placeholderPartial($manifest, $kind, $default, $decision);
+        $partial = self::placeholderPartial($manifest, $context, $kind, $default, $decision);
         $resolved = NodeRuntime::finalizeProject($partial, $context->projectDir, $context->files);
 
         return (string) ($resolved[$kind.'_command'] ?? $default);
@@ -375,14 +375,19 @@ final class PlatformValues
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
      */
-    private static function placeholderPartial(PlatformManifest $manifest, string $kind, string $default, array $decision): array
-    {
+    private static function placeholderPartial(
+        PlatformManifest $manifest,
+        ProjectContext $context,
+        string $kind,
+        string $default,
+        array $decision
+    ): array {
         $partial = [
             'strategy' => $manifest->strategy,
             'label' => $manifest->label,
             'runtime' => $kind === 'start' ? PlatformManifest::RUNTIME_NODE : $manifest->runtime,
             'port_hint' => $manifest->port ?? 3000,
-            'output_directory' => $decision['output_directory'] ?? $manifest->outputDirectory,
+            'output_directory' => $decision['output_directory'] ?? self::declaredOutputDirectory($manifest, $context),
             'default_build' => $kind === 'build' ? $default : '',
             'default_start' => $kind === 'start' ? $default : '',
             'env' => $manifest->env,
@@ -497,22 +502,23 @@ final class PlatformValues
         ProjectContext $context,
         array $decision
     ): ?string {
+        $declared = self::declaredOutputDirectory($manifest, $context);
         if ($manifest->outputFrom === null) {
-            return $manifest->outputDirectory;
+            return $declared;
         }
 
         return match ($manifest->outputFrom) {
             'angular' => AngularOutputProbe::outputDir($context->projectDir),
-            'astro' => AstroOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
-            'sveltekit' => SvelteKitOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'build'),
-            'webpack' => BundlerSpaProbe::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
-            'vite' => ViteOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
-            'eleventy' => EleventyOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? EleventyOutputDir::DEFAULT),
+            'astro' => AstroOutputDir::outputDir($context->projectDir, $declared ?? 'dist'),
+            'sveltekit' => SvelteKitOutputDir::outputDir($context->projectDir, $declared ?? 'build'),
+            'webpack' => BundlerSpaProbe::outputDir($context->projectDir, $declared ?? 'dist'),
+            'vite' => ViteOutputDir::outputDir($context->projectDir, $declared ?? 'dist'),
+            'eleventy' => EleventyOutputDir::outputDir($context->projectDir, $declared ?? EleventyOutputDir::DEFAULT),
             'vitepress' => VitePressOutputDir::outputDir($context->projectDir),
             'mkdocs' => MkDocsConfig::siteDir($context->projectDir),
             'next-workspace' => self::prefixWorkspace(
                 (string) ($decision['workspace_relative'] ?? ''),
-                self::nextOutputDirectory($manifest)
+                $declared ?? '.next'
             ),
             default => throw new ManifestException(
                 "{$manifest->id}: unknown output resolver '{$manifest->outputFrom}'"
@@ -520,10 +526,18 @@ final class PlatformValues
         };
     }
 
-    /** A Next.js app builds where the recipe says; where an export goes is {@see NextjsServe}'s to predict. */
-    private static function nextOutputDirectory(PlatformManifest $manifest): string
+    /**
+     * The manifest's own `output_directory`, inside the project or null, so the resolver's default stands. A Next.js
+     * app builds where the recipe says; where an export goes is {@see NextjsServe}'s to predict.
+     */
+    private static function declaredOutputDirectory(PlatformManifest $manifest, ProjectContext $context): ?string
     {
-        return $manifest->outputDirectory ?? '.next';
+        if ($manifest->outputDirectory === null) {
+            return null;
+        }
+        $relative = ManifestPath::relative($context->projectDir, $manifest->outputDirectory);
+
+        return $relative === '' ? null : $relative;
     }
 
     private static function prefixWorkspace(string $relative, string $output): string

@@ -167,7 +167,7 @@ class FrameworkStrategy
         }
         $spaApi = SpaApiServe::fromDecision($decision);
         if ($spaApi !== null) {
-            $this->writeSpaApiServe($system, AppRoot::path($serving->projectDir, $decision), $spaApi, $decision, $serving->chown);
+            $this->writeSpaApiServe($system, AppRoot::inside($serving->projectDir, $decision), $spaApi, $decision, $serving->chown);
         }
 
         return $this->dind->strategy()->entrypoint()->write($decision, $serving->projectDir, $serving->chown, [], $serving->appConfig);

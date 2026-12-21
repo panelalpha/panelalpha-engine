@@ -89,8 +89,8 @@ final class PlatformMatcher
             'none' => ! $this->anyNode($value, $context),
             'not' => is_array($value) && ! $this->evaluate($value, $context),
             'file' => $this->anyScalar($value, fn (string $n): bool => $context->hasFile(strtolower($n))),
-            'path' => $this->anyScalar($value, fn (string $p): bool => $context->isFile($p)),
-            'dir' => $this->anyScalar($value, fn (string $p): bool => is_dir($context->path($p))),
+            'path' => $this->anyScalar($value, fn (string $p): bool => is_file((string) ManifestPath::resolve($context->projectDir, $p))),
+            'dir' => $this->anyScalar($value, fn (string $p): bool => is_dir((string) ManifestPath::resolve($context->projectDir, $p))),
             'glob' => $this->anyScalar($value, fn (string $s): bool => $context->hasConfigStem($s)),
             'dep' => $this->anyScalar($value, fn (string $d): bool => $context->hasDep($d)),
             'script' => $this->anyScalar($value, fn (string $s): bool => $context->script($s) !== ''),
@@ -176,7 +176,7 @@ final class PlatformMatcher
     {
         $haystack = null;
         if (isset($spec['path']) && is_string($spec['path'])) {
-            $haystack = $context->contents($spec['path']);
+            $haystack = self::contentsInside($context, $spec['path']);
         } elseif (isset($spec['glob']) && is_string($spec['glob'])) {
             $haystack = $context->configContents($spec['glob']);
         } else {
@@ -184,6 +184,14 @@ final class PlatformMatcher
         }
 
         return $haystack;
+    }
+
+    /** A file a manifest names is read only from inside the project. */
+    private static function contentsInside(ProjectContext $context, string $path): ?string
+    {
+        $relative = ManifestPath::relative($context->projectDir, $path);
+
+        return $relative === null || $relative === '' ? null : $context->contents($relative);
     }
 
     private function probe(string $id, ProjectContext $context): bool

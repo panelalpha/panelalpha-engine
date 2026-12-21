@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Platform;
 
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
+use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Credentials\CredentialSpec;
 use App\Lib\Deploy\Health\CheckRegistry;
 use App\Lib\Deploy\Health\HealthCheck;
@@ -59,6 +60,18 @@ final class PlatformManifest
         'credentials',
         'serve_from',
         ServeOverride::KEY,
+    ];
+
+    /**
+     * Keys of `extra` the pipeline reads as paths relative to the project, each with whether it must name something
+     * below the project rather than the project itself.
+     */
+    private const EXTRA_RELATIVE_PATHS = [
+        'app_root' => false,
+        'dockerfile' => true,
+        'output_directory' => false,
+        'static_index' => true,
+        'workspace_relative' => false,
     ];
 
     /** Databases a manifest can ask the engine to provision. */
@@ -732,40 +745,97 @@ final class PlatformManifest
      *
      * @param  array<string, mixed>  $probeData  what the probes found while this manifest was matched
      * @return array<string, mixed>
+     *
+     * @throws ManifestException when a link in the checkout leads `app_root` or `docroot` out of it
      */
     public function describe(ProjectContext $context, array $probeData = []): array
     {
+        $this->assertOwnRootsInside($context);
         $decision = array_merge(
             $this->baseDecision($context),
             $probeData,
-            $this->extra,
+            $this->extraInside($context, $probeData),
             $this->identity()
         );
-        if (! self::namesAFileIn($context, $decision['compose_path'] ?? null)) {
-            $decision['compose_path'] = $probeData['compose_path'] ?? null;
-        }
 
         return PlatformValues::apply($this, $context, $decision);
     }
 
     /**
-     * A compose file is read from the project being deployed and nowhere else: a manifest's `extra` naming another
-     * path, such as another account's run file, is not taken.
+     * `app_root` and `docroot` passed the load's check by name; a link in the checkout could still lead out of it,
+     * and the application cannot be deployed from anywhere else.
+     *
+     * @throws ManifestException
      */
-    private static function namesAFileIn(ProjectContext $context, mixed $path): bool
+    private function assertOwnRootsInside(ProjectContext $context): void
     {
-        if ($path === null) {
-            return true;
+        $appDir = $context->projectDir;
+        if ($this->appRoot !== '') {
+            $appDir = ManifestPath::resolve($context->projectDir, $this->appRoot)
+                ?? throw new ManifestException("{$this->id}: app_root '{$this->appRoot}' leads out of the project");
         }
-        if (! is_string($path) || $path === '' || str_contains($path, "\0")) {
-            return false;
+        if (! in_array($this->docroot, ['', PhpDocroot::ROOT], true) && ManifestPath::resolve($appDir, $this->docroot) === null) {
+            throw new ManifestException("{$this->id}: docroot '{$this->docroot}' leads out of the application");
         }
-        $root = rtrim($context->projectDir, '/').'/';
-        $segments = explode('/', $path);
+    }
 
-        return str_starts_with($path, $root)
-            && ! in_array('..', $segments, true)
-            && ! in_array('.', $segments, true);
+    /**
+     * `extra` with every path it names taken inside the project; one that leads out is dropped, so what the probes
+     * found stands. A null clears the value, as it always did.
+     *
+     * @param  array<string, mixed>  $probeData
+     * @return array<string, mixed>
+     */
+    private function extraInside(ProjectContext $context, array $probeData): array
+    {
+        $extra = $this->extra;
+        foreach (self::EXTRA_RELATIVE_PATHS as $key => $named) {
+            $extra = self::withPathInside($extra, $key, $context->projectDir, $named, false);
+        }
+        $extra = self::withPathInside($extra, 'compose_path', $context->projectDir, true, true);
+        if (array_key_exists('docroot', $extra) && $extra['docroot'] !== '') {
+            $appRoot = AppRoot::relative(['app_root' => $extra['app_root'] ?? $probeData['app_root'] ?? $this->appRoot]);
+            $extra = self::withPathInside($extra, 'docroot', AppRoot::path($context->projectDir, ['app_root' => $appRoot]), false, false);
+            $extra = self::withDocrootRoot($extra);
+        }
+
+        return $extra;
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private static function withPathInside(array $extra, string $key, string $base, bool $named, bool $absolute): array
+    {
+        if (! array_key_exists($key, $extra) || $extra[$key] === null) {
+            return $extra;
+        }
+        $value = $extra[$key];
+        $relative = is_string($value) ? ManifestPath::relative($base, $value) : null;
+        if ($relative === null || ($named && $relative === '')) {
+            unset($extra[$key]);
+
+            return $extra;
+        }
+        $extra[$key] = $absolute ? rtrim($base, '/').'/'.$relative : $relative;
+
+        return $extra;
+    }
+
+    /**
+     * A docroot of the application root itself is PhpDocroot::ROOT, never '', which would leave it to the probe.
+     *
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private static function withDocrootRoot(array $extra): array
+    {
+        if (($extra['docroot'] ?? null) === '') {
+            $extra['docroot'] = PhpDocroot::ROOT;
+        }
+
+        return $extra;
     }
 
     /**

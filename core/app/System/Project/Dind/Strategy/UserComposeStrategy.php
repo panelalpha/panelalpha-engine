@@ -26,6 +26,7 @@ use App\Lib\Deploy\Compose\ServiceHardener;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Env\ComposeEnvFiles;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
+use App\Lib\Deploy\Platform\ManifestPath;
 use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Port\UnpublishedAppPort;
 use App\Lib\Deploy\Workload\WorkerCompose;
@@ -90,7 +91,7 @@ class UserComposeStrategy
         string $sourceLabel
     ): void {
         $composePath = is_string($decision['compose_path'] ?? null) && $decision['compose_path'] !== ''
-            ? $decision['compose_path']
+            ? self::composeFileInside($projectDir, $decision['compose_path'])
             : $this->dind->userAppExistingComposeFilePath();
 
         if ($composePath === null) {
@@ -159,6 +160,22 @@ class UserComposeStrategy
         $system->filesystem()->writeFileReplacingPath($runPath, ComposeYaml::dump($parsed, $raw, 6, 2, ...$included), $chown, EngineArtifacts::RUN_COMPOSE_MODE);
         $this->dind->strategy()->installRailsHostInitializer($projectDir, $chown);
         $logger?->info('Hardened compose for hosting (resource limits, restart policy, isolation)');
+    }
+
+    /**
+     * The compose file detection chose, read as root and written into the run file, so taken only from inside the
+     * project: a link in the checkout could name another account's run file.
+     *
+     * @throws \RuntimeException
+     */
+    private static function composeFileInside(string $projectDir, string $composePath): string
+    {
+        $root = rtrim($projectDir, '/').'/';
+        $inside = str_starts_with($composePath, $root)
+            ? ManifestPath::resolve($projectDir, substr($composePath, strlen($root)))
+            : null;
+
+        return $inside ?? throw new \RuntimeException("The compose file {$composePath} is not inside the project, so it is not run");
     }
 
     /**

@@ -275,7 +275,7 @@ class HostCompileFallbacksTest extends TestCase
         $this->assertSame('web', $system->builds[0][8]);
         $this->assertContains('Building the frontend in web/ first: main.go: web/dist is embedded by the Go build and is not in the checkout', $this->lines());
         $this->assertContains('The frontend build in web/ failed; compiling Go without it: vite: not found', $this->lines());
-        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/.'), $system->execs);
+        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project'), $system->execs);
     }
 
     public function test_a_cancel_during_a_go_programs_frontend_build_stops_the_compile(): void
@@ -333,7 +333,7 @@ class HostCompileFallbacksTest extends TestCase
         $system = $this->compile([]);
 
         $this->assertSame('npx tailwindcss -o style.css', $system->builds[0][4] ?? null);
-        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/.'), $system->execs);
+        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project'), $system->execs);
         $this->assertContains('Static assets compiled', $this->lines());
     }
 

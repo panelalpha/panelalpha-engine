@@ -87,7 +87,7 @@ class EntrypointWriter
             .' — the platform\'s install, upgrade and start commands are not applied'
         );
         $system->filesystem()->writeFileReplacingPath(
-            AppRoot::path($projectDir, $decision).'/'.StageScript::FILENAME,
+            AppRoot::inside($projectDir, $decision).'/'.StageScript::FILENAME,
             $contents,
             $chown,
             '755'
@@ -131,7 +131,7 @@ class EntrypointWriter
         $overrides = $this->commandOverrides($decision, $manifest);
         $extraInstall = $this->projectSetupInstall($projectDir, $manifest);
         $this->dind->system()->filesystem()->writeFileReplacingPath(
-            AppRoot::path($projectDir, $decision).'/'.StageScript::FILENAME,
+            AppRoot::inside($projectDir, $decision).'/'.StageScript::FILENAME,
             StageScript::render($manifest, $context, $overrides, $extraInstall, $prepend, $appConfig, $plan),
             $chown,
             '755'
