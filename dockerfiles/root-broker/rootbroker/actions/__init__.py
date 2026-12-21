@@ -63,7 +63,6 @@ AREAS = {
     'account-docker': ('accountdocker', 'accountrun', 'accountstorage', 'accountbuilds'),
     'account-container': ('accountcontainer',),
     'account-compose': ('accountcompose',),
-    'account-git': ('accountgit',),
     'docker': ('docker',),
     'compose': ('compose',),
     'host': ('host',),

@@ -123,9 +123,9 @@ class HostProcessTest extends TestCase
             }
         };
 
-        $this->assertSame('faked', $system->execOnHost(Privileged::probes()->gitVersion()));
+        $this->assertSame('faked', $system->execOnHost(Privileged::probes()->sysboxStates()));
         $this->assertSame(
-            [self::onHost(Privileged::probes()->gitVersion())],
+            [self::onHost(Privileged::probes()->sysboxStates())],
             $system->seen
         );
     }
@@ -144,8 +144,8 @@ class HostProcessTest extends TestCase
             }
         };
 
-        $this->assertSame('intercepted', $system->execOnHost(Privileged::probes()->gitVersion()), 'execOnHost() must go through exec()');
-        $this->assertSame([self::onHost(Privileged::probes()->gitVersion())], $system->seen);
+        $this->assertSame('intercepted', $system->execOnHost(Privileged::probes()->sysboxStates()), 'execOnHost() must go through exec()');
+        $this->assertSame([self::onHost(Privileged::probes()->sysboxStates())], $system->seen);
     }
 
     public function test_overriding_run_process_alone_also_changes_run_process_on_host(): void
@@ -189,8 +189,8 @@ class HostProcessTest extends TestCase
         };
 
         $system->exec(['true']);
-        $system->execOnHost(Privileged::probes()->gitVersion());
-        $system->runProcessOnHost(Privileged::probes()->gitVersion());
+        $system->execOnHost(Privileged::probes()->sysboxStates());
+        $system->runProcessOnHost(Privileged::probes()->sysboxStates());
 
         $this->assertTrue($system->ranSomething);
     }

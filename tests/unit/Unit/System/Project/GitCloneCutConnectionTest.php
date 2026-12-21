@@ -147,9 +147,4 @@ final class CutConnectionWorkTree extends WorkTree
 
         return '';
     }
-
-    protected function runsOnHost(): bool
-    {
-        return false;
-    }
 }

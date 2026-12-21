@@ -130,15 +130,12 @@ unchanged.
 
 | Where | Area | How |
 |---|---|---|
-| A Site Git checkout of a project that runs on the host | `account-git` | one action per git operation (`status`, `fetchBranch`, `push`, …), run as the account in the host's namespaces |
+| A Site Git checkout, classic or DinD | `account-container` | `exec` of the git argv core builds, as the account in the project's own container |
 | Facts of an account's `~/project` for a deploy report | `account` | `checkoutIsWorkTree`, `checkoutRemoteUrl`, `checkoutHeadCommit`, `checkoutBranch`, `checkoutIsShallow`, as the account |
 
-An `account-git` action takes the account, the checkout and the operation's own values (a branch, a ref, a URL, a
-count). One that talks to the remote also takes the askpass, deploy key and known_hosts files core installed for that
-one command (paths only, each checked to be the engine's own beside the checkout, or in the home outside one), its
-`--resolve` address pins and an HTTP/1.1 flag. The broker builds the rest: `GIT_ALLOW_PROTOCOL`, prompts off,
-`GIT_SSH_COMMAND`, redirects refused, the subcommand and its options. A DinD account runs git in its own shell. `relay.py` splits Docker's 8-byte-headed stream frames, and relays a hijacked exec or attach stream both
-ways, the client's stdin included.
+Site Git has no action of its own: git runs as the account in the project's own container, so whatever a checkout's
+`.git/config` makes it start (a hook, `core.fsmonitor`, a filter) has the project's reach, never the host's. `relay.py` splits Docker's 8-byte-headed stream
+frames, and relays a hijacked exec or attach stream both ways, the client's stdin included.
 
 ## Adding an action
 

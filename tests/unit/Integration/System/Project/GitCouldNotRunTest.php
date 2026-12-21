@@ -177,9 +177,4 @@ final class ContainerWorkTree extends WorkTree
 
         return in_array('--is-inside-work-tree', $cmd, true) ? "true\n" : '';
     }
-
-    protected function runsOnHost(): bool
-    {
-        return false;
-    }
 }

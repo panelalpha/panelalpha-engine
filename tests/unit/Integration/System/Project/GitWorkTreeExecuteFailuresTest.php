@@ -9,6 +9,7 @@ use App\System as EngineSystem;
 use App\System\Project\Git\Exception as GitException;
 use App\System\Project\Git\WorkTree;
 use Illuminate\Support\Facades\Log;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
@@ -110,30 +111,6 @@ class GitWorkTreeExecuteFailuresTest extends TestCase
         $this->assertSame(['--literal-pathspecs', 'ls-files', '--', '../outside'], array_slice($ran[0], -4));
     }
 
-    public function test_a_host_fetch_goes_out_unpinned_when_origin_cannot_be_read(): void
-    {
-        $ran = [];
-        $git = new ScriptedWorkTree($this->connectedUser(), new RefusingHostSystem(), function (array $cmd) use (&$ran): string {
-            $joined = implode(' ', $cmd);
-            $ran[] = $joined;
-            if (str_contains($joined, 'rev-parse --is-inside-work-tree')) {
-                return "true\n";
-            }
-            if (str_contains($joined, 'remote get-url')) {
-                throw new \RuntimeException('error: No such remote \'origin\'');
-            }
-
-            return str_contains($joined, '--is-shallow-repository') ? "false\n" : '';
-        }, onHost: true);
-
-        $git->fetchFullHistory(null);
-
-        $fetches = array_values(array_filter($ran, fn (string $c): bool => str_contains($c, 'fetch --tags origin')));
-        $this->assertCount(1, $fetches);
-        $this->assertStringNotContainsString('curloptResolve', $fetches[0]);
-        $this->assertNotEmpty(array_filter($ran, fn (string $c): bool => str_contains($c, 'remote get-url --all origin')));
-    }
-
     public function test_a_deploy_key_that_cannot_be_installed_is_taken_away_again(): void
     {
         Log::spy();
@@ -169,6 +146,42 @@ class GitWorkTreeExecuteFailuresTest extends TestCase
         ));
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function shellsWithoutSsh(): iterable
+    {
+        yield 'dash running GIT_SSH_COMMAND' => ['ssh -i /home/alice/.panelalpha-git-ssh-key-0123456789abcdef -o BatchMode=yes: 1: ssh: not found'];
+        yield 'bash running GIT_SSH_COMMAND' => ['bash: line 1: ssh: command not found'];
+        yield 'git starting ssh itself' => ['error: cannot run ssh: No such file or directory'];
+    }
+
+    /** The account images shipped git without ssh: an SSH remote fails in the shell's words, which say nothing to act on. */
+    #[DataProvider('shellsWithoutSsh')]
+    public function test_an_ssh_remote_in_a_container_without_ssh_says_an_https_remote_works(string $shell): void
+    {
+        $model = $this->connectedUser();
+        $model->setDetails([DeployKey::DETAIL => ['private_key' => "-----BEGIN OPENSSH PRIVATE KEY-----\nk\n"]]);
+        $git = new ScriptedWorkTree($model, new RefusingHostSystem(), function (array $cmd) use ($shell): string {
+            $joined = implode(' ', $cmd);
+
+            return match (true) {
+                str_contains($joined, 'rev-parse --is-inside-work-tree') => "true\n",
+                str_contains($joined, '--is-shallow-repository') => "true\n",
+                str_contains($joined, 'fetch --unshallow') => throw new \RuntimeException($shell . "\nfatal: Could not read from remote repository.\n"),
+                default => '',
+            };
+        });
+
+        try {
+            $git->fetchFullHistory(null);
+            $this->fail('A fetch with no ssh to run was reported as done.');
+        } catch (GitException $e) {
+            $this->assertSame(422, $e->httpStatus);
+            $this->assertSame(WorkTree::NO_SSH_CLIENT_CODE, $e->problemCode);
+            $this->assertStringContainsString('no SSH client', $e->getMessage());
+            $this->assertStringContainsString('HTTPS URL', $e->getMessage());
+        }
+    }
+
     private function connectedUser(): ModelsUser
     {
         $model = new ModelsUser();
@@ -190,7 +203,6 @@ final class ScriptedWorkTree extends WorkTree
         private ModelsUser $model,
         private EngineSystem $host,
         private \Closure $run,
-        private bool $onHost = false,
     ) {
         $this->absolutePath = sys_get_temp_dir() . '/pa-git-execute-' . bin2hex(random_bytes(6)) . '/public_html';
         $this->pathKey = 'public_html';
@@ -219,11 +231,6 @@ final class ScriptedWorkTree extends WorkTree
     protected function runQuietCommand(array $cmd, int $timeout): string
     {
         return ($this->run)($cmd);
-    }
-
-    protected function runsOnHost(): bool
-    {
-        return $this->onHost;
     }
 }
 

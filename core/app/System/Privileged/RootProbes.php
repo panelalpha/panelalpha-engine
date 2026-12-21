@@ -56,12 +56,6 @@ final class RootProbes
     }
 
     /** @return list<string> */
-    public function gitVersion(): array
-    {
-        return $this->onHost(__FUNCTION__, []);
-    }
-
-    /** @return list<string> */
     public function hostImage(string $image): array
     {
         return $this->onHost(__FUNCTION__, [Arguments::image($image)]);

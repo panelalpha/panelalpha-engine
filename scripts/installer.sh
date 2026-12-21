@@ -2357,18 +2357,6 @@ take_prepared_engine_source() {
     TARGET_BEHIND_RUNNING=0
 }
 
-# Traditional PHP hosting runs git on the host, pinned to the address the engine
-# checked with http.curloptResolve, which git before 2.37 ignores. The engine then
-# refuses such a pull unless the host is in EGRESS_ALLOW_HOSTS; the package
-# source is the operator's, so this only says so.
-warn_old_host_git() {
-    local version
-    version=$(git --version 2>/dev/null | sed -n 's/^git version \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p') || version=''
-    if [ -n "$version" ] && [ "$(printf '%s\n' 2.37 "$version" | sort -V | head -1)" != 2.37 ]; then
-        echo_warning "git ${version} is older than 2.37: on traditional PHP hosting the engine refuses a git pull from any host name not in EGRESS_ALLOW_HOSTS until git on this server is upgraded."
-    fi
-}
-
 # Host state: never deleted by an update, whatever an older release shipped at
 # that path. The same paths deploy-from-source.sh keeps out of its upload.
 ENGINE_HOST_STATE=(
@@ -6862,7 +6850,6 @@ install_docker_engine
 update_progress 25 "Download PanelAlpha engine package"
 echo_info "Download PanelAlpha engine package"
 download_panelalpha_engine
-warn_old_host_git
 check_update_target
 defer_optional_services
 start_quota_module_prefetch

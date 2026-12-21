@@ -13,6 +13,7 @@ RUN apt-get update && \
   wget \
   curl \
   git \
+  openssh-client \
   gnupg \
   inotify-tools \
   cron \

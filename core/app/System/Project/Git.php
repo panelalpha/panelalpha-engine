@@ -5,15 +5,13 @@ namespace App\System\Project;
 use App\Exceptions\ProblemException;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
-use App\System\Privileged;
 use App\System\Project as UserProject;
-use App\System\Project\Git\GitCommand;
 use App\System\Project\Git\Path as GitPath;
 use App\System\Project\Git\WorkTree;
 
 /**
- * The panel API's view of a project's git checkout, done by {@see WorkTree}: this picks the work tree and
- * runs commands through the DinD shell when there is one, otherwise as the broker's named git action for the account.
+ * The panel API's view of a project's git checkout, done by {@see WorkTree}: this picks the work tree and runs
+ * commands as the account in the project's own container, through the DinD shell or a classic project's container.
  */
 class Git extends WorkTree
 {
@@ -80,25 +78,35 @@ class Git extends WorkTree
         return $this->project->homeDirPath();
     }
 
-    protected function runGit(GitCommand $command, ?string $askPass, array $sshFiles, array $argv, int $timeout): string
-    {
-        if ($this->runsOnHost()) {
-            return $this->project->system()->exec(
-                $command->onHost(Privileged::accountGit($this->user()->username), $askPass, $sshFiles),
-            );
-        }
-
-        return parent::runGit($command, $askPass, $sshFiles, $argv, $timeout);
-    }
-
     protected function runCommand(array $cmd, int $timeout): string
     {
-        return $this->dind()->shell()->execAsUser($cmd, [], $timeout);
+        $runtime = $this->project->runtime();
+
+        return $runtime instanceof PhpHosting
+            ? $this->runInContainer($runtime, $cmd, $timeout)
+            : $this->dind()->shell()->execAsUser($cmd, [], $timeout);
     }
 
     protected function runQuietCommand(array $cmd, int $timeout): string
     {
-        return $this->dind()->shell()->execAsUserQuiet($cmd, [], $timeout);
+        $runtime = $this->project->runtime();
+
+        return $runtime instanceof PhpHosting
+            ? $this->runInContainer($runtime, $cmd, $timeout)
+            : $this->dind()->shell()->execAsUserQuiet($cmd, [], $timeout);
+    }
+
+    /**
+     * A classic project's git, in its own container as the account, where the home is at the same path: whatever the
+     * checkout's config makes git start runs with no more reach than the project's own code.
+     *
+     * @param  list<string>  $cmd
+     */
+    private function runInContainer(PhpHosting $runtime, array $cmd, int $timeout): string
+    {
+        [$uid, $gid] = $this->user()->linuxIds();
+
+        return $this->project->system()->exec($runtime->execArgv($cmd, $uid.':'.$gid), [], $timeout);
     }
 
     private function dind(): Dind
@@ -109,10 +117,5 @@ class Git extends WorkTree
         }
 
         return $runtime;
-    }
-
-    protected function runsOnHost(): bool
-    {
-        return ! $this->project->runsInDind();
     }
 }

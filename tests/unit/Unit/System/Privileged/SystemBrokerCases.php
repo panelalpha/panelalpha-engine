@@ -125,7 +125,6 @@ final class SystemBrokerCases
         yield 'probes.diskFreeInKilobytes' => [fn () => $p()->diskFreeInKilobytes('/var/lib/docker'), true];
         yield 'probes.diskUsageInKilobytes' => [fn () => $p()->diskUsageInKilobytes('/home/alice'), true];
         yield 'probes.sysboxStates' => [fn () => $p()->sysboxStates(), true];
-        yield 'probes.gitVersion' => [fn () => $p()->gitVersion(), true];
         yield 'probes.hostImage' => [fn () => $p()->hostImage('panelalpha/php:8.3-cli-bookworm-pab1ff14ca'), true];
     }
 

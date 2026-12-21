@@ -591,11 +591,6 @@ class GitRepository extends WorkTree
         return $this->shell()->execAsUserQuiet($cmd, [], $timeout);
     }
 
-    protected function runsOnHost(): bool
-    {
-        return false;
-    }
-
     private function tree(): ProjectTree
     {
         return $this->tree ??= new ProjectTree($this->project);

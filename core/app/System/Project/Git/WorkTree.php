@@ -12,9 +12,6 @@ use App\Lib\Deploy\Source\GitTransport;
 use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Deploy\Source\SshSubmoduleRewrite;
 use App\Lib\Git\DeployKey;
-use App\Lib\Git\HostGitVersion;
-use App\Lib\Http\OutboundUrl;
-use App\Lib\Net\EgressRefusedException;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
 use App\System\Privileged;
@@ -25,8 +22,8 @@ use App\System\Project\PhpHosting\WordPress\DocrootPlaceholder;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Everything a git work tree does, however the command is run: App\System\Project\Git (panel API, host or DinD shell)
- * and App\System\Project\Dind\Source\GitRepository (deploy ingest) share it and differ only in the hooks below.
+ * Everything a git work tree does, in the project's own container however it gets there: App\System\Project\Git
+ * (panel API) and App\System\Project\Dind\Source\GitRepository (deploy ingest) share it and differ only in the hooks below.
  */
 abstract class WorkTree
 {
@@ -54,6 +51,11 @@ abstract class WorkTree
         .'|repository not found|not found: did you run git update-server-info|does not appear to be a git repository'
         ."|repository '[^'\\n]+' not found/i";
 
+    /** `sh -c` running GIT_SSH_COMMAND in a container without ssh (dash, then bash), and git starting ssh itself. */
+    private const string NO_SSH_CLIENT_OUTPUT = '/\bssh: (?:command )?not found\b|\bcannot run ssh: no such file or directory/i';
+
+    public const string NO_SSH_CLIENT_CODE = 'git_ssh_client_missing';
+
     private const array REMOTE_SUBCOMMANDS = ['clone', 'fetch', 'pull', 'push', 'ls-remote', 'submodule'];
 
     /** What a remote the credentials cannot read leaves of a connect, and of a credentials update. */
@@ -62,9 +64,6 @@ abstract class WorkTree
     /** What a remote the credentials cannot read leaves of a pull or a branch change: it is refused before either starts. */
     private const string NOTHING_CHANGED = 'Nothing was changed.';
 
-    /** The problem code of a checkout whose `.git` leads to a repository outside the home. */
-    public const string OUTSIDE_HOME_CODE = 'git_dir_outside_home';
-
     private const string STORED_TOKEN_KEPT = 'The token was not stored; the one stored before is kept.';
 
     protected string $absolutePath;
@@ -72,9 +71,6 @@ abstract class WorkTree
     protected string $pathKey;
 
     private bool $quiet = false;
-
-    /** Set once {@see assertRepositoryInHome()} found the repository the checkout uses inside the home. */
-    private bool $repositoryChecked = false;
 
     /** HEAD's commit before the pull or push under way; null while HEAD has none. */
     private ?string $headBackup = null;
@@ -94,7 +90,7 @@ abstract class WorkTree
     abstract protected function homeDirPath(): string;
 
     /**
-     * Run a fully built argv as the project's user in its DinD account.
+     * Run a fully built argv as the project's user in the project's own container.
      *
      * @param  list<string>  $cmd
      */
@@ -106,12 +102,6 @@ abstract class WorkTree
      * @param  list<string>  $cmd
      */
     abstract protected function runQuietCommand(array $cmd, int $timeout): string;
-
-    /**
-     * Whether git runs on the host, whose network reaches internal addresses. A DinD
-     * account's own network refuses them, so only a host command is pinned.
-     */
-    abstract protected function runsOnHost(): bool;
 
     public function absolutePath(): string
     {
@@ -547,7 +537,7 @@ abstract class WorkTree
     }
 
     /**
-     * False when git answers that this is no work tree; a repository outside the home is refused, not answered as none.
+     * False when git answers that this is no work tree.
      *
      * @throws CouldNotRun when git could not run at all, which says nothing about the checkout
      */
@@ -558,11 +548,7 @@ abstract class WorkTree
                 return trim($this->git($this->commands()->isInsideWorkTree())) === 'true';
             } catch (CouldNotRun $e) {
                 throw $e;
-            } catch (GitException $e) {
-                if ($e->problemCode === self::OUTSIDE_HOME_CODE) {
-                    throw $e;
-                }
-
+            } catch (GitException) {
                 return false;
             }
         });
@@ -1101,10 +1087,6 @@ abstract class WorkTree
         try {
             $heads = self::headNamesFromLsRemote($this->lsRemoteOutsideCheckout($repoUrl, $token));
         } catch (GitException $e) {
-            if ($this->hostGitCannotPin($e)) {
-                return;
-            }
-
             throw $this->unreadableRemote($e, $repoUrl, $token !== null && $token !== '', $nothingDone);
         }
 
@@ -1119,16 +1101,6 @@ abstract class WorkTree
     private function lsRemoteOutsideCheckout(string $repoUrl, ?string $token): string
     {
         return $this->executeOverNetwork(Commands::headsAt($repoUrl), $token);
-    }
-
-    /**
-     * A host git older than 2.37 cannot pin a name the operator has not allowed, so the remote is left unchecked
-     * here: the connect's own fetch refuses it with that reason.
-     */
-    private function hostGitCannotPin(GitException $e): bool
-    {
-        return $e->problemCode === EgressRefusedException::CODE
-            && ! HostGitVersion::of($this->system())->pinsAddresses();
     }
 
     /**
@@ -2343,7 +2315,6 @@ abstract class WorkTree
      */
     protected function execute(GitCommand $command, ?string $token = null, int $timeout = 600): string
     {
-        $this->assertRepositoryInHome();
         $system = $this->system();
         $key = null;
 
@@ -2363,87 +2334,6 @@ abstract class WorkTree
         } catch (\Throwable $e) {
             throw self::failure(GitUrl::sanitize($e->getMessage()), $key !== null);
         }
-    }
-
-    /**
-     * A `.git` link or `gitdir:` file in a checkout inside the home takes every command to the repository it names,
-     * which may be another project's, the engine's own ~/.panelalpha or /tmp: the path checks see only the checkout.
-     * So git is asked where the repository is, links resolved, before the first command, and one outside the home is
-     * refused. On the host only: there git runs with the account's reach over the server, not in its own container.
-     * With no repository yet, what makes one must not go through a link either.
-     *
-     * @throws GitException
-     * @throws CouldNotRun when the broker could not run git at all
-     */
-    private function assertRepositoryInHome(): void
-    {
-        if ($this->repositoryChecked || ! $this->runsOnHost()) {
-            return;
-        }
-        $command = $this->commands()->repositoryDirs();
-        try {
-            $dirs = $this->runGit($command, null, [], $command->argv(), 60);
-        } catch (\Throwable $e) {
-            self::throwWhenNotRun($e);
-            $this->refuseLinkedGitEntry();
-            $this->repositoryChecked = true;
-
-            return;
-        }
-        foreach (preg_split('/\R/', trim($dirs)) ?: [] as $dir) {
-            if ($dir !== '' && ! $this->isRepositoryDirInHome($dir)) {
-                throw self::repositoryOutsideHome();
-            }
-        }
-        $this->repositoryChecked = true;
-    }
-
-    /** @throws CouldNotRun when $e says git never ran, which says nothing about the checkout */
-    private static function throwWhenNotRun(\Throwable $e): void
-    {
-        if ($e instanceof CouldNotRun) {
-            throw $e;
-        }
-        $notRun = CouldNotRun::fromOutput($e->getMessage()) ?? CouldNotRun::brokerUnreachable($e->getMessage());
-        if ($notRun !== null) {
-            throw $notRun;
-        }
-    }
-
-    /** Below the home, links resolved as git resolved them, and not in the engine's own .panelalpha. */
-    private function isRepositoryDirInHome(string $dir): bool
-    {
-        $home = rtrim($this->homeDirPath(), '/');
-        foreach (array_unique([$home, rtrim((string) (@realpath($home) ?: $home), '/')]) as $root) {
-            if (str_starts_with($dir.'/', $root.'/') && ! str_starts_with($dir.'/', $root.'/.panelalpha/')) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** @throws GitException when the checkout's `.git` is a link or a file git could not read as a repository */
-    private function refuseLinkedGitEntry(): void
-    {
-        [$uid, $gid] = $this->user()->linuxIds();
-        $entry = rtrim($this->absolutePath, '/').'/.git';
-        $system = $this->system();
-        if ($system->runProcess(Privileged::accountFiles($uid, $gid)->isSymlink($entry))->isSuccessful()
-            || $system->runProcess(Privileged::accountFileManager($uid, $gid)->isFile($entry))->isSuccessful()) {
-            throw self::repositoryOutsideHome();
-        }
-    }
-
-    private static function repositoryOutsideHome(): GitException
-    {
-        return new GitException(
-            "The checkout's .git is a link or a gitdir file that leads to a repository outside the project's home, or into "
-                ."the engine's own .panelalpha folder. Git works only on a repository inside the project, so nothing was run: "
-                .'replace .git with the repository itself, or remove it and connect again.',
-            422,
-            self::OUTSIDE_HOME_CODE,
-        );
     }
 
     /**
@@ -2469,8 +2359,7 @@ abstract class WorkTree
         $sshFiles = [];
 
         try {
-            $command = $this->outboundCommand($command);
-            $argv = $command->argv();
+            $argv = $this->outboundCommand($command)->argv();
             $protocols = GitTransport::schemes($key !== null);
             $cmd = GitUrl::withoutPrompts($argv, $protocols);
             if ($token !== null && $token !== '') {
@@ -2482,7 +2371,7 @@ abstract class WorkTree
                 $cmd = GitUrl::withSshKey($cmd, $sshFiles[0], $sshFiles[1]);
             }
 
-            return $this->runGit($command, $askPass, $sshFiles, $cmd, $timeout);
+            return $this->quiet ? $this->runQuietCommand($cmd, $timeout) : $this->runCommand($cmd, $timeout);
         } finally {
             foreach ([$askPass, ...$sshFiles] as $path) {
                 if ($path !== null) {
@@ -2493,95 +2382,12 @@ abstract class WorkTree
     }
 
     /**
-     * $command in full, $argv, run in the account's shell; quietly when the read must stay out of a deploy log.
-     *
-     * @param  array{0: string, 1: string}|array{}  $sshFiles  the deploy key and known_hosts installed for it
-     * @param  list<string>  $argv
-     */
-    protected function runGit(GitCommand $command, ?string $askPass, array $sshFiles, array $argv, int $timeout): string
-    {
-        return $this->quiet ? $this->runQuietCommand($argv, $timeout) : $this->runCommand($argv, $timeout);
-    }
-
-    /**
      * A remote command with redirects off, or the command unchanged when it does not talk to a remote: a redirecting
      * remote must be refused rather than silently lead the connection to another host.
      */
     private function outboundCommand(GitCommand $command): GitCommand
     {
-        return self::talksToRemote($command->argv())
-            ? $this->pinnedOnHost($command->withoutRedirects())
-            : $command;
-    }
-
-    /**
-     * A host command pinned to the addresses the egress guard accepts, resolved here, so a
-     * DNS answer that changed since the connect check cannot steer it to an internal address.
-     *
-     * @throws GitException 422 when a host no longer resolves, resolves to an address core must not
-     *                      contact, or needs a pin the host's git is too old to honour
-     */
-    private function pinnedOnHost(GitCommand $command): GitCommand
-    {
-        if (! $this->runsOnHost()) {
-            return $command;
-        }
-
-        try {
-            foreach ($this->addressedUrls($command->argv()) as $url) {
-                $command = $command->pinnedTo($this->hostPin($url));
-            }
-        } catch (\InvalidArgumentException $e) {
-            throw new GitException(GitUrl::sanitize($e->getMessage()), 422, EgressRefusedException::CODE);
-        }
-
-        return $command;
-    }
-
-    /**
-     * A name the operator allows in EGRESS_ALLOW_HOSTS may be fetched unpinned
-     * by a host git too old to honour the pin; any other is refused there.
-     *
-     * @throws \InvalidArgumentException when the host is refused, or the host's git cannot pin it
-     */
-    private function hostPin(string $url): ?string
-    {
-        $pin = OutboundUrl::pin($url, GitRepoInput::SCHEMES);
-        $host = (string) parse_url($url, PHP_URL_HOST);
-        if ($pin !== null && ! OutboundUrl::allowsHost($host)) {
-            HostGitVersion::of($this->system())->assertPins($host);
-        }
-
-        return $pin;
-    }
-
-    /**
-     * The http(s) URLs a command connects to: the one in its argv, else what git
-     * itself resolves origin to, insteadOf rewrites applied.
-     *
-     * @param  list<string>  $command
-     * @return list<string>
-     */
-    private function addressedUrls(array $command): array
-    {
-        $argument = self::urlArgument($command);
-        $urls = $argument !== null ? [$argument] : $this->originUrls(self::subcommandOf($command) === 'push');
-
-        return array_values(array_filter($urls, static fn (string $url): bool => in_array(
-            strtolower((string) parse_url($url, PHP_URL_SCHEME)), GitRepoInput::SCHEMES, true,
-        )));
-    }
-
-    /** @return list<string> */
-    private function originUrls(bool $push): array
-    {
-        try {
-            $out = $this->git($push ? $this->commands()->originPushUrls() : $this->commands()->originUrls());
-        } catch (GitException) {
-            return [];
-        }
-
-        return array_values(array_filter(array_map('trim', explode("\n", $out)), static fn (string $url): bool => $url !== ''));
+        return self::talksToRemote($command->argv()) ? $command->withoutRedirects() : $command;
     }
 
     /**
@@ -2646,14 +2452,19 @@ abstract class WorkTree
     }
 
     /**
-     * An exec docker refused never ran git. ssh's own words say what failed, not what to do about it. Without a key
-     * nothing is pinned either, so that case goes first: its host-key failure is not a changed key.
+     * An exec docker refused never ran git. ssh's own words say what failed, not what to do about it, and a container
+     * without ssh answers in its shell's words. Without a key nothing is pinned either, so that case goes first: its
+     * host-key failure is not a changed key.
      */
     private static function failure(string $message, bool $withKey): GitException
     {
         $notRun = CouldNotRun::fromOutput($message);
         if ($notRun !== null) {
             return $notRun;
+        }
+        if (preg_match(self::NO_SSH_CLIENT_OUTPUT, $message) === 1) {
+            return new GitException('The project\'s container has no SSH client, so git cannot reach an SSH remote '
+                .'from it. Connect the repository\'s HTTPS URL with a token instead.', 422, self::NO_SSH_CLIENT_CODE);
         }
         $hostKey = stripos($message, 'Host key verification failed') !== false;
         $refused = stripos($message, 'Permission denied (publickey') !== false;

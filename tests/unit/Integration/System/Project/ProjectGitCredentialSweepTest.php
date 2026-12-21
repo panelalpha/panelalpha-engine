@@ -51,7 +51,7 @@ class ProjectGitCredentialSweepTest extends TestCase
         }
 
         $system = new SweepRecordingSystem();
-        (new SweepableGit($system, $this->home))->callExecute(GitCommand::shellOnly(['-C', $this->home . '/project', 'status']));
+        (new SweepableGit($system, $this->home))->callExecute(GitCommand::of(['-C', $this->home . '/project', 'status']));
 
         $this->assertFileDoesNotExist($askpass);
         $this->assertFileDoesNotExist($key);
@@ -69,7 +69,7 @@ class ProjectGitCredentialSweepTest extends TestCase
         file_put_contents($askpass, "#!/bin/sh\necho ghp_secret\n");
 
         $system = new SweepRecordingSystem();
-        (new SweepableGit($system, $this->home))->callExecute(GitCommand::shellOnly(['-C', $this->home . '/project', 'status']));
+        (new SweepableGit($system, $this->home))->callExecute(GitCommand::of(['-C', $this->home . '/project', 'status']));
 
         $this->assertFileExists($askpass);
         @unlink($askpass);
@@ -84,7 +84,7 @@ class ProjectGitCredentialSweepTest extends TestCase
         file_put_contents($project, 'docs');
 
         $system = new SweepRecordingSystem();
-        (new SweepableGit($system, $this->home))->callExecute(GitCommand::shellOnly(['-C', $this->home . '/project', 'status']));
+        (new SweepableGit($system, $this->home))->callExecute(GitCommand::of(['-C', $this->home . '/project', 'status']));
 
         $this->assertFileExists($docs);
         $this->assertFileExists($project);
@@ -117,7 +117,7 @@ class ProjectGitCredentialSweepTest extends TestCase
         Log::spy();
 
         $output = (new SweepableGit(new AskPassFailingSystem('staleFilesStartingWith'), $this->home))
-            ->callExecute(GitCommand::shellOnly(['-C', $this->home . '/project', 'status']));
+            ->callExecute(GitCommand::of(['-C', $this->home . '/project', 'status']));
 
         $this->assertSame('', $output);
         Log::shouldHaveReceived('warning')->once();
@@ -126,7 +126,7 @@ class ProjectGitCredentialSweepTest extends TestCase
     private function executeWithToken(AskPassFailingSystem $system): void
     {
         try {
-            (new SweepableGit($system, $this->home))->callExecute(GitCommand::shellOnly(['-C', $this->home . '/project', 'status']), 'ghp_secret');
+            (new SweepableGit($system, $this->home))->callExecute(GitCommand::of(['-C', $this->home . '/project', 'status']), 'ghp_secret');
             $this->fail('the failed install should have failed the command');
         } catch (\App\System\Project\Git\Exception) {
         }
@@ -177,11 +177,6 @@ final class SweepableGit extends ProjectGit
     protected function runCommand(array $cmd, int $timeout): string
     {
         return '';
-    }
-
-    protected function runsOnHost(): bool
-    {
-        return false;
     }
 }
 

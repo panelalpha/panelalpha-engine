@@ -5,9 +5,9 @@ namespace App\System\Project\Git;
 use App\Exceptions\DockerErrorException;
 
 /**
- * Git never ran: the project's container is not running, or docker refused the exec; or it was cut off when the host's
- * root broker went away under it. An {@see Exception}, a 503 as a stopped container is, which says nothing about the
- * checkout, so nothing reads it as "no repository there".
+ * Git never ran: the project's container is not running, docker refused the exec, or the host's root broker was not
+ * there to hand it to; or it was cut off when the broker went away under it. An {@see Exception}, a 503 as a stopped
+ * container is, which says nothing about the checkout, so nothing reads it as "no repository there".
  */
 class CouldNotRun extends Exception
 {
@@ -33,14 +33,6 @@ class CouldNotRun extends Exception
         return new self('Git could not run: '.$why.' ('.trim($dockerError).')', 503);
     }
 
-    /** A failed command's output that says pa-root found no root broker; null for any other. */
-    public static function brokerUnreachable(string $output): ?self
-    {
-        return preg_match(self::BROKER_UNREACHABLE, $output) === 1
-            ? new self('Git could not run: the host\'s root broker is not reachable. Try again once it is back.', 503)
-            : null;
-    }
-
     /** A failed command's output that is docker's, not git's; null when git ran and failed. */
     public static function fromOutput(string $output): ?self
     {
@@ -50,6 +42,10 @@ class CouldNotRun extends Exception
 
         if (preg_match(self::BROKER_GONE, $output) === 1) {
             return new self(self::INTERRUPTED_MESSAGE, 503);
+        }
+
+        if (preg_match(self::BROKER_UNREACHABLE, $output) === 1) {
+            return new self('Git could not run: the host\'s root broker is not reachable. Try again once it is back.', 503);
         }
 
         return preg_match(self::EXEC_REFUSED, $output) === 1 ? self::inContainer($output, false) : null;

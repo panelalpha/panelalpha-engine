@@ -141,9 +141,4 @@ final class SuspendedReadsWorkTree extends WorkTree
     {
         return $this->runCommand($cmd, $timeout);
     }
-
-    protected function runsOnHost(): bool
-    {
-        return false;
-    }
 }

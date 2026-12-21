@@ -80,7 +80,6 @@ final class SystemBrokerTest extends TestCase
         yield 'probes.diskFreeInKilobytes' => [fn () => Privileged::probes()->diskFreeInKilobytes('/var/lib/docker'), self::onHost('probes.diskFreeInKilobytes', '/var/lib/docker')];
         yield 'probes.diskUsageInKilobytes' => [fn () => Privileged::probes()->diskUsageInKilobytes('/home/alice'), self::onHost('probes.diskUsageInKilobytes', '/home/alice')];
         yield 'probes.sysboxStates' => [fn () => Privileged::probes()->sysboxStates(), self::onHost('probes.sysboxStates')];
-        yield 'probes.gitVersion' => [fn () => Privileged::probes()->gitVersion(), self::onHost('probes.gitVersion')];
         yield 'probes.hostImage' => [fn () => Privileged::probes()->hostImage('panelalpha/php:8.3-cli-bookworm-pab1ff14ca'), self::onHost('probes.hostImage', 'panelalpha/php:8.3-cli-bookworm-pab1ff14ca')];
         yield 'backup-store.removeTree' => [fn () => Privileged::backupStore()->removeTree(self::STORE.'/c1/alice/7'), self::inCore('backup-store.removeTree', '/opt/panelalpha/backups/c1/alice/7')];
         yield 'backup-store.removeEmptyDirectories' => [fn () => Privileged::backupStore()->removeEmptyDirectories(self::STORE), self::inCore('backup-store.removeEmptyDirectories', '/opt/panelalpha/backups')];

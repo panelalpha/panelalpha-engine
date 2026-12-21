@@ -21,6 +21,5 @@ ACTIONS = {
     'diskFreeInKilobytes': host(reads(disk_path), lambda context, path: ['df', '-Pk', path]),
     'diskUsageInKilobytes': host(reads(values.path), lambda context, home: ['du', '-sxk', in_home(context, home)]),
     'sysboxStates': fixed('systemctl', 'show', *SYSBOX_DAEMONS, '--property=Id,LoadState,ActiveState,ActiveEnterTimestamp', '--timestamp=utc'),
-    'gitVersion': fixed('git', '--version'),
     'hostImage': dataclasses.replace(docker.IMAGES['inspectImage'], host_only=True),
 }

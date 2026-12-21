@@ -41,7 +41,7 @@ class GitAskPassHostTest extends TestCase
     {
         $system = new AskPassCapturingSystem();
 
-        (new AskPassHostGit($system, $this->home))->callExecute(GitCommand::shellOnly(['-C', $this->home . '/project', 'reset', '--hard']), 'ghp_secret');
+        (new AskPassHostGit($system, $this->home))->callExecute(GitCommand::of(['-C', $this->home . '/project', 'reset', '--hard']), 'ghp_secret');
 
         $this->assertSame('ghp_secret', $this->answer($system->script, "Password for 'https://git@github.com':"));
         $this->assertNull($this->answer($system->script, "Password for 'https://evil.example':"));
@@ -96,11 +96,6 @@ final class AskPassHostGit extends ProjectGit
     protected function runCommand(array $cmd, int $timeout): string
     {
         return '';
-    }
-
-    protected function runsOnHost(): bool
-    {
-        return false;
     }
 }
 
