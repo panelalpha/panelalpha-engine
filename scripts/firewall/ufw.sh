@@ -1101,8 +1101,9 @@ EOF
 # its token did not get through (401), from core's :2011 access log. Only one
 # that sent a token counts (the last field, config/core/nginx.conf's pa_api
 # format): an uptime monitor polling the API with none is guessing nothing.
+# Laravel routes /index.php/<path> as <path>, so that prefix counts too.
 [Definition]
-failregex = ^<HOST> \S+ \S+ \[[^\]]*\] "[A-Z]+ /(?:api|mcp)\S* HTTP/[^"]*" 401 \S+ "[^"]*" "[^"]*" token$
+failregex = ^<HOST> \S+ \S+ \[[^\]]*\] "[A-Z]+ /(?:index\.php/)?(?:api|mcp)\S* HTTP/[^"]*" 401 \S+ "[^"]*" "[^"]*" token$
 ignoreregex =
 EOF
     cat >"$F2B_DIR/filter.d/panelalpha-site-password.conf" <<'EOF'
