@@ -287,7 +287,7 @@ class Redactor
     private static function maskAuthorizationHeaders(string $line): string
     {
         return self::replace(
-            '/((?:Authorization|Proxy-Authorization)\s*:\s*(?:Bearer|Basic|Token))\s+\S+/i',
+            '/((?:Authorization|Proxy-Authorization)\s*:\s*\S+)\s+.*$/i',
             '$1 '.self::MASK,
             $line
         );
@@ -299,12 +299,35 @@ class Redactor
      */
     private static function maskSecretAssignments(string $line): string
     {
+        $line = self::maskQuotedSecretAssignments($line);
+
+        return self::replace(
+            '/'.self::secretAssignmentKey().'(["\']?\s*[:=]\s*["\']?)([^\s"\',;]+)/i',
+            '$1$2'.self::MASK,
+            $line
+        );
+    }
+
+    private static function maskQuotedSecretAssignments(string $line): string
+    {
+        $atom = '"(?:[^"\\\\]++|\\\\.)*+"|\'(?:[^\'\\\\]++|\\\\.)*+\'';
+        $quoted = '(?:'.$atom.')(?:'.$atom.'|\\\\.)*+';
+        $pattern = '/'.self::secretAssignmentKey().'(["\']?\s*[:=]\s*)('.$quoted.')/i';
+
+        return preg_replace_callback(
+            $pattern,
+            static fn (array $m): string => $m[1].$m[2].$m[3][0].self::MASK.$m[3][0],
+            $line
+        ) ?? self::MASK;
+    }
+
+    private static function secretAssignmentKey(): string
+    {
         $id = '[A-Za-z0-9_.\-]';
         $assigned = '(?='.$id.'++["\']?\s*[:=])';
         $secret = '(?='.$id.'*?(?:'.self::SECRET_KEY_WORDS.'))';
-        $key = '(?<!'.$id.')(?!Authorization\s*:)'.$assigned.$secret.'('.$id.'++)';
 
-        return self::replace('/'.$key.'(["\']?\s*[:=]\s*["\']?)([^\s"\',;]+)/i', '$1$2'.self::MASK, $line);
+        return '(?<!'.$id.')(?!Authorization\s*:)(?!Proxy-Authorization\s*:)'.$assigned.$secret.'('.$id.'++)';
     }
 
     private static function maskVendorTokens(string $line): string

@@ -294,4 +294,43 @@ class RedactorTest extends TestCase
 
         $this->assertSame(Redactor::MASK, $line);
     }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function authorizationSchemes(): array
+    {
+        return [
+            'api key' => ['Authorization: ApiKey supersecret123', 'Authorization: ApiKey ***'],
+            'digest' => ['Authorization: Digest username="bob", response="secretdigest"', 'Authorization: Digest ***'],
+            'aws v4' => ['Authorization: AWS4-HMAC-SHA256 Credential=AKIA/x, Signature=secret', 'Authorization: AWS4-HMAC-SHA256 ***'],
+            'custom scheme' => ['Authorization: CustomScheme first second', 'Authorization: CustomScheme ***'],
+            'proxy api key' => ['Proxy-Authorization: ApiKey proxysecret', 'Proxy-Authorization: ApiKey ***'],
+            'existing bearer' => ['Authorization: Bearer abc.def.ghi', 'Authorization: Bearer ***'],
+        ];
+    }
+
+    #[DataProvider('authorizationSchemes')]
+    public function test_masks_the_whole_value_after_any_authorization_scheme(string $line, string $expected): void
+    {
+        $this->assertSame($expected, Redactor::line($line));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function quotedSecrets(): array
+    {
+        return [
+            'double quoted' => ['DB_PASSWORD="my secret value"', 'DB_PASSWORD="***"'],
+            'single quoted' => ["DB_PASSWORD='my secret value'", "DB_PASSWORD='***'"],
+            'json password' => ['{"password": "my secret value"}', '{"password": "***"}'],
+            'escaped quote inside' => ['DB_PASSWORD="my \\"secret\\" value"', 'DB_PASSWORD="***"'],
+            'followed by another setting' => ['DB_PASSWORD="my secret value" NODE_ENV=production', 'DB_PASSWORD="***" NODE_ENV=production'],
+            'yaml doubled quote' => ["DB_PASSWORD: 'my ''secret'' value'", "DB_PASSWORD: '***'"],
+            'shell closed and reopened quote' => ["DB_PASSWORD='my'\\''secret' NODE_ENV=production", "DB_PASSWORD='***' NODE_ENV=production"],
+        ];
+    }
+
+    #[DataProvider('quotedSecrets')]
+    public function test_masks_a_whole_quoted_multi_word_secret(string $line, string $expected): void
+    {
+        $this->assertSame($expected, Redactor::line($line));
+    }
 }
