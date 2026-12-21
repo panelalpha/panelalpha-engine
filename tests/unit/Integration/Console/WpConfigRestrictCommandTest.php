@@ -47,9 +47,26 @@ class WpConfigRestrictCommandTest extends TestCase
             $account->changeMode('go=', self::HOME . '/alice.test/public_html/wp-config.php'),
             $account->changeMode('go=', self::HOME . '/alice.test/wp-config.php'),
             $account->changeMode('go=', self::HOME . '/public_html/wp-config.php'),
+            $account->changeMode('go=', self::HOME . '/wp-config.php'),
         ], $this->commands->getArrayCopy());
         $this->assertStringContainsString("Restricting the wp-config.php files of 'alice'...", $output);
         $this->assertStringContainsString("1 wp-config.php file(s) readable by the project's own user only.", $output);
+    }
+
+    public function test_the_wp_config_of_a_wordpress_in_a_subdirectory_is_restricted(): void
+    {
+        $this->app->instance(System::class, $this->fakeSystem([self::HOME . '/alice.test/public_html/blog/wp-config.php' => 0]));
+        $alice = $this->makeUser('alice', ['template' => 'default', 'UID' => 1001, 'GID' => 1002], 'alice.test');
+        $alice->forceFill(['app_type' => 'wordpress', 'app_path' => self::HOME . '/alice.test/public_html/blog'])->save();
+        $this->domain($alice->id, 'alice.test', '/alice.test/public_html');
+
+        $this->assertSame(0, Artisan::call('projects:wp-config:restrict', ['--project' => 'alice']));
+
+        $this->assertContains(
+            Privileged::accountFiles(1001, 1002)->changeMode('go=', self::HOME . '/alice.test/public_html/blog/wp-config.php'),
+            $this->commands->getArrayCopy(),
+        );
+        $this->assertStringContainsString("1 wp-config.php file(s) readable by the project's own user only.", Artisan::output());
     }
 
     public function test_the_broker_changes_the_mode_without_following_a_link(): void

@@ -3,11 +3,13 @@
 namespace App\System\Project\PhpHosting;
 
 use App\Exceptions\MissingLinuxUserException;
+use App\Lib\Project\ClassicAppType;
 use App\System\Privileged;
 use App\System\Project\PhpHosting;
 
 /**
- * Makes wp-config.php in each domain's document root and the folder above it readable by the project's user only.
+ * Makes wp-config.php in each domain's document root, in the recorded WordPress directory, and in the folder above
+ * each, the home included, readable by the project's user only: WordPress loads it from either.
  * The chmod runs as that user and never through a link, so a link planted at the name reaches nothing.
  */
 final class WpConfigRestriction
@@ -42,11 +44,16 @@ final class WpConfigRestriction
     private function configFiles(): array
     {
         $home = rtrim($this->project->project()->homeDirPath(), '/');
+        $user = $this->project->userModel();
+        $roots = array_map(static fn ($domain): string => $home.$domain->getDocumentRoot(), $user->getDomains());
+        $install = ClassicAppType::installPathOf($user);
+        if ($install !== null) {
+            $roots[] = rtrim($install, '/');
+        }
         $files = [];
-        foreach ($this->project->userModel()->getDomains() as $domain) {
-            $documentRoot = $home.$domain->getDocumentRoot();
-            foreach ([$documentRoot, dirname($documentRoot)] as $dir) {
-                if (str_starts_with($dir, $home.'/')) {
+        foreach ($roots as $root) {
+            foreach ([$root, dirname($root)] as $dir) {
+                if ($dir === $home || str_starts_with($dir, $home.'/')) {
                     $files[] = $dir.'/wp-config.php';
                 }
             }
