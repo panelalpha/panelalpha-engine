@@ -11,6 +11,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\CopiedRunFile;
 use App\System\Project\Dind\Paths;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\Dind\Strategy\ManifestDatabase;
 use Illuminate\Support\Facades\Facade;
 use Symfony\Component\Yaml\Yaml;
@@ -348,6 +349,37 @@ class CopiedRunFileTest extends TestCase
         $this->assertSame('644', $this->envFileMode('.env'));
         $this->assertSame('600', $this->envFileMode('.env.default'));
         $this->assertSame('600', $this->envFileMode(EngineArtifacts::ENV_OVERRIDES));
+    }
+
+    public function test_the_copy_answers_with_its_own_generated_secrets_not_the_sources(): void
+    {
+        [$live, $stg] = $this->pair(liveHasDatabase: false);
+        $liveInstance = AccountSecrets::ofAccount('live', AccountSecrets::INSTANCE_SECRET);
+        $liveKeyBase = AccountSecrets::ofAccount('live', AccountSecrets::SECRET_KEY_BASE);
+        $this->writeRunFile([
+            'services' => [
+                'app' => [
+                    'image' => 'acme/app',
+                    'environment' => ['PA_INSTANCE_SECRET' => $liveInstance, 'SECRET_KEY_BASE' => $liveKeyBase, 'OTHER' => $liveInstance],
+                ],
+                'worker' => ['image' => 'acme/worker', 'environment' => ['SECRET_KEY_BASE=chosen-by-the-project']],
+            ],
+        ]);
+        $this->writeEnvFile(EngineArtifacts::ENV_COMPOSE, "PA_INSTANCE_SECRET={$liveInstance}\n", 0600);
+
+        $this->assertTrue($this->runFile($stg)->repointFrom($live, $this->path()));
+
+        $compose = Yaml::parseFile($this->path());
+        $this->assertSame([
+            'PA_INSTANCE_SECRET' => AccountSecrets::ofAccount('stg', AccountSecrets::INSTANCE_SECRET),
+            'SECRET_KEY_BASE' => AccountSecrets::ofAccount('stg', AccountSecrets::SECRET_KEY_BASE),
+            'OTHER' => $liveInstance,
+        ], $compose['services']['app']['environment']);
+        $this->assertSame(['SECRET_KEY_BASE=chosen-by-the-project'], $compose['services']['worker']['environment']);
+        $this->assertSame(
+            'PA_INSTANCE_SECRET='.AccountSecrets::ofAccount('stg', AccountSecrets::INSTANCE_SECRET)."\n",
+            $this->envFile(EngineArtifacts::ENV_COMPOSE)
+        );
     }
 
     public function test_a_pushed_env_file_keeps_every_line_it_does_not_repoint(): void

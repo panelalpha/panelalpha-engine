@@ -9,6 +9,7 @@ use App\Lib\Deploy\Env\EnvFileValues;
 use App\Models\User;
 use App\System\Filesystem;
 use App\System\Project\Dind as DindProject;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\Dind\Strategy\ManifestDatabase;
 
 /**
@@ -36,6 +37,9 @@ final class CopiedRunFile
 
     private const LAYERED_MODE_CEILING = 0644;
 
+    /** Where a Rails deploy puts the secret_key_base it generated. */
+    private const SECRET_KEY_BASE = 'SECRET_KEY_BASE';
+
     public function __construct(private DindProject $project) {}
 
     /**
@@ -54,26 +58,28 @@ final class CopiedRunFile
         (new CopiedAccountUserFiles($this->project))->repointFrom($source, dirname($path));
         (new CopiedApiAccess($this->project))->repointIn($path);
         $database = $this->databaseValues($source);
+        $keyed = $database + $this->secretValues($source);
         $address = $this->addressValues($source);
-        $this->repointEnvFiles(dirname($path), $database, $address);
+        $this->repointEnvFiles(dirname($path), $keyed, $address);
         $identity = $this->identityValues($source);
         $home = $this->homeValues($source);
-        if ($database === [] && $address === [] && $identity === [] && $home === []) {
+        if ($keyed === [] && $address === [] && $identity === [] && $home === []) {
             return false;
         }
+        $pin = $database === [] ? null : $this->databasePin();
 
-        $this->repointLayeredFiles(dirname($path), $database, $address, $identity, $home);
+        $this->repointLayeredFiles(dirname($path), $keyed, $address, $identity, $home, $pin);
 
-        return $this->repointRunFile($path, $database, $address, $identity, $home);
+        return $this->repointRunFile($path, $keyed, $address, $identity, $home, $pin);
     }
 
     /**
-     * @param  array<string, list<array{0: string, 1: string}>>  $database
+     * @param  array<string, list<array{0: string, 1: string}>>  $keyed  the database values and the generated secrets, by key
      * @param  array<string, string>  $address
      * @param  array<string, string>  $identity
      * @param  array<string, string>  $home
      */
-    private function repointRunFile(string $path, array $database, array $address, array $identity, array $home): bool
+    private function repointRunFile(string $path, array $keyed, array $address, array $identity, array $home, ?string $pin): bool
     {
         $fs = $this->project->system()->filesystem();
         if (! $fs->fileExists($path)) {
@@ -81,18 +87,18 @@ final class CopiedRunFile
         }
         $fs->assertNotSymlink($path);
 
-        return $this->repointComposeFile($fs, $path, EngineArtifacts::RUN_COMPOSE_MODE, $database, $address, $identity, $home);
+        return $this->repointComposeFile($fs, $path, EngineArtifacts::RUN_COMPOSE_MODE, $keyed, $address, $identity, $home, $pin);
     }
 
     /**
      * A link is left alone, as an env file's is; each file keeps its mode, no wider than a deploy writes one.
      *
-     * @param  array<string, list<array{0: string, 1: string}>>  $database
+     * @param  array<string, list<array{0: string, 1: string}>>  $keyed  the database values and the generated secrets, by key
      * @param  array<string, string>  $address
      * @param  array<string, string>  $identity
      * @param  array<string, string>  $home
      */
-    private function repointLayeredFiles(string $projectDir, array $database, array $address, array $identity, array $home): void
+    private function repointLayeredFiles(string $projectDir, array $keyed, array $address, array $identity, array $home, ?string $pin): void
     {
         $fs = $this->project->system()->filesystem();
         foreach (self::LAYERED_FILES as $name) {
@@ -101,17 +107,17 @@ final class CopiedRunFile
                 continue;
             }
             $mode = sprintf('%o', ($fs->mode($path) ?? self::LAYERED_MODE_CEILING) & self::LAYERED_MODE_CEILING);
-            $this->repointComposeFile($fs, $path, $mode, $database, $address, $identity, $home);
+            $this->repointComposeFile($fs, $path, $mode, $keyed, $address, $identity, $home, $pin);
         }
     }
 
     /**
-     * @param  array<string, list<array{0: string, 1: string}>>  $database
+     * @param  array<string, list<array{0: string, 1: string}>>  $keyed  the database values and the generated secrets, by key
      * @param  array<string, string>  $address
      * @param  array<string, string>  $identity
      * @param  array<string, string>  $home
      */
-    private function repointComposeFile(Filesystem $fs, string $path, string $mode, array $database, array $address, array $identity, array $home): bool
+    private function repointComposeFile(Filesystem $fs, string $path, string $mode, array $keyed, array $address, array $identity, array $home, ?string $pin): bool
     {
         $raw = $fs->fileGetContents($path);
         $compose = ComposeYaml::parse($raw);
@@ -119,7 +125,7 @@ final class CopiedRunFile
         if ($compose === null || $services === null) {
             return false;
         }
-        $repointed = $this->repointedServices($services, $database, $address, $identity, $home);
+        $repointed = self::repointedServices($services, $keyed, $address, $identity, $home, $pin);
         if ($repointed === $services) {
             return false;
         }
@@ -138,7 +144,7 @@ final class CopiedRunFile
      */
     public function repointedEnvVars(CopiedFrom $source, array $vars): array
     {
-        return self::repointedEnvironment($vars, $this->databaseValues($source), $this->addressValues($source));
+        return self::repointedEnvironment($vars, $this->databaseValues($source) + $this->secretValues($source), $this->addressValues($source));
     }
 
     /**
@@ -212,6 +218,32 @@ final class CopiedRunFile
     }
 
     /**
+     * The secrets a deploy generates from the account's name ({@see AccountSecrets}), the source's against this
+     * project's: the copy's next deploy writes its own, and until then it would answer with the source's.
+     *
+     * @return array<string, list<array{0: string, 1: string}>>
+     */
+    private function secretValues(CopiedFrom $source): array
+    {
+        $from = $source->username();
+        $to = (string) $this->project->userModel()->username;
+        if ($from === '' || $from === $to) {
+            return [];
+        }
+
+        return [
+            ComposeEnvironment::INSTANCE_SECRET => [self::renewed($from, $to, AccountSecrets::INSTANCE_SECRET)],
+            self::SECRET_KEY_BASE => [self::renewed($from, $to, AccountSecrets::SECRET_KEY_BASE)],
+        ];
+    }
+
+    /** @return array{0: string, 1: string} */
+    private static function renewed(string $from, string $to, string $purpose): array
+    {
+        return [AccountSecrets::ofAccount($from, $purpose), AccountSecrets::ofAccount($to, $purpose)];
+    }
+
+    /**
      * The source's public URL, under either scheme, and its bare host, against
      * this project's.
      *
@@ -270,20 +302,19 @@ final class CopiedRunFile
 
     /**
      * @param  array<mixed>  $services
-     * @param  array<string, list<array{0: string, 1: string}>>  $database
+     * @param  array<string, list<array{0: string, 1: string}>>  $keyed  the database values and the generated secrets, by key
      * @param  array<string, string>  $address
      * @param  array<string, string>  $identity
      * @param  array<string, string>  $home
      * @return array<mixed>
      */
-    private function repointedServices(array $services, array $database, array $address, array $identity, array $home): array
+    private static function repointedServices(array $services, array $keyed, array $address, array $identity, array $home, ?string $pin): array
     {
-        $pin = $database === [] ? null : $this->databasePin();
         foreach ($services as $name => $service) {
             if (! is_array($service)) {
                 continue;
             }
-            $services[$name] = self::repointedService($service, $database, $address, $identity, $home, $pin);
+            $services[$name] = self::repointedService($service, $keyed, $address, $identity, $home, $pin);
         }
 
         return $services;

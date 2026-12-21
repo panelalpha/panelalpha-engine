@@ -11,6 +11,10 @@ use App\System\Project\Dind as DindProject;
  */
 class AccountSecrets
 {
+    public const SECRET_KEY_BASE = 'rails-secret-key-base';
+
+    public const INSTANCE_SECRET = 'instance-secret';
+
     private DindProject $dind;
 
     /** @var array<string, true> generated names this deploy's log has already given */
@@ -40,7 +44,7 @@ class AccountSecrets
      */
     public function generatedSecretKeyBase(): string
     {
-        return $this->for('rails-secret-key-base');
+        return $this->for(self::SECRET_KEY_BASE);
     }
 
     /**
@@ -49,7 +53,7 @@ class AccountSecrets
      */
     public function instanceSecret(): string
     {
-        return $this->for('instance-secret');
+        return $this->for(self::INSTANCE_SECRET);
     }
 
     /**
@@ -58,11 +62,12 @@ class AccountSecrets
      */
     public function for(string $purpose): string
     {
-        return hash_hmac(
-            'sha256',
-            $purpose.':'.$this->dind->userModel()->username,
-            (string) config('app.key')
-        );
+        return self::ofAccount($this->dind->userModel()->username, $purpose);
+    }
+
+    public static function ofAccount(string $username, string $purpose): string
+    {
+        return hash_hmac('sha256', $purpose.':'.$username, (string) config('app.key'));
     }
 
     /**

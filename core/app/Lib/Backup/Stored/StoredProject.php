@@ -12,6 +12,11 @@ final readonly class StoredProject implements CopiedFrom
 {
     public function __construct(private StoredManifest $manifest) {}
 
+    public function username(): string
+    {
+        return $this->manifest->username();
+    }
+
     public function uid(): ?int
     {
         return $this->manifest->uid();

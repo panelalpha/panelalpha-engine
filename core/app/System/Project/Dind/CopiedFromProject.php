@@ -9,6 +9,11 @@ final readonly class CopiedFromProject implements CopiedFrom
 {
     public function __construct(private User $project) {}
 
+    public function username(): string
+    {
+        return (string) $this->project->username;
+    }
+
     public function uid(): ?int
     {
         return $this->project->getUid();

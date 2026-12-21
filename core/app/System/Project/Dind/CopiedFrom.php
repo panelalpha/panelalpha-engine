@@ -5,6 +5,8 @@ namespace App\System\Project\Dind;
 /** The project a copy's files came from, as far as those files name it. */
 interface CopiedFrom
 {
+    public function username(): string;
+
     public function uid(): ?int;
 
     public function gid(): ?int;
