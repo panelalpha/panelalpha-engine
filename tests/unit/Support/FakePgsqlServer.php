@@ -70,30 +70,30 @@ final class FakePgsqlServer
     {
         $this->statements[] = ['database' => $database, 'sql' => $sql, 'params' => $params];
 
-        if (preg_match('/^SELECT 1 FROM pg_database WHERE datname = \?$/', $sql)) {
+        if (preg_match('/^SELECT 1 FROM pg_catalog\.pg_database WHERE datname = \?$/', $sql)) {
             return isset($this->databases[$params[0]]) ? [1] : [];
         }
-        if (preg_match('/^SELECT 1 FROM pg_roles WHERE rolname = \?$/', $sql)) {
+        if (preg_match('/^SELECT 1 FROM pg_catalog\.pg_roles WHERE rolname = \?$/', $sql)) {
             return isset($this->roles[$params[0]]) ? [1] : [];
         }
-        if ($sql === 'SELECT rolpassword FROM pg_authid WHERE rolname = ?') {
+        if ($sql === 'SELECT rolpassword FROM pg_catalog.pg_authid WHERE rolname = ?') {
             $password = $this->roles[$params[0]]['password'] ?? null;
 
             return $password === null ? [] : [$password];
         }
-        if (str_starts_with($sql, 'SELECT pg_database_size(')) {
+        if (str_starts_with($sql, 'SELECT pg_catalog.pg_database_size(')) {
             return isset($this->databases[$params[0]]) ? [4096] : [];
         }
-        if (str_starts_with($sql, 'SELECT pg_terminate_backend(')) {
+        if (str_starts_with($sql, 'SELECT pg_catalog.pg_terminate_backend(')) {
             return [];
         }
-        if (str_contains($sql, 'FROM pg_auth_members') && str_contains($sql, 'u.rolname = ?')) {
+        if (str_contains($sql, 'FROM pg_catalog.pg_auth_members') && str_contains($sql, 'u.rolname = ?')) {
             return isset($this->members[$params[0]][$params[1]]) ? [1] : [];
         }
-        if (str_contains($sql, 'FROM pg_auth_members')) {
+        if (str_contains($sql, 'FROM pg_catalog.pg_auth_members')) {
             return array_keys($this->members[$params[0]] ?? []);
         }
-        if (str_contains($sql, 'FROM pg_default_acl')) {
+        if (str_contains($sql, 'FROM pg_catalog.pg_default_acl')) {
             return $this->defaultTablePrivileges[$database][$params[1]] ?? [];
         }
         if (str_contains($sql, "a.privilege_type = 'TEMPORARY'")) {

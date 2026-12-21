@@ -125,8 +125,8 @@ class Privileges
         $owner = Pgsql::ownerRole($database);
         $pdo = $this->pgsql->connection();
         $members = $pdo->prepare(
-            'SELECT u.rolname FROM pg_auth_members m JOIN pg_roles o ON o.oid = m.roleid '
-            .'JOIN pg_roles u ON u.oid = m.member WHERE o.rolname = ?'
+            'SELECT u.rolname FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles o ON o.oid = m.roleid '
+            .'JOIN pg_catalog.pg_roles u ON u.oid = m.member WHERE o.rolname = ?'
         );
         $members->execute([$owner]);
         foreach ($members->fetchAll(PDO::FETCH_COLUMN) as $member) {
@@ -223,8 +223,8 @@ class Privileges
     private function isMember(string $user, string $role): bool
     {
         $query = $this->pgsql->connection()->prepare(
-            'SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid '
-            .'JOIN pg_roles u ON u.oid = m.member WHERE r.rolname = ? AND u.rolname = ?'
+            'SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid = m.roleid '
+            .'JOIN pg_catalog.pg_roles u ON u.oid = m.member WHERE r.rolname = ? AND u.rolname = ?'
         );
         $query->execute([$role, $user]);
 
@@ -235,11 +235,11 @@ class Privileges
     private function defaultTablePrivileges(string $user, string $database): array
     {
         $query = $this->pgsql->connection($database)->prepare(
-            'SELECT a.privilege_type FROM pg_default_acl d '
-            .'JOIN pg_namespace n ON n.oid = d.defaclnamespace '
-            .'JOIN pg_roles o ON o.oid = d.defaclrole '
-            .'CROSS JOIN LATERAL aclexplode(d.defaclacl) a '
-            .'JOIN pg_roles g ON g.oid = a.grantee '
+            'SELECT a.privilege_type FROM pg_catalog.pg_default_acl d '
+            .'JOIN pg_catalog.pg_namespace n ON n.oid = d.defaclnamespace '
+            .'JOIN pg_catalog.pg_roles o ON o.oid = d.defaclrole '
+            .'CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a '
+            .'JOIN pg_catalog.pg_roles g ON g.oid = a.grantee '
             ."WHERE d.defaclobjtype = 'r' AND n.nspname = 'public' AND o.rolname = ? AND g.rolname = ?"
         );
         $query->execute([Pgsql::ownerRole($database), $user]);
@@ -258,8 +258,8 @@ class Privileges
     private function hasTemporary(string $user, string $database): bool
     {
         $query = $this->pgsql->connection()->prepare(
-            'SELECT 1 FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a '
-            .'JOIN pg_roles g ON g.oid = a.grantee '
+            'SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) a '
+            .'JOIN pg_catalog.pg_roles g ON g.oid = a.grantee '
             ."WHERE d.datname = ? AND g.rolname = ? AND a.privilege_type = 'TEMPORARY'"
         );
         $query->execute([$database, $user]);

@@ -12,7 +12,7 @@ class Databases
 
     public function databaseExists(string $name): bool
     {
-        $query = $this->pgsql->connection()->prepare('SELECT 1 FROM pg_database WHERE datname = ?');
+        $query = $this->pgsql->connection()->prepare('SELECT 1 FROM pg_catalog.pg_database WHERE datname = ?');
         $query->execute([$name]);
 
         return $query->fetchColumn() !== false;
@@ -34,12 +34,13 @@ class Databases
         $pdo->exec("REVOKE ALL ON DATABASE {$database} FROM PUBLIC");
     }
 
-    /** Sessions still open on it are ended; its grants and role settings go with it, and so does its owner role. */
+    /** Sessions still open on it are ended; its grants and role settings go with it, and so do its owner and load roles. */
     public function deleteDatabase(string $name): void
     {
         $this->pgsql->disconnect($name);
         $pdo = $this->pgsql->connection();
         $pdo->exec('DROP DATABASE IF EXISTS '.Pgsql::quoteIdentifier($name).' WITH (FORCE)');
+        $pdo->exec('DROP ROLE IF EXISTS '.Pgsql::quoteIdentifier(Pgsql::loadRole($name)));
         $pdo->exec('DROP ROLE IF EXISTS '.Pgsql::quoteIdentifier(Pgsql::ownerRole($name)));
     }
 
@@ -63,7 +64,7 @@ class Databases
         $quotedFrom = Pgsql::quoteIdentifier($from);
         $pdo->exec("ALTER DATABASE {$quotedFrom} ALLOW_CONNECTIONS false");
         try {
-            $terminate = $pdo->prepare('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ? AND pid <> pg_backend_pid()');
+            $terminate = $pdo->prepare('SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname = ? AND pid <> pg_catalog.pg_backend_pid()');
             $terminate->execute([$from]);
             $pdo->exec("ALTER DATABASE {$quotedFrom} RENAME TO ".Pgsql::quoteIdentifier($to));
         } catch (\Throwable $e) {
@@ -73,12 +74,16 @@ class Databases
         $pdo->exec('ALTER DATABASE '.Pgsql::quoteIdentifier($to).' ALLOW_CONNECTIONS true');
         $pdo->exec('ALTER ROLE '.Pgsql::quoteIdentifier(Pgsql::ownerRole($from))
             .' RENAME TO '.Pgsql::quoteIdentifier(Pgsql::ownerRole($to)));
+        if ($this->pgsql->users()->userExists(Pgsql::loadRole($from))) {
+            $pdo->exec('ALTER ROLE '.Pgsql::quoteIdentifier(Pgsql::loadRole($from))
+                .' RENAME TO '.Pgsql::quoteIdentifier(Pgsql::loadRole($to)));
+        }
         $this->pgsql->privileges()->repointMembers($to);
     }
 
     public function getDatabaseSize(string $name): int
     {
-        $query = $this->pgsql->connection()->prepare('SELECT pg_database_size(datname) FROM pg_database WHERE datname = ?');
+        $query = $this->pgsql->connection()->prepare('SELECT pg_catalog.pg_database_size(datname) FROM pg_catalog.pg_database WHERE datname = ?');
         $query->execute([$name]);
         $size = $query->fetchColumn();
 

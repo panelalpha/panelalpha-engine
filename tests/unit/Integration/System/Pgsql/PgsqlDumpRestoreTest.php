@@ -49,8 +49,10 @@ class PgsqlDumpRestoreTest extends TestCase
 
     public function test_the_restore_pipes_the_dump_to_the_broker(): void
     {
+        $server = new FakePgsqlServer;
         $recorded = [];
-        $pgsql = new Pgsql($this->recordingSystem($recorded, successful: true));
+        $pgsql = new Pgsql($this->recordingSystem($recorded, successful: true), fn (string $db): \PDO => $server->pgsql()->connection($db));
+        $pgsql->databases()->createDatabase('shop_app');
 
         $pgsql->restoreFromGzip('shop_app', '/tmp/shop_app.sql.gz');
 
@@ -58,16 +60,25 @@ class PgsqlDumpRestoreTest extends TestCase
             "set -o pipefail; gunzip -c '/tmp/shop_app.sql.gz' | ".self::lines()->sitesPgsqlRestore('shop_app'),
             $recorded[0][2]
         );
+        $this->assertContains('ALTER ROLE "shop_app:load" LOGIN PASSWORD NULL', $server->sql());
+        $this->assertContains('GRANT "shop_app:owner" TO "shop_app:load"', $server->sql());
+        $this->assertContains('ALTER ROLE "shop_app:load" NOLOGIN PASSWORD NULL', $server->sql());
+        $this->assertContains('REVOKE "shop_app:owner" FROM "shop_app:load"', $server->sql());
     }
 
     public function test_a_copy_streams_one_database_into_the_other(): void
     {
+        $server = new FakePgsqlServer;
         $recorded = [];
-        $pgsql = new Pgsql($this->recordingSystem($recorded, successful: true));
+        $pgsql = new Pgsql($this->recordingSystem($recorded, successful: true), fn (string $db): \PDO => $server->pgsql()->connection($db));
+        $pgsql->databases()->createDatabase('stage_app');
 
         $pgsql->copyDatabase('shop_app', 'stage_app');
 
         $this->assertSame('set -o pipefail; '.self::lines()->sitesPgsqlCopy('shop_app', 'stage_app'), $recorded[0][2]);
+        $this->assertContains('GRANT "stage_app:owner" TO "stage_app:load"', $server->sql());
+        $this->assertContains('ALTER ROLE "stage_app:load" NOLOGIN PASSWORD NULL', $server->sql());
+        $this->assertContains('REVOKE "stage_app:owner" FROM "stage_app:load"', $server->sql());
     }
 
     public function test_an_invalid_database_name_is_refused(): void

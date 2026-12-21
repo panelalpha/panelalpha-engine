@@ -12,7 +12,7 @@ class Users
 
     public function userExists(string $name): bool
     {
-        $query = $this->pgsql->connection()->prepare('SELECT 1 FROM pg_roles WHERE rolname = ?');
+        $query = $this->pgsql->connection()->prepare('SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = ?');
         $query->execute([$name]);
 
         return $query->fetchColumn() !== false;
@@ -32,7 +32,7 @@ class Users
      */
     public function copyUser(string $from, string $to): void
     {
-        $query = $this->pgsql->connection()->prepare('SELECT rolpassword FROM pg_authid WHERE rolname = ?');
+        $query = $this->pgsql->connection()->prepare('SELECT rolpassword FROM pg_catalog.pg_authid WHERE rolname = ?');
         $query->execute([$from]);
         $verifier = $query->fetchColumn();
         $pdo = $this->pgsql->connection();

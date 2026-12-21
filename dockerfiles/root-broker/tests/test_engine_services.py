@@ -137,10 +137,10 @@ SITES_DB_COPY = ['bash', '-c', engineservices.import_as(
 SITES_DB_RESTORE_COPY = ['bash', '-c', engineservices.import_as('bob_app', 'bob_wp', SITES_DB_REWRITE)]
 SITES_PGSQL_DUMP = ['bash', '-c', 'set -o pipefail; pg_dump -U postgres --no-owner --no-privileges '
                                  "--dbname='alice_app'"]
-SITES_PGSQL_RESTORE = ['bash', '-c', "set -o pipefail; psql -U postgres -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
+SITES_PGSQL_RESTORE = ['bash', '-c', "set -o pipefail; psql -U 'bob_app:load' -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
                                     "-c 'SET ROLE \"bob_app:owner\"' -f -"]
 SITES_PGSQL_COPY = ['bash', '-c', "set -o pipefail; pg_dump -U postgres --no-owner --no-privileges --dbname='alice_app' "
-                                 "| psql -U postgres -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
+                                 "| psql -U 'bob_app:load' -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
                                  "-c 'SET ROLE \"bob_app:owner\"' -f -"]
 # (action, 'file' or 'dir' first value, the rest of the values, on the host, service, Cmd, Env, passing)
 EXECS = [

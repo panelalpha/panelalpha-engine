@@ -36,6 +36,14 @@ class Pgsql
 
     public const OWNER_SUFFIX = ':owner';
 
+    /**
+     * A database's load role is its name plus this: the non-superuser login a restore into that database runs
+     * as. The broker connects as it and SET ROLEs to the owner, so a function in the dump that RESETs ROLE or
+     * SESSION AUTHORIZATION lands on a role that reaches only that database, not on the superuser the engine
+     * authenticates as or another project's restore. Must match the broker's sites_pgsql_restore.
+     */
+    public const LOAD_SUFFIX = ':load';
+
     /** PostgreSQL's identifier limit, in bytes. */
     public const MAX_IDENTIFIER_LENGTH = 63;
 
@@ -97,6 +105,11 @@ class Pgsql
         return $database.self::OWNER_SUFFIX;
     }
 
+    public static function loadRole(string $database): string
+    {
+        return $database.self::LOAD_SUFFIX;
+    }
+
     public static function quoteIdentifier(string $identifier): string
     {
         return '"'.str_replace('"', '""', $identifier).'"';
@@ -134,10 +147,10 @@ class Pgsql
     public function restoreFromGzip(string $name, string $sqlGzPath): void
     {
         Mysql::assertDatabaseName($name);
-        $this->runInCore(
+        $this->asRestoreRole($name, fn () => $this->runInCore(
             'gunzip -c '.escapeshellarg($sqlGzPath).' | '.$this->sitesPgsql()->sitesPgsqlRestore($name),
             'database restore failed'
-        );
+        ));
     }
 
     /**
@@ -166,7 +179,49 @@ class Pgsql
     {
         Mysql::assertDatabaseName($from);
         Mysql::assertDatabaseName($to);
-        $this->runInCore($this->sitesPgsql()->sitesPgsqlCopy($from, $to), 'database copy failed');
+        $this->asRestoreRole($to, fn () => $this->runInCore($this->sitesPgsql()->sitesPgsqlCopy($from, $to), 'database copy failed'));
+    }
+
+    /**
+     * Runs $restore with $database's {@see loadRole()} able to log in and a member of its owner role, and only
+     * for the restore: the broker authenticates as that non-superuser role and SET ROLEs to the owner, so nothing
+     * in the dump can climb back to the superuser. The login, membership and CONNECT are granted on the engine's
+     * own superuser connection and taken away again afterwards, pass or fail, and a password the dump gave the
+     * role goes with them.
+     *
+     * @param  Closure(): mixed  $restore
+     */
+    private function asRestoreRole(string $database, Closure $restore): void
+    {
+        $this->grantRestoreRole($database);
+        try {
+            $restore();
+        } finally {
+            $this->revokeRestoreRole($database);
+        }
+    }
+
+    private function grantRestoreRole(string $database): void
+    {
+        $pdo = $this->connection();
+        $role = self::quoteIdentifier(self::loadRole($database));
+        $pdo->exec(
+            'DO $do$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '
+            .$pdo->quote(self::loadRole($database)).') THEN CREATE ROLE '.$role
+            .' NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT; END IF; END $do$'
+        );
+        $pdo->exec('ALTER ROLE '.$role.' LOGIN PASSWORD NULL');
+        $pdo->exec('GRANT CONNECT ON DATABASE '.self::quoteIdentifier($database).' TO '.$role);
+        $pdo->exec('GRANT '.self::quoteIdentifier(self::ownerRole($database)).' TO '.$role);
+    }
+
+    private function revokeRestoreRole(string $database): void
+    {
+        $pdo = $this->connection();
+        $role = self::quoteIdentifier(self::loadRole($database));
+        $pdo->exec('ALTER ROLE '.$role.' NOLOGIN PASSWORD NULL');
+        $pdo->exec('REVOKE '.self::quoteIdentifier(self::ownerRole($database)).' FROM '.$role);
+        $pdo->exec('REVOKE CONNECT ON DATABASE '.self::quoteIdentifier($database).' FROM '.$role);
     }
 
     /**
@@ -237,6 +292,12 @@ class Pgsql
 
         $pdo = new PDO('pgsql:host='.$host.';port='.self::PORT.';dbname='.$database, $user, $pass);
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        // A project database's owner can ALTER DATABASE ... SET search_path; without
+        // this that setting would steer the engine's superuser session to tenant
+        // schemas and let an unqualified catalog function resolve to a tenant one.
+        // A session SET overrides the database default and the engine controls
+        // every statement on this connection, so it runs first.
+        $pdo->exec('SET search_path = pg_catalog');
 
         return $pdo;
     }

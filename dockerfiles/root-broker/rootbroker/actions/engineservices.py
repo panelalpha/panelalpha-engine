@@ -499,8 +499,13 @@ def sites_pgsql_dump(name):
     return 'pg_dump -U postgres --no-owner --no-privileges --dbname=' + escapeshellarg(name)
 
 
+# A restore runs as the database's own load role ("<db>:load"), a non-superuser
+# login core lets log in and grants the owner role for the restore only, then
+# SET ROLEs to the owner. Core connects as the superuser, so a RESET ROLE or
+# RESET SESSION AUTHORIZATION in the dump would climb back to it; the load role
+# has nothing to climb back to beyond its own database.
 def sites_pgsql_restore(name):
-    return ('psql -U postgres -q -v ON_ERROR_STOP=1 --dbname=' + escapeshellarg(name)
+    return ('psql -U ' + escapeshellarg(name + ':load') + ' -q -v ON_ERROR_STOP=1 --dbname=' + escapeshellarg(name)
             + ' -c ' + escapeshellarg('SET ROLE ' + pgsql_owner(name)) + ' -f -')
 
 

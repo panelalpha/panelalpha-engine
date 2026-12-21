@@ -169,4 +169,33 @@ class PgsqlServerTest extends TestCase
         $this->assertSame(4096, $this->pgsql->databases()->getDatabaseSize('shop_app'));
         $this->assertSame(0, $this->pgsql->databases()->getDatabaseSize('shop_gone'));
     }
+
+    /**
+     * Every catalog table and function the engine reads is schema-qualified, so
+     * a project owner who sets a database search_path cannot make an unqualified
+     * name resolve to a tenant object on the engine's superuser connection.
+     */
+    public function test_catalog_lookups_are_schema_qualified(): void
+    {
+        $this->pgsql->databases()->createDatabase('shop_app');
+        $this->pgsql->users()->createUser('shop_ro', 'password1');
+        $this->pgsql->privileges()->updatePrivileges('shop_ro', 'shop_app', 'SELECT');
+        $this->pgsql->privileges()->showPrivileges('shop_ro', ['shop_app']);
+        $this->pgsql->users()->userExists('shop_ro');
+        $this->pgsql->databases()->databaseExists('shop_app');
+        $this->pgsql->databases()->getDatabaseSize('shop_app');
+        $this->pgsql->databases()->renameDatabase('shop_app', 'shop_new');
+
+        $catalogs = [
+            'aclexplode(', 'pg_default_acl', 'pg_namespace', 'pg_roles', 'pg_auth_members',
+            'pg_database', 'pg_authid', 'pg_database_size(', 'pg_terminate_backend(',
+            'pg_stat_activity', 'pg_backend_pid(',
+        ];
+        foreach ($this->server->sql() as $sql) {
+            foreach ($catalogs as $catalog) {
+                $unqualified = preg_match('/(?<!pg_catalog\.)(?<![a-z_.])'.preg_quote($catalog, '/').'/', $sql);
+                $this->assertSame(0, $unqualified, "Unqualified catalog reference `{$catalog}` in: {$sql}");
+            }
+        }
+    }
 }
