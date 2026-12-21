@@ -161,6 +161,62 @@ class NodeEntryPointDefaultTest extends TestCase
         $this->assertSame('node lib/entry.js', $resolved['start_command']);
     }
 
+    /**
+     * A `main` that is not there and that nothing could write is stale: NinjiaTag-backend declares
+     * `main: index.js`, has no build script and runs server.mjs, so `node index.js` failed after the build.
+     */
+    public function test_a_stale_main_gives_way_to_a_server_file_that_exists(): void
+    {
+        $this->write('package.json', json_encode(['name' => 'backend', 'type' => 'module', 'main' => 'index.js']));
+        $this->write('server.mjs', "import express from 'express';\n");
+
+        $resolved = NodeRuntime::finalizeProject($this->partial(), $this->tmpDir, ['package.json' => true, 'server.mjs' => true]);
+
+        $this->assertSame('node server.mjs', $resolved['start_command']);
+    }
+
+    /** A build may still write the declared entry, so it keeps it over a server file in the sources. */
+    public function test_a_main_a_build_script_may_write_outranks_a_server_file(): void
+    {
+        $this->write('package.json', json_encode([
+            'name' => 'api',
+            'main' => 'dist/server.js',
+            'scripts' => ['build' => 'tsc'],
+        ]));
+        $this->write('server.ts', '// source');
+
+        $resolved = NodeRuntime::finalizeProject($this->partial(), $this->tmpDir, ['package.json' => true, 'server.ts' => true]);
+
+        $this->assertSame('node dist/server.js', $resolved['start_command']);
+    }
+
+    /** npm runs `prepare` on install, which writes the entry as a build would. */
+    public function test_a_main_a_prepare_script_may_write_outranks_a_server_file(): void
+    {
+        $this->write('package.json', json_encode([
+            'name' => 'api',
+            'main' => 'lib/index.js',
+            'scripts' => ['prepare' => 'tsc'],
+        ]));
+        $this->write('server.js', '// dev server');
+
+        $resolved = NodeRuntime::finalizeProject($this->partial(), $this->tmpDir, ['package.json' => true, 'server.js' => true]);
+
+        $this->assertSame('node lib/index.js', $resolved['start_command']);
+    }
+
+    /** A `main` without its extension is there when Node would find it. */
+    public function test_a_main_without_extension_that_exists_outranks_a_server_file(): void
+    {
+        $this->write('package.json', json_encode(['name' => 'app', 'main' => 'app']));
+        $this->write('app.js', '// entry');
+        $this->write('server.js', '// other');
+
+        $resolved = NodeRuntime::finalizeProject($this->partial(), $this->tmpDir, ['package.json' => true]);
+
+        $this->assertSame('node app', $resolved['start_command']);
+    }
+
     /** `main` pointing out of the application is refused, not followed. */
     public function test_a_main_that_escapes_the_application_is_ignored(): void
     {

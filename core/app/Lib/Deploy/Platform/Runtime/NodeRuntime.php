@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Serve\NodeEntry;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -30,7 +31,10 @@ final class NodeRuntime implements Runtime
      */
     public const FALLBACK_START = 'node index.js';
 
-    private const SERVER_ENTRIES = ['server.js', 'server.ts', 'server/index.js', 'server/index.ts'];
+    private const SERVER_ENTRIES = ['server.js', 'server.mjs', 'server.cjs', 'server.ts', 'server/index.js', 'server/index.ts'];
+
+    /** Scripts npm or the recipe runs before the start, which may write a declared entry point that is not there yet. */
+    private const ENTRY_WRITING_SCRIPTS = ['build', 'prepare', 'postinstall'];
 
     /** What `npm run` puts on PATH, for a build script run without it ({@see nginxAssetBuildCommand()}). */
     public const NODE_MODULES_BIN_PATH = 'export PATH="$PWD/node_modules/.bin:$PATH"';
@@ -1189,14 +1193,14 @@ final class NodeRuntime implements Runtime
 
     /**
      * `bin` (a program you run; a `main` may only export), else `main`, both possibly built later, so only
-     * their shape is checked; else a server file that exists.
+     * their shape is checked; else a server file that exists. A declared entry that is not there and that no script
+     * could write gives way to a server file that is: NinjiaTag-backend declares `main: index.js` and runs server.mjs.
      */
     private static function entryPoint(array $package, ProjectContext $context): ?string
     {
-        foreach ([self::firstBin($package), $package['main'] ?? null] as $declared) {
-            if (is_string($declared) && self::isRelativeEntryPoint($declared)) {
-                return preg_replace('#^\./#', '', ltrim(trim($declared), '/')) ?? trim($declared);
-            }
+        $declared = self::declaredEntryPoint($package);
+        if ($declared !== null && (self::entryExists($declared, $context) || self::mayWriteEntry($context))) {
+            return $declared;
         }
 
         foreach (self::SERVER_ENTRIES as $entry) {
@@ -1205,7 +1209,42 @@ final class NodeRuntime implements Runtime
             }
         }
 
+        return $declared;
+    }
+
+    /** @param  array<string, mixed>  $package */
+    private static function declaredEntryPoint(array $package): ?string
+    {
+        foreach ([self::firstBin($package), $package['main'] ?? null] as $declared) {
+            if (is_string($declared) && self::isRelativeEntryPoint($declared)) {
+                return preg_replace('#^\./#', '', ltrim(trim($declared), '/')) ?? trim($declared);
+            }
+        }
+
         return null;
+    }
+
+    /** Is $entry in the checkout where Node would load it from? */
+    private static function entryExists(string $entry, ProjectContext $context): bool
+    {
+        foreach (NodeEntry::candidates($entry) as $candidate) {
+            if ($context->isFile($candidate)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function mayWriteEntry(ProjectContext $context): bool
+    {
+        foreach (self::ENTRY_WRITING_SCRIPTS as $script) {
+            if ($context->script($script) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
