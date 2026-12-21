@@ -127,6 +127,25 @@ class ClassicAppTypeTest extends TestCase
         $this->assertStringNotContainsString("'nodomain'", $scripts[0]);
     }
 
+    public function test_a_directory_name_cannot_start_a_line_for_another_project(): void
+    {
+        $this->assertSame(
+            ['alice' => ['type' => 'php', 'path' => '']],
+            ClassicAppType::parse("T\talice\twordpress\t/home/alice/site/x\x0bT\tbob\twordpress\t/home/alice\nT\talice\tphp\t\n"),
+        );
+        $this->assertSame([], ClassicAppType::parse("T\tbob\twordpress\t/home/alice/x\ty\n"));
+    }
+
+    public function test_an_install_outside_the_project_home_is_not_stored(): void
+    {
+        $this->project('bob');
+        $sweeper = new ClassicAppType(fn (array $argv): string => "T\tbob\twordpress\t/home/alice\n");
+
+        $this->assertSame(0, $sweeper->sweep());
+
+        $this->assertSame(['bob' => null], $this->storedPaths());
+    }
+
     public function test_the_sweep_stores_the_install_directory_it_was_told(): void
     {
         $this->project('blog');

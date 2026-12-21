@@ -98,14 +98,28 @@ class ClassicAppType
     public static function parse(string $out): array
     {
         $found = [];
-        foreach (preg_split('/\R/', $out) ?: [] as $line) {
+        foreach (explode("\n", $out) as $line) {
             $fields = explode("\t", $line);
-            if (count($fields) >= 3 && $fields[0] === 'T' && in_array($fields[2], [self::WORDPRESS, self::PHP], true)) {
+            if (self::isTypeLine($fields)) {
                 $found[$fields[1]] = ['type' => $fields[2], 'path' => $fields[3] ?? ''];
             }
         }
 
         return $found;
+    }
+
+    /**
+     * A line is split on newlines alone and has three or four fields, none with a control character: a directory
+     * name can hold a vertical tab or a tab, which would otherwise start a line or a field for another project.
+     *
+     * @param  list<string>  $fields
+     */
+    private static function isTypeLine(array $fields): bool
+    {
+        return in_array(count($fields), [3, 4], true)
+            && $fields[0] === 'T'
+            && in_array($fields[2], [self::WORDPRESS, self::PHP], true)
+            && preg_match('/[\x00-\x1f\x7f]/', implode('', $fields)) === 0;
     }
 
     /**
@@ -169,10 +183,17 @@ class ClassicAppType
 
         $changed = 0;
         foreach ($found as $username => $facts) {
-            $changed += $this->storeOne($username, $facts['type'], $facts['path']);
+            if (self::isInHome($facts['path'], $docroots[$username]['home'])) {
+                $changed += $this->storeOne($username, $facts['type'], $facts['path']);
+            }
         }
 
         return $changed;
+    }
+
+    private static function isInHome(string $install, string $home): bool
+    {
+        return $install === '' || str_starts_with($install, $home.'/');
     }
 
     private function storeOne(string $username, string $type, string $install): int
