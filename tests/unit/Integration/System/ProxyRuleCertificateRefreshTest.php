@@ -25,7 +25,7 @@ class ProxyRuleCertificateRefreshTest extends TestCase
 {
     use InMemoryDatabase;
 
-    private const VHOST = '/webserver-config/nginx-proxy/vhosts/proxy-rule-443___shop_test.conf';
+    private const VHOST = '/webserver-config/nginx-proxy/vhosts/proxy_rule-443___shop_test.conf';
 
     private string $dir;
 

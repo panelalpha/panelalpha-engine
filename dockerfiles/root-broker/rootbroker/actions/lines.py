@@ -16,7 +16,7 @@ ENGINE = ('engine',)
 
 REMOVE_SCRIPTS = r'''rm -- "$1"/*.sh'''
 REMOVE_SCRIPTS_IF_ANY = r'''rm -f -- "$1"/*.sh'''
-REMOVE_PROXY_RULE_CONFIGS_IF_ANY = r'''rm -f -- "$1"/proxy-rule-*.conf'''
+REMOVE_PROXY_RULE_CONFIGS_IF_ANY = r'''rm -f -- "$1"/proxy_rule-*.conf "$1"/proxy-rule-[0-9]*_*.conf'''
 EMPTY_DIRECTORY = r'''rm -rf -- "$1"/* "$1"/.*'''
 
 

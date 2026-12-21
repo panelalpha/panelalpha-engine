@@ -4,6 +4,7 @@ namespace Tests\Integration\System;
 
 use App\System;
 use App\System\Filesystem;
+use App\System\Services\Webserver\AbstractWebserver;
 use App\System\Services\Webserver\NginxProxy;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\TestNetwork;
@@ -62,6 +63,22 @@ class NginxProxyRuleVhostsTest extends TestCase
         $this->render([['is_generated' => true] + $this->rule(6, 8082, null)]);
 
         $this->assertSame([], $this->files());
+    }
+
+    public function test_the_vhost_filename_uses_a_prefix_a_valid_domain_cannot_take(): void
+    {
+        $this->render([$this->rule(3, 80, '*.alice.test')]);
+
+        $names = array_keys($this->files());
+        $this->assertCount(1, $names);
+        $this->assertStringStartsWith('proxy_rule-', $names[0]);
+        $this->assertStringStartsNotWith('proxy-rule-', $names[0]);
+    }
+
+    public function test_a_customer_domain_named_like_the_rule_prefix_is_not_treated_as_an_engine_config(): void
+    {
+        $this->assertFalse(AbstractWebserver::isEngineConfig('proxy-rule-demo.example.com'));
+        $this->assertTrue(AbstractWebserver::isEngineConfig('proxy_rule-80_wildcard'));
     }
 
     /** @param list<array<string, mixed>> $rules */

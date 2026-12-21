@@ -230,7 +230,7 @@ class NginxProxyDriverTest extends TestCase
 
         $this->assertArrayHasKey(self::MAIN_CONFIG, $this->host->files);
         $this->assertArrayHasKey(self::VHOSTS.'/alice.test.conf', $this->host->files);
-        $this->assertArrayHasKey(self::VHOSTS.'/proxy-rule-8080___alice_test.conf', $this->host->files);
+        $this->assertArrayHasKey(self::VHOSTS.'/proxy_rule-8080___alice_test.conf', $this->host->files);
         $this->assertStringContainsString('proxy_pass stream_proxy_', $this->host->files[self::STREAM_CONFIG]);
         $this->assertStringContainsString('listen 5432;', $this->host->files[self::STREAM_CONFIG]);
         $this->assertSame([[80, 5432, 8080]], array_map(fn (array $rules): array => $this->ports($rules), $proxy->ports->synced));
@@ -395,7 +395,7 @@ class NginxProxyDriverTest extends TestCase
             $this->httpRule(3, 'shop.example.test'),
         ]);
 
-        $vhost = $this->host->files[self::VHOSTS.'/proxy-rule-80_shop_example_test.conf'];
+        $vhost = $this->host->files[self::VHOSTS.'/proxy_rule-80_shop_example_test.conf'];
         $this->assertStringContainsString('server_name Shop.example.test shop.example.test;', $vhost);
     }
 

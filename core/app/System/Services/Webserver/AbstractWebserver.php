@@ -720,7 +720,7 @@ abstract class AbstractWebserver implements WebserverInterface
     /** The files the engine keeps beside the domains' vhosts, which no domain row stands for. */
     public static function isEngineConfig(string $name): bool
     {
-        return $name === '' || $name === 'app-lite' || str_starts_with($name, 'proxy-rule-')
+        return $name === '' || $name === 'app-lite' || str_starts_with($name, 'proxy_rule-')
             || $name === 'stream' || $name === 'nginx';
     }
 

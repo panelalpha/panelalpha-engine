@@ -18,7 +18,7 @@ final class RootFileLines
         return $this->line(__FUNCTION__, $dir);
     }
 
-    /** Removes `proxy-rule-*.conf`. None there is not a failure. */
+    /** Removes `proxy_rule-*.conf` and legacy `proxy-rule-<port>_*.conf`. None there is not a failure. */
     public function removeProxyRuleConfigsIfAny(string $dir): string
     {
         return $this->line(__FUNCTION__, $dir);

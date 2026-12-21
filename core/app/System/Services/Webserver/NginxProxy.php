@@ -1032,7 +1032,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         foreach ($this->groupStandaloneProxyRules($httpRules) as $identifier => $ruleGroup) {
             $ruleGroup = self::withTrustedCertificate($certificates, $ruleGroup);
             $ruleGroup['edge_internal'] = $this->internal;
-            $vhosts["{$vhostsDir}/proxy-rule-{$identifier}.conf"] = self::renderHttpProxyRule(self::proxyRuleTemplateVars($ruleGroup), $listenIpv6, $hostIps);
+            $vhosts["{$vhostsDir}/proxy_rule-{$identifier}.conf"] = self::renderHttpProxyRule(self::proxyRuleTemplateVars($ruleGroup), $listenIpv6, $hostIps);
         }
         ksort($vhosts);
 
@@ -1043,12 +1043,23 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
     private function renderedProxyRuleVhosts(): array
     {
         $vhosts = [];
-        foreach (glob($this->domainsConfigsDirPath().'/proxy-rule-*.conf') ?: [] as $configPath) {
+        foreach ($this->proxyRuleConfigPaths() as $configPath) {
             $vhosts[$configPath] = (string) $this->system->filesystem()->cat($configPath);
         }
         ksort($vhosts);
 
         return $vhosts;
+    }
+
+    /** @return list<string> Engine proxy-rule vhosts: the current `proxy_rule-` files and legacy `proxy-rule-<port>_` ones. */
+    private function proxyRuleConfigPaths(): array
+    {
+        $dir = $this->domainsConfigsDirPath();
+
+        return [
+            ...(glob($dir.'/proxy_rule-*.conf') ?: []),
+            ...(glob($dir.'/proxy-rule-[0-9]*_*.conf') ?: []),
+        ];
     }
 
     /** @param  array<string, string>  $vhosts  config path => contents */

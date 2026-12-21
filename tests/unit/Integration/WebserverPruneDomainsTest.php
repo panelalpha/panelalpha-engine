@@ -73,7 +73,7 @@ class WebserverPruneDomainsTest extends TestCase
         // The engine's own files in the same directory are not per-domain
         // vhosts and must never be candidates.
         $this->vhost('app-lite');
-        $this->vhost('proxy-rule-80_wildcard');
+        $this->vhost('proxy_rule-80_wildcard');
         $this->vhost('stream');
 
         $pruned = $this->webserver()->pruneDomainConfigs(['keep-one.test', 'keep-two.test']);
@@ -110,7 +110,7 @@ class WebserverPruneDomainsTest extends TestCase
     {
         $this->vhost('nginx');
         $this->vhost('stream');
-        $this->vhost('proxy-rule-443_shop');
+        $this->vhost('proxy_rule-443_shop');
         $this->vhost('nginx.test');
 
         $this->assertSame(['nginx.test'], $this->webserver()->pruneDomainConfigs([]));

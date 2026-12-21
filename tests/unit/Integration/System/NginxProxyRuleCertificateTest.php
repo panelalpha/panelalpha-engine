@@ -59,7 +59,7 @@ class NginxProxyRuleCertificateTest extends TestCase
     {
         $this->lineage('wild', ['*.shop.test']);
 
-        $conf = $this->render([$this->rule(3, 443, '*.shop.test')])['proxy-rule-443___shop_test.conf'];
+        $conf = $this->render([$this->rule(3, 443, '*.shop.test')])['proxy_rule-443___shop_test.conf'];
 
         $lineage = $this->dir.'/letsencrypt/live/wild';
         $this->assertStringContainsString('listen 443 ssl;', $conf);
@@ -73,7 +73,7 @@ class NginxProxyRuleCertificateTest extends TestCase
         $this->write($this->dir.'/crt/server.cert', $pair['cert']);
         $this->write($this->dir.'/crt/server.key', $pair['key']);
 
-        $conf = $this->render([$this->rule(3, 443, '*.shop.test')])['proxy-rule-443___shop_test.conf'];
+        $conf = $this->render([$this->rule(3, 443, '*.shop.test')])['proxy_rule-443___shop_test.conf'];
 
         $this->assertStringContainsString("ssl_certificate {$this->dir}/crt/server.cert;", $conf);
     }
@@ -84,7 +84,7 @@ class NginxProxyRuleCertificateTest extends TestCase
             $this->write($this->dir.'/users/alice/ssl-certs/shop.test.pem', $pair['cert']);
             $this->write($this->dir.'/users/alice/ssl-certs/shop.test.key', $pair['key']);
 
-            $conf = $this->render([$this->rule(3, 443, '*.shop.test')])['proxy-rule-443___shop_test.conf'];
+            $conf = $this->render([$this->rule(3, 443, '*.shop.test')])['proxy_rule-443___shop_test.conf'];
 
             $this->assertStringNotContainsString('ssl_certificate', $conf);
             $this->assertNotNull(ProxyRuleServerName::defaultCertificateWarning($this->storedRule('*.shop.test')));
@@ -205,7 +205,7 @@ class NginxProxyRuleCertificateTest extends TestCase
         $proxy->render($rules);
 
         $files = [];
-        foreach (glob($this->dir.'/vhosts/proxy-rule-*.conf') ?: [] as $path) {
+        foreach (glob($this->dir.'/vhosts/proxy_rule-*.conf') ?: [] as $path) {
             $files[basename($path)] = (string) file_get_contents($path);
         }
 
