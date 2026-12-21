@@ -18,6 +18,7 @@ use App\System\Project\Backup;
 use App\System\Project\Backup\RestoreCopy;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\CopiedFrom;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\Domain as DomainProject;
 use App\System\Project\PhpHosting\CopiedSite;
 use App\System\Projects;
@@ -72,6 +73,39 @@ class KeptBackupRestoreTest extends TestCase
         $this->assertNull($source->nativePasswordHash('shop_socket'), 'a login that signed in another way');
         $this->assertTrue($source->ownsAppDatabase());
         $this->assertSame(['deploy_strategy' => 'node', 'git_branch' => 'main'], $source->deploySnapshot());
+    }
+
+    /** The deleted project brought back under its name derives the secrets it had, so its app reads what it encrypted. */
+    public function test_a_project_restored_under_the_deleted_ones_name_takes_its_salt_and_keeps_its_secrets(): void
+    {
+        $salt = AccountSecrets::newProjectDetails();
+        $source = KeptBackupSource::of($this->keptShop(details: $salt), new System);
+
+        $restored = $source->secretsDetails('shop');
+
+        $this->assertSame($salt, $restored);
+        foreach ([AccountSecrets::INSTANCE_SECRET, AccountSecrets::SECRET_KEY_BASE] as $purpose) {
+            $this->assertSame(AccountSecrets::ofAccount('shop', $salt, $purpose), AccountSecrets::ofAccount('shop', $restored, $purpose));
+        }
+    }
+
+    public function test_a_project_restored_from_a_backup_taken_before_salts_derives_the_old_values_under_its_name(): void
+    {
+        $source = KeptBackupSource::of($this->keptShop(), new System);
+
+        $restored = $source->secretsDetails('shop');
+
+        $this->assertSame([AccountSecrets::SALT_DETAIL => null], $restored);
+        $this->assertSame(
+            hash_hmac('sha256', AccountSecrets::INSTANCE_SECRET.':shop', (string) config('app.key')),
+            AccountSecrets::ofAccount('shop', $restored, AccountSecrets::INSTANCE_SECRET),
+        );
+    }
+
+    /** Under another name no salt gives the old values of that name, which a project deleted under it once had. */
+    public function test_a_project_restored_under_another_name_from_a_backup_taken_before_salts_keeps_a_salt_of_its_own(): void
+    {
+        $this->assertSame([], KeptBackupSource::of($this->keptShop(), new System)->secretsDetails('shop2'));
     }
 
     /** The files a container copy restores name the deleted project; its record says how, with its secrets opened. */
@@ -262,9 +296,10 @@ class KeptBackupRestoreTest extends TestCase
         }
     }
 
-    private function keptShop(bool $withSocketLogin = true, bool $beforeAccountConfig = false): BackupRecord
+    /** @param  array<string, mixed>  $details  more of the project's details */
+    private function keptShop(bool $withSocketLogin = true, bool $beforeAccountConfig = false, array $details = []): BackupRecord
     {
-        $user = $this->makeUser('shop', [
+        $user = $this->makeUser('shop', [...$details,
             'template' => 'dind',
             'mysql_prefix' => 'shop_',
             'UID' => 1201,

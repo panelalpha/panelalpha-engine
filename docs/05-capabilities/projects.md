@@ -327,7 +327,7 @@ So the engine gives every project's application `PA_INSTANCE_SECRET`: 64 hexadec
 
 You cannot set it yourself: names starting with `PA_` belong to the engine. Three kinds of project do not receive it: services from your own Docker Compose file, apps from the general build (`railpack` in the log), and websites made only of files. It changes only if the engine's own key changes.
 
-It belongs to the project, not to its name: a project created under the name of a deleted project gets a value of its own, and so does a staging copy, a clone or a new project restored from a backup, whose application is switched to it. The `SECRET_KEY_BASE` the engine generates for a Rails application behaves the same way. A project created by an earlier engine version keeps the value it has.
+It belongs to the project, not to its name: a project created under the name of a deleted project gets a value of its own, and so do a staging copy, a clone and a project made from a template, whose application is switched to it. A project restored from a backup is that project coming back: restored under the backed-up project's name, it has the value that project had, so its application can still read what it encrypted. The `SECRET_KEY_BASE` the engine generates for a Rails application behaves the same way. A project created by an earlier engine version keeps the value it has.
 
 ### Sending mail through the server
 

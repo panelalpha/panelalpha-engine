@@ -15,6 +15,7 @@ use App\System\Project;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\CopiedFrom;
 use App\System\Project\Dind\CopiedFromProject;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\SiteProtectionCopy;
 use App\System\Projects;
 use App\System\Services\Mysql\DatabaseCopyResult;
@@ -125,6 +126,14 @@ final readonly class LiveProjectSource implements RestoreSource
         return $this->backedUp === null
             ? SiteProtectionCopy::fromDetails($this->project->getDetails())
             : SiteProtectionCopy::fromManifestAccess($this->backedUp->access());
+    }
+
+    /** As the backup recorded it; a backup without a manifest takes the project's as it is now. */
+    public function secretsDetails(string $username): array
+    {
+        $salt = AccountSecrets::saltIn($this->backedUp?->environment() ?? $this->project->getDetails());
+
+        return AccountSecrets::restoredDetails($username, $this->username(), $salt);
     }
 
     /** A container's ~/.panelalpha follows: the backup's, else this account's own for a backup taken before backups held it. */

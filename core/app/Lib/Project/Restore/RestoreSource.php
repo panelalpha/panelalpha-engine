@@ -5,6 +5,7 @@ namespace App\Lib\Project\Restore;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use App\System\Project;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\SiteProtectionCopy;
 use App\System\Services\Mysql\DatabaseCopyResult;
 
@@ -47,6 +48,14 @@ interface RestoreSource
      * @return array<string, mixed>
      */
     public function siteProtection(): array;
+
+    /**
+     * What a project restored from it under $username takes for its generated secrets, as details
+     * ({@see AccountSecrets::restoredDetails()}): a project brought back keeps what its application encrypted.
+     *
+     * @return array<string, ?string>
+     */
+    public function secretsDetails(string $username): array;
 
     /**
      * The backup's items restored into $target, its databases under $target's prefix.

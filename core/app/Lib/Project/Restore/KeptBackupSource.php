@@ -10,6 +10,7 @@ use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use App\System;
 use App\System\Project;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\SiteProtectionCopy;
 use App\System\Services\Mysql\DatabaseCopyResult;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -96,6 +97,12 @@ final readonly class KeptBackupSource implements RestoreSource
     public function siteProtection(): array
     {
         return SiteProtectionCopy::fromDetails($this->project->details());
+    }
+
+    /** The deleted project's salt, as its record holds it. */
+    public function secretsDetails(string $username): array
+    {
+        return AccountSecrets::restoredDetails($username, $this->username(), AccountSecrets::saltIn($this->project->details()));
     }
 
     /** A container's ~/.panelalpha follows a restore that went through, from the backup alone. */

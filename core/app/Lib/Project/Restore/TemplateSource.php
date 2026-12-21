@@ -17,6 +17,7 @@ use App\System\Project;
 use App\System\Project\Backup;
 use App\System\Project\Backup\AccountConfigRestore;
 use App\System\Project\Backup\HostArchive;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\Dind\WordPressEnvFile;
 use App\System\Project\PhpHosting\WordPress\TemplateSite;
 use App\System\Project\PhpHosting\WordPress\WordPress;
@@ -114,6 +115,17 @@ final class TemplateSource implements RestoreSource
     public function siteProtection(): array
     {
         return [];
+    }
+
+    /** A project's backup brings its salt back; a template is where new projects start, each with a salt of its own. */
+    public function secretsDetails(string $username): array
+    {
+        $manifest = $this->template->manifest;
+        if ($manifest->isTemplate()) {
+            return [];
+        }
+
+        return AccountSecrets::restoredDetails($username, $manifest->username(), AccountSecrets::saltIn($manifest->environment()));
     }
 
     /**

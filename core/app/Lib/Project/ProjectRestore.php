@@ -271,6 +271,7 @@ class ProjectRestore
         $target = $this->creator->provisionForDeploy(self::targetInput($source, $input));
         $target->applyDeploySnapshot($source->deploySnapshot());
         $target->setDetails($source->siteProtection());
+        $target->setDetails($source->secretsDetails((string) $target->username));
         $target->status = 'pending';
         $target->mergeAsyncStatus(['restore' => 'pending']);
         $target->save();

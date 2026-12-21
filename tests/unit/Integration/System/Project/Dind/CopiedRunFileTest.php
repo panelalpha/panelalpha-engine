@@ -399,52 +399,47 @@ class CopiedRunFileTest extends TestCase
         $this->assertSame(['PA_INSTANCE_SECRET' => $ownInstance], Yaml::parseFile($this->path())['services']['app']['environment']);
     }
 
-    /** The deleted project had no salt; the new one under its name has one, and does not answer with the deleted one's secrets. */
-    public function test_a_project_under_a_freed_name_restored_from_the_deleted_ones_backup_gets_secrets_of_its_own(): void
-    {
-        $shop = $this->makeUser('shop', ['template' => 'dind', 'mysql_prefix' => 'shop_', 'UID' => 1201, 'GID' => 1201, ...AccountSecrets::newProjectDetails()], 'shop.example.test');
-        $this->makeMainDomain($shop, 'shop.example.test');
-        $shop->setDetails([AppDatabase::PASSWORD_DETAIL => 'db-pass']);
-        $shop->save();
-        $dir = $this->root.'/home/shop/project';
-        mkdir($dir, 0777, true);
-        $path = $dir.'/'.EngineArtifacts::RUN_COMPOSE;
-        $backedUp = new StoredProject(StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::backup())));
-        $deletedInstance = AccountSecrets::ofAccount('shop', [], AccountSecrets::INSTANCE_SECRET);
-        $deletedKeyBase = AccountSecrets::ofAccount('shop', [], AccountSecrets::SECRET_KEY_BASE);
-        file_put_contents($path, Yaml::dump(['services' => ['app' => [
-            'image' => 'acme/app',
-            'user' => '1201:1201',
-            'environment' => ['PA_INSTANCE_SECRET' => $deletedInstance, 'SECRET_KEY_BASE' => $deletedKeyBase],
-        ]]], 6, 2));
-
-        $this->assertTrue($this->runFile($shop->refresh())->repoint($backedUp, $path));
-
-        $this->assertSame([
-            'PA_INSTANCE_SECRET' => AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::INSTANCE_SECRET),
-            'SECRET_KEY_BASE' => AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::SECRET_KEY_BASE),
-        ], Yaml::parseFile($path)['services']['app']['environment']);
-        $this->assertNotSame($deletedInstance, AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::INSTANCE_SECRET));
-    }
-
-    public function test_a_run_file_restored_into_its_own_project_with_a_salt_keeps_its_secrets(): void
+    /** A new project under a deleted project's name, restored from its backup, takes its salt and keeps its secrets. */
+    public function test_a_project_under_a_freed_name_restored_from_the_deleted_ones_backup_keeps_its_secrets(): void
     {
         $salt = AccountSecrets::newProjectDetails();
-        $shop = $this->makeUser('shop', ['template' => 'dind', 'mysql_prefix' => 'shop_', 'UID' => 1201, 'GID' => 1201, ...$salt], 'shop.example.test');
-        $this->makeMainDomain($shop, 'shop.example.test');
-        $shop->setDetails([AppDatabase::PASSWORD_DETAIL => 'db-pass']);
-        $shop->save();
-        $dir = $this->root.'/home/shop/project';
-        mkdir($dir, 0777, true);
-        $path = $dir.'/'.EngineArtifacts::RUN_COMPOSE;
         $backedUp = new StoredProject(StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::backup(['environment' => $salt]))));
-        $instance = AccountSecrets::ofAccount('shop', $salt, AccountSecrets::INSTANCE_SECRET);
-        $written = "services:\n  app:\n    image: acme/app\n    user: \"1201:1201\"\n    environment:\n      PA_INSTANCE_SECRET: {$instance}\n";
-        file_put_contents($path, $written);
+        $shop = $this->restoredShop(AccountSecrets::restoredDetails('shop', 'shop', AccountSecrets::saltIn($salt)));
+        $written = $this->writeShopRunFile(AccountSecrets::ofAccount('shop', $salt, AccountSecrets::INSTANCE_SECRET));
 
-        $this->assertFalse($this->runFile($shop->refresh())->repoint($backedUp, $path));
+        $this->assertFalse($this->runFile($shop)->repoint($backedUp, $this->shopPath()));
 
-        $this->assertSame($written, file_get_contents($path));
+        $this->assertSame($written, file_get_contents($this->shopPath()));
+        $this->assertSame(AccountSecrets::ofAccount('shop', $salt, AccountSecrets::INSTANCE_SECRET), AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::INSTANCE_SECRET));
+    }
+
+    /** A backup taken before projects had salts restores under its name with none: the secrets of the old formula. */
+    public function test_a_legacy_backup_restored_under_its_name_keeps_the_secrets_of_the_old_formula(): void
+    {
+        $backedUp = new StoredProject(StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::backup())));
+        $shop = $this->restoredShop(AccountSecrets::restoredDetails('shop', 'shop', null));
+        $old = hash_hmac('sha256', AccountSecrets::INSTANCE_SECRET.':shop', (string) config('app.key'));
+        $written = $this->writeShopRunFile($old);
+
+        $this->assertFalse($this->runFile($shop)->repoint($backedUp, $this->shopPath()));
+
+        $this->assertSame($written, file_get_contents($this->shopPath()));
+        $this->assertSame($old, AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::INSTANCE_SECRET));
+    }
+
+    /** A template is where new projects start: one made from it keeps the salt it was created with and answers with its own secrets. */
+    public function test_a_project_made_from_a_template_answers_with_secrets_of_its_own(): void
+    {
+        $templateSalt = AccountSecrets::newProjectDetails();
+        $template = new StoredProject(StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::container(['environment' => $templateSalt]))));
+        $shop = $this->restoredShop([]);
+        $this->writeShopRunFile(AccountSecrets::ofAccount('shop', $templateSalt, AccountSecrets::INSTANCE_SECRET));
+
+        $this->assertTrue($this->runFile($shop)->repoint($template, $this->shopPath()));
+
+        $own = AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::INSTANCE_SECRET);
+        $this->assertNotSame(AccountSecrets::saltIn($templateSalt), AccountSecrets::saltIn($shop->getDetails()));
+        $this->assertSame($own, Yaml::parseFile($this->shopPath())['services']['app']['environment']['PA_INSTANCE_SECRET']);
     }
 
     public function test_a_pushed_env_file_keeps_every_line_it_does_not_repoint(): void
@@ -568,5 +563,35 @@ class CopiedRunFileTest extends TestCase
     private function path(): string
     {
         return $this->root.'/home/stg/project/'.EngineArtifacts::RUN_COMPOSE;
+    }
+
+    /**
+     * A project `shop` as a restore from the fixture's backup leaves it before its files are repointed: created with a
+     * salt of its own, then given the details the restore takes for its secrets.
+     *
+     * @param  array<string, ?string>  $secrets
+     */
+    private function restoredShop(array $secrets): User
+    {
+        $shop = $this->makeUser('shop', ['template' => 'dind', 'mysql_prefix' => 'shop_', 'UID' => 1201, 'GID' => 1201, ...AccountSecrets::newProjectDetails()], 'shop.example.test');
+        $this->makeMainDomain($shop, 'shop.example.test');
+        $shop->setDetails([AppDatabase::PASSWORD_DETAIL => 'db-pass', ...$secrets]);
+        $shop->save();
+        mkdir(dirname($this->shopPath()), 0777, true);
+
+        return $shop->refresh();
+    }
+
+    private function writeShopRunFile(string $instanceSecret): string
+    {
+        $written = "services:\n  app:\n    image: acme/app\n    user: \"1201:1201\"\n    environment:\n      PA_INSTANCE_SECRET: {$instanceSecret}\n";
+        file_put_contents($this->shopPath(), $written);
+
+        return $written;
+    }
+
+    private function shopPath(): string
+    {
+        return $this->root.'/home/shop/project/'.EngineArtifacts::RUN_COMPOSE;
     }
 }

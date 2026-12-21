@@ -91,6 +91,22 @@ class AccountSecrets
         return is_string($salt) && $salt !== '' ? $salt : null;
     }
 
+    /**
+     * The details a project restored from a backup takes for its secrets: the backed-up project's salt, so under that
+     * project's name it derives what that project had. A backup without one, taken before projects had salts, gives
+     * none under the backed-up name, which derives the old values, and leaves the new project its own under any other.
+     *
+     * @return array<string, ?string>
+     */
+    public static function restoredDetails(string $username, string $backedUpName, ?string $backedUpSalt): array
+    {
+        if ($backedUpSalt !== null) {
+            return [self::SALT_DETAIL => $backedUpSalt];
+        }
+
+        return $username === $backedUpName ? [self::SALT_DETAIL => null] : [];
+    }
+
     /** @return array<string, string> the details a new project, a copy too, starts with: a salt of its own */
     public static function newProjectDetails(): array
     {
