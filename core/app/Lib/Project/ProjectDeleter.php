@@ -44,6 +44,16 @@ class ProjectDeleter
     /** The longest a job may run (its $timeout); a cancelled one older than that is gone. */
     private const STOPPING_WINDOW_SECONDS = JobBudget::SECONDS;
 
+    /** The create locks a change of these rows holds while it writes, with what a busy answer calls them. */
+    private const CHANGES_WAITED_FOR = [
+        'sftp_accounts' => 'SFTP accounts',
+        'ftp_accounts' => 'FTP accounts',
+        'mysql_databases' => 'MySQL databases',
+        'mysql_users' => 'MySQL users',
+        'pgsql_databases' => 'PostgreSQL databases',
+        'pgsql_users' => 'PostgreSQL users',
+    ];
+
     private TaskCanceller $canceller;
 
     private ApiAccess $apiAccess;
@@ -102,7 +112,7 @@ class ProjectDeleter
 
         try {
             self::waitForCronChangeInFlight($user);
-            self::waitForSftpChangeInFlight($user);
+            self::waitForAccountChangesInFlight($user);
             MainDomainRename::assertNotRunning($user);
             $this->assertIdle($user);
             $user->project()->assertDeletable();
@@ -129,17 +139,19 @@ class ProjectDeleter
     }
 
     /**
-     * An SFTP account change writing before the delete lock lands first; one after it is refused, so none writes a login
-     * back once the delete removes them.
+     * An SFTP, FTP or database change writing before the delete lock lands first; one after it is refused, so none
+     * writes a login, database or user back once the delete removes them.
      *
-     * @throws ProjectBusyException when that change does not finish in time, before anything is removed
+     * @throws ProjectBusyException when such a change does not finish in time, before anything is removed
      */
-    private static function waitForSftpChangeInFlight(User $user): void
+    private static function waitForAccountChangesInFlight(User $user): void
     {
-        try {
-            CreateLock::block($user, 'sftp_accounts', static fn (): null => null);
-        } catch (LockTimeoutException) {
-            throw ProjectBusyException::sftpChanging($user->username);
+        foreach (self::CHANGES_WAITED_FOR as $kind => $rows) {
+            try {
+                CreateLock::block($user, $kind, static fn (): null => null);
+            } catch (LockTimeoutException) {
+                throw ProjectBusyException::changing($user->username, $rows);
+            }
         }
     }
 

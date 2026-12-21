@@ -2,6 +2,8 @@
 
 namespace App\System\Services\Pgsql;
 
+use App\Lib\Limits\CreateLock;
+use App\Lib\Project\ProjectDeleter;
 use App\Models\PgsqlDatabase;
 use App\Models\PgsqlUser;
 use App\Models\User;
@@ -39,16 +41,20 @@ class ProjectUsers
     /** $name gets the project's prefix when it lacks it. */
     public function create(User $user, string $name, string $password): PgsqlUser
     {
-        $name = $user->qualifyPgsqlName($name);
-        $this->refuseUnusableName($user, $name);
-
-        $this->system->pgsql()->users()->createUser($name, $password);
-
         /** @var PgsqlUser */
-        return PgsqlUser::create([
-            'user_id' => $user->id,
-            'user' => $name,
-        ]);
+        return CreateLock::hold($user, 'pgsql_users', function () use ($user, $name, $password): PgsqlUser {
+            ProjectDeleter::assertNotDeleting($user);
+            $name = $user->qualifyPgsqlName($name);
+            $this->refuseUnusableName($user, $name);
+
+            $this->system->pgsql()->users()->createUser($name, $password);
+
+            /** @var PgsqlUser */
+            return PgsqlUser::create([
+                'user_id' => $user->id,
+                'user' => $name,
+            ]);
+        });
     }
 
     public function delete(User $user, PgsqlUser $row): void

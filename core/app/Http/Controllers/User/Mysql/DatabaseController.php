@@ -16,6 +16,7 @@ use App\Jobs\RenameMysqlDatabase;
 use App\Lib\Limits\CreateLock;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\MysqlDatabaseDeletion;
+use App\Lib\Project\ProjectDeleter;
 use App\Lib\Project\ProjectIdle;
 use App\Models\MysqlDatabase;
 use App\Models\Task;
@@ -169,6 +170,7 @@ class DatabaseController extends Controller
         // Counted again under the lock: a create sent alongside this one has added its row by then.
         /** @var MysqlDatabase */
         $db = CreateLock::hold($user, 'mysql_databases', function () use ($user, $dbname): MysqlDatabase {
+            ProjectDeleter::assertNotDeleting($user);
             /** @var ?MysqlDatabase $row */
             $row = $user->mysqlDatabases()->where('database', $dbname)->first();
             if ($row !== null) {

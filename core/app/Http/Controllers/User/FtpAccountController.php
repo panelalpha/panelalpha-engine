@@ -9,6 +9,7 @@ use App\Http\Resources\FtpAccountCollection;
 use App\Http\Resources\FtpAccountResource;
 use App\Lib\Limits\CreateLock;
 use App\Lib\Limits\ResourceLimit;
+use App\Lib\Project\ProjectDeleter;
 use App\Models\FtpAccount;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -119,6 +120,7 @@ class FtpAccountController extends Controller
         // Counted again under the lock: a create sent alongside this one has added its row by then.
         /** @var FtpAccount */
         $ftpAccount = CreateLock::hold($user, 'ftp_accounts', function () use ($user, $ftpUser, $password, $directory, $quota, $realQuota): FtpAccount {
+            ProjectDeleter::assertNotDeleting($user);
             $this->refuseOverLimit($user, $user->ftpAccounts()->count());
             $this->refuseTakenLogin($user, $ftpUser);
 

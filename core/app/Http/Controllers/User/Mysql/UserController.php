@@ -10,6 +10,7 @@ use App\Http\Requests\MysqlUserStoreRequest;
 use App\Http\Resources\MysqlUserCollection;
 use App\Http\Resources\MysqlUserResource;
 use App\Lib\Limits\CreateLock;
+use App\Lib\Project\ProjectDeleter;
 use App\Lib\Project\ProjectIdle;
 use App\Models\MysqlUser;
 use App\Models\User;
@@ -129,6 +130,7 @@ class UserController extends Controller
         // second CREATE USER failed with the server's raw error 1396 instead of this check's answer.
         /** @var MysqlUser */
         $created = CreateLock::hold($user, 'mysql_users', function () use ($user, $dbuser, $params): MysqlUser {
+            ProjectDeleter::assertNotDeleting($user);
             $this->refuseUnusableName($user, $dbuser);
 
             $mysql = app(System::class)->mysql();

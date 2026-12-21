@@ -9,6 +9,7 @@ use App\Http\Resources\PgsqlDatabaseCollection;
 use App\Http\Resources\PgsqlDatabaseResource;
 use App\Http\Resources\TaskResource;
 use App\Lib\Limits\CreateLock;
+use App\Lib\Project\ProjectDeleter;
 use App\Models\PgsqlDatabase;
 use App\Models\User;
 use App\System\Services\Pgsql\DatabasesLimitReached;
@@ -93,7 +94,11 @@ class DatabaseController extends Controller
         $params = $request->validated();
         try {
             // ProjectDatabases::create counts the project's databases; under the lock it counts one sent alongside.
-            $db = CreateLock::hold($user, 'pgsql_databases', fn (): PgsqlDatabase => $this->databases->create($user, $params['name']));
+            $db = CreateLock::hold($user, 'pgsql_databases', function () use ($user, $params): PgsqlDatabase {
+                ProjectDeleter::assertNotDeleting($user);
+
+                return $this->databases->create($user, $params['name']);
+            });
         } catch (DatabasesLimitReached $e) {
             abort(new JsonResponse(['message' => $e->getMessage(), 'error_type' => 'pgsql_databases_limit_reached'], 422));
         }

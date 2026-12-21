@@ -95,10 +95,10 @@ class ProjectBusyException extends \RuntimeException
         return new self("Project '{$project}' is being deleted.", self::WAIT);
     }
 
-    /** A change of the project's SFTP accounts is still writing after the delete waited its turn. */
-    public static function sftpChanging(string $project): self
+    /** A change of the project's $rows (SFTP accounts, MySQL users) is still writing after the delete waited its turn. */
+    public static function changing(string $project, string $rows): self
     {
-        return new self("Project '{$project}' is busy: a change of its SFTP accounts is still running.", self::WAIT);
+        return new self("Project '{$project}' is busy: a change of its {$rows} is still running.", self::WAIT);
     }
 
     /** Another request changed the project's main domain after this one read it. */
