@@ -407,6 +407,21 @@ class ToolPolicyTest extends TestCase
         }
     }
 
+    public function test_a_readonly_token_cannot_download_a_backup_item(): void
+    {
+        $readonly = new ToolPolicy(['toolsets' => 'all', 'permission_mode' => 'readonly']);
+        $class = null;
+        foreach ($this->everyTool() as $candidate) {
+            if ((new $candidate())->name() === 'backup_item_download') {
+                $class = $candidate;
+            }
+        }
+
+        $this->assertNotNull($class);
+        $this->assertSame('secret', $readonly->accessOf($class));
+        $this->assertFalse($readonly->permits($class));
+    }
+
     public function test_a_tool_that_hands_out_a_sign_in_is_a_credential_tool(): void
     {
         $policy = new ToolPolicy(['toolsets' => 'all', 'permission_mode' => 'modify']);
