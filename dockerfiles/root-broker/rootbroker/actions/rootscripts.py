@@ -14,7 +14,7 @@ from .sequence import Command, reads
 
 # RootScripts
 
-REMOVE_STARTING_WITH = r'''rm -f -- "$1"*'''
+REMOVE_STARTING_WITH = r'''rm -f -- "$1" "$1"0 "$1".txt "$1".bak "$1".tmp-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'''
 
 MAKE_HOME_ENTRY = r'''set -eu
 if [ -L "$1" ]; then

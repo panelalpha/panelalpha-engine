@@ -208,6 +208,31 @@ class RunsTest(Scratch):
         self.run_plan(self.plan('scripts.removeStartingWith', ENGINE + '/webserver-config/apache/vhosts/a.com.conf'))
         self.assertEqual(os.listdir(directory), ['b.com.conf'])
 
+    def test_deleting_a_vhost_leaves_another_domains_vhost_whose_name_ends_with_its_extension(self):
+        directory = self.inside(ENGINE + '/webserver-config/apache/vhosts')
+        names = (
+            'evil.test.conf',
+            'evil.test.conf.conf',
+            'evil.test.conf.tmp-aaaaaaaaaaa.conf',
+            'evil.test.conf.tmp-0123456789abcdef',
+            'evil.test.conf0',
+            'evil.test.conf.txt',
+            'evil.test.xml',
+            'evil.test.xml.xml',
+            'evil.test.xml.tmp-0123456789abcdef',
+        )
+        for name in names:
+            open(os.path.join(directory, name), 'w').close()
+
+        for extension in ('conf', 'xml'):
+            result = self.run_plan(self.plan('scripts.removeStartingWith', ENGINE + '/webserver-config/apache/vhosts/evil.test.' + extension))
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.assertEqual(
+            sorted(os.listdir(directory)),
+            ['evil.test.conf.conf', 'evil.test.conf.tmp-aaaaaaaaaaa.conf', 'evil.test.xml.xml'],
+        )
+
 
 @unittest.skipUnless(1000 <= os.getuid() < 65534, 'needs an unprivileged account-like uid to chown to itself')
 class HomeEntryRunTest(unittest.TestCase):

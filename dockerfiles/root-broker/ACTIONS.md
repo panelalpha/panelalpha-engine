@@ -470,7 +470,7 @@ The root steps of core's image pipelines that are not lines. Core asks through `
 | `scripts.isRealDirectory` | `RootScripts::isRealDirectory` | command |  | `bash -c '[ -d "$1" ] && [ ! -L "$1" ]' bash /home/alice/public_html` |
 | `scripts.makeHomeEntry` | `RootScripts::makeHomeEntry` | command |  | `sh -c 'set -eu\nif [ -L "$1" ]; then\n    echo "Refusing to use '"'"'$1'"'"': it is a symlink." >&2\n    exit 3\nfi\n[ -d "$1" ] \|\| mkdir -m "$2" -- "$1"\nchown -h "$ …` |
 | `scripts.publishBuildCache` | `RootScripts::publishBuildCache` | Engine API, the host's daemon |  | `docker run --rm …` as the API makes it: the run's output, the container's exit code and always its removal. |
-| `scripts.removeStartingWith` | `RootScripts::removeStartingWith` | command |  | `sh -c 'rm -f -- "$1"*' sh /opt/panelalpha/shared-hosting/webserver-config/apache/vhosts/a.example.com.conf` |
+| `scripts.removeStartingWith` | `RootScripts::removeStartingWith` | command |  | `sh -c 'rm -f -- "$1" "$1"0 "$1".txt "$1".bak "$1".tmp-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0 …` |
 
 ## `lines` (15)
 
