@@ -18,6 +18,7 @@ use App\Models\ProxyRule;
 use App\Models\Task;
 use App\Models\Tunnel;
 use App\Models\User;
+use App\Rules\DomainName;
 use App\System;
 use App\System\Project\Dind\Networking;
 use App\System\Project\Domain as ProjectDomain;
@@ -434,6 +435,9 @@ final class MainDomainRename
         }
         if (str_starts_with(strtolower($newFqdn), 'www.')) {
             return ['code' => 'invalid_domain', 'message' => "{$requested} still starts with www. once its www. is taken off: send the name without it."];
+        }
+        if (! DomainName::isAliasName($newFqdn)) {
+            return ['code' => 'invalid_domain', 'message' => "{$requested} leaves {$newFqdn} once its www. is taken off, which is not a domain name of at least two labels."];
         }
         if (($loop = self::redirectLoop($domain, $requested, $newFqdn)) !== null) {
             return $loop;

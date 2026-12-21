@@ -69,6 +69,16 @@ class DomainNamesAndRootsHttpTest extends TestCase
         $this->assertSame(['shop.test'], Domain::query()->pluck('domain')->all());
     }
 
+    /** `www.intranet` became `intranet`, which served every request for that bare name from this project. */
+    public function test_a_name_that_leaves_a_single_label_once_www_is_taken_off_is_refused(): void
+    {
+        $this->postJson('/api/projects/alice/domains', ['domain' => 'www.intranet', 'type' => 'addon'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.domain.0', 'Invalid domain name.');
+
+        $this->assertSame(['shop.test'], Domain::query()->pluck('domain')->all());
+    }
+
     /**
      * A main domain rename claims its new name on the project before it saves the domain row: a create of that name in
      * another project meanwhile went through, and two projects served one name.

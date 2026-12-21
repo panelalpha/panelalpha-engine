@@ -124,13 +124,14 @@ final class NewDomain
      * The first problem with the names, as [kind, name], or null. Checked in
      * the order both callers always used: the domain, then each alias. The name is stored without its one `www.`,
      * which becomes an alias; a second one would leave the name under it unserved and yet refused to every other project.
+     * What is left must still have two labels, as an alias must: `www.intranet` would serve every request for `intranet`.
      *
      * @param  array<mixed>  $aliases
      * @return ?array{0: string, 1: mixed}
      */
     public static function nameProblem(string $domain, array $aliases): ?array
     {
-        if (! DomainName::isHostname($domain)) {
+        if (! DomainName::isAliasName($domain)) {
             return [self::INVALID_DOMAIN, $domain];
         }
         if (str_starts_with(strtolower($domain), 'www.')) {

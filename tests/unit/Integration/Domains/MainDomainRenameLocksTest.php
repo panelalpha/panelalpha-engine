@@ -148,6 +148,19 @@ class MainDomainRenameLocksTest extends TestCase
         $this->assertSame('invalid_domain', MainDomainRename::refusal($alice, 'www.www.dbl.example.test')['code'] ?? null);
     }
 
+    /** `www.intranet` became `intranet`, which served every request for that bare name from this project. */
+    public function test_a_rename_that_leaves_a_single_label_once_www_is_taken_off_is_refused(): void
+    {
+        $alice = $this->makeUser('alice', ['template' => 'wordpress'], 'old.example.test');
+        $this->makeMainDomain($alice, 'old.example.test');
+
+        $this->assertSame(
+            ['code' => 'invalid_domain', 'message' => 'www.intranet leaves intranet once its www. is taken off, which is not a domain name of at least two labels.'],
+            MainDomainRename::refusal($alice, 'www.intranet')
+        );
+        $this->assertNull(MainDomainRename::refusal($alice, 'www.intranet.example.test'));
+    }
+
     /** Apache's configtest output, with container paths and other sites' files, went into the 422. */
     public function test_a_rename_the_webserver_refuses_answers_without_the_webservers_output(): void
     {
