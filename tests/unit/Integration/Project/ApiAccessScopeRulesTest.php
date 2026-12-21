@@ -85,6 +85,14 @@ class ApiAccessScopeRulesTest extends TestCase
         $this->assertSame(['api', 'project', 'project:alice', 'project:bob'], $this->abilities($entry));
     }
 
+    public function test_a_mixed_case_name_is_stored_and_reached_as_the_canonical_project(): void
+    {
+        $entry = $this->access()->allow($this->user('alice'), ['BOB'], false);
+
+        $this->assertSame(['bob'], $entry['scope']);
+        $this->assertContains('project:bob', $this->abilities($entry));
+    }
+
     public function test_the_same_names_spelled_otherwise_are_the_same_allowance_but_self_is_not_its_own_name(): void
     {
         $access = $this->access();

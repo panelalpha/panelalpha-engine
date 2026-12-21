@@ -37,10 +37,17 @@ final class ApiAccessScope
             return $scope;
         }
 
-        $names = array_values(array_unique(array_map('strval', $scope)));
+        $names = array_values(array_unique(array_map(self::spelling(...), $scope)));
         sort($names);
 
         return $names;
+    }
+
+    private static function spelling(mixed $name): string
+    {
+        $name = (string) $name;
+
+        return (string) (User::findByUsername($name)->username ?? $name);
     }
 
     /**
@@ -103,14 +110,15 @@ final class ApiAccessScope
     {
         $names = [];
         foreach ($scope as $name) {
-            if (! is_string($name) || ! User::existsByUsername($name)) {
+            $project = is_string($name) ? User::findByUsername($name) : null;
+            if (! $project instanceof User) {
                 throw ProblemException::one(
                     'scope',
                     ApiAccess::PROJECT_UNKNOWN,
                     sprintf("'%s' is not a project on this engine.", is_string($name) ? $name : gettype($name))
                 );
             }
-            $names[] = $name;
+            $names[] = (string) $project->username;
         }
 
         return array_values(array_unique($names));

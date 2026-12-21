@@ -48,7 +48,10 @@ class DeletedProjectCleanup
     {
         foreach ($this->tokensScopedTo($username) as $token) {
             $abilities = TokenAbilities::of($token);
-            $remaining = array_values(array_diff($abilities->projects() ?? [], [$username]));
+            $remaining = array_values(array_filter(
+                $abilities->projects() ?? [],
+                static fn (string $name): bool => mb_strtolower($name) !== mb_strtolower($username)
+            ));
             $token->forceFill(['abilities' => $abilities->withProjects($remaining)])->save();
         }
     }
@@ -63,7 +66,7 @@ class DeletedProjectCleanup
     {
         return PersonalAccessToken::query()
             ->get()
-            ->filter(static fn (PersonalAccessToken $token): bool => in_array($username, TokenAbilities::of($token)->projects() ?? [], true))
+            ->filter(static fn (PersonalAccessToken $token): bool => TokenAbilities::scopeNames(TokenAbilities::of($token)->projects() ?? [], $username))
             ->values()
             ->all();
     }

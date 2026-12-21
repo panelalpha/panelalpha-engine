@@ -68,6 +68,18 @@ class ProjectFieldsTest extends TestCase
         }
     }
 
+    public function test_a_backup_source_names_the_project_it_restores_from(): void
+    {
+        $source = ['source' => ['type' => 'backup', 'container' => 1, 'project' => 'bob', 'backup' => 1]];
+
+        foreach ([['/api/projects/alice/source', 'PUT', 'PUT /projects/{username}/source'], ['/api/projects', 'POST', 'POST /projects']] as [$uri, $verb, $operation]) {
+            $request = Request::create($uri, $verb, $source);
+
+            $this->assertSame(['bob'], ProjectFields::copiedFrom($request, $operation), $operation);
+            $this->assertSame(['bob'], ProjectFields::referencedIn($request, $operation), $operation);
+        }
+    }
+
     /** The project read from is not one the request acts on, so the protected-project check never sees it. */
     public function test_the_project_copied_from_is_not_a_named_project(): void
     {

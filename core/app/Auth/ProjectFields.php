@@ -81,9 +81,10 @@ class ProjectFields
     }
 
     /**
-     * The projects one request copies from: `source.from` of a `project`
-     * source on an operation that takes one, read before the body is checked
-     * so a misspelt type names nothing and is refused later by validation.
+     * The projects one request reads from: `source.from` of a `project` source
+     * and `source.project` of a `backup` source on an operation that takes one,
+     * read before the body is checked so a misspelt type names nothing and is
+     * refused later by validation.
      *
      * @return list<string>
      */
@@ -94,13 +95,22 @@ class ProjectFields
         }
 
         $source = $request->input('source');
-        if (! is_array($source) || ($source['type'] ?? null) !== CreateShape::SOURCE_PROJECT) {
+        if (! is_array($source)) {
             return [];
         }
 
-        $from = $source['from'] ?? null;
+        $field = match ($source['type'] ?? null) {
+            CreateShape::SOURCE_PROJECT => 'from',
+            CreateShape::SOURCE_BACKUP => 'project',
+            default => null,
+        };
+        if ($field === null) {
+            return [];
+        }
 
-        return is_string($from) && $from !== '' ? [$from] : [];
+        $name = $source[$field] ?? null;
+
+        return is_string($name) && $name !== '' ? [$name] : [];
     }
 
     /**

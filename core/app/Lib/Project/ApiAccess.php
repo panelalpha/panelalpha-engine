@@ -631,7 +631,7 @@ class ApiAccess
         return array_values(array_filter(
             $scope,
             static fn (mixed $name): bool => is_string($name)
-                && ($reached === null || in_array($name, $reached, true))
+                && ($reached === null || TokenAbilities::scopeNames($reached, $name))
                 && User::existsByUsername($name)
         ));
     }
@@ -643,8 +643,16 @@ class ApiAccess
     private static function withoutScopedProject(array $entry, string $project): array
     {
         $scope = $entry['scope'] ?? null;
-        if (is_array($scope) && in_array($project, $scope, true)) {
-            $entry['scope'] = array_values(array_diff($scope, [$project]));
+        if (! is_array($scope)) {
+            return $entry;
+        }
+
+        $kept = array_values(array_filter(
+            $scope,
+            static fn (mixed $name): bool => ! is_string($name) || mb_strtolower($name) !== mb_strtolower($project)
+        ));
+        if ($kept !== $scope) {
+            $entry['scope'] = $kept;
         }
 
         return $entry;
