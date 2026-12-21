@@ -6,6 +6,7 @@ use App\Auth\ApiSurface;
 use App\Auth\ProjectFields;
 use App\Auth\RequestToken;
 use App\Http\Responses\Refusal;
+use App\Lib\Domains\HttpsPorts;
 use App\Lib\Project\WorkloadChange;
 use App\Models\Domain;
 use App\Models\User;
@@ -23,7 +24,8 @@ use Illuminate\Http\Request;
  *
  * Only a token is refused. The operator's own `pae` commands dispatch routes
  * in-process with no token, and a deploy hook delivery carries none either, so
- * neither reaches this middleware.
+ * neither reaches this middleware. A token may therefore not make or rotate a
+ * deploy hook either: the secret it gets back would sign a delivery itself.
  */
 class EnsureProjectNotProtected
 {
@@ -61,7 +63,10 @@ class EnsureProjectNotProtected
         'PUT /projects/{username}/env-vars',
         'POST /projects/{username}/containers/action',
         'POST /projects/{username}/containers/{service}/action',
+        'PUT /projects/{username}/domains/{domain}',
         'DELETE /projects/{username}/domains/{domain}',
+        'POST /projects/{username}/git/deploy-hook',
+        'POST /projects/{username}/git/deploy-hook/rotate',
         'POST /projects/{username}/push',
         'POST /projects/{username}/backups/{id}/restore',
         'PUT /projects/{username}/settings/{key}',
@@ -131,6 +136,7 @@ class EnsureProjectNotProtected
             'PUT /projects/{username}/env-vars' => $request->input('apply', 'recreate') !== 'none',
             'PUT /projects/{username}' => $request->filled('domain') || $request->filled(WorkloadChange::FIELD),
             'PUT /projects/{username}/settings/{key}' => Settings::normalizeKey((string) $request->route('key')) === Settings::KEY_WORKLOAD,
+            'PUT /projects/{username}/domains/{domain}' => $this->movesTheAppAddress($request),
             'DELETE /projects/{username}/domains/{domain}' => $this->deletesMainDomain($request),
             default => true,
         };
@@ -164,6 +170,25 @@ class EnsureProjectNotProtected
      * domain of it is not something the setting guards.
      */
     private function deletesMainDomain(Request $request): bool
+    {
+        return $this->isMainDomain($request);
+    }
+
+    /**
+     * Making a domain the main one, or changing the main domain's HTTPS ports, moves the address the app is built
+     * for, which redeploys it.
+     */
+    private function movesTheAppAddress(Request $request): bool
+    {
+        if ($request->boolean('main')) {
+            return true;
+        }
+        $portsAsked = $request->has(HttpsPorts::PORTS_KEY) || $request->has(HttpsPorts::MAIN_KEY);
+
+        return $portsAsked && $this->isMainDomain($request);
+    }
+
+    private function isMainDomain(Request $request): bool
     {
         $domain = Domain::findByName((string) $request->route('domain'));
 

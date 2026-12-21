@@ -63,6 +63,10 @@ class EnsureProjectNotProtectedTest extends TestCase
             'stop a service' => ['POST', 'api/projects/{username}/containers/{service}/action', ['username' => 'alice', 'service' => 'web'], ['action' => 'stop']],
             'restart a service' => ['POST', 'api/projects/{username}/containers/{service}/action', ['username' => 'alice', 'service' => 'web'], ['action' => 'restart']],
             'delete the main domain' => ['DELETE', 'api/projects/{username}/domains/{domain}', ['username' => 'alice', 'domain' => 'alice.example.test'], []],
+            'make an addon domain the main one' => ['PUT', 'api/projects/{username}/domains/{domain}', ['username' => 'alice', 'domain' => 'addon.alice.example.test'], ['main' => '1']],
+            'change the main domain\'s HTTPS port' => ['PUT', 'api/projects/{username}/domains/{domain}', ['username' => 'alice', 'domain' => 'alice.example.test'], ['https_port' => '8443']],
+            'make a deploy hook' => ['POST', 'api/projects/{username}/git/deploy-hook', ['username' => 'alice'], []],
+            'rotate the deploy hook secret' => ['POST', 'api/projects/{username}/git/deploy-hook/rotate', ['username' => 'alice'], []],
             'restore a backup' => ['POST', 'api/projects/{username}/backups/{id}/restore', ['username' => 'alice', 'id' => '7'], ['confirm' => 'true']],
             'push onto a protected target' => ['POST', 'api/projects/{username}/push', ['username' => 'bob'], ['target' => 'alice']],
         ];
@@ -216,6 +220,16 @@ class EnsureProjectNotProtectedTest extends TestCase
             'DELETE',
             'api/projects/{username}/domains/{domain}',
             ['username' => 'alice', 'domain' => 'addon.alice.example.test']
+        )));
+    }
+
+    public function test_an_addon_domain_port_change_is_allowed(): void
+    {
+        $this->assertSame(200, $this->statusOf($this->request(
+            'PUT',
+            'api/projects/{username}/domains/{domain}',
+            ['username' => 'alice', 'domain' => 'addon.alice.example.test'],
+            ['https_port' => '8443']
         )));
     }
 
