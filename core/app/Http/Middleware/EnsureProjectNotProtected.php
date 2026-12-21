@@ -61,6 +61,11 @@ class EnsureProjectNotProtected
         'POST /projects/{username}/git/push',
         'PUT /projects/{username}/git/change-branch',
         'POST /projects/{username}/git/revert',
+        'POST /projects/{username}/git/connect',
+        'POST /projects/{username}/git/disconnect',
+        'PUT /projects/{username}/git/update-credentials',
+        'POST /projects/{username}/git/deploy-key',
+        'DELETE /projects/{username}/git/deploy-key',
         'PUT /projects/{username}/env-vars',
         'POST /projects/{username}/containers/action',
         'POST /projects/{username}/containers/{service}/action',
@@ -68,6 +73,7 @@ class EnsureProjectNotProtected
         'DELETE /projects/{username}/domains/{domain}',
         'POST /projects/{username}/git/deploy-hook',
         'POST /projects/{username}/git/deploy-hook/rotate',
+        'DELETE /projects/{username}/git/deploy-hook',
         'POST /projects/{username}/push',
         'POST /projects/{username}/backups/{id}/restore',
         'PUT /projects/{username}/settings/{key}',
@@ -177,16 +183,16 @@ class EnsureProjectNotProtected
 
     /**
      * Making another domain the main one, or changing the main domain's HTTPS ports, moves the address the app is
-     * built for, which redeploys it. Sending back what is already there moves nothing.
+     * built for, which redeploys it. Sending back what is already there moves nothing, `main` included.
      */
     private function movesTheAppAddress(Request $request): bool
     {
         $domain = $this->ownMainDomain($request);
-        if ($request->boolean('main')) {
-            return $domain === null;
+        if ($domain === null) {
+            return $request->boolean('main');
         }
 
-        return $domain !== null && $this->changesPorts($request, $domain);
+        return $this->changesPorts($request, $domain);
     }
 
     private function changesPorts(Request $request, Domain $domain): bool
@@ -209,9 +215,10 @@ class EnsureProjectNotProtected
         return $this->ownMainDomain($request) !== null;
     }
 
+    /** The route's domain as the domain controllers look it up: a trailing dot names the same domain. */
     private function ownMainDomain(Request $request): ?Domain
     {
-        $domain = Domain::findByName((string) $request->route('domain'));
+        $domain = Domain::findByName(rtrim(strtolower((string) $request->route('domain')), '.'));
 
         return $domain !== null
             && $domain->type === 'main'
