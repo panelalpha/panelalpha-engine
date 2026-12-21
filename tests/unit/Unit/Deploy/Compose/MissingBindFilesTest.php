@@ -171,6 +171,41 @@ class MissingBindFilesTest extends TestCase
         $this->assertSame([['source' => 'nginx/app.conf', 'target' => '/etc/nginx/conf.d/default.conf']], $missing);
     }
 
+    /**
+     * `./packages/web/.db:/var/lib/postgresql/data` (github.com/mikearnaldi/accountability) was refused on 2.5.3 with
+     * "Add `packages/web/.db` to the project": `.db` is a hidden directory name, not a `db` extension, and Compose
+     * creating it is the database's data directory. `/root/.ssh` and `/app/.next` are directories the same way.
+     */
+    public function test_a_bare_hidden_name_is_not_a_file(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'postgres' => ['volumes' => ['./packages/web/.db:/var/lib/postgresql/data']],
+            'app' => ['volumes' => ['./ssh:/root/.ssh:ro', './.next:/app/.next', ['type' => 'bind', 'source' => './.cache', 'target' => '/home/node/.cache']]],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([], $missing);
+    }
+
+    /** A well-known dotfile, a hidden name with an extension, or an extension on the other side is still a file. */
+    public function test_a_dotfile_or_a_hidden_name_with_an_extension_is_still_a_file(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'app' => ['volumes' => [
+                './.env:/app/.env:ro',
+                './nginx/.htpasswd:/etc/nginx/htpasswd:ro',
+                './.env.local:/app/env',
+                './.db:/app/data/app.sqlite',
+            ]],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([
+            ['source' => '.db', 'target' => '/app/data/app.sqlite'],
+            ['source' => '.env', 'target' => '/app/.env'],
+            ['source' => '.env.local', 'target' => '/app/env'],
+            ['source' => 'nginx/.htpasswd', 'target' => '/etc/nginx/htpasswd'],
+        ], $missing);
+    }
+
     public function test_a_directory_target_keeps_its_trailing_slash_and_is_not_a_file(): void
     {
         $missing = MissingBindFiles::of($this->compose([

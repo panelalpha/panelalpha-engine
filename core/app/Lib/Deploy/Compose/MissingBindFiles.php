@@ -16,6 +16,9 @@ final class MissingBindFiles
 {
     private const FILE_NAME = '/\.(?:json|env|conf|cfg|ya?ml|toml|ini|xml|php|js|py|properties)$|^caddyfile$/i';
 
+    /** Hidden names that are files by convention, whatever the other side of the bind is called. */
+    private const DOTFILES = ['.env', '.htpasswd', '.htaccess', '.npmrc', '.yarnrc', '.pgpass', '.netrc', '.gitconfig'];
+
     /** How a repository names the example of `<stem>.<ext>`, `%s` the stem and `%e` the extension. */
     private const EXAMPLE_NAMES = [
         '%s.%e.example', '%s.%e.sample', '%s.%e.dist', '%s.%e.template', '%s.%e.default',
@@ -234,11 +237,36 @@ final class MissingBindFiles
         if (self::isEngineArtifact($relative)) {
             return null;
         }
-        if (! ComposeFileInspector::mountsSingleFile(self::unlessDirectoryName($source), self::unlessDirectoryName($target))) {
+        if (! ComposeFileInspector::mountsSingleFile(self::asFileName($source), self::asFileName($target))) {
             return null;
         }
 
         return [$relative, $target];
+    }
+
+    /**
+     * The path as far as its name says it is a file, else an empty string: a `.d` name ({@see unlessDirectoryName()})
+     * and a bare hidden name ({@see unlessHiddenName()}) say nothing.
+     */
+    private static function asFileName(string $path): string
+    {
+        return self::unlessHiddenName(self::unlessDirectoryName($path));
+    }
+
+    /**
+     * `.db`, `.data`, `.ssh`, `.next`, `.cache`: a name that is only a dot and a word is a hidden name, not a stem
+     * with an extension, and is as often a directory (`./packages/web/.db:/var/lib/postgresql/data`,
+     * github.com/mikearnaldi/accountability) as a file, so it says nothing about a file on that side of the bind
+     * (empty string). The well-known dotfiles stay files, and `.env.local` or `.my.cnf` keep their extension.
+     */
+    private static function unlessHiddenName(string $path): string
+    {
+        $base = basename(rtrim($path, '/'));
+        if (preg_match('/^\.[^.]+$/', $base) !== 1 || in_array(strtolower($base), self::DOTFILES, true)) {
+            return $path;
+        }
+
+        return '';
     }
 
     /**
