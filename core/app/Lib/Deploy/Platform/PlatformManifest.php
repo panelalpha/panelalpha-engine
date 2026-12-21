@@ -741,8 +741,31 @@ final class PlatformManifest
             $this->extra,
             $this->identity()
         );
+        if (! self::namesAFileIn($context, $decision['compose_path'] ?? null)) {
+            $decision['compose_path'] = $probeData['compose_path'] ?? null;
+        }
 
         return PlatformValues::apply($this, $context, $decision);
+    }
+
+    /**
+     * A compose file is read from the project being deployed and nowhere else: a manifest's `extra` naming another
+     * path, such as another account's run file, is not taken.
+     */
+    private static function namesAFileIn(ProjectContext $context, mixed $path): bool
+    {
+        if ($path === null) {
+            return true;
+        }
+        if (! is_string($path) || $path === '' || str_contains($path, "\0")) {
+            return false;
+        }
+        $root = rtrim($context->projectDir, '/').'/';
+        $segments = explode('/', $path);
+
+        return str_starts_with($path, $root)
+            && ! in_array('..', $segments, true)
+            && ! in_array('.', $segments, true);
     }
 
     /**
