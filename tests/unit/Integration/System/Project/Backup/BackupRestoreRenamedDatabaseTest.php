@@ -10,6 +10,7 @@ use App\System;
 use App\System\Filesystem;
 use App\System\Project;
 use App\System\Project\PhpHosting\WordPress\SiteDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
@@ -186,11 +187,63 @@ class BackupRestoreRenamedDatabaseTest extends TestCase
         $this->assertContains('restoreDatabase:alice_app', $restore->calls);
     }
 
+    /** DB_NAME is the project's own to write, so it never picks a database another project has. */
+    public function test_a_site_naming_another_projects_database_does_not_restore_into_it(): void
+    {
+        $this->dbNameReads = ['bob_wp'];
+
+        $restore = $this->restore(['files' => false, 'volumes' => [], 'databases' => ['alice_app']], [], othersRows: ['bob_wp']);
+
+        $this->assertNotContains('restoreDatabase:bob_wp', $restore->calls, 'the dump went over another project\'s database');
+        $this->assertContains('restoreDatabase:alice_app', $restore->calls);
+        $this->assertSame([], $this->rowsOf('alice', 'bob_wp'), 'the other project\'s database was recorded as this one\'s');
+    }
+
+    /** @return list<array{0: string, 1: ?string}> */
+    public static function databasesNotTheProjects(): array
+    {
+        return [
+            'another project\'s' => ['bob_wp', null],
+            'the server\'s own' => ['mysql', null],
+            'outside its prefix' => ['carol_shop', 'alice_'],
+        ];
+    }
+
+    #[DataProvider('databasesNotTheProjects')]
+    public function test_a_restore_does_not_take_a_database_that_is_not_the_projects(string $database, ?string $prefix): void
+    {
+        $restore = $this->restore(
+            ['files' => false, 'volumes' => [], 'databases' => [$database]],
+            [],
+            [$database],
+            "CREATE TABLE `invoices` (\n",
+            othersRows: ['bob_wp'],
+            prefix: $prefix,
+        );
+
+        $record = $restore->model()->fresh();
+        $this->assertSame('failed', $record->restoreStatus());
+        $this->assertStringContainsString("The database {$database} is not one of this project's", (string) $record->error);
+        $this->assertNotContains('restoreDatabase:'.$database, $restore->calls);
+        $this->assertSame([], $this->rowsOf('alice', $database));
+    }
+
+    /** @return list<string> */
+    private function rowsOf(string $username, string $database): array
+    {
+        return MysqlDatabase::query()
+            ->where('database', $database)
+            ->whereIn('user_id', User::query()->where('username', $username)->pluck('id'))
+            ->pluck('database')
+            ->all();
+    }
+
     /**
      * @param  array<string, mixed>  $only
      * @param  list<string>  $rows  the MySQL databases the project has when it is restored
      * @param  list<string>  $backedUp  the MySQL databases in the backup
      * @param  array<string, list<string>>  $renamedFrom  database rows made for the project, each with the names it had
+     * @param  list<string>  $othersRows  the MySQL databases another project has
      */
     private function restore(
         array $only,
@@ -199,8 +252,17 @@ class BackupRestoreRenamedDatabaseTest extends TestCase
         string $dump = "-- dump\nCREATE TABLE `wp_options` (\n",
         array $renamedFrom = [],
         ?int $databaseLimit = null,
+        array $othersRows = [],
+        ?string $prefix = null,
     ): BackupDouble {
-        $user = $this->makeUser('alice', ['template' => 'default', 'UID' => 1001, 'GID' => 1002], 'alice.test');
+        $details = ['template' => 'default', 'UID' => 1001, 'GID' => 1002];
+        $user = $this->makeUser('alice', $prefix === null ? $details : [...$details, 'mysql_prefix' => $prefix], 'alice.test');
+        if ($othersRows !== []) {
+            $bob = $this->makeUser('bob', ['template' => 'default', 'UID' => 1003, 'GID' => 1004], 'bob.test');
+            foreach ($othersRows as $database) {
+                MysqlDatabase::query()->create(['user_id' => $bob->id, 'database' => $database]);
+            }
+        }
         if ($databaseLimit !== null) {
             $user->setMysqlDatabasesLimit($databaseLimit);
             $user->save();

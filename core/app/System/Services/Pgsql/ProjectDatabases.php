@@ -20,7 +20,7 @@ use App\System\Projects;
 class ProjectDatabases
 {
     /** @var list<string> */
-    private const RESERVED_NAMES = ['postgres', 'template0', 'template1'];
+    public const RESERVED_NAMES = ['postgres', 'template0', 'template1'];
 
     public function __construct(
         private readonly System $system,

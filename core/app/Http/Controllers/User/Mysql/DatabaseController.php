@@ -25,6 +25,7 @@ use App\System;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Projects;
+use App\System\Services\Mysql;
 use App\System\Services\Mysql\DatabaseExporter;
 use App\System\Services\Mysql\DatabaseImporter;
 use Illuminate\Http\JsonResponse;
@@ -39,8 +40,6 @@ class DatabaseController extends Controller
     private const MAX_NAME_LENGTH = 64;
 
     /** @var list<string> */
-    private const RESERVED_NAMES = ['information_schema', 'mysql', 'performance_schema', 'sys'];
-
     /** MySQL's ER_DB_CREATE_EXISTS. */
     private const DATABASE_EXISTS = 1007;
 
@@ -149,7 +148,7 @@ class DatabaseController extends Controller
         }
 
         // Check for reserved MySQL database names
-        if (in_array(strtolower($dbname), self::RESERVED_NAMES)) {
+        if (in_array(strtolower($dbname), Mysql::RESERVED_DATABASES)) {
             throw ValidationException::withMessages([
                 'name' => 'This database name is reserved by MySQL and cannot be used.',
             ]);
@@ -479,7 +478,7 @@ class DatabaseController extends Controller
      */
     private function refuseUnusableName(User $user, MysqlDatabase $db, string $name): void
     {
-        if (in_array(strtolower($name), self::RESERVED_NAMES, true)) {
+        if (in_array(strtolower($name), Mysql::RESERVED_DATABASES, true)) {
             throw ProblemException::one('name', 'reserved_name', 'This database name is reserved by MySQL and cannot be used.');
         }
 

@@ -80,6 +80,7 @@ class ProjectPgsqlDatabases implements DumpedDatabases
         }
 
         $model = $this->project->model();
+        RestoredDatabaseOwner::refuseUnlessTheProjects($model, $name, PgsqlDatabase::class, Pgsql\ProjectDatabases::RESERVED_NAMES);
         Log::warning('Restoring a PostgreSQL database whose row no longer exists', [
             'username' => $this->project->username(),
             'database' => $name,

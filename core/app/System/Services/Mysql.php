@@ -20,6 +20,9 @@ use RuntimeException;
 
 class Mysql
 {
+    /** The server's own databases, which no project may name. */
+    public const RESERVED_DATABASES = ['information_schema', 'mysql', 'performance_schema', 'sys'];
+
     /**
      * Below the job's own budget, so a long dump/restore fails through this
      * timeout and cleans up before the job's alarm SIGKILLs the worker.

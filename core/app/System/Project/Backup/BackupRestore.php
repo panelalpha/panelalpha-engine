@@ -355,13 +355,15 @@ final class BackupRestore
     /**
      * The database a backup's only MySQL database is restored into in place: the site's database under its current
      * name when the one in the backup was renamed since (no row of the project has the old name any more, the site
-     * runs on another, and the dump is a WordPress one). Any other database keeps its name: a dump of one the project
-     * deleted never lands on the site's.
+     * runs on another of the project's own, and the dump is a WordPress one). Any other database keeps its name: a dump
+     * of one the project deleted never lands on the site's, and `DB_NAME`, which the project writes, never picks another
+     * project's.
      */
     private function renamedSiteDatabase(string $name, string $sqlGzPath): string
     {
         $site = $this->siteDatabase;
         if ($this->copy !== null || $site === null || $site === $name || $this->content->databases->hasRow($name)
+            || ! $this->content->databases->hasRow($site)
             || $this->mysqlDatabasesInBackup() !== 1 || ! (new WordPressDump($sqlGzPath))->isOne()) {
             return $name;
         }

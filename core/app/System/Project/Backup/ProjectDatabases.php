@@ -6,6 +6,7 @@ use App\Lib\Limits\ResourceLimit;
 use App\Models\MysqlDatabase;
 use App\Support\JobDeadline;
 use App\System\Project as UserProject;
+use App\System\Services\Mysql;
 use App\System\Services\Mysql\ImportAccount;
 use Illuminate\Support\Facades\Log;
 
@@ -85,6 +86,7 @@ class ProjectDatabases implements DumpedDatabases
         }
 
         $model = $this->project->model();
+        RestoredDatabaseOwner::refuseUnlessTheProjects($model, $name, MysqlDatabase::class, Mysql::RESERVED_DATABASES);
         Log::warning('Restoring a database whose row no longer exists', [
             'username' => $this->project->username(),
             'database' => $name,
