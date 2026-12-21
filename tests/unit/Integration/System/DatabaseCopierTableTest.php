@@ -59,10 +59,10 @@ class DatabaseCopierTableTest extends TestCase
     {
         $record = $this->recorder();
 
-        $this->copier($record)->dropTable('bob_wp', 'wp_$posts');
+        $this->copier($record)->dropTable($this->userWithDatabase('bob', 'bob_wp'), 'bob_wp', 'wp_$posts');
 
         $this->assertStringEndsWith(
-            "compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting bob_wp 'wp_\$posts'",
+            "compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting bob_wp 'wp_\$posts' bob_wp",
             $record->scripts[0],
         );
     }
@@ -178,10 +178,10 @@ class DatabaseCopierTableTest extends TestCase
             [['database' => 'bob_wp', 'table' => 'wp_posts']],
         );
 
-        $this->copier($record)->restoreTables($replacement);
+        $this->copier($record)->restoreTables($this->userWithDatabase('bob', 'bob_wp'), $replacement);
 
         $this->assertCount(1, $record->scripts);
-        $this->assertStringEndsWith('compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting bob_wp wp_posts',
+        $this->assertStringEndsWith('compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting bob_wp wp_posts bob_wp',
             $record->scripts[0]);
         $this->assertSame(['bob_wp'], $record->deleted);
     }
@@ -279,7 +279,7 @@ class DatabaseCopierTableTest extends TestCase
         $target = $this->userWithDatabase('bob', 'bob_wp');
         $replacement = new TableReplacement(new DatabaseCopyResult(), AccountMap::map('alice_', 'bob_', [], []), [], ['bob_wp'], []);
 
-        $this->copier($this->recorder(existing: ['bob_wp']))->restoreTables($replacement);
+        $this->copier($this->recorder(existing: ['bob_wp']))->restoreTables($target, $replacement);
 
         $this->assertFalse(MysqlDatabase::query()->where('database', 'bob_wp')->exists());
         $this->assertSame([], $target->mysqlDatabases()->pluck('database')->all());
@@ -375,7 +375,7 @@ class DatabaseCopierTableTest extends TestCase
                 $this->record->dumps[] = [$name, $table, $dest];
             }
 
-            public function restoreFromGzip(string $name, string $sqlGzPath): void
+            public function restoreFromGzip(User $owner, string $name, string $sqlGzPath): void
             {
                 $this->record->restores[] = [$name, $sqlGzPath];
             }
@@ -385,9 +385,9 @@ class DatabaseCopierTableTest extends TestCase
                 $this->recordScript(SitesDbRequest::copy($from, $to, $table, $account), $failurePrefix);
             }
 
-            public function dropTableInSitesDb(string $database, string $table): void
+            public function dropTableInSitesDb(User $owner, string $database, string $table): void
             {
-                $this->recordScript(SitesDbRequest::drop($database, $table), 'table drop failed');
+                $this->recordScript(SitesDbRequest::drop($database, $table, new ImportAccount($database)), 'table drop failed');
             }
 
             private function recordScript(string $script, string $failurePrefix): void

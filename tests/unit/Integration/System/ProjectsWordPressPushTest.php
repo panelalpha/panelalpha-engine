@@ -552,7 +552,7 @@ class ProjectsWordPressPushTest extends TestCase
                         ($this->hook)(['copyInSitesDb', $from, $to, (string) $table]);
                     }
 
-                    public function dropTableInSitesDb(string $database, string $table): void {}
+                    public function dropTableInSitesDb(User $owner, string $database, string $table): void {}
 
                     public function tables(): Tables
                     {

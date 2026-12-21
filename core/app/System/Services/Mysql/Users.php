@@ -48,6 +48,20 @@ class Users
     }
 
     /**
+     * Whether sites-db can give $name a sign-in of its own for a load: it exists, is not locked, and signs in first with
+     * mysql_native_password. A suspended project's accounts are locked.
+     */
+    public function canLoadAs(string $name): bool
+    {
+        $conn = new Connection($this->pdo);
+        $query = "SELECT JSON_VALUE(Priv, '$.plugin') AS plugin, JSON_VALUE(Priv, '$.account_locked') AS locked "
+            .'FROM mysql.global_priv WHERE User = ? AND Host = ?';
+        $row = $conn->selectOne($query, [$name, $this->host]);
+
+        return is_object($row) && ($row->plugin ?? null) === 'mysql_native_password' && ($row->locked ?? null) !== 'true';
+    }
+
+    /**
      * How $name signs in: its authentication plugin and the hash that plugin keeps (null when it keeps none, as
      * unix_socket does), or null when the user does not exist. The hash is enough to make the same login again
      * without knowing the password behind it.

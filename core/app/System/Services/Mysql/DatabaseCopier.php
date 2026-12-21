@@ -202,7 +202,7 @@ class DatabaseCopier
         $grants = $this->targetGrants($target, $database);
         $this->mysql->databases()->deleteDatabase($database);
         $this->mysql->databases()->createDatabase($database);
-        $this->mysql->restoreFromGzip($database, $rollback);
+        $this->mysql->restoreFromGzip($target, $database, $rollback);
         $this->reapplyGrants($grants, $database);
     }
 
@@ -253,12 +253,13 @@ class DatabaseCopier
         $this->mysql->copyInSitesDb($from, $to, $table, $account, 'table copy failed');
     }
 
-    public function dropTable(string $database, string $table): void
+    /** Dropped as one of $owner's accounts limited to $database, as a load into it runs. */
+    public function dropTable(User $owner, string $database, string $table): void
     {
         Mysql::assertDatabaseName($database);
         Mysql::assertTableName($table);
 
-        $this->mysql->dropTableInSitesDb($database, $table);
+        $this->mysql->dropTableInSitesDb($owner, $database, $table);
     }
 
     public static function tableRollbackPath(string $rollbackDir, string $database, string $table): string
@@ -303,7 +304,7 @@ class DatabaseCopier
                 $createdTables,
             );
         } catch (\Throwable $e) {
-            throw $this->rolledBack($e, $userMap, $rollbacks, $createdDatabases, $createdTables);
+            throw $this->rolledBack($e, $target, $userMap, $rollbacks, $createdDatabases, $createdTables);
         }
 
         return new TableReplacement($result, $userMap, $rollbacks, $createdDatabases, $createdTables);
@@ -319,12 +320,13 @@ class DatabaseCopier
      */
     private function rolledBack(
         \Throwable $e,
+        User $target,
         AccountMap $userMap,
         array $rollbacks,
         array $createdDatabases,
         array $createdTables,
     ): \Throwable {
-        $failures = $this->restoreTables(new TableReplacement(
+        $failures = $this->restoreTables($target, new TableReplacement(
             new DatabaseCopyResult,
             $userMap,
             $rollbacks,
@@ -391,16 +393,17 @@ class DatabaseCopier
     }
 
     /**
-     * A failure in a later stage of the push restores the whole selection through here.
+     * A failure in a later stage of the push restores the whole selection through here, each step as one of $target's
+     * accounts limited to the database it undoes.
      *
      * @return list<string> every step that could not be undone
      */
-    public function restoreTables(TableReplacement $replacement): array
+    public function restoreTables(User $target, TableReplacement $replacement): array
     {
         $failures = [];
         foreach ($replacement->rollbacks as $entry) {
             try {
-                $this->mysql->restoreFromGzip($entry['database'], $entry['dump']);
+                $this->mysql->restoreFromGzip($target, $entry['database'], $entry['dump']);
             } catch (\Throwable $e) {
                 $failures[] = "restoring table '{$entry['database']}.{$entry['table']}'";
                 Log::warning(
@@ -409,18 +412,18 @@ class DatabaseCopier
             }
         }
 
-        return [...$failures, ...$this->dropCreated($replacement)];
+        return [...$failures, ...$this->dropCreated($target, $replacement)];
     }
 
     /**
      * @return list<string> every drop that failed
      */
-    private function dropCreated(TableReplacement $replacement): array
+    private function dropCreated(User $target, TableReplacement $replacement): array
     {
         $failures = [];
         foreach ($replacement->createdTables as $entry) {
             try {
-                $this->dropTable($entry['database'], $entry['table']);
+                $this->dropTable($target, $entry['database'], $entry['table']);
             } catch (\Throwable $e) {
                 $failures[] = "dropping created table '{$entry['database']}.{$entry['table']}'";
                 Log::warning(

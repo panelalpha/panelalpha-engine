@@ -347,9 +347,9 @@ class DatabaseCopierTest extends TestCase
                 $this->record->imports[] = [$account->user, count($this->record->grants)];
             }
 
-            public function dropTableInSitesDb(string $database, string $table): void
+            public function dropTableInSitesDb(User $owner, string $database, string $table): void
             {
-                $this->recordScript(SitesDbRequest::drop($database, $table), 'table drop failed');
+                $this->recordScript(SitesDbRequest::drop($database, $table, new ImportAccount($database)), 'table drop failed');
             }
 
             private function recordScript(string $script, string $failurePrefix): void
@@ -366,7 +366,7 @@ class DatabaseCopierTest extends TestCase
                 $this->record->dumps[] = $dest;
             }
 
-            public function restoreFromGzip(string $name, string $sqlGzPath): void
+            public function restoreFromGzip(User $owner, string $name, string $sqlGzPath): void
             {
                 $this->record->restores[] = $sqlGzPath;
             }

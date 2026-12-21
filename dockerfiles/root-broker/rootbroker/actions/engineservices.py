@@ -29,7 +29,6 @@ BY_DIRECTORY = (SITES_DB, SITES_PGSQL)
 FTP_PASSWORD = 'PA_FTP_PASSWORD'
 FTP_PASSWORD_PIPE = 'printf \'%s\\n%s\\n\' "$' + FTP_PASSWORD + '" "$' + FTP_PASSWORD + '" | '
 LITESPEED_PASSWORD = 'PA_LITESPEED_ADMIN_PASSWORD'
-SITES_DB_PASSWORD = 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; '
 IMPORT_LOCK_DIR = '/run/lock'
 IMPORT_WARNINGS = 20
 # Perl in sites-db, reading lines and given the import's account, the source schema and the target schema. Only the
@@ -130,6 +129,35 @@ GRANTED=1
 query "GRANT ALL PRIVILEGES ON \`$W\`.* TO '$A'@'%'" || exit
 [ -n "$TEMPORARY" ] || { grant || exit; GSET=$G; }
 @STREAM@ | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --xml --user="$A" -- "$D" | warnings'''
+
+# A dump of one database as an account made for it alone, granted only what mariadb-dump reads there: root makes
+# the account and drops it on the way out, pass or fail. The account's name is random and nothing else signs in as it,
+# so no other dump or import waits on it.
+DUMP_SCRIPT = r'''set -o pipefail
+D=@DATABASE@
+W=@GRANTDATABASE@
+A=pa.dump.$(tr -dc a-f0-9 </dev/urandom | head -c 16)
+T=$(tr -dc A-Za-z0-9 </dev/urandom | head -c 32)
+query() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -N -B -r -e "$1" </dev/null >/dev/null; }
+secret() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot >/dev/null; }
+drop() {
+    local status=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    query "DROP USER IF EXISTS '$A'@'%'" && exit $status
+    echo "the temporary account '$A'@'%' that dumped '$D' was not dropped" >&2
+    exit 1
+}
+trap drop EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s'" "$A" "$T" | secret || exit
+query "GRANT @PRIVILEGES@ ON \`$W\`.* TO '$A'@'%'" || exit
+env -i PATH="$PATH" MYSQL_PWD="$T" mariadb-dump @OPTIONS@ --user="$A" -- "$D"@TABLE@'''
+# What mariadb-dump reads with --single-transaction --routines --triggers --events: rows, view and trigger and event
+# definitions, and routine bodies (SHOW CREATE ROUTINE, MariaDB 11.3 and later), on the dumped database alone.
+DUMP_PRIVILEGES = 'SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, EVENT, SHOW CREATE ROUTINE'
 
 MODSECURITY_CHECK_SCRIPT = '''T=$1
 nginx -t -q -c "$T/nginx.conf" || exit
@@ -260,18 +288,15 @@ def fixed(service, *argv, on_host=False):
     return in_service(service, nothing, lambda context: list(argv), on_host=on_host)
 
 
-def sites_db(read, script, stdin=None):
-    """`script(*values)` run by bash in sites-db, with the root password taken from its own variable."""
-    return in_service(SITES_DB, read, lambda context, *taken: ['bash', '-c', SITES_DB_PASSWORD + script(*taken)], stdin)
-
-
 def sites_pgsql(read, script, stdin=None):
-    """`script(*values)` run by bash in sites-pgsql, as its superuser over the local socket."""
+    """`script(*values)` run by bash in sites-pgsql over the local socket, its clients signing in as a database's own
+    load role."""
     return in_service(SITES_PGSQL, read, lambda context, *taken: ['bash', '-c', 'set -o pipefail; ' + script(*taken)], stdin)
 
 
-def sites_db_import(read, script, stdin=None):
-    """`script(*values)` run by bash in sites-db, root only for what `import_as()` says is root's."""
+def sites_db(read, script, stdin=None):
+    """`script(*values)` run by bash in sites-db, root only for what `import_as()` and `dump_as()` say is root's: the
+    client that reads or writes a project's database signs in as an account limited to that database."""
     return in_service(SITES_DB, read, lambda context, *taken: ['bash', '-c', script(*taken)], stdin)
 
 
@@ -443,17 +468,6 @@ def schema_rewrite(source, target):
             + escapeshellarg(source) + ' ' + escapeshellarg(target))
 
 
-def sites_db_dump(name, only):
-    if only:
-        return 'mariadb-dump --single-transaction -uroot -- ' + escapeshellarg(name) + ' ' + escapeshellarg(only)
-    return 'mariadb-dump --single-transaction --routines --triggers --events -uroot -- ' + escapeshellarg(name)
-
-
-# utf8mb4 for a dump without SET NAMES, as the import reads one.
-def sites_db_restore(name):
-    return 'mariadb --local-infile=0 --default-character-set=utf8mb4 -uroot -- ' + escapeshellarg(name)
-
-
 def grant_database(name):
     """`name` in a database-level grant, where MariaDB reads `_` and `%` as wildcards, also inside backticks: unescaped,
     `abc__app` would also cover another project's `abcb_app`."""
@@ -480,8 +494,22 @@ def import_as(account, name, stream):
             .replace('@DATABASE@', escapeshellarg(name)))
 
 
+def dump_as(name, only):
+    """`name`, or only its table `only`, dumped by a temporary account granted DUMP_PRIVILEGES on `name` alone, which
+    is dropped again whether the dump passes or fails. The client starts with nothing of the script's environment but
+    PATH and the account's password. A whole database comes with its routines, triggers and events; a table with its
+    triggers. No tablespace is dumped: MariaDB keeps none a dump could make again."""
+    options = '--single-transaction --no-tablespaces' + ('' if only else ' --routines --triggers --events')
+    return (DUMP_SCRIPT
+            .replace('@PRIVILEGES@', DUMP_PRIVILEGES)
+            .replace('@OPTIONS@', options)
+            .replace('@TABLE@', ' ' + escapeshellarg(only) if only else '')
+            .replace('@GRANTDATABASE@', escapeshellarg(grant_database(name)))
+            .replace('@DATABASE@', escapeshellarg(name)))
+
+
 def sites_db_copy(source, target, only, account):
-    dump = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" ' + sites_db_dump(source, only)
+    dump = 'bash -c ' + escapeshellarg(dump_as(source, only))
     return import_as(account, target, f'{dump} | {schema_rewrite(source, target)}')
 
 
@@ -495,8 +523,10 @@ def pgsql_owner(name):
 
 
 def sites_pgsql_dump(name):
-    """A plain dump without owners or grants: a restore runs as the database's owner role."""
-    return 'pg_dump -U postgres --no-owner --no-privileges --dbname=' + escapeshellarg(name)
+    """A plain dump without owners or grants, read as the database's load role SET ROLE to its owner, as a restore
+    loads it: core lets that role log in and join the owner only for the dump, so it reads nothing outside `name`."""
+    return ('pg_dump --username=' + escapeshellarg(name + ':load') + ' --role=' + escapeshellarg(name + ':owner')
+            + ' --no-owner --no-privileges --dbname=' + escapeshellarg(name))
 
 
 # A restore runs as the database's own load role ("<db>:load"), a non-superuser
@@ -513,22 +543,22 @@ def sites_pgsql_copy(source, target):
     return sites_pgsql_dump(source) + ' | ' + sites_pgsql_restore(target)
 
 
-def sites_db_drop_table(name, only):
-    drop = 'DROP TABLE IF EXISTS `' + only + '`'
-    return 'mariadb -uroot -e ' + escapeshellarg(drop) + ' -- ' + escapeshellarg(name)
+def sites_db_drop_table(name, only, account):
+    """The table dropped as `import_as()` loads a stream: by `account`, or a temporary one, on `name` alone."""
+    drop = 'DROP TABLE IF EXISTS `' + only + '`;'
+    return import_as(account, name, 'printf \'%s\\n\' ' + escapeshellarg(drop))
 
 
 ACTIONS = {
     'sitesDbCacheSizes': in_service(SITES_DB, nothing, lambda context: ['sh', '-c', SITES_DB_CACHE_SIZES]),
-    'sitesDbDump': sites_db(reads(database, values.optional(table)), sites_db_dump),
-    'sitesDbRestore': sites_db(database, sites_db_restore, stdin=dockerapi.CLIENT),
-    'sitesDbCopy': sites_db_import(
+    'sitesDbDump': sites_db(reads(database, values.optional(table)), dump_as),
+    'sitesDbCopy': sites_db(
         reads(database, database, values.optional(table), values.optional(import_account)), sites_db_copy,
     ),
-    'sitesDbRestoreCopy': sites_db_import(
+    'sitesDbRestoreCopy': sites_db(
         reads(database, database, values.optional(import_account)), sites_db_restore_copy, stdin=dockerapi.CLIENT,
     ),
-    'sitesDbDropTable': sites_db(reads(database, table), sites_db_drop_table),
+    'sitesDbDropTable': sites_db(reads(database, table, values.optional(import_account)), sites_db_drop_table),
     'sitesPgsqlReady': in_service(
         SITES_PGSQL, nothing, lambda context: ['pg_isready', '-q', '-h', '127.0.0.1', '-U', 'postgres'],
     ),

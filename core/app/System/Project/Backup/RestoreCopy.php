@@ -6,7 +6,6 @@ use App\Lib\Limits\ResourceLimit;
 use App\Models\BackupItem;
 use App\System\Project as UserProject;
 use App\System\Services\Mysql\DatabaseCopier;
-use App\System\Services\Mysql\ImportAccount;
 use Closure;
 use Illuminate\Support\Collection;
 use RuntimeException;
@@ -136,11 +135,5 @@ final readonly class RestoreCopy
     public function databaseName(string $name): string
     {
         return DatabaseCopier::mapName($name, $this->sourcePrefix, $this->target->model()->getMysqlPrefix());
-    }
-
-    /** The new project's own account on $database, which a copied dump is loaded as. */
-    public function account(string $database): ImportAccount
-    {
-        return $this->target->system()->mysql()->importAccount($this->target->model(), $database);
     }
 }

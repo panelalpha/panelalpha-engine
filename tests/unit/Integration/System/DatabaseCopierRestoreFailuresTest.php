@@ -37,7 +37,7 @@ class DatabaseCopierRestoreFailuresTest extends TestCase
         $journal = new \ArrayObject;
         $copier = new DatabaseCopier($this->mysql($journal, failRestores: ['/r/b_one.t1.sql.gz'], failScripts: [' t3'], failDeletes: ['b_two']));
 
-        $failures = $copier->restoreTables(new TableReplacement(
+        $failures = $copier->restoreTables($this->makeUser('b', ['mysql_prefix' => 'b_']), new TableReplacement(
             new DatabaseCopyResult,
             AccountMap::map('a_', 'b_', ['a_u1', 'a_u2'], ['b_u1', 'b_u2']),
             [
@@ -59,8 +59,8 @@ class DatabaseCopierRestoreFailuresTest extends TestCase
         $this->assertSame([
             'restore b_one /r/b_one.t1.sql.gz',
             'restore b_one /r/b_one.t2.sql.gz',
-            'script /usr/local/lib/panelalpha/pa-root compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting b_two t3',
-            'script /usr/local/lib/panelalpha/pa-root compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting b_three t4',
+            'script /usr/local/lib/panelalpha/pa-root compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting b_two t3 b_two',
+            'script /usr/local/lib/panelalpha/pa-root compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting b_three t4 b_three',
             'exists b_two',
             'delete b_two',
             'exists b_three',
@@ -78,6 +78,7 @@ class DatabaseCopierRestoreFailuresTest extends TestCase
         $journal = new \ArrayObject;
 
         $failures = (new DatabaseCopier($this->mysql($journal)))->restoreTables(
+            $this->makeUser('b', ['mysql_prefix' => 'b_']),
             new TableReplacement(new DatabaseCopyResult, AccountMap::map('a_', 'b_', [], []))
         );
 
@@ -197,7 +198,7 @@ class DatabaseCopierRestoreFailuresTest extends TestCase
                 $this->journal[] = "dump {$name} {$table} {$dest}";
             }
 
-            public function restoreFromGzip(string $name, string $sqlGzPath): void
+            public function restoreFromGzip(User $owner, string $name, string $sqlGzPath): void
             {
                 $this->journal[] = "restore {$name} {$sqlGzPath}";
                 if (in_array($sqlGzPath, $this->failRestores, true)) {
@@ -210,9 +211,9 @@ class DatabaseCopierRestoreFailuresTest extends TestCase
                 $this->recordScript(SitesDbRequest::copy($from, $to, $table, $account), $failurePrefix);
             }
 
-            public function dropTableInSitesDb(string $database, string $table): void
+            public function dropTableInSitesDb(User $owner, string $database, string $table): void
             {
-                $this->recordScript(SitesDbRequest::drop($database, $table), 'table drop failed');
+                $this->recordScript(SitesDbRequest::drop($database, $table, new ImportAccount($database)), 'table drop failed');
             }
 
             private function recordScript(string $script, string $failurePrefix): void

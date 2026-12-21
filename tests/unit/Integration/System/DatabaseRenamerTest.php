@@ -453,9 +453,9 @@ class DatabaseRenamerTest extends TestCase
                 $this->recordScript(SitesDbRequest::copy($from, $to, $table, $account), $failurePrefix);
             }
 
-            public function dropTableInSitesDb(string $database, string $table): void
+            public function dropTableInSitesDb(User $owner, string $database, string $table): void
             {
-                $this->recordScript(SitesDbRequest::drop($database, $table), 'table drop failed');
+                $this->recordScript(SitesDbRequest::drop($database, $table, new ImportAccount($database)), 'table drop failed');
             }
 
             private function recordScript(string $script, string $failurePrefix): void

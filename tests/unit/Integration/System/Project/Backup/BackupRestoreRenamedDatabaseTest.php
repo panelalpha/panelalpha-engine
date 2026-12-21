@@ -228,6 +228,27 @@ class BackupRestoreRenamedDatabaseTest extends TestCase
         $this->assertSame([], $this->rowsOf('alice', $database));
     }
 
+    /** A container project's restore goes through the same check before anything is loaded. */
+    #[DataProvider('databasesNotTheProjects')]
+    public function test_a_container_restore_does_not_take_a_database_that_is_not_the_projects(string $database, ?string $prefix): void
+    {
+        $restore = $this->restore(
+            ['files' => false, 'volumes' => [], 'databases' => [$database]],
+            [],
+            [$database],
+            "CREATE TABLE `invoices` (\n",
+            othersRows: ['bob_wp'],
+            prefix: $prefix,
+            template: 'dind',
+        );
+
+        $record = $restore->model()->fresh();
+        $this->assertSame('failed', $record->restoreStatus());
+        $this->assertStringContainsString("The database {$database} is not one of this project's", (string) $record->error);
+        $this->assertNotContains('restoreDatabase:'.$database, $restore->calls);
+        $this->assertSame([], $this->rowsOf('alice', $database));
+    }
+
     /** @return list<string> */
     private function rowsOf(string $username, string $database): array
     {
@@ -244,6 +265,7 @@ class BackupRestoreRenamedDatabaseTest extends TestCase
      * @param  list<string>  $backedUp  the MySQL databases in the backup
      * @param  array<string, list<string>>  $renamedFrom  database rows made for the project, each with the names it had
      * @param  list<string>  $othersRows  the MySQL databases another project has
+     * @param  string  $template  `default` for PHP hosting, `dind` for a container project
      */
     private function restore(
         array $only,
@@ -254,8 +276,9 @@ class BackupRestoreRenamedDatabaseTest extends TestCase
         ?int $databaseLimit = null,
         array $othersRows = [],
         ?string $prefix = null,
+        string $template = 'default',
     ): BackupDouble {
-        $details = ['template' => 'default', 'UID' => 1001, 'GID' => 1002];
+        $details = ['template' => $template, 'UID' => 1001, 'GID' => 1002];
         $user = $this->makeUser('alice', $prefix === null ? $details : [...$details, 'mysql_prefix' => $prefix], 'alice.test');
         if ($othersRows !== []) {
             $bob = $this->makeUser('bob', ['template' => 'default', 'UID' => 1003, 'GID' => 1004], 'bob.test');

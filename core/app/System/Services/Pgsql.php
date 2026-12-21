@@ -37,10 +37,10 @@ class Pgsql
     public const OWNER_SUFFIX = ':owner';
 
     /**
-     * A database's load role is its name plus this: the non-superuser login a restore into that database runs
-     * as. The broker connects as it and SET ROLEs to the owner, so a function in the dump that RESETs ROLE or
-     * SESSION AUTHORIZATION lands on a role that reaches only that database, not on the superuser the engine
-     * authenticates as or another project's restore. Must match the broker's sites_pgsql_restore.
+     * A database's load role is its name plus this: the non-superuser login a dump of that database or a restore
+     * into it runs as. The broker connects as it and SET ROLEs to the owner, so a function in the dump that RESETs
+     * ROLE or SESSION AUTHORIZATION lands on a role that reaches only that database, not on the superuser the engine
+     * authenticates as or another project's restore. Must match the broker's sites_pgsql_dump and sites_pgsql_restore.
      */
     public const LOAD_SUFFIX = ':load';
 
@@ -123,16 +123,18 @@ class Pgsql
     }
 
     /**
-     * A plain SQL dump, without owners or grants: a restore runs as the
-     * database's owner role and the engine puts the grants back itself.
-     * A dump that fails is removed.
+     * A plain SQL dump, without owners or grants, read as the database's {@see loadRole()} set to its owner: a
+     * restore runs as that owner role and the engine puts the grants back itself. A dump that fails is removed.
      */
     public function dumpToGzip(string $name, string $dest): void
     {
         Mysql::assertDatabaseName($name);
 
         try {
-            $this->runInCore($this->sitesPgsql()->sitesPgsqlDump($name).' | gzip -c > '.escapeshellarg($dest), 'pg_dump failed');
+            $this->asLoadRole($name, fn () => $this->runInCore(
+                $this->sitesPgsql()->sitesPgsqlDump($name).' | gzip -c > '.escapeshellarg($dest),
+                'pg_dump failed',
+            ));
             $this->assertDumpCompleted($name, $dest);
         } catch (\Throwable $e) {
             $this->discardDump($dest);
@@ -147,7 +149,7 @@ class Pgsql
     public function restoreFromGzip(string $name, string $sqlGzPath): void
     {
         Mysql::assertDatabaseName($name);
-        $this->asRestoreRole($name, fn () => $this->runInCore(
+        $this->asLoadRole($name, fn () => $this->runInCore(
             'gunzip -c '.escapeshellarg($sqlGzPath).' | '.$this->sitesPgsql()->sitesPgsqlRestore($name),
             'database restore failed'
         ));
@@ -174,34 +176,37 @@ class Pgsql
         $this->replaceKeepingGrants($name, $users, fn () => $this->copyDatabase($source, $name));
     }
 
-    /** Streams $from into $to, which must exist and be empty, without staging a file. */
+    /** Streams $from into $to, which must exist and be empty, without staging a file: each read as its own load role. */
     public function copyDatabase(string $from, string $to): void
     {
         Mysql::assertDatabaseName($from);
         Mysql::assertDatabaseName($to);
-        $this->asRestoreRole($to, fn () => $this->runInCore($this->sitesPgsql()->sitesPgsqlCopy($from, $to), 'database copy failed'));
+        $this->asLoadRole($from, fn () => $this->asLoadRole(
+            $to,
+            fn () => $this->runInCore($this->sitesPgsql()->sitesPgsqlCopy($from, $to), 'database copy failed'),
+        ));
     }
 
     /**
-     * Runs $restore with $database's {@see loadRole()} able to log in and a member of its owner role, and only
-     * for the restore: the broker authenticates as that non-superuser role and SET ROLEs to the owner, so nothing
-     * in the dump can climb back to the superuser. The login, membership and CONNECT are granted on the engine's
-     * own superuser connection and taken away again afterwards, pass or fail, and a password the dump gave the
-     * role goes with them.
+     * Runs $work with $database's {@see loadRole()} able to log in and a member of its owner role, and only for that
+     * dump or restore: the broker authenticates as that non-superuser role and SET ROLEs to the owner, so it reads and
+     * writes nothing outside $database and nothing in a dump can climb back to the superuser. The login, membership
+     * and CONNECT are granted on the engine's own superuser connection and taken away again afterwards, pass or fail,
+     * and a password the dump gave the role goes with them.
      *
-     * @param  Closure(): mixed  $restore
+     * @param  Closure(): mixed  $work
      */
-    private function asRestoreRole(string $database, Closure $restore): void
+    private function asLoadRole(string $database, Closure $work): void
     {
-        $this->grantRestoreRole($database);
+        $this->grantLoadRole($database);
         try {
-            $restore();
+            $work();
         } finally {
-            $this->revokeRestoreRole($database);
+            $this->revokeLoadRole($database);
         }
     }
 
-    private function grantRestoreRole(string $database): void
+    private function grantLoadRole(string $database): void
     {
         $pdo = $this->connection();
         $role = self::quoteIdentifier(self::loadRole($database));
@@ -215,7 +220,7 @@ class Pgsql
         $pdo->exec('GRANT '.self::quoteIdentifier(self::ownerRole($database)).' TO '.$role);
     }
 
-    private function revokeRestoreRole(string $database): void
+    private function revokeLoadRole(string $database): void
     {
         $pdo = $this->connection();
         $role = self::quoteIdentifier(self::loadRole($database));

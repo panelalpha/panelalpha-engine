@@ -468,7 +468,7 @@ class PushRollbackMysql extends Mysql
         file_put_contents($dest, 'dump');
     }
 
-    public function restoreFromGzip(string $name, string $sqlGzPath): void
+    public function restoreFromGzip(User $owner, string $name, string $sqlGzPath): void
     {
         if ($this->record->failRestore) {
             throw new \RuntimeException('database restore failed: sites-db is restarting');
@@ -492,9 +492,9 @@ class PushRollbackMysql extends Mysql
         $this->recordScript(SitesDbRequest::copy($from, $to, $table, $account), $failurePrefix);
     }
 
-    public function dropTableInSitesDb(string $database, string $table): void
+    public function dropTableInSitesDb(User $owner, string $database, string $table): void
     {
-        $this->recordScript(SitesDbRequest::drop($database, $table), 'table drop failed');
+        $this->recordScript(SitesDbRequest::drop($database, $table, new ImportAccount($database)), 'table drop failed');
     }
 
     private function recordScript(string $script, string $failurePrefix): void

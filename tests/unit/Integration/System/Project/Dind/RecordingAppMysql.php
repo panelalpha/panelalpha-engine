@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\Models\User;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\Databases;
 use App\System\Services\Mysql\ImportAccount;
@@ -46,7 +47,7 @@ class RecordingAppMysql extends Mysql
         $this->log[] = "dump {$name}";
     }
 
-    public function restoreFromGzip(string $name, string $sqlGzPath): void
+    public function restoreFromGzip(User $owner, string $name, string $sqlGzPath): void
     {
         if ($this->failRestore) {
             throw new \RuntimeException('database restore failed');
@@ -62,7 +63,7 @@ class RecordingAppMysql extends Mysql
         $this->log[] = 'copy ' . $from . ' to ' . $to . ' as ' . $account->user . ($usable ? '' : ' (unusable)');
     }
 
-    public function dropTableInSitesDb(string $database, string $table): void
+    public function dropTableInSitesDb(User $owner, string $database, string $table): void
     {
         $this->log[] = "drop table {$database}.{$table}";
     }

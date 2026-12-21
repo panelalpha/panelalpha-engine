@@ -2,20 +2,34 @@
 
 namespace Tests\Integration\System;
 
+use App\Models\MysqlDatabase;
+use App\Models\User;
 use App\Support\JobBudget;
 use App\System;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\ImportAccount;
+use App\System\Services\Mysql\Users;
+use PDO;
 use Symfony\Component\Process\Process;
+use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 class MysqlDumpRestoreTest extends TestCase
 {
+    use InMemoryDatabase;
+
     private const CLIENT = '/usr/local/lib/panelalpha/pa-root';
+
+    private User $alice;
+
+    private User $bob;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->bootInMemoryDatabase();
+        $this->alice = $this->projectWith('alice', ['alice_app', 'alice_my-db']);
+        $this->bob = $this->projectWith('bob', ['bob_app']);
         config([
             'env.USERS_DB_HOST' => 'db.example.test',
             'env.USERS_DB_USERNAME' => 'backup_user',
@@ -100,22 +114,94 @@ class MysqlDumpRestoreTest extends TestCase
         }
     }
 
-    public function test_the_restore_feeds_the_dump_to_mariadb_in_sites_db(): void
+    public function test_the_restore_loads_the_dump_as_the_projects_account_limited_to_the_database_and_never_as_root(): void
     {
         $recorded = [];
-        $mysql = new Mysql($this->recordingSystem($recorded, successful: true));
+        $mysql = $this->limitedMysql($this->recordingSystem($recorded, successful: true));
 
-        $mysql->restoreFromGzip('alice_app', '/tmp/alice_app.sql.gz');
+        $mysql->restoreFromGzip($this->alice, 'alice_app', '/tmp/alice_app.sql.gz');
 
         $this->assertCount(1, $recorded);
         $this->assertSame(
-            ['bash', '-c', "set -o pipefail; gunzip -c '/tmp/alice_app.sql.gz' | sed -e 's/^INSERT INTO /REPLACE INTO /' | ".self::CLIENT.' compose.sitesDbRestore -- /opt/panelalpha/shared-hosting alice_app'],
+            ['bash', '-c', "set -o pipefail; gunzip -c '/tmp/alice_app.sql.gz' | sed -e 's/^INSERT INTO /REPLACE INTO /' | ".self::CLIENT.' compose.sitesDbRestoreCopy -- /opt/panelalpha/shared-hosting alice_app alice_app alice_app'],
             $recorded[0]['cmd'],
         );
+        $this->assertStringNotContainsString('compose.sitesDbRestore ', $recorded[0]['cmd'][2]);
+    }
+
+    public function test_a_load_into_a_database_the_owner_has_no_row_for_is_refused_before_anything_runs(): void
+    {
+        foreach (['bob_app', 'alice_gone', 'mysql'] as $database) {
+            $recorded = [];
+            $mysql = $this->limitedMysql($this->recordingSystem($recorded, successful: true));
+
+            try {
+                $mysql->restoreFromGzip($this->alice, $database, '/tmp/x.sql.gz');
+                $this->fail("a load into {$database} should have been refused");
+            } catch (\RuntimeException $e) {
+                $this->assertSame("The database {$database} is not one of this project's, so nothing was restored into it.", $e->getMessage());
+            }
+            $this->assertSame([], $recorded, "nothing ran for {$database}");
+        }
+    }
+
+    public function test_a_database_the_owner_has_a_row_for_outside_its_prefix_is_refused(): void
+    {
+        MysqlDatabase::create(['user_id' => $this->alice->id, 'database' => 'shared_app']);
+        $recorded = [];
+
+        $this->expectExceptionMessage("The database shared_app is not one of this project's");
+
+        $this->limitedMysql($this->recordingSystem($recorded, successful: true))->restoreFromGzip($this->alice, 'shared_app', '/tmp/x.sql.gz');
+    }
+
+    public function test_an_account_sites_db_cannot_add_a_sign_in_to_loads_through_a_temporary_one(): void
+    {
+        $recorded = [];
+        $mysql = $this->limitedMysql($this->recordingSystem($recorded, successful: true), loadable: false);
+
+        $mysql->restoreFromGzip($this->alice, 'alice_app', '/tmp/alice_app.sql.gz');
+
         $this->assertSame(
-            self::CLIENT.' compose.sitesDbRestore -- /opt/panelalpha/shared-hosting alice_app',
+            self::CLIENT." compose.sitesDbRestoreCopy -- /opt/panelalpha/shared-hosting alice_app alice_app ''",
             self::request($recorded[0]['cmd'][2]),
         );
+    }
+
+    public function test_a_table_is_dropped_as_the_projects_account_on_its_database(): void
+    {
+        $recorded = [];
+        $mysql = $this->limitedMysql($this->recordingSystem($recorded, successful: true));
+
+        $mysql->dropTableInSitesDb($this->alice, 'alice_app', 'wp_posts');
+
+        $this->assertSame(
+            ['bash', '-c', 'set -o pipefail; '.self::CLIENT.' compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting alice_app wp_posts alice_app'],
+            $recorded[0]['cmd'],
+        );
+    }
+
+    public function test_a_failed_drop_names_the_drop(): void
+    {
+        $recorded = [];
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('table drop failed');
+
+        $this->limitedMysql($this->recordingSystem($recorded, successful: false))->dropTableInSitesDb($this->alice, 'alice_app', 'wp_posts');
+    }
+
+    public function test_a_table_of_another_projects_database_is_never_dropped(): void
+    {
+        $recorded = [];
+
+        try {
+            $this->limitedMysql($this->recordingSystem($recorded, successful: true))->dropTableInSitesDb($this->alice, 'bob_app', 'wp_posts');
+            $this->fail('the drop should have been refused');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString("bob_app is not one of this project's", $e->getMessage());
+        }
+        $this->assertSame([], $recorded);
     }
 
     public function test_the_restore_loads_the_dump_rows_as_replace_so_a_row_the_site_wrote_meanwhile_does_not_fail_it(): void
@@ -126,7 +212,7 @@ class MysqlDumpRestoreTest extends TestCase
             ."INSERT INTO `wp_options` VALUES (1,'cron'),(2,'INSERT INTO kept as data');\n"
             ."UNLOCK TABLES;\n";
         $recorded = [];
-        (new Mysql($this->recordingSystem($recorded, successful: true)))->restoreFromGzip('alice_app', '/tmp/alice_app.sql.gz');
+        $this->limitedMysql($this->recordingSystem($recorded, successful: true))->restoreFromGzip($this->alice, 'alice_app', '/tmp/alice_app.sql.gz');
         $script = substr($recorded[0]['cmd'][2], strlen('set -o pipefail; '));
         $filter = explode(' | ', $script)[1];
 
@@ -146,10 +232,10 @@ class MysqlDumpRestoreTest extends TestCase
         $stderr = "--------------\n{$rows}\n--------------\n\n"
             ."ERROR 1062 (23000) at line 158: Duplicate entry 'cron' for key 'option_name'\n";
         $recorded = [];
-        $mysql = new Mysql($this->recordingSystem($recorded, successful: false, errorOutput: $stderr));
+        $mysql = $this->limitedMysql($this->recordingSystem($recorded, successful: false, errorOutput: $stderr));
 
         try {
-            $mysql->restoreFromGzip('alice_app', '/tmp/alice_app.sql.gz');
+            $mysql->restoreFromGzip($this->alice, 'alice_app', '/tmp/alice_app.sql.gz');
             $this->fail('the restore should have failed');
         } catch (\RuntimeException $e) {
             $this->assertSame(
@@ -172,9 +258,9 @@ class MysqlDumpRestoreTest extends TestCase
     public function test_a_dump_of_another_database_is_rewritten_in_sites_db_as_it_is_loaded(): void
     {
         $recorded = [];
-        $mysql = new Mysql($this->recordingSystem($recorded, successful: true));
+        $mysql = $this->limitedMysql($this->recordingSystem($recorded, successful: true), account: 'bob_app');
 
-        $mysql->restoreCopyFromGzip('alice_app', 'bob_app', '/tmp/alice_app.sql.gz', new ImportAccount('bob_app'));
+        $mysql->restoreCopyFromGzip($this->bob, 'alice_app', 'bob_app', '/tmp/alice_app.sql.gz');
 
         $this->assertCount(1, $recorded);
         $this->assertSame(
@@ -186,17 +272,17 @@ class MysqlDumpRestoreTest extends TestCase
     public function test_a_hyphenated_database_name_reaches_mariadb_as_a_plain_argument(): void
     {
         $recorded = [];
-        $mysql = new Mysql($this->recordingSystem($recorded, successful: true, lastLine: "-- Dump completed on 2026-10-09 12:00:00\n"));
+        $mysql = $this->limitedMysql($this->recordingSystem($recorded, successful: true, lastLine: "-- Dump completed on 2026-10-09 12:00:00\n"));
 
         $mysql->dumpToGzip('alice_my-db', '/tmp/alice_my-db.sql.gz');
-        $mysql->restoreFromGzip('alice_my-db', '/tmp/alice_my-db.sql.gz');
+        $mysql->restoreFromGzip($this->alice, 'alice_my-db', '/tmp/alice_my-db.sql.gz');
 
         $this->assertSame(
             self::CLIENT." compose.sitesDbDump -- /opt/panelalpha/shared-hosting alice_my-db ''",
             self::request($recorded[0]['cmd'][2]),
         );
         $this->assertSame(
-            self::CLIENT.' compose.sitesDbRestore -- /opt/panelalpha/shared-hosting alice_my-db',
+            self::CLIENT.' compose.sitesDbRestoreCopy -- /opt/panelalpha/shared-hosting alice_my-db alice_my-db alice_app',
             self::request($recorded[2]['cmd'][2]),
         );
         $this->assertStringEndsWith("| gzip -c > '/tmp/alice_my-db.sql.gz'", $recorded[0]['cmd'][2]);
@@ -222,6 +308,48 @@ class MysqlDumpRestoreTest extends TestCase
         $this->expectExceptionMessage('Mysql dump/restore requires an Engine System');
 
         $mysql->dumpToGzip('alice_app', '/tmp/x.sql.gz');
+    }
+
+    /** @param  list<string>  $databases */
+    private function projectWith(string $username, array $databases): User
+    {
+        $user = $this->makeUser($username, ['mysql_prefix' => $username.'_']);
+        foreach ($databases as $database) {
+            MysqlDatabase::create(['user_id' => $user->id, 'database' => $database]);
+        }
+
+        return $user;
+    }
+
+    /** A Mysql whose chosen account for every database is $account, which sites-db can or cannot add a sign-in to. */
+    private function limitedMysql(System $system, bool $loadable = true, string $account = 'alice_app'): Mysql
+    {
+        return new class ($system, $loadable, $account) extends Mysql {
+            public function __construct(System $system, private bool $loadable, private string $account)
+            {
+                parent::__construct($system);
+            }
+
+            public function importAccount(User $owner, string $database): ImportAccount
+            {
+                return new ImportAccount($this->account);
+            }
+
+            public function users(): Users
+            {
+                return new class (new PDO('sqlite::memory:'), '%', $this->loadable) extends Users {
+                    public function __construct(PDO $pdo, string $host, private bool $loadable)
+                    {
+                        parent::__construct($pdo, $host);
+                    }
+
+                    public function canLoadAs(string $name): bool
+                    {
+                        return $this->loadable;
+                    }
+                };
+            }
+        };
     }
 
     /**

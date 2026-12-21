@@ -2,11 +2,13 @@
 
 namespace App\System\Services;
 
+use App\Models\MysqlDatabase;
 use App\Models\User;
 use App\Support\JobBudget;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Privileged\RootEngineComposeLines;
+use App\System\Project\Backup\RestoredDatabaseOwner;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Projects;
 use App\System\Services\Mysql\Databases;
@@ -129,24 +131,42 @@ class Mysql
     /** How much of one line of a failed client's output the reason keeps. */
     private const REASON_LINE_MAX = 300;
 
-    public function restoreFromGzip(string $name, string $sqlGzPath): void
+    /** A dump of $name loaded back into it as {@see loadAccount()} picks, its rows as REPLACE. */
+    public function restoreFromGzip(User $owner, string $name, string $sqlGzPath): void
     {
-        self::assertDatabaseName($name);
+        $this->loadFromGzip($owner, $name, $name, $sqlGzPath, self::ROWS_REPLACE.' | ');
+    }
+
+    /** A dump of $from loaded into $to as copyInSitesDb() loads a stream, as {@see loadAccount()} picks. */
+    public function restoreCopyFromGzip(User $owner, string $from, string $to, string $sqlGzPath): void
+    {
+        $this->loadFromGzip($owner, $from, $to, $sqlGzPath, '');
+    }
+
+    private function loadFromGzip(User $owner, string $from, string $to, string $sqlGzPath, string $filter): void
+    {
+        self::assertDatabaseName($from);
+        self::assertDatabaseName($to);
+        $account = $this->loadAccount($owner, $to);
         $this->runInCore(
-            'gunzip -c '.escapeshellarg($sqlGzPath).' | '.self::ROWS_REPLACE.' | '.$this->sitesDb()->sitesDbRestore($name),
+            'gunzip -c '.escapeshellarg($sqlGzPath).' | '.$filter.$this->sitesDb()->sitesDbRestoreCopy($from, $to, $account->user),
             'database restore failed',
         );
     }
 
-    /** A dump of $from loaded into $to as copyInSitesDb() loads a stream. */
-    public function restoreCopyFromGzip(string $from, string $to, string $sqlGzPath, ImportAccount $account): void
+    /**
+     * The account a load into $database signs in as, limited to $database for the load: importAccount()'s, or one
+     * sites-db makes for the load when that one is locked or signs in some other way than mysql_native_password, which
+     * sites-db cannot add a sign-in to. Refused before anything runs unless $database is $owner's.
+     *
+     * @throws RuntimeException
+     */
+    public function loadAccount(User $owner, string $database): ImportAccount
     {
-        self::assertDatabaseName($from);
-        self::assertDatabaseName($to);
-        $this->runInCore(
-            'gunzip -c '.escapeshellarg($sqlGzPath).' | '.$this->sitesDb()->sitesDbRestoreCopy($from, $to, $account->user),
-            'database restore failed',
-        );
+        RestoredDatabaseOwner::refuseUnlessOwnedBy($owner, $database, MysqlDatabase::class, self::RESERVED_DATABASES);
+        $account = $this->importAccount($owner, $database);
+
+        return $account->user === '' || $this->users()->canLoadAs($account->user) ? $account : ImportAccount::temporary();
     }
 
     /**
@@ -243,9 +263,10 @@ class Mysql
         return $granted;
     }
 
-    public function dropTableInSitesDb(string $database, string $table): void
+    public function dropTableInSitesDb(User $owner, string $database, string $table): void
     {
-        $this->runInCore($this->sitesDb()->sitesDbDropTable($database, $table), 'table drop failed');
+        $account = $this->loadAccount($owner, $database);
+        $this->runInCore($this->sitesDb()->sitesDbDropTable($database, $table, $account->user), 'table drop failed');
     }
 
     /** Core has no MySQL client, so this runs in sites-db. */

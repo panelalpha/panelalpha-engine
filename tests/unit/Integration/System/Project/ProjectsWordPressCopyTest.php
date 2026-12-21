@@ -473,7 +473,7 @@ class ProjectsWordPressCopyTest extends TestCase
 
                     public function copyInSitesDb(string $from, string $to, ?string $table, ImportAccount $account, string $failurePrefix): void {}
 
-                    public function dropTableInSitesDb(string $database, string $table): void {}
+                    public function dropTableInSitesDb(User $owner, string $database, string $table): void {}
 
                     public function tables(): Tables
                     {

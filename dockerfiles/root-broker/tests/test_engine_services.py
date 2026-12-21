@@ -125,21 +125,22 @@ LIGHTHOUSE = [
     '--ignore-status-code', '--no-enable-error-reporting', '--only-audits=final-screenshot',
     '--only-categories=performance', '--preset=desktop',
 ]
-SITES_DB_DUMP = ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb-dump --single-transaction --routines '
-                              '--triggers --events -uroot -- \'alice_wp\'']
+SITES_DB_DUMP = ['bash', '-c', engineservices.dump_as('alice_wp', '')]
 SITES_DB_REWRITE = ('LC_ALL=C perl -e ' + escapeshellarg(engineservices.SCHEMA_REWRITE)
                     + ' -- "$A" \'alice_wp\' \'bob_wp\'')
 SITES_DB_COPY = ['bash', '-c', engineservices.import_as(
-    'bob_app', 'bob_wp',
-    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb-dump --single-transaction --routines --triggers --events -uroot -- '
-    '\'alice_wp\' | ' + SITES_DB_REWRITE,
+    'bob_app', 'bob_wp', 'bash -c ' + escapeshellarg(engineservices.dump_as('alice_wp', '')) + ' | ' + SITES_DB_REWRITE,
 )]
 SITES_DB_RESTORE_COPY = ['bash', '-c', engineservices.import_as('bob_app', 'bob_wp', SITES_DB_REWRITE)]
-SITES_PGSQL_DUMP = ['bash', '-c', 'set -o pipefail; pg_dump -U postgres --no-owner --no-privileges '
-                                 "--dbname='alice_app'"]
+SITES_DB_DROP_TABLE = ['bash', '-c', engineservices.import_as(
+    'bob_app', 'bob_wp', "printf '%s\\n' 'DROP TABLE IF EXISTS `wp_posts`;'",
+)]
+SITES_PGSQL_DUMP = ['bash', '-c', "set -o pipefail; pg_dump --username='alice_app:load' --role='alice_app:owner' "
+                                 "--no-owner --no-privileges --dbname='alice_app'"]
 SITES_PGSQL_RESTORE = ['bash', '-c', "set -o pipefail; psql -U 'bob_app:load' -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
                                     "-c 'SET ROLE \"bob_app:owner\"' -f -"]
-SITES_PGSQL_COPY = ['bash', '-c', "set -o pipefail; pg_dump -U postgres --no-owner --no-privileges --dbname='alice_app' "
+SITES_PGSQL_COPY = ['bash', '-c', "set -o pipefail; pg_dump --username='alice_app:load' --role='alice_app:owner' "
+                                 "--no-owner --no-privileges --dbname='alice_app' "
                                  "| psql -U 'bob_app:load' -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
                                  "-c 'SET ROLE \"bob_app:owner\"' -f -"]
 # (action, 'file' or 'dir' first value, the rest of the values, on the host, service, Cmd, Env, passing)
@@ -210,13 +211,9 @@ EXECS = [
      ['sh', '-c', 'mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B -e "select @@innodb_buffer_pool_size, '
                  '@@key_buffer_size, @@aria_pagecache_buffer_size"'], [], ()),
     ('sitesDbDump', 'dir', ['alice_wp', ''], False, 'sites-db', SITES_DB_DUMP, [], ()),
-    ('sitesDbRestore', 'dir', ['bob_wp'], False, 'sites-db',
-     ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb --local-infile=0 --default-character-set=utf8mb4 -uroot -- \'bob_wp\''], [], ()),
     ('sitesDbCopy', 'dir', ['alice_wp', 'bob_wp', '', 'bob_app'], False, 'sites-db', SITES_DB_COPY, [], ()),
     ('sitesDbRestoreCopy', 'dir', ['alice_wp', 'bob_wp', 'bob_app'], False, 'sites-db', SITES_DB_RESTORE_COPY, [], ()),
-    ('sitesDbDropTable', 'dir', ['bob_wp', 'wp_posts'], False, 'sites-db',
-     ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb -uroot -e '
-                    '\'DROP TABLE IF EXISTS `wp_posts`\' -- \'bob_wp\''], [], ()),
+    ('sitesDbDropTable', 'dir', ['bob_wp', 'wp_posts', 'bob_app'], False, 'sites-db', SITES_DB_DROP_TABLE, [], ()),
     ('sitesPgsqlReady', 'dir', [], False, 'sites-pgsql',
      ['pg_isready', '-q', '-h', '127.0.0.1', '-U', 'postgres'], [], ()),
     ('sitesPgsqlDump', 'dir', ['alice_app'], False, 'sites-pgsql', SITES_PGSQL_DUMP, [], ()),
@@ -322,7 +319,7 @@ class ExecTest(EngineTest):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, b'')
                 self.assertEqual(self.bodies(f'/containers/{container}/exec')[-1], {
-                    'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': name in ('sitesDbRestore', 'sitesDbRestoreCopy', 'sitesPgsqlRestore'),
+                    'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': name in ('sitesDbRestoreCopy', 'sitesPgsqlRestore'),
                     'Tty': False, 'Cmd': expected, 'Env': environment,
                 })
 
@@ -342,12 +339,13 @@ class ExecTest(EngineTest):
     def test_the_restore_relays_the_client_s_stdin_and_the_command_s_output(self):
         self.exec_routes(CONTAINERS['sites-db'], HijackReadingStdin(frame(1, b'restored\n') + frame(2, b'note\n')), 4)
         dump = b''.join(b'INSERT INTO t VALUES (%d);\n' % i for i in range(150000))
-        result = self.ask('compose.sitesDbRestore', self.roots['engine'], 'bob_wp', stdin=dump)
+        result = self.ask('compose.sitesDbRestoreCopy', self.roots['engine'], 'bob_wp', 'bob_wp', 'bob_app', stdin=dump)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (4, b'restored\n', b'note\n'))
         self.assertEqual(next(body for kind, _, body, _ in self.sent if kind == 'STDIN'), dump)
         self.assertEqual(self.bodies(f'/containers/{CONTAINERS["sites-db"]}/exec')[-1], {
             'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': True, 'Tty': False,
-            'Cmd': ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb --local-infile=0 --default-character-set=utf8mb4 -uroot -- \'bob_wp\''], 'Env': [],
+            'Cmd': ['bash', '-c', engineservices.import_as('bob_app', 'bob_wp', engineservices.schema_rewrite('bob_wp', 'bob_wp'))],
+            'Env': [],
         })
 
     def test_a_copy_takes_no_password_from_the_caller(self):

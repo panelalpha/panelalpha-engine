@@ -17,7 +17,6 @@ use App\System\Project\Backup\ProjectDatabases;
 use App\System\Project\Backup\ProjectFiles;
 use App\System\Project\Backup\ProjectPgsqlDatabases;
 use App\System\Project\Backup\ProjectVolumes;
-use App\System\Services\Mysql\ImportAccount;
 use Tests\Support\FixedManifestKeys;
 
 /**
@@ -37,7 +36,7 @@ final class BackupDouble extends Backup
     /** @var array<string, string> database name => the dump that was loaded into it */
     public array $restoredDumps = [];
 
-    /** @var array<string, array{from: string, account: string}> a copied database => the account it was loaded as */
+    /** @var array<string, string> a copied database => the database its dump was taken from */
     public array $copiedDatabases = [];
 
     /** The SQL of every MySQL dump; null = a stub that is no SQL. */
@@ -284,9 +283,9 @@ final class BackupDouble extends Backup
         }
     }
 
-    public function restoreCopiedDatabase(string $sourceName, string $name, string $sqlGzPath, ImportAccount $account): void
+    public function restoreCopiedDatabase(string $sourceName, string $name, string $sqlGzPath): void
     {
-        $this->copiedDatabases[$name] = ['from' => $sourceName, 'account' => $account->user];
+        $this->copiedDatabases[$name] = $sourceName;
         $this->restoreDatabase($name, $sqlGzPath);
     }
 
@@ -668,9 +667,9 @@ final class BackupDouble extends Backup
                 $this->double->restoreDatabase($name, $sqlGzPath, $timeout);
             }
 
-            public function restoreCopy(string $sourceName, string $name, string $sqlGzPath, ImportAccount $account): void
+            public function restoreCopy(string $sourceName, string $name, string $sqlGzPath): void
             {
-                $this->double->restoreCopiedDatabase($sourceName, $name, $sqlGzPath, $account);
+                $this->double->restoreCopiedDatabase($sourceName, $name, $sqlGzPath);
             }
 
             public function exists(string $name): bool

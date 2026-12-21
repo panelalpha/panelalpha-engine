@@ -15,15 +15,13 @@ final class RootEngineComposeLines
 
     public function __construct(private readonly string $projectDirectory) {}
 
-    /** A whole database is dumped with its routines, triggers and events. */
+    /**
+     * Dumped by an account sites-db makes for the dump and drops after it, granted only what a dump reads on $database. A
+     * whole database comes with its routines, triggers and events.
+     */
     public function sitesDbDump(string $database, ?string $table): string
     {
         return $this->line(__FUNCTION__, [self::database($database), $table === null ? '' : self::table($table)]);
-    }
-
-    public function sitesDbRestore(string $database): string
-    {
-        return $this->line(__FUNCTION__, [self::database($database)]);
     }
 
     /** Imported as $account, or an account sites-db makes when it is empty; every DEFINER is rewritten to it. */
@@ -43,12 +41,13 @@ final class RootEngineComposeLines
         return $this->line(__FUNCTION__, [self::database($from), self::database($to), self::account($account)]);
     }
 
-    public function sitesDbDropTable(string $database, string $table): string
+    /** Dropped as sitesDbCopy() imports: as $account, or an account sites-db makes when it is empty, on $database alone. */
+    public function sitesDbDropTable(string $database, string $table, string $account): string
     {
-        return $this->line(__FUNCTION__, [self::database($database), self::table($table)]);
+        return $this->line(__FUNCTION__, [self::database($database), self::table($table), self::account($account)]);
     }
 
-    /** A plain dump without owners or grants, as sites-pgsql's superuser. */
+    /** A plain dump without owners or grants, read as the database's load role set to its owner role. */
     public function sitesPgsqlDump(string $database): string
     {
         return $this->line(__FUNCTION__, [self::database($database)]);

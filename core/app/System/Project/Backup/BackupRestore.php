@@ -320,7 +320,7 @@ final class BackupRestore
             $name = (string) ($item->details['name'] ?? '');
             if ($type === self::MYSQL) {
                 $name = $this->renamedDatabase($name) ?? $this->renamedSiteDatabase($name, $stagedPaths[$item->id]);
-                $this->restoreClassicDatabaseItem($databases, $name, $stagedPaths[$item->id]);
+                $this->restoreMysqlDatabaseItem($databases, $name, $stagedPaths[$item->id]);
             } elseif ($type === self::PGSQL) {
                 $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
             }
@@ -447,7 +447,7 @@ final class BackupRestore
     }
 
     /** A database restored in place whose row was dropped since the dump gets it back; a copy's gets one of its own. */
-    private function restoreClassicDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
+    private function restoreMysqlDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
     {
         if ($this->copy === null) {
             if (! $this->content->databases->hasRow($name)) {
@@ -603,7 +603,7 @@ final class BackupRestore
                 if ($type === 'volume') {
                     $restoredVolumes[] = $this->restoreVolumeItem($item, $stagedPaths[$item->id]);
                 } elseif ($type === self::MYSQL) {
-                    $this->restoreDatabaseItem($databases, $this->renamedDatabase($name) ?? $name, $stagedPaths[$item->id]);
+                    $this->restoreMysqlDatabaseItem($databases, $this->renamedDatabase($name) ?? $name, $stagedPaths[$item->id]);
                 } elseif ($type === self::PGSQL) {
                     $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
                 }
@@ -637,10 +637,9 @@ final class BackupRestore
 
         $target = $this->copy->databaseName($name);
         $this->content->databases->ensureRow($target);
-        $account = $this->copy->account($target);
         $databases->restoreBehindDump(
             $target,
-            fn () => $this->content->databases->restoreCopy($name, $target, $sqlGzPath, $account),
+            fn () => $this->content->databases->restoreCopy($name, $target, $sqlGzPath),
         );
     }
 

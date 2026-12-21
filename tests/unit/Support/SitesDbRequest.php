@@ -15,9 +15,9 @@ final class SitesDbRequest
         return self::lines()->sitesDbCopy($from, $to, $table, $account->user);
     }
 
-    public static function drop(string $database, string $table): string
+    public static function drop(string $database, string $table, ImportAccount $account): string
     {
-        return self::lines()->sitesDbDropTable($database, $table);
+        return self::lines()->sitesDbDropTable($database, $table, $account->user);
     }
 
     private static function lines(): RootEngineComposeLines

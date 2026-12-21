@@ -7,7 +7,6 @@ use App\Models\MysqlDatabase;
 use App\Support\JobDeadline;
 use App\System\Project as UserProject;
 use App\System\Services\Mysql;
-use App\System\Services\Mysql\ImportAccount;
 use Illuminate\Support\Facades\Log;
 
 /** The account's databases on the shared MariaDB, dumped and restored as gzipped SQL. */
@@ -40,14 +39,17 @@ class ProjectDatabases implements DumpedDatabases
         $this->project->system()->mysql()->withTimeout($this->deadline->stepSeconds())->dumpToGzip($name, $dest);
     }
 
+    /** Loaded as an account of the project's limited to $name, never as sites-db's root. */
     public function restore(string $name, string $sqlGzPath, ?int $timeout = null): void
     {
-        $this->project->system()->mysql()->withTimeout($timeout ?? $this->deadline->stepSeconds())->restoreFromGzip($name, $sqlGzPath);
+        $this->project->system()->mysql()->withTimeout($timeout ?? $this->deadline->stepSeconds())
+            ->restoreFromGzip($this->project->model(), $name, $sqlGzPath);
     }
 
-    public function restoreCopy(string $sourceName, string $name, string $sqlGzPath, ImportAccount $account): void
+    public function restoreCopy(string $sourceName, string $name, string $sqlGzPath): void
     {
-        $this->project->system()->mysql()->withTimeout($this->deadline->stepSeconds())->restoreCopyFromGzip($sourceName, $name, $sqlGzPath, $account);
+        $this->project->system()->mysql()->withTimeout($this->deadline->stepSeconds())
+            ->restoreCopyFromGzip($this->project->model(), $sourceName, $name, $sqlGzPath);
     }
 
     public function size(string $name): int

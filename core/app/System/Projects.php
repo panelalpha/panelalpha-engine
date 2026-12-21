@@ -842,7 +842,7 @@ class Projects
         $restoreFiles = $push->homeSwap->hasStarted() || $push->volumesSwapStarted;
         $files = $restoreFiles ? $this->restorePushedFiles($push) : $this->restorePushedVolumes($push);
         $push->unrestoredData = [
-            ...$this->restorePushTables($e, $push->tableReplacement),
+            ...$this->restorePushTables($e, $push->to, $push->tableReplacement),
             ...$this->restorePushDatabases($push->rollbacks, $push->createdDatabases, $push->from, $push->to),
             ...$this->pgsqlCopier()->restorePush($push->pgsqlRollbacks, $push->pgsqlCreated, $push->to),
         ];
@@ -1203,10 +1203,10 @@ class Projects
     /**
      * @return list<string> every step that could not be undone
      */
-    private function restorePushTables(\Throwable $e, ?TableReplacement $replacement): array
+    private function restorePushTables(\Throwable $e, ModelsUser $to, ?TableReplacement $replacement): array
     {
         if ($replacement !== null) {
-            return $this->databaseCopier()->restoreTables($replacement);
+            return $this->databaseCopier()->restoreTables($to, $replacement);
         }
 
         return $e instanceof RollbackIncompleteException ? $e->failures : [];

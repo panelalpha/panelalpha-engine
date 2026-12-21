@@ -29,6 +29,9 @@ class ProjectDatabasesTest extends TestCase
     /** @var list<string> */
     private array $serverDatabases = [];
 
+    /** @var list<string> the project each restore was loaded for */
+    public array $owners = [];
+
     /** @var list<string> */
     private array $executed = [];
 
@@ -61,6 +64,15 @@ class ProjectDatabasesTest extends TestCase
         $this->assertSame(['restore', 'alice_shop', '/tmp/alice_shop.sql.gz'], array_slice($this->calls[1], 0, 3));
         $this->assertGreaterThan(1, $this->calls[0][3]);
         $this->assertGreaterThan(1, $this->calls[1][3]);
+    }
+
+    public function test_a_restore_loads_as_the_projects_own_account_never_as_root(): void
+    {
+        $user = $this->accountWith(['alice_shop']);
+
+        $this->databases($user)->restore('alice_shop', '/tmp/alice_shop.sql.gz');
+
+        $this->assertSame([$user->username], $this->owners, 'the load is limited to an account of the project that owns the database');
     }
 
     public function test_a_restore_given_its_own_timeout_runs_on_it(): void
@@ -182,9 +194,10 @@ class ProjectDatabasesTest extends TestCase
                 $this->test->record(['dump', $name, $dest, $this->timeout]);
             }
 
-            public function restoreFromGzip(string $name, string $sqlGzPath): void
+            public function restoreFromGzip(User $owner, string $name, string $sqlGzPath): void
             {
                 $this->test->record(['restore', $name, $sqlGzPath, $this->timeout]);
+                $this->test->owners[] = $owner->username;
             }
 
             public function databases(): Databases

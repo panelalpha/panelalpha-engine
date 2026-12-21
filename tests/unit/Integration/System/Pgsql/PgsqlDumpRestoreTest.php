@@ -21,7 +21,7 @@ class PgsqlDumpRestoreTest extends TestCase
     public function test_the_dump_is_asked_of_the_broker_and_checked_for_its_trailer(): void
     {
         $recorded = [];
-        $pgsql = new Pgsql($this->recordingSystem($recorded, successful: true, tail: "--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict Z2jzN74pvD8x2dgj\n\n"));
+        $pgsql = $this->pgsqlOn(new FakePgsqlServer, $this->recordingSystem($recorded, successful: true, tail: "--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict Z2jzN74pvD8x2dgj\n\n"));
 
         $pgsql->dumpToGzip('shop_app', '/tmp/shop_app.sql.gz');
 
@@ -35,7 +35,7 @@ class PgsqlDumpRestoreTest extends TestCase
     public function test_a_dump_without_its_trailer_fails_and_is_removed(): void
     {
         $recorded = [];
-        $pgsql = new Pgsql($this->recordingSystem($recorded, successful: true, tail: "COPY public.t (id) FROM stdin;\n1\n"));
+        $pgsql = $this->pgsqlOn(new FakePgsqlServer, $this->recordingSystem($recorded, successful: true, tail: "COPY public.t (id) FROM stdin;\n1\n"));
 
         try {
             $pgsql->dumpToGzip('shop_app', '/tmp/shop_app.sql.gz');
@@ -79,6 +79,50 @@ class PgsqlDumpRestoreTest extends TestCase
         $this->assertContains('GRANT "stage_app:owner" TO "stage_app:load"', $server->sql());
         $this->assertContains('ALTER ROLE "stage_app:load" NOLOGIN PASSWORD NULL', $server->sql());
         $this->assertContains('REVOKE "stage_app:owner" FROM "stage_app:load"', $server->sql());
+        $this->assertContains('GRANT "shop_app:owner" TO "shop_app:load"', $server->sql(), 'the source is read as its own load role');
+        $this->assertContains('ALTER ROLE "shop_app:load" NOLOGIN PASSWORD NULL', $server->sql());
+        $this->assertContains('REVOKE "shop_app:owner" FROM "shop_app:load"', $server->sql());
+    }
+
+    public function test_the_dump_reads_the_database_as_its_load_role_only_while_it_runs(): void
+    {
+        $server = new FakePgsqlServer;
+        $recorded = [];
+        $during = [];
+        $system = $this->recordingSystem($recorded, successful: true, tail: "-- PostgreSQL database dump complete\n", onRun: function (array $argv) use ($server, &$during): void {
+            $during[] = isset($server->members['shop_app:owner']['shop_app:load']);
+        });
+        $pgsql = $this->pgsqlOn($server, $system);
+        $pgsql->databases()->createDatabase('shop_app');
+
+        $pgsql->dumpToGzip('shop_app', '/tmp/shop_app.sql.gz');
+
+        $this->assertSame(
+            ['ALTER ROLE "shop_app:load" LOGIN PASSWORD NULL', 'GRANT CONNECT ON DATABASE "shop_app" TO "shop_app:load"',
+                'GRANT "shop_app:owner" TO "shop_app:load"', 'ALTER ROLE "shop_app:load" NOLOGIN PASSWORD NULL',
+                'REVOKE "shop_app:owner" FROM "shop_app:load"', 'REVOKE CONNECT ON DATABASE "shop_app" FROM "shop_app:load"'],
+            array_values(array_filter($server->sql(), static fn (string $sql): bool => str_contains($sql, '"shop_app:load"') && ! str_starts_with($sql, 'DO '))),
+        );
+        $this->assertSame([true, false], $during, 'the role is the owner\'s member while pg_dump runs, and no longer when the dump is checked');
+        $this->assertArrayNotHasKey('shop_app:load', $server->members['shop_app:owner'] ?? []);
+    }
+
+    public function test_a_failed_dump_still_takes_the_load_role_back(): void
+    {
+        $server = new FakePgsqlServer;
+        $recorded = [];
+        $pgsql = $this->pgsqlOn($server, $this->recordingSystem($recorded, successful: false));
+        $pgsql->databases()->createDatabase('shop_app');
+
+        try {
+            $pgsql->dumpToGzip('shop_app', '/tmp/shop_app.sql.gz');
+            $this->fail('the dump should have failed');
+        } catch (\RuntimeException $e) {
+            $this->assertStringStartsWith('pg_dump failed', $e->getMessage());
+        }
+
+        $this->assertContains('ALTER ROLE "shop_app:load" NOLOGIN PASSWORD NULL', $server->sql());
+        $this->assertContains('REVOKE "shop_app:owner" FROM "shop_app:load"', $server->sql());
     }
 
     public function test_an_invalid_database_name_is_refused(): void
@@ -112,6 +156,11 @@ class PgsqlDumpRestoreTest extends TestCase
         $this->assertSame('shop_app:owner', $server->roleSettings['shop_app']['shop_rw']);
     }
 
+    private function pgsqlOn(FakePgsqlServer $server, System $system): Pgsql
+    {
+        return new Pgsql($system, fn (string $db): \PDO => $server->pgsql()->connection($db));
+    }
+
     private static function lines(): RootEngineComposeLines
     {
         return Privileged::engineComposeLines('/opt/panelalpha/shared-hosting');
@@ -119,13 +168,14 @@ class PgsqlDumpRestoreTest extends TestCase
 
     /**
      * @param  list<list<string>>  $recorded
+     * @param  (\Closure(list<string>): void)|null  $onRun  called with each command as it runs
      */
-    private function recordingSystem(array &$recorded, bool $successful, string $tail = ''): System
+    private function recordingSystem(array &$recorded, bool $successful, string $tail = '', ?\Closure $onRun = null): System
     {
-        return new class($recorded, $successful, $tail) extends System
+        return new class($recorded, $successful, $tail, $onRun) extends System
         {
             /** @param list<list<string>> $recorded */
-            public function __construct(private array &$recorded, private bool $successful, private string $tail) {}
+            public function __construct(private array &$recorded, private bool $successful, private string $tail, private ?\Closure $onRun) {}
 
             public function engineDirPath(): string
             {
@@ -136,6 +186,9 @@ class PgsqlDumpRestoreTest extends TestCase
             {
                 $argv = is_array($cmd) ? $cmd : [$cmd];
                 $this->recorded[] = $argv;
+                if ($this->onRun !== null) {
+                    ($this->onRun)($argv);
+                }
                 $output = str_contains($argv[2] ?? '', 'tail -n 20') ? $this->tail : '';
 
                 return new class($this->successful, $output) extends Process

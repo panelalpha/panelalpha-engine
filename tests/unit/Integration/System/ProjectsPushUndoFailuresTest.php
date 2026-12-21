@@ -253,7 +253,7 @@ final class PushUndoMysql extends Mysql
         file_put_contents($dest, 'dump');
     }
 
-    public function restoreFromGzip(string $name, string $sqlGzPath): void
+    public function restoreFromGzip(User $owner, string $name, string $sqlGzPath): void
     {
         $this->record->restores[] = $name;
     }
@@ -262,7 +262,7 @@ final class PushUndoMysql extends Mysql
     {
     }
 
-    public function dropTableInSitesDb(string $database, string $table): void
+    public function dropTableInSitesDb(User $owner, string $database, string $table): void
     {
     }
 

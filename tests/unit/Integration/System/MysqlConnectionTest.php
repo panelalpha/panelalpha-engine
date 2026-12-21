@@ -81,30 +81,6 @@ class MysqlConnectionTest extends TestCase
         $mysql->copyInSitesDb('alice_db', 'bob_db', null, new ImportAccount('bob_u'), 'copy of alice_db failed');
     }
 
-    public function test_a_table_is_dropped_in_sites_db(): void
-    {
-        $recorded = [];
-        $mysql = new Mysql($this->recordingSystem($recorded, successful: true));
-
-        $mysql->dropTableInSitesDb('bob_db', 'wp_posts');
-
-        $this->assertSame(
-            ['bash', '-c', 'set -o pipefail; '.self::CLIENT.' compose.sitesDbDropTable -- /opt/panelalpha/shared-hosting bob_db wp_posts'],
-            $recorded[0],
-        );
-    }
-
-    public function test_a_failed_drop_names_the_drop(): void
-    {
-        $recorded = [];
-        $mysql = new Mysql($this->recordingSystem($recorded, successful: false));
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('table drop failed: boom');
-
-        $mysql->dropTableInSitesDb('bob_db', 'wp_posts');
-    }
-
     /** @param  list<list<string>>  $recorded */
     private function recordingSystem(array &$recorded, bool $successful): System
     {

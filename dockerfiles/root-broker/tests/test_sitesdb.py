@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -7,6 +8,7 @@ import unittest
 import dockerwork
 import support
 from rootbroker.actions import compose, engineservices, registry
+from rootbroker.actions.shell import escapeshellarg
 from rootbroker.refused import Refused
 
 ENGINE = '/opt/panelalpha/shared-hosting'
@@ -16,22 +18,25 @@ ACCOUNT = 'bob_app'
 class LeadingDashTest(unittest.TestCase):
     def test_a_database_named_like_an_option_comes_after_the_end_of_options(self):
         for name, given, build in (
-            ('compose.sitesDbDump', ['-patest', ''], engineservices.sites_db_dump),
-            ('compose.sitesDbRestore', ['-patest'], engineservices.sites_db_restore),
-            ('compose.sitesDbDropTable', ['-patest', 't'], engineservices.sites_db_drop_table),
-            ('compose.sitesDbCopy', ['-patest', '-pbtest', '', 'bob_app'], engineservices.sites_db_copy),
+            ('compose.sitesDbDump', ['-patest', ''], engineservices.dump_as),
+            ('compose.sitesDbDump', ['-patest', 'wp_posts'], engineservices.dump_as),
+            ('compose.sitesDbDropTable', ['-patest', 't', 'bob_app'], engineservices.sites_db_drop_table),
             ('compose.sitesDbRestoreCopy', ['alice_wp', '-patest', 'bob_app'], engineservices.sites_db_restore_copy),
         ):
-            with self.subTest(action=name):
+            with self.subTest(action=name, given=given):
                 script = build(*registry()[name].check([ENGINE, *given])[1:])
                 self.assertNotIn(" '-patest' -", script)
-                if name == 'compose.sitesDbRestoreCopy':
-                    self.assertIn("\nD='-patest'\n", script)
-                    # the name reaches the client only after the end of options; a filter of its output may follow it
-                    self.assertEqual(1, script.count('"$D"'))
-                    self.assertRegex(script, r' -- "\$D"(?: \| [a-z]+)?\Z')
-                else:
-                    self.assertIn("-- '-patest'", script)
+                self.assertIn("\nD='-patest'\n", script)
+                # the name reaches the client only after the end of options; a table or a filter of its output may follow
+                self.assertEqual(1, script.count('"$D"'))
+                self.assertRegex(script, r' -- "\$D"(?: \'wp_posts\')?(?: \| [a-z]+)?\Z')
+
+    def test_a_copy_dumps_its_source_as_a_dump_reads_it(self):
+        script = engineservices.sites_db_copy(
+            *registry()['compose.sitesDbCopy'].check([ENGINE, '-patest', '-pbtest', '', 'bob_app'])[1:])
+        self.assertIn("\nD='-pbtest'\n", script)
+        self.assertIn('bash -c ' + escapeshellarg(engineservices.dump_as('-patest', '')) + ' | ', script)
+        self.assertIn(' -- "$A" \'-patest\' \'-pbtest\'', script)
 
 
 class PgsqlTest(unittest.TestCase):
@@ -56,6 +61,16 @@ class PgsqlTest(unittest.TestCase):
     def test_the_restore_runs_as_the_databases_own_role(self):
         self.assertTrue(engineservices.sites_pgsql_restore('bob_app').endswith(
             "--dbname='bob_app' -c 'SET ROLE \"bob_app:owner\"' -f -"))
+
+    def test_the_dump_runs_as_the_databases_own_load_role_set_to_its_owner_and_never_as_the_superuser(self):
+        self.assertEqual(engineservices.sites_pgsql_dump('alice_app'),
+                         "pg_dump --username='alice_app:load' --role='alice_app:owner' --no-owner --no-privileges "
+                         "--dbname='alice_app'")
+        for script in (engineservices.sites_pgsql_dump('alice_app'), engineservices.sites_pgsql_copy('alice_app', 'bob_app')):
+            with self.subTest(script=script):
+                self.assertNotIn('postgres', script)
+        self.assertTrue(engineservices.sites_pgsql_copy('alice_app', 'bob_app').startswith(
+            "pg_dump --username='alice_app:load' --role='alice_app:owner' "))
 
     def test_a_name_that_could_leave_its_quotes_is_refused(self):
         for name in ("a'b", 'a"b', 'a b', 'a;id', '', 'a$b', 'a\nb', 'é'):
@@ -95,7 +110,7 @@ class RefusalTest(unittest.TestCase):
         for name in ("a'b", 'a b', 'a;id', 'a`b', '', 'a$b', 'a\nb', 'é'):
             with self.subTest(name=name):
                 self.refused('compose.sitesDbDump', name, '')
-                self.refused('compose.sitesDbRestore', name)
+                self.refused('compose.sitesDbDropTable', name, 't', 'bob_app')
                 self.refused('compose.sitesDbCopy', name, 'bob_wp', '', 'bob_app')
                 self.refused('compose.sitesDbCopy', 'alice_wp', name, '', 'bob_app')
                 self.refused('compose.sitesDbRestoreCopy', name, 'bob_wp', 'bob_app')
@@ -105,15 +120,16 @@ class RefusalTest(unittest.TestCase):
         for name in ("t'", 't`', 't;x', 't\n', 't x', '-t'):
             with self.subTest(name=name):
                 self.refused('compose.sitesDbDump', 'alice_wp', name)
-                self.refused('compose.sitesDbDropTable', 'alice_wp', name)
+                self.refused('compose.sitesDbDropTable', 'alice_wp', name, 'bob_app')
                 self.refused('compose.sitesDbCopy', 'alice_wp', 'bob_wp', name, 'bob_app')
-        self.refused('compose.sitesDbDropTable', 'alice_wp', '')
+        self.refused('compose.sitesDbDropTable', 'alice_wp', '', 'bob_app')
 
     def test_the_import_account_is_only_a_plain_account_and_never_root(self):
         for account in ("a'b", 'b`b', 'b@%', 'root', 'ROOT', 'a b', 'pa.import.x'):
             with self.subTest(account=account):
                 self.refused('compose.sitesDbCopy', 'alice_wp', 'bob_wp', '', account)
                 self.refused('compose.sitesDbRestoreCopy', 'alice_wp', 'bob_wp', account)
+                self.refused('compose.sitesDbDropTable', 'bob_wp', 'wp_posts', account)
         self.refused('compose.sitesDbCopy', 'alice_wp', 'bob_wp', '', 'bob_app', 'bob_shop')
         self.refused('compose.sitesDbRestoreCopy', 'alice_wp', 'bob_wp', 'bob_app', 'bob_shop')
 
@@ -121,30 +137,52 @@ class RefusalTest(unittest.TestCase):
         found = registry()['compose.sitesDbCopy']
         self.assertEqual(list(found.check([self.engine, 'alice_wp', 'bob_wp', '', ''])[1:]), ['alice_wp', 'bob_wp', '', ''])
 
-    def test_the_import_signs_in_as_the_account_and_only_the_dump_and_its_sign_in_are_root_s(self):
+    def test_the_import_signs_in_as_the_account_and_only_its_sign_in_is_root_s(self):
         copy = engineservices.sites_db_copy('alice_wp', 'bob_wp', '', 'bob_app')
         restore_copy = engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app')
-        for script in (copy, restore_copy):
+        drop = engineservices.sites_db_drop_table('bob_wp', 'wp_posts', 'bob_app')
+        for script in (copy, restore_copy, drop):
             self.assertTrue(script.endswith(' | env -i PATH="$PATH" MYSQL_PWD="$T" mariadb --local-infile=0 --default-character-set=utf8mb4 --sandbox --show-warnings --xml --user="$A" -- "$D" | warnings'))
             self.assertIn("A='bob_app'\nD='bob_wp'\n", script)
             self.assertNotIn('export', script)
-        self.assertIn('MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb-dump ', copy)
+        self.assertNotIn('MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb-dump', copy)
         self.assertNotIn('mariadb-dump', restore_copy)
+        self.assertIn("printf '%s\\n' 'DROP TABLE IF EXISTS `wp_posts`;' | env -i ", drop)
+
+    def test_no_client_that_reads_or_writes_a_project_s_database_signs_in_as_root(self):
+        """Root's helpers make, grant and drop the account; the mariadb or mariadb-dump that reads the database or runs
+        the stream is the one `env -i` starts, with that account's password and no other."""
+        for body in (engineservices.dump_as('alice_wp', ''), engineservices.dump_as('alice_wp', 't'),
+                     engineservices.sites_db_copy('alice_wp', 'bob_wp', '', ''),
+                     engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app'),
+                     engineservices.sites_db_drop_table('bob_wp', 't', '')):
+            with self.subTest(body=body[-80:]):
+                self.assertFalse(body.startswith('export'))
+                for line in body.split('\n'):
+                    if '-uroot' in line:
+                        self.assertRegex(line.strip(), r'\A(?:query|secret)\(\) \{ MYSQL_PWD="\$MYSQL_ROOT_PASSWORD" mariadb -uroot[ ;]')
+                clients = re.findall(r'env -i PATH="\$PATH" MYSQL_PWD="\$T" mariadb(?:-dump)? [^|\n]*--user="\$A"', body)
+                self.assertTrue(clients)
+                for client in clients:
+                    self.assertNotIn('root', client)
 
     def test_a_dump_that_names_no_character_set_is_read_as_utf8mb4(self):
         """Under `env -i` the client's default is latin1, which would store every non-ASCII character of a dump without
         SET NAMES double-encoded."""
         for script in (engineservices.sites_db_copy('alice_wp', 'bob_wp', '', 'bob_app'),
                        engineservices.sites_db_restore_copy('alice_wp', 'bob_wp', 'bob_app'),
-                       engineservices.sites_db_restore('bob_wp')):
+                       engineservices.sites_db_restore_copy('bob_wp', 'bob_wp', 'bob_app')):
             with self.subTest(script=script[-60:]):
                 self.assertRegex(script, r'(?m)\bmariadb [^|\n]*--local-infile=0 [^|\n]*--default-character-set=utf8mb4 ')
 
     def test_only_the_engines_project_directory_is_accepted(self):
-        found = registry()['compose.sitesDbRestore']
+        found = registry()['compose.sitesDbRestoreCopy']
         for directory in (self.scratch.inside(ENGINE + '/users/alice'), '/', self.scratch.inside('/home/alice/project')):
             with self.subTest(directory=directory), self.assertRaises(Refused):
-                found.plan(found.check([directory, 'bob_wp']), self.scratch.policy, False)
+                found.plan(found.check([directory, 'bob_wp', 'bob_wp', 'bob_app']), self.scratch.policy, False)
+
+    def test_sites_db_has_no_root_restore_any_more(self):
+        self.assertNotIn('compose.sitesDbRestore', registry())
 
 
 @unittest.skipUnless(shutil.which('perl'), 'needs perl')
@@ -291,6 +329,7 @@ case " $* " in
         *" -r "*) cat "$d/grant" ;;
         *) sed 's/\\/\\\\/g' "$d/grant" ;;
         esac ;;
+    *" TO 'pa.dump."*) ;;
     "GRANT ALL PRIVILEGES ON "*" TO '"*)
         printf '%s\n' "$sql" | sed "s/ TO '\([^']*\)'@'%'/ TO \`\1\`@\`%\`/" > "$d/grant" ;;
     GRANT*)
@@ -300,6 +339,8 @@ case " $* " in
         : > "$d/grant" ;;
     ALTER*)
         [ -e "$d/restore-fails" ] && exit 1 ;;
+    DROP*)
+        [ -e "$d/drop-fails" ] && exit 1 ;;
     esac
     exit 0 ;;
 *)
@@ -310,7 +351,14 @@ HASH = '*' + '0123456789ABCDEF' * 2 + '01234567'
 NEWER = '*' + 'FEDCBA9876543210' * 2 + '76543210'
 OWN_GRANT = 'GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP ON `bob\\_wp`.* TO `bob_app`@`%`'
 ALL_GRANT = 'GRANT ALL PRIVILEGES ON `bob\\_wp`.* TO `bob_app`@`%`'
-DUMP = '#!/bin/sh\necho "CREATE DEFINER=\\`root\\`@\\`localhost\\` PROCEDURE p() SELECT 1;"\n'
+DUMP = r'''#!/bin/bash
+d="${STUB:-$(cd "$(dirname "$0")/.." && pwd)}"
+printf 'dump pwd=%s %s\n' "$MYSQL_PWD" "$*" >> "$d/log"
+printf 'dump env root=%s stub=%s\n' "${MYSQL_ROOT_PASSWORD-unset}" "${STUB-unset}" >> "$d/log"
+echo 'CREATE DEFINER=`root`@`localhost` PROCEDURE p() SELECT 1;'
+[ -e "$d/dump-kill" ] && kill -KILL $$
+exit "$(cat "$d/dump-exit" 2>/dev/null || echo 0)"
+'''
 
 
 @unittest.skipUnless(shutil.which('flock') and shutil.which('bash'), 'needs flock and bash')
@@ -532,6 +580,123 @@ class ImportScriptTest(unittest.TestCase):
             self.fresh()
             result, lines = self.copy(account='')
             names.add(next(line for line in lines if 'CREATE USER' in line).split("'")[1])
+        self.assertEqual(len(names), 2)
+
+    def test_a_copy_dumps_its_source_as_a_temporary_account_of_its_own_and_never_as_root(self):
+        result, lines = self.copy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dumped = next(line for line in lines if line.startswith('dump pwd='))
+        self.assertRegex(dumped, r' --user=pa\.dump\.[0-9a-f]{16} -- alice_wp\Z')
+        self.assertNotIn('dump pwd=r00t', dumped)
+        self.assertIn('dump env root=unset stub=unset', lines)
+        name = dumped.rsplit('--user=', 1)[1].split(' ')[0]
+        self.assertIn(f"query pwd=r00t DROP USER IF EXISTS '{name}'@'%'", lines)
+        self.assertEqual(self.read('grant'), OWN_GRANT + '\n')
+
+    def test_a_table_is_dropped_by_the_account_on_its_database_alone(self):
+        result, lines = self.run_script(engineservices.sites_db_drop_table('bob_wp', 'wp_posts', 'bob_app'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read('imported'), 'DROP TABLE IF EXISTS `wp_posts`;\n')
+        self.assertTrue(any(line.endswith(' --user=bob_app -- bob_wp') and line.startswith('import pwd=') for line in lines))
+        self.assertFalse([line for line in lines if line.startswith('import pwd=r00t')])
+        self.assertTrue(self.restored(lines))
+        self.assertEqual(self.read('grant'), OWN_GRANT + '\n')
+
+
+@unittest.skipUnless(shutil.which('bash'), 'needs bash')
+class DumpScriptTest(unittest.TestCase):
+    """The dump script against a stand-in mariadb and mariadb-dump: the account root makes, what it is granted, who
+    dumps, and that the account goes whatever the dump does."""
+
+    def setUp(self):
+        self.stub = tempfile.mkdtemp(prefix='broker-dump-')
+        os.mkdir(os.path.join(self.stub, 'bin'))
+        for name, body in (('mariadb', STUB_MARIADB), ('mariadb-dump', DUMP)):
+            path = os.path.join(self.stub, 'bin', name)
+            with open(path, 'w') as f:
+                f.write(body)
+            os.chmod(path, 0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.stub)
+
+    def flag(self, name, content=''):
+        with open(os.path.join(self.stub, name), 'w') as f:
+            f.write(content)
+
+    def run_dump(self, name='bob_wp', only=''):
+        env = {'PATH': os.path.join(self.stub, 'bin') + ':' + os.environ['PATH'], 'STUB': self.stub,
+               'MYSQL_ROOT_PASSWORD': 'r00t'}
+        result = subprocess.run(['bash', '-c', engineservices.dump_as(name, only)], env=env, capture_output=True,
+                                timeout=30)
+        with open(os.path.join(self.stub, 'log')) as f:
+            return result, f.read().splitlines()
+
+    @staticmethod
+    def account(lines):
+        created = next(line for line in lines if line.startswith("stdin pwd=r00t CREATE USER 'pa.dump."))
+        return created.split("'")[1], created.rsplit("IDENTIFIED BY '", 1)[1].rstrip("'")
+
+    def test_a_temporary_account_granted_only_what_a_dump_reads_dumps_the_database_and_is_dropped(self):
+        result, lines = self.run_dump()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        name, password = self.account(lines)
+        self.assertRegex(name, r'\Apa\.dump\.[0-9a-f]{16}\Z')
+        self.assertRegex(password, r'\A[A-Za-z0-9]{32}\Z')
+        self.assertIn(f"query pwd=r00t GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, EVENT, SHOW CREATE ROUTINE "
+                      f"ON `bob\\_wp`.* TO '{name}'@'%'", lines)
+        self.assertIn(f'dump pwd={password} --single-transaction --no-tablespaces --routines --triggers --events '
+                      f'--user={name} -- bob_wp', lines)
+        self.assertIn('dump env root=unset stub=unset', lines)
+        self.assertEqual(lines[-1], f"query pwd=r00t DROP USER IF EXISTS '{name}'@'%'")
+        self.assertEqual(result.stdout.decode(), 'CREATE DEFINER=`root`@`localhost` PROCEDURE p() SELECT 1;\n')
+
+    def test_nothing_is_granted_on_another_database_or_globally(self):
+        result, lines = self.run_dump('abc__app')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        grants = [line for line in lines if ' GRANT ' in line]
+        self.assertEqual(len(grants), 1)
+        self.assertIn(' ON `abc\\_\\_app`.* TO ', grants[0])
+        self.assertNotIn('ALL', grants[0])
+        self.assertFalse([line for line in lines if 'ON *.*' in line])
+
+    def test_a_table_is_dumped_alone_with_its_triggers(self):
+        result, lines = self.run_dump(only='wp_posts')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        name, password = self.account(lines)
+        self.assertIn(f'dump pwd={password} --single-transaction --no-tablespaces --user={name} -- bob_wp wp_posts', lines)
+
+    def test_the_dump_client_never_signs_in_as_root(self):
+        result, lines = self.run_dump()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dumps = [line for line in lines if line.startswith('dump pwd=')]
+        self.assertEqual(len(dumps), 1)
+        self.assertNotIn('r00t', dumps[0])
+        self.assertNotIn('root', dumps[0])
+
+    def test_a_failed_or_killed_dump_still_drops_the_account_and_fails_with_its_code(self):
+        for flag, code in (('dump-exit', 3), ('dump-kill', 137)):
+            with self.subTest(flag=flag):
+                for stale in ('log', 'dump-exit', 'dump-kill'):
+                    if os.path.exists(os.path.join(self.stub, stale)):
+                        os.remove(os.path.join(self.stub, stale))
+                self.flag(flag, '3' if flag == 'dump-exit' else '')
+                result, lines = self.run_dump()
+                self.assertEqual(result.returncode, code)
+                name, _ = self.account(lines)
+                self.assertEqual(lines[-1], f"query pwd=r00t DROP USER IF EXISTS '{name}'@'%'")
+
+    def test_an_account_that_could_not_be_dropped_fails_the_dump_and_says_so(self):
+        self.flag('drop-fails')
+        result, _ = self.run_dump()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b'was not dropped', result.stderr)
+
+    def test_each_dump_has_its_own_account(self):
+        names = set()
+        for _ in range(2):
+            os.remove(os.path.join(self.stub, 'log')) if os.path.exists(os.path.join(self.stub, 'log')) else None
+            names.add(self.account(self.run_dump()[1])[0])
         self.assertEqual(len(names), 2)
 
 

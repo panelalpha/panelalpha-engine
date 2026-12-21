@@ -169,11 +169,7 @@ class BackupRestoreIntoTest extends TestCase
         $copy->restoreInto($this->project($target, $system));
 
         $this->assertStringEndsWith('/database-alice_app.sql.gz', $copy->restoredDumps['bob_app']);
-        $this->assertSame(
-            ['from' => 'alice_app', 'account' => 'bob_app'],
-            $copy->copiedDatabases['bob_app'],
-            'the dump is loaded as the new project\'s own application database account',
-        );
+        $this->assertSame('alice_app', $copy->copiedDatabases['bob_app'], 'the dump is loaded for the new project, which picks its own account');
     }
 
     public function test_a_copy_leaves_the_backup_it_was_made_from_alone(): void
@@ -230,8 +226,7 @@ class BackupRestoreIntoTest extends TestCase
 
     /**
      * A PHP hosting copy: each dump loads under the new project's prefix, never into the source's database, and the
-     * backup's home is swapped into the new project's home, staged under the new project's own name. Each dump is loaded
-     * as the new project's SSO account, which holds every privilege on the database ensureRow() recorded first.
+     * backup's home is swapped into the new project's home, staged under the new project's own name.
      */
     public function test_a_php_hosting_copy_restores_the_databases_under_the_new_prefix_and_the_home_into_the_new_home(): void
     {
@@ -251,7 +246,7 @@ class BackupRestoreIntoTest extends TestCase
         $this->assertContains('restoreDatabase:bob_shop', $copy->calls);
         $this->assertNotContains('restoreDatabase:alice_wp', $copy->calls);
         $this->assertNotContains('restoreDatabase:alice_shop', $copy->calls);
-        $this->assertSame(['from' => 'alice_wp', 'account' => ''], $copy->copiedDatabases['bob_wp']);
+        $this->assertSame('alice_wp', $copy->copiedDatabases['bob_wp']);
         $this->assertContains("swapHome:.restore-{$backup->id}:.pre-restore-{$backup->id}", $copy->calls);
         $this->assertContains("discardHomeAside:.pre-restore-{$backup->id}", $copy->calls);
         $this->assertStringContainsString("/bob/{$backup->id}/", $copy->restoredDumps['bob_wp'], 'a copy stages under its own name');
