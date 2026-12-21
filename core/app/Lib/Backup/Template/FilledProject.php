@@ -6,18 +6,19 @@ use App\Lib\Project\ClassicAppType;
 use App\Models\User;
 use App\System;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\RoutingBefore;
 use App\System\Services\Mysql;
 
 /**
- * An empty project as it was before a fill from a template: the fields, document root, app port, routes, databases
- * and users the fill changes, so a failed fill can put them back and remove what it made.
+ * An empty project as it was before a fill from a template: the fields, secrets salt, document root, app port, routes,
+ * databases and users the fill changes, so a failed fill can put them back and remove what it made.
  */
 final readonly class FilledProject
 {
     /**
      * @param  array<string, mixed>  $deploySnapshot
-     * @param  array<string, mixed>  $details  the env, app login and database password fields
+     * @param  array<string, mixed>  $details  the env, app login, database password and secrets salt fields
      * @param  list<string>  $databases
      * @param  list<string>  $users
      */
@@ -42,6 +43,7 @@ final readonly class FilledProject
                 ...User::copiedEnvDetails($details),
                 'app_credentials' => $details['app_credentials'] ?? null,
                 AppDatabase::PASSWORD_DETAIL => $details[AppDatabase::PASSWORD_DETAIL] ?? null,
+                AccountSecrets::SALT_DETAIL => $details[AccountSecrets::SALT_DETAIL] ?? null,
             ],
             $project->getMainDomain()?->getDocumentRoot(),
             self::databasesOf($project),
@@ -84,7 +86,7 @@ final readonly class FilledProject
         $this->routing->serveAsBefore($system);
     }
 
-    /** The fields the fill changed, its app port, its main domain's document root and its recorded WordPress, as they were. */
+    /** The fields the fill changed, its salt, app port, main domain's document root and recorded WordPress, as they were. */
     public function restoreFields(ClassicAppType $appType): void
     {
         $project = $this->project;

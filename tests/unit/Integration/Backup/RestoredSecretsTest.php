@@ -18,8 +18,9 @@ use Tests\Support\StoredManifestFixture;
 use Tests\TestCase;
 
 /**
- * A project restored from a backup takes the backed-up project's salt, so under its name it derives the secrets that
- * project had; a project made from a template keeps the salt of its own it was created with.
+ * A project restored from a backup, or an empty one filled from it, takes the backed-up project's salt, so under its
+ * name it derives the secrets that project had; a project made from a template keeps the salt of its own it was created
+ * with.
  */
 class RestoredSecretsTest extends TestCase
 {
@@ -89,6 +90,18 @@ class RestoredSecretsTest extends TestCase
         $create = substr($create, 0, (int) strpos($create, "\n    }\n"));
 
         $this->assertMatchesRegularExpression('/\$target->setDetails\(\$source->secretsDetails\(\(string\) \$target->username\)\);(.|\R)*\$target->save\(\);/', $create);
+    }
+
+    public function test_a_project_filled_from_a_backup_takes_its_secrets_details_before_anything_is_made_for_it(): void
+    {
+        $source = (string) file_get_contents(app_path('Lib/Backup/Template/TemplateFill.php'));
+        $fill = substr($source, (int) strpos($source, 'private function restoreInto('));
+        $fill = substr($fill, 0, (int) strpos($fill, "\n    }\n"));
+
+        $this->assertMatchesRegularExpression(
+            '/\$target->setDetails\(\$source->secretsDetails\(\(string\) \$target->username\)\);\R\s*\$target->save\(\);(.|\R)*\$restored->create\((.|\R)*\$source->restoreBackupInto\(/',
+            $fill,
+        );
     }
 
     /** @param  array<string, mixed>  $document */

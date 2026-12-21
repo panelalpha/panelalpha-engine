@@ -22,9 +22,10 @@ use Throwable;
 
 /**
  * An empty project filled from a template, as a new project is restored from one, keeping its name, domains, limits
- * and settings. What the restore replaces stays aside until the fill is done, so a failure puts the project back to
- * empty: its files and account config, its fields, document root and page, and none of the databases, users or routes
- * made for it.
+ * and settings. A project's backup brings the salt its generated secrets derive from, a template leaves the project
+ * its own. What the restore replaces stays aside until the fill is done, so a failure puts the project back to empty:
+ * its files and account config, its fields and salt, document root and page, and none of the databases, users or
+ * routes made for it.
  */
 class TemplateFill
 {
@@ -58,6 +59,7 @@ class TemplateFill
         $restored = new RestoredDatabases($this->system->mysql());
         $restored->refuseTakenNames($source, $record, $target);
         $target->applyDeploySnapshot($source->deploySnapshot());
+        $target->setDetails($source->secretsDetails((string) $target->username));
         $target->save();
         $databases = $restored->create($source, $target, $record);
         $source->restoreBackupInto($record, $project);

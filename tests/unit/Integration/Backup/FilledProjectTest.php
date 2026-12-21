@@ -5,10 +5,11 @@ namespace Tests\Integration\Backup;
 use App\Lib\Backup\Template\FilledProject;
 use App\Lib\Project\ClassicAppType;
 use App\Models\ProxyRule;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
-/** What a failed fill from a template puts back on the project's row: its app port, its source, and no route it made. */
+/** What a failed fill from a template puts back on the project's row: its app port, source and salt, and no route it made. */
 class FilledProjectTest extends TestCase
 {
     use InMemoryDatabase;
@@ -52,5 +53,30 @@ class FilledProjectTest extends TestCase
         $before->dropCreatedRoutes();
 
         $this->assertSame(['app1.example.test', 'app1.example.test'], ProxyRule::forUser('app1')->orderBy('id')->pluck('server_name')->all());
+    }
+
+    public function test_a_failed_fill_puts_back_the_salt_the_project_had(): void
+    {
+        $salt = AccountSecrets::newProjectDetails();
+        $project = $this->makeUser('app1', ['template' => 'dind', 'app_port' => 8080, ...$salt]);
+        $before = FilledProject::before($project);
+
+        $project->setDetails(AccountSecrets::newProjectDetails());
+        $project->save();
+        $before->restoreFields(new ClassicAppType(static fn (): string => ''));
+
+        $this->assertSame($salt[AccountSecrets::SALT_DETAIL], AccountSecrets::saltIn($project->refresh()->getDetails()));
+    }
+
+    public function test_a_failed_fill_leaves_a_project_created_without_a_salt_without_one(): void
+    {
+        $project = $this->makeUser('app1', ['template' => 'dind', 'app_port' => 8080]);
+        $before = FilledProject::before($project);
+
+        $project->setDetails(AccountSecrets::newProjectDetails());
+        $project->save();
+        $before->restoreFields(new ClassicAppType(static fn (): string => ''));
+
+        $this->assertNull(AccountSecrets::saltIn($project->refresh()->getDetails()));
     }
 }
