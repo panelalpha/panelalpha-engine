@@ -58,6 +58,9 @@ class ComposeInterpolationTest extends TestCase
         // HOME and PATH come from the account's own environment, which outranks .env.
         $this->assertNull(ComposeInterpolation::candidates('${HOME:-./x}', []));
         $this->assertNull(ComposeInterpolation::candidates('$HOME/x', []));
+        foreach (['USER', 'LOGNAME', 'DOCKER_HOST', 'DOCKER_CONFIG'] as $name) {
+            $this->assertNull(ComposeInterpolation::candidates('${'.$name.':+../../../etc}', [$name => ['shop']]), $name);
+        }
         $this->assertNull(ComposeInterpolation::candidates('${X', []));
         $this->assertNull(ComposeInterpolation::candidates('${X:=d}', []));
         $this->assertNull(ComposeInterpolation::candidates('$', []));
@@ -74,5 +77,13 @@ class ComposeInterpolationTest extends TestCase
         );
         // No .env yet: the deploy copies .env.example, less the keys compose defaults.
         $this->assertSame(['A' => ['/example', null], 'E' => ['', null]], ComposeInterpolation::environment(null, "A=/example\nE=\n", []));
+    }
+
+    public function test_a_value_written_later_is_one_more_value_its_variable_may_have(): void
+    {
+        $this->assertSame(
+            ['A' => ['./env', '/etc'], 'B' => [null, '/var/run']],
+            ComposeInterpolation::withValues(['A' => ['./env']], ['A' => '/etc', 'B' => '/var/run', 'C' => ''])
+        );
     }
 }

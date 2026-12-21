@@ -130,7 +130,7 @@ class UserComposeStrategy
         $logger = $this->dind->shell()->logger();
         $system = $this->dind->system();
         $runPath = $this->dind->userAppComposeFilePath();
-        $env = $this->dind->environment()->forInterpolation();
+        $env = $this->dind->environment()->forInterpolation($composePath);
         $replaced = basename($composePath) === EngineArtifacts::APP_CONFIG_COMPOSE;
         $missing = ComposeFileInspector::missingComposeDockerfileRefs($composePath, $projectDir);
         $raw = $system->filesystem()->fileGetContents($composePath);

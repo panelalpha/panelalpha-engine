@@ -760,11 +760,12 @@ class ProjectEnvironment
 
     /**
      * What compose may interpolate the project's files with, for the hardener to check mount sources against: it runs
-     * before {@see apply()} writes `.env`, so this is every value that can end up there.
+     * before {@see apply()} writes `.env`, so this is every value that can end up there, the app config's `env:` and
+     * the nested compose directory's `.env` included. `PWD` is the directory compose runs in, whatever `.env` says.
      *
      * @return array<string, list<?string>>
      */
-    public function forInterpolation(): array
+    public function forInterpolation(?string $composePath = null): array
     {
         $tree = $this->dind->projectTree();
         $projectDir = $this->dind->userAppDirPath();
@@ -775,11 +776,33 @@ class ProjectEnvironment
             return $example !== null;
         });
 
-        return ComposeInterpolation::environment(
+        $env = ComposeInterpolation::environment(
             $tree->readIn($projectDir, '.env'),
             $example,
             $this->dind->userModel()->getEnvVars()
         );
+        $env = ComposeInterpolation::withValues($env, $this->appConfigValues());
+        $env = ComposeInterpolation::withValues($env, $this->nestedComposeEnvValues($projectDir, $composePath));
+        $env['PWD'] = [$projectDir];
+
+        return $env;
+    }
+
+    /**
+     * The keys {@see withNestedComposeEnv()} carries into the root `.env` from the nested compose directory's own.
+     *
+     * @return array<string, string>
+     */
+    private function nestedComposeEnvValues(string $projectDir, ?string $composePath): array
+    {
+        if ($composePath === null
+            || ! $this->usesComposeStrategy()
+            || ($dir = NestedCompose::relativeDir($composePath, $projectDir)) === null
+        ) {
+            return [];
+        }
+
+        return EnvFile::variables($this->dind->projectTree()->readIn($projectDir, "{$dir}/.env") ?? '');
     }
 
     /**

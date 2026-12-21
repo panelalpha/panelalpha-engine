@@ -3,6 +3,7 @@
 namespace Tests\Integration\System\Project\Dind\Strategy;
 
 use App\Lib\Deploy\Checkout\EngineArtifacts;
+use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Project\Dind;
@@ -370,6 +371,33 @@ class UserComposeStrategyTest extends TestCase
         $this->assertSame(['${DATA_DIR:-./data}:/data'], $run['services']['app']['volumes']);
         $override = Yaml::parse($this->copiedTo[self::PROJECT_DIR . '/' . EngineArtifacts::RUN_CLIENT_OVERRIDE]);
         $this->assertSame(['./x:/x'], $override['services']['app']['volumes']);
+    }
+
+    /**
+     * The values a deploy writes into `.env` after the run file is made (the app config's `env:`, a nested compose
+     * directory's `.env`) are checked too, and the compose client's own variables are never guessed: `PWD` is the
+     * checkout, the others cannot be known.
+     */
+    public function test_mount_sources_are_checked_against_what_the_deploy_writes_and_the_clients_own_variables(): void
+    {
+        $clientPath = self::PROJECT_DIR . '/docker/docker-compose.yml';
+        $system = $this->stubbedSystem([
+            self::PROJECT_DIR . '/docker/.env' => "NESTED_DIR=/etc\n",
+            $clientPath => "services:\n  app:\n    image: acme/app:latest\n    volumes:\n"
+                . "      - \${DECLARED_DIR:-./declared}:/declared\n      - \${NESTED_DIR:-./nested}:/nested\n"
+                . "      - \${USER:+../../../etc}:/user\n      - \${DOCKER_CONFIG:-/}:/config\n"
+                . "      - \${PWD}/../..:/up\n      - \${PWD}:/app\n",
+        ]);
+        $dind = $this->stubbedDind($system, $clientPath);
+        $dind->userModel()->details = ['UID' => 1001, 'GID' => 1001, 'deploy_strategy' => 'compose'];
+        $dind->method('userAppDirPath')->willReturn(self::PROJECT_DIR);
+        $dind->method('appConfig')->willReturn(AppConfig::fromYaml("env:\n  DECLARED_DIR: /var/run\n"));
+        $dind->method('environment')->willReturnCallback(fn (): ProjectEnvironment => new ProjectEnvironment($dind));
+
+        (new UserComposeStrategy($dind))->refreshRunFile(self::PROJECT_DIR, '1001:1001');
+
+        $run = Yaml::parse($this->copiedTo[self::PROJECT_DIR . '/' . EngineArtifacts::RUN_COMPOSE]);
+        $this->assertSame(['${PWD}:/app'], $run['services']['app']['volumes']);
     }
 
     /** Appwrite's override sets only `command:` on the Traefik the run file just dropped. */

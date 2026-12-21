@@ -12,8 +12,8 @@ final class ComposeInterpolation
 {
     private const NAME = '[A-Za-z_][A-Za-z0-9_]*';
 
-    /** Set in the account container's own environment, which outranks `.env`: the engine cannot know them. */
-    private const PROCESS_VARIABLES = ['HOME', 'PATH', 'HOSTNAME'];
+    /** Set in the compose client's own environment, which outranks `.env`: the engine cannot know them. */
+    private const PROCESS_VARIABLES = ['HOME', 'PATH', 'HOSTNAME', 'USER', 'LOGNAME', 'DOCKER_HOST', 'DOCKER_CONFIG'];
 
     /** Past this many combinations the value is treated as unknowable. */
     private const MAX_RESULTS = 64;
@@ -48,7 +48,20 @@ final class ComposeInterpolation
                     : [(string) ($row['value'] ?? '')];
             }
         }
-        foreach ($accountVars as $key => $value) {
+
+        return self::withValues($env, $accountVars);
+    }
+
+    /**
+     * $env with each of $values as one more value its variable may have: a value something writes into `.env` later.
+     *
+     * @param  array<string, list<?string>>  $env
+     * @param  array<string, string>  $values
+     * @return array<string, list<?string>>
+     */
+    public static function withValues(array $env, array $values): array
+    {
+        foreach ($values as $key => $value) {
             $states = $env[$key] ?? [null];
             if (is_string($key) && (string) $value !== '' && ! in_array((string) $value, $states, true)) {
                 $env[$key] = [...$states, (string) $value];
