@@ -40,9 +40,15 @@ final class DependencyFailure
 
     /**
      * A JSON log record at error level or above: pino and bunyan write `"level":50` (error) or `60` (fatal), other
-     * loggers a named level.
+     * loggers a named level, and MongoDB 4.4+ a one-letter severity ahead of its component (`"s":"F",  "c":"CONTROL"`).
      */
-    private const ERROR_RECORD = '/"level"\s*:\s*(?:[5-9]\d\b|"(?:error|fatal)")/i';
+    private const ERROR_RECORD = '/"level"\s*:\s*(?:[5-9]\d\b|"(?:error|fatal)")|'.self::MONGODB_ERROR_RECORD.'/i';
+
+    /** MongoDB's structured log at error (`E`) or fatal (`F`) severity. */
+    private const MONGODB_ERROR_RECORD = '"s"\s*:\s*"[EF]"\s*,\s*"c"\s*:';
+
+    /** C0 control characters other than whitespace: `mysqladmin` rings the terminal bell (BEL) ahead of its error. */
+    private const CONTROL_CHARACTERS = '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/';
 
     /**
      * A line that says what went wrong without the word "error": a runtime's own exception name (`RuntimeError:`,
@@ -123,11 +129,31 @@ final class DependencyFailure
     {
         foreach (array_reverse($window) as $line) {
             if (preg_match(self::ERROR_RECORD, $line) === 1) {
-                return $line;
+                return self::mongodbMessage($line) ?? $line;
             }
         }
 
         return null;
+    }
+
+    /**
+     * A MongoDB record's own message and attributes, without the timestamp, severity and ids ahead of them: its
+     * fatal line (`MongoDB cannot start: Linux kernel versions 6.19.0 through 7.0.13 …`) starts past the first hundred
+     * characters, and the date in front would make every failure's signature unique.
+     */
+    private static function mongodbMessage(string $line): ?string
+    {
+        if (preg_match('/'.self::MONGODB_ERROR_RECORD.'/', $line) !== 1) {
+            return null;
+        }
+        $record = json_decode($line, true);
+        if (! is_array($record) || ! is_string($record['msg'] ?? null) || trim($record['msg']) === '') {
+            return null;
+        }
+        $attr = $record['attr'] ?? null;
+        $attr = is_array($attr) && $attr !== [] ? json_encode($attr, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : false;
+
+        return trim($record['msg']).(is_string($attr) ? ' '.$attr : '');
     }
 
     /**
@@ -217,6 +243,6 @@ final class DependencyFailure
 
     private static function oneLine(string $text): string
     {
-        return trim((string) preg_replace('/\s+/', ' ', $text));
+        return trim((string) preg_replace('/\s+/', ' ', (string) preg_replace(self::CONTROL_CHARACTERS, '', $text)));
     }
 }

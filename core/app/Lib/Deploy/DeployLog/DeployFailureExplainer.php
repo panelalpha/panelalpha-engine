@@ -176,6 +176,17 @@ class DeployFailureExplainer
         .'`privileged` and any `cap_add` outside that set from a repository\'s compose file, so a service that still needs '
         .'%s cannot start here.';
 
+    /**
+     * A MongoDB release refusing the host's kernel (SERVER-121912): `mongo` images from 8.0 on exit at start on Linux
+     * 6.19 and newer, Ubuntu 26.04's 7.0.0-NN included, and the community-server image says it in its own words.
+     */
+    private const MONGODB_KERNEL_REFUSED = '/MongoDB cannot start: Linux kernel versions?\b'
+        .'|MongoDB has compatibility issues with the allocator it uses on kernel/i';
+
+    private const MONGODB_KERNEL_ADVICE = 'This MongoDB release refuses to run on the server\'s Linux kernel (6.19 and newer, '
+        .'MongoDB SERVER-121912). Pin the service\'s image to one that runs on it, such as `mongo:7.0` or `mongo:8.2`, '
+        .'and deploy again; data a newer MongoDB already wrote cannot be opened by an older one.';
+
     /** postgres 18 refusing a data directory an earlier major wrote ({@see ServiceHardener::withLegacyPostgresDataDir()}). */
     private const DATABASE_MAJOR_CHANGE = '/in (\d+)\+?, these Docker images are configured to store database data'
         .'|there appears to be PostgreSQL data in/i';
@@ -318,6 +329,12 @@ class DeployFailureExplainer
         return preg_match(self::DATABASE_MAJOR_CHANGE, $quoted, $m) === 1
             ? ' '.sprintf(self::DATABASE_MAJOR_ADVICE, ($m[1] ?? '') !== '' ? $m[1] : 'a newer major version')
             : '';
+    }
+
+    /** The way out when the dependency's MongoDB refuses the host's kernel. */
+    private static function mongodbKernelAdvice(string $quoted): string
+    {
+        return preg_match(self::MONGODB_KERNEL_REFUSED, $quoted) === 1 ? ' '.self::MONGODB_KERNEL_ADVICE : '';
     }
 
     /**
@@ -1177,13 +1194,16 @@ class DeployFailureExplainer
                     $said = trim($m[6] ?? '');
                     // The advice lines that say what to do with this dependency go ahead of what it printed,
                     // so a long quote cannot push them past the length the failure message keeps.
+                    $kernel = self::mongodbKernelAdvice($said);
                     $sentence = ($running
                         ? "The service {$m[1]} ".DependencyFailure::RUNNING.', so the application was not started.'
                         : "The service {$m[1]} did not start ({$state}), so the application was not started either.")
                         .self::capabilityAdvice($said)
                         .self::databaseMajorAdvice($said)
+                        .$kernel
                         .self::missingConfigAdvice($probe.' '.$said);
-                    if ($running && $probe === '') {
+                    // A MongoDB refusing the kernel has said why; the advice about a silent check would send the reader to it.
+                    if ($running && $probe === '' && $kernel === '') {
                         $sentence .= self::HEALTH_CHECK_SAID_NOTHING;
                     }
                     if ($probe !== '') {

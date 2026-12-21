@@ -595,4 +595,69 @@ class DependencyFailureTest extends TestCase
         $this->assertSame("a\nb", DependencyFailure::cause("a\nb\n", true));
         $this->assertSame('', DependencyFailure::cause("a\nb\n", false));
     }
+
+    /** setube/stb on Ubuntu 26.04 (kernel 7.0.0-22): `mongo:latest` writes one fatal record and exits, restarting. */
+    private const MONGODB_KERNEL_LOGS = <<<'TXT'
+        mongodb  | 2026-12-21T01:57:58.101Z {"t":{"$date":"2026-12-21T01:57:58.100+00:00"},"s":"I",  "c":"CONTROL",  "id":23285,   "ctx":"main","msg":"Automatically disabling TLS 1.0 and TLS 1.1, to force-enable TLS 1.1 specify --sslDisabledProtocols 'TLS1_0'; to force-enable TLS 1.0 specify --sslDisabledProtocols 'none'"}
+        mongodb  | 2026-12-21T01:58:00.655796580Z {"t":{"$date":"2026-12-21T01:58:00.654+00:00"},"s":"F",  "c":"CONTROL",  "id":12257600,"ctx":"main","msg":"MongoDB cannot start: Linux kernel versions 6.19.0 through 7.0.13 have a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information."}
+        TXT;
+
+    /**
+     * MongoDB's structured log keeps the severity in `"s"`, so neither the plain-text pattern nor the `"level"` one saw
+     * its fatal record, and a still-running (restarting) dependency was reported as having printed nothing.
+     */
+    public function test_a_mongodb_fatal_record_is_the_cause_without_its_timestamp(): void
+    {
+        $cause = DependencyFailure::cause(self::MONGODB_KERNEL_LOGS, false);
+
+        $this->assertStringStartsWith('MongoDB cannot start: Linux kernel versions 6.19.0 through 7.0.13', $cause);
+        $this->assertStringNotContainsString('$date', $cause);
+        $this->assertStringNotContainsString('TLS 1.0', $cause);
+    }
+
+    public function test_a_mongodb_record_keeps_its_attributes_and_info_records_are_not_causes(): void
+    {
+        $error = '{"t":{"$date":"2026-12-21T01:58:00.654+00:00"},"s":"E",  "c":"STORAGE",  "id":22312,"ctx":"initandlisten",'
+            .'"msg":"Error creating journal directory","attr":{"directory":"/data/db/journal","error":"Permission denied"}}';
+
+        $this->assertSame(
+            'Error creating journal directory {"directory":"/data/db/journal","error":"Permission denied"}',
+            DependencyFailure::cause("mongodb  | {$error}", false)
+        );
+        $this->assertSame('', DependencyFailure::cause(
+            'mongodb  | {"t":{"$date":"2026-12-21T01:58:00.654+00:00"},"s":"I",  "c":"NETWORK",  "id":23016,"ctx":"listener","msg":"Waiting for connections"}',
+            false
+        ));
+    }
+
+    public function test_a_mongodb_refusing_the_kernel_names_the_way_out(): void
+    {
+        $stderr = DependencyFailure::describe('mongodb', 'unhealthy', DependencyFailure::cause(self::MONGODB_KERNEL_LOGS, false))
+            ."\nContainer mongodb Error dependency mongodb failed to start\n"
+            .'dependency failed to start: container mongodb is unhealthy';
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('refuses to run on the server\'s Linux kernel', $message);
+        $this->assertStringContainsString('`mongo:7.0`', $message);
+        $this->assertStringContainsString('It printed: MongoDB cannot start: Linux kernel versions', $message);
+        // It said why, so the advice about a silent check is not added.
+        $this->assertStringNotContainsString('printed nothing', $message);
+        $this->assertLessThan(600, strpos($message, '`mongo:8.2`'), 'the way out has to survive the 600-byte telemetry clamp');
+        $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
+    }
+
+    /** freeitsm: `mysqladmin` starts its error with BEL (0x07), which reached the failure message and Monitoring. */
+    public function test_control_characters_a_probe_prints_are_not_quoted(): void
+    {
+        $probe = DependencyFailure::probe(['Status' => 'unhealthy', 'Log' => [[
+            'ExitCode' => 1,
+            'Output' => "\x07mysqladmin: connect to server at '".TestNetwork::LOOPBACK."' failed\nerror: 'Can't connect to MySQL server on '".TestNetwork::LOOPBACK.":3306' (111)'\n",
+        ]]]);
+
+        $line = DependencyFailure::describe('project-db-1', 'unhealthy', '', $probe);
+
+        $this->assertStringNotContainsString("\x07", $line);
+        $this->assertStringContainsString("[health check: mysqladmin: connect to server at '".TestNetwork::LOOPBACK."' failed error:", $line);
+    }
 }
