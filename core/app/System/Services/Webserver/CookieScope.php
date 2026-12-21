@@ -33,6 +33,20 @@ final readonly class CookieScope
     }
 
     /**
+     * Every vhost of the account at once, for what serves all of them, such as its PHP. A Domain one vhost would not
+     * narrow is one the browser refuses for that host anyway, so the union decides every stored cookie as each would.
+     */
+    public static function forAccount(User $user): self
+    {
+        $vhostNames = [];
+        foreach ($user->getDomains() as $domain) {
+            $vhostNames = [...$vhostNames, $domain->domain, ...$domain->getVhostAltNames(), ...self::tunnelHostnames($domain)];
+        }
+
+        return self::of(NamingZones::current(), $vhostNames, self::projectNames($user), false);
+    }
+
+    /**
      * @param  list<string>  $vhostNames  every name the vhost answers to, its tunnels' included
      * @param  list<string>  $projectNames  every name the project owns
      */

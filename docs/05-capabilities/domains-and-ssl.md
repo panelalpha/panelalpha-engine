@@ -184,6 +184,8 @@ Deleting a domain keeps its files. Its folder (`~/<domain>`) and its document ro
 
 Projects named under one parent name, such as the `panelalpha.online` names or the base domain you gave the engine for sites, are different sites to you but the same site to a browser, which lets them share cookies. The engine keeps them apart. A cookie one project sets for the parent name is narrowed to that project's own name, and a request that comes from a neighbouring project's page loses its cookies unless it is a plain link the visitor followed. Nothing is set up. A login that relies on a cookie shared between such projects stops working, by design.
 
+Where LiteSpeed or OpenLiteSpeed serves the PHP sites, the project's own PHP does this before the site's code runs, from `.panelalpha-cookie-isolation.php` at the top of the project home. A prepend the site sets itself, such as a firewall plugin's `auto_prepend_file`, still runs after it. What the site reads through `getallheaders()` still carries the cookies, and a site whose `open_basedir` leaves out the top of the home runs without it.
+
 ## Notices on every page
 
 A banner, a notice or a script can be written into every page the engine serves, for all projects or for one: [Overlays](projects.md#overlays).

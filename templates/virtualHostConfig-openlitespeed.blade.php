@@ -61,6 +61,12 @@ errorpage 503 {
 scripthandler  {
   add                     lsapi:{{ $user }}-{{ $domain }} php
 }
+@if (!empty($cookie_isolation_php_prepend))
+
+phpIniOverride  {
+  php_admin_value auto_prepend_file {{ $cookie_isolation_php_prepend }}
+}
+@endif
 
 expires  {
   enableExpires           1

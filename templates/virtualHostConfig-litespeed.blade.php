@@ -77,6 +77,9 @@ RewriteRule ^ - [R=503,L]
       <handler>{{ $user }}-lsphp</handler>
     </scriptHandler>
   </scriptHandlerList>
+@if (!empty($cookie_isolation_php_prepend))
+  <phpIniOverride>php_admin_value auto_prepend_file {{ $cookie_isolation_php_prepend }}</phpIniOverride>
+@endif
   <htAccess>
     <allowOverride>31</allowOverride>
     <accessFileName>.htaccess</accessFileName>

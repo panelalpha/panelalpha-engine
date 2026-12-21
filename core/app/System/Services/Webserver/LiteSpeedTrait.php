@@ -15,6 +15,91 @@ use Illuminate\Validation\ValidationException;
 
 trait LiteSpeedTrait
 {
+    /** @var array<string, ?string> the PHP path of each account's cookie isolation prepend this render wrote, or null */
+    private array $cookieIsolationPrepends = [];
+
+    private function forgetCookieIsolationPrepends(): void
+    {
+        $this->cookieIsolationPrepends = [];
+    }
+
+    /**
+     * @return array{cookie_isolation_php_prepend: ?string}
+     */
+    private function cookieIsolationPrependVars(Domain $domain, User $user): array
+    {
+        if (! array_key_exists($user->username, $this->cookieIsolationPrepends)) {
+            $this->cookieIsolationPrepends[$user->username] = $this->writtenCookieIsolationPrepend($user);
+        }
+        $prepend = $this->cookieIsolationPrepends[$user->username];
+
+        return LiteSpeedPhpCookieIsolation::templateVars($prepend !== null && $this->phpMayOpen($domain, $user, $prepend) ? $prepend : null);
+    }
+
+    /** The account's prepend, rewritten from its current names; null where there is nothing to isolate or no home. */
+    private function writtenCookieIsolationPrepend(User $user): ?string
+    {
+        if ($user->getTemplate() === 'dind') {
+            return null;
+        }
+        $scope = CookieScope::forAccount($user);
+        if (! LiteSpeedPhpCookieIsolation::isNeeded($scope)) {
+            return null;
+        }
+        $home = rtrim($this->system->homesDirPath(), '/').'/'.$user->username;
+        try {
+            if (! $this->system->filesystem()->isDir($home)) {
+                return null;
+            }
+            $this->system->filesystem()->writeFileReplacingPath(
+                LiteSpeedPhpCookieIsolation::path($this->system->homesDirPath(), $user->username),
+                LiteSpeedPhpCookieIsolation::prepend($scope),
+                null,
+                '0644',
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Cookie isolation prepend not written; the account\'s PHP runs without it', [
+                'username' => $user->username,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        return LiteSpeedPhpCookieIsolation::path(LiteSpeedPhpCookieIsolation::PHP_HOMES_DIR, $user->username);
+    }
+
+    /**
+     * A prepend open_basedir keeps PHP from opening stops every request with a fatal error, so it is not named there.
+     * The domain's own .user.ini decides over the version's custom.ini, as PHP reads them.
+     */
+    private function phpMayOpen(Domain $domain, User $user, string $prepend): bool
+    {
+        try {
+            $php = $this->system->project($user)->php();
+            $version = $domain->getPhpVersion();
+            $openBasedir = $php->getDomainDirectives($domain)['open_basedir']
+                ?? ($version === null ? null : $php->getCustomIniSettings($version)['open_basedir'] ?? null)
+                ?? '';
+        } catch (\Throwable $e) {
+            Log::warning('Cookie isolation prepend not named: the domain\'s PHP settings could not be read', [
+                'domain' => $domain->domain,
+                'error' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+        if (LiteSpeedPhpCookieIsolation::openBasedirAllows($openBasedir, $prepend)) {
+            return true;
+        }
+        Log::warning('Cookie isolation prepend not named: open_basedir keeps PHP from opening it', [
+            'domain' => $domain->domain,
+            'open_basedir' => $openBasedir,
+        ]);
+
+        return false;
+    }
+
     /** lswsctrl in sites-http, or in the shared PHP server behind the front. */
     private function litespeedControl(string $verb): array
     {

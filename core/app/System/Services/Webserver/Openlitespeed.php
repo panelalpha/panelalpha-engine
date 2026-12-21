@@ -111,6 +111,7 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
      */
     private function render(?array $domains, ?Domain $changed, ?array $onDisk): void
     {
+        $this->forgetCookieIsolationPrepends();
         $currentConfigPath = $this->configPath();
         $currentConfig = $this->system->filesystem()->fileGetContents($currentConfigPath);
         $listenerTemplate = $this->system->filesystem()->fileGetContents($this->system->templatesDirPath().'/listener-openlitespeed.blade.php');
@@ -355,6 +356,7 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
             : $this->httpAcmeChallengeTemplateVars($domain));
         $templateVars = array_merge($templateVars, $this->siteRedirectTemplateVars($domain, $behindFront));
         $templateVars = array_merge($templateVars, LiteSpeedCookieIsolation::templateVars(CookieScope::forDomain($domain, $user, false), false));
+        $templateVars = array_merge($templateVars, $this->cookieIsolationPrependVars($domain, $user));
         if (! $behindFront && $connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
         }

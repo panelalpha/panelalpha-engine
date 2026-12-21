@@ -71,6 +71,7 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
      */
     public function rebuildConfig(?array $domains = null): void
     {
+        $this->forgetCookieIsolationPrepends();
         $currentConfigPath = $this->system->engineDirPath().'/webserver-config/litespeed/httpd_config.xml';
         $currentConfig = $this->system->filesystem()->fileGetContents($currentConfigPath);
         $listenerTemplate = $this->system->filesystem()->fileGetContents($this->system->templatesDirPath().'/listener-litespeed.blade.php');
@@ -164,6 +165,7 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
             : $this->httpAcmeChallengeTemplateVars($domain));
         $templateVars = array_merge($templateVars, $this->siteRedirectTemplateVars($domain, $behindFront));
         $templateVars = array_merge($templateVars, LiteSpeedCookieIsolation::templateVars(CookieScope::forDomain($domain, $user, false), true));
+        $templateVars = array_merge($templateVars, $this->cookieIsolationPrependVars($domain, $user));
         if (! $behindFront && $connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
         }
