@@ -29,6 +29,12 @@ class RecordingAppMysql extends Mysql
 
     public bool $failRestore = false;
 
+    /** What the fake's mysql_native_password hash of a password starts with, the password following it. */
+    public const NATIVE = 'native:';
+
+    /** @var list<string> users that sign in some other way than mysql_native_password */
+    public array $nonNative = [];
+
     public function __construct()
     {
         parent::__construct(null);
@@ -107,6 +113,18 @@ class RecordingAppMysql extends Mysql
             public function createUser(string $name, string $password): void
             {
                 $this->server->users[$name] = $password;
+            }
+
+            public function nativePasswordHash(string $name): ?string
+            {
+                return array_key_exists($name, $this->server->users) && ! in_array($name, $this->server->nonNative, true)
+                    ? RecordingAppMysql::NATIVE.$this->server->users[$name]
+                    : null;
+            }
+
+            public function createUserFromNativeHash(string $name, string $hash): void
+            {
+                $this->server->users[$name] = substr($hash, strlen(RecordingAppMysql::NATIVE));
             }
 
             public function changeUserPassword(string $name, string $password): void

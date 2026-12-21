@@ -108,14 +108,24 @@ class DatabaseCopier
 
     /**
      * {@see createProjectDatabases()} for a source named by its MySQL prefix and users, with the grants each user held.
+     * With $carriedHashOf a copied user signs in with its source's password, carried as the mysql_native_password hash;
+     * one that signs in some other way gets a new password nobody is told, and a warning says so.
      *
      * @param  list<string>  $users  the source's MySQL users
      * @param  \Closure(string): array<string, string>  $grantsOf  source user => database => privileges
      * @param  list<string>  $databases  databases of the source
      * @param  callable(string): void  $log
+     * @param  (\Closure(string): ?string)|null  $carriedHashOf  source user => its mysql_native_password hash
      */
-    public function createCopiedDatabases(string $fromPrefix, array $users, \Closure $grantsOf, User $dest, array $databases, callable $log): DatabaseCopyResult
-    {
+    public function createCopiedDatabases(
+        string $fromPrefix,
+        array $users,
+        \Closure $grantsOf,
+        User $dest,
+        array $databases,
+        callable $log,
+        ?\Closure $carriedHashOf = null,
+    ): DatabaseCopyResult {
         $toPrefix = $dest->getMysqlPrefix();
 
         $created = $this->createDatabases($databases, $dest, $fromPrefix, $toPrefix);
@@ -124,13 +134,20 @@ class DatabaseCopier
         $warnings = [];
         foreach ($users as $from) {
             $to = self::mapName($from, $fromPrefix, $toPrefix);
-            $password = AppCredentials::generatePassword();
-
-            $this->createTargetUser($dest, $to, $password);
+            $hash = $carriedHashOf === null ? null : $carriedHashOf($from);
+            if ($hash !== null) {
+                $this->createTargetUserFromHash($dest, $to, $hash);
+            } else {
+                $passwords[$to] = AppCredentials::generatePassword();
+                $this->createTargetUser($dest, $to, $passwords[$to]);
+            }
+            if ($carriedHashOf !== null && $hash === null) {
+                $warnings[] = "MySQL user '{$from}' does not sign in with mysql_native_password, so its copy '{$to}' was "
+                    .'given a new password: set a password for it and put that in the copy\'s settings.';
+            }
             $log("Copying MySQL user {$from} to {$to}");
 
             $copied[$from] = $to;
-            $passwords[$to] = $password;
             $this->copyGrants($grantsOf($from), $to, $created, $warnings);
         }
 
@@ -495,6 +512,17 @@ class DatabaseCopier
     }
 
     /** As {@see createTargetDatabase()}: a user the server refused, one already there among them, is not the copy's to drop. */
+    private function createTargetUserFromHash(User $target, string $name, string $hash): void
+    {
+        $row = MysqlUser::create(['user_id' => $target->id, 'user' => $name]);
+        try {
+            $this->mysql->users()->createUserFromNativeHash($name, $hash);
+        } catch (\Throwable $e) {
+            $row->delete();
+            throw $e;
+        }
+    }
+
     private function createTargetUser(User $target, string $name, string $password): void
     {
         $row = MysqlUser::create(['user_id' => $target->id, 'user' => $name]);

@@ -40,8 +40,8 @@ final class AppDatabaseCopy
 
     /**
      * Every other MySQL database of the source, under $dest's prefix with the users that reach them, as a PHP hosting
-     * copy carries them: a container project can own databases besides its application database. $app is what
-     * {@see intoCopy()} copied.
+     * copy carries them: a container project can own databases besides its application database. Each user signs in
+     * with its source's password, which the copied files hold. $app is what {@see intoCopy()} copied.
      */
     public function otherDatabasesIntoCopy(User $source, User $dest, ?DatabaseCopyResult $app): ?DatabaseCopyResult
     {
@@ -60,6 +60,7 @@ final class AppDatabaseCopy
             $dest,
             $databases,
             static function (string $line): void {},
+            fn (string $user): ?string => $this->mysql->users()->nativePasswordHash($user),
         );
         foreach ($copied->databases as $from => $to) {
             $copier->copyInto($from, $to, $this->mysql->importAccount($dest, $to));

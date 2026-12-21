@@ -1241,11 +1241,28 @@ class Project
      */
     public function renameCopiedDatabaseLogins(array $names): void
     {
-        if (! $this->runtime instanceof Dind || $names === []) {
+        $this->renameDatabaseLoginsInFiles($names);
+        $this->renameDatabaseLoginsInEnvVars($names);
+    }
+
+    /**
+     * @param  array<string, string>  $names  source database or user => this project's
+     *
+     * @throws \Throwable when a file could not be rewritten: it still names the source's database
+     */
+    public function renameDatabaseLoginsInFiles(array $names): void
+    {
+        if ($names !== [] && $this->runtime instanceof Dind) {
+            (new CopiedAppFiles($this->runtime))->renameDatabaseLogins($names);
+        }
+    }
+
+    /** @param  array<string, string>  $names  source database or user => this project's */
+    public function renameDatabaseLoginsInEnvVars(array $names): void
+    {
+        if ($names === [] || ! $this->runtime instanceof Dind) {
             return;
         }
-        (new CopiedAppFiles($this->runtime))->renameDatabaseLogins($names);
-
         $vars = $this->model->getDetails()['env_vars'] ?? null;
         if (! is_array($vars)) {
             return;

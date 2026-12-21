@@ -97,7 +97,28 @@ class AppDatabaseCopyTest extends TestCase
         $this->assertContains('copy live_shop to stg_shop as stg_shopuser', $this->mysql->log);
         $this->assertEqualsCanonicalizing(['stg_app', 'stg_shop'], $stg->mysqlDatabases()->pluck('database')->all());
         $this->assertContains(['stg_shopuser', 'stg_shop', 'ALL PRIVILEGES'], $this->mysql->grants);
+        $this->assertSame('shop-secret', $this->mysql->users['stg_shopuser'] ?? null);
+        $this->assertSame([], $result?->passwords);
+        $this->assertSame([], $result?->warnings);
+    }
+
+    public function test_a_user_that_cannot_carry_its_password_gets_a_new_one_and_a_warning(): void
+    {
+        $live = $this->user('live');
+        $live->mysqlDatabases()->create(['database' => 'live_shop']);
+        $live->mysqlUsers()->create(['user' => 'live_shopuser']);
+        $this->mysql->databases[] = 'live_shop';
+        $this->mysql->users['live_shopuser'] = 'shop-secret';
+        $this->mysql->nonNative[] = 'live_shopuser';
+        $stg = $this->user('stg');
+
+        $result = $this->copy()->otherDatabasesIntoCopy($live, $stg, null);
+
         $this->assertNotSame('shop-secret', $this->mysql->users['stg_shopuser'] ?? null);
+        $this->assertSame([
+            "MySQL user 'live_shopuser' does not sign in with mysql_native_password, so its copy 'stg_shopuser' was "
+                ."given a new password: set a password for it and put that in the copy's settings.",
+        ], $result?->warnings);
     }
 
     public function test_a_source_without_an_app_database_still_has_its_other_databases_copied(): void

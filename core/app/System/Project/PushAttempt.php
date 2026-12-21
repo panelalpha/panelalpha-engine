@@ -84,6 +84,9 @@ final class PushAttempt
 
     public DatabaseCopyResult $result;
 
+    /** @var array<string, string> MySQL names the pushed files were pointed at the target's with, source => target */
+    public array $loginRenames = [];
+
     public ?KeptSite $keptSite = null;
 
     /** The target's WordPress was put in maintenance for the push: in its live directory, in the staged copy. */

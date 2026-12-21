@@ -27,6 +27,7 @@ use App\System\Project\CopyAttempt;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\AppDatabaseCopy;
+use App\System\Project\Dind\CopiedDatabaseLogins;
 use App\System\Project\Dind\CopyVolumes;
 use App\System\Project\Dind\HeldImage;
 use App\System\Project\Dind\Paths;
@@ -350,6 +351,7 @@ class Projects
         );
         if ($fill->isDindDest) {
             $fill->toProject->adoptCopiedEnvVars($fill->from);
+            $fill->toProject->renameDatabaseLoginsInEnvVars($fill->loginRenames);
         }
         $fill->to->markDeploySucceeded();
         $fill->to->setDetails(['error' => null]);
@@ -730,6 +732,7 @@ class Projects
         if ($push->files ? $push->heldIncoming : $push->heldLive) {
             $this->releaseWordPressAfterPush($push);
         }
+        $this->pointPushedFilesAtTarget($push);
 
         $this->startTargetAfterPush($push->to, $push->toProject);
         $push->targetStarted = true;
@@ -737,6 +740,20 @@ class Projects
         $this->resumeBoth($push->fromProject, $push->toProject);
         $this->pointContainerWordPressAtItself($push->to, $push->containerHosts);
         $this->refuseTargetNotRunning($push->toProject);
+    }
+
+    /** A container target's pushed files name its own MySQL databases again, where they named the source's. */
+    private function pointPushedFilesAtTarget(PushAttempt $push): void
+    {
+        if (! $push->files || ! $push->isDindDest) {
+            return;
+        }
+        $logins = $this->copiedDatabaseLogins()->forPush($push->from, $push->to, self::pushedDatabaseNames($push->from, $push->to));
+        $push->loginRenames = $logins['names'];
+        $push->result = $push->result->withWarnings([
+            ...$logins['warnings'],
+            ...$this->copiedDatabaseLogins()->renameInFiles($push->toProject, $logins['names'], $push->from->username),
+        ]);
     }
 
     /**
@@ -847,6 +864,7 @@ class Projects
         );
         if ($push->files && $push->isDindDest) {
             $push->toProject->adoptCopiedEnvVars($push->from);
+            $push->toProject->renameDatabaseLoginsInEnvVars($push->loginRenames);
         }
         $this->recordTableBaseline($push->from, $push->to, $push->sourceChecksums, replace: ! $push->replacesTables());
         $this->markPushCompleted($push->to);
@@ -1887,6 +1905,11 @@ class Projects
         return new ProjectDatabaseCopier($this->system->pgsql());
     }
 
+    private function copiedDatabaseLogins(): CopiedDatabaseLogins
+    {
+        return new CopiedDatabaseLogins($this->system->mysql());
+    }
+
     private function appDatabaseCopy(): AppDatabaseCopy
     {
         return new AppDatabaseCopy($this->system->mysql());
@@ -2113,6 +2136,9 @@ class Projects
             $copy->destProject->repointCopiedRunFile($copy->source);
             $copy->destProject->adoptCopiedEnvVars($copy->source);
             $copy->destProject->repointCopiedAppFiles($copy->source);
+            if ($copy->databaseResult !== null) {
+                $copy->databaseResult = $this->copiedDatabaseLogins()->pointCopyAtItsOwn($copy->destProject, $copy->source, $copy->databaseResult);
+            }
             $copy->destProject->buildCopiedImages();
         }
     }
