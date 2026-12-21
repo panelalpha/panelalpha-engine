@@ -46,6 +46,18 @@ class ProjectMailSenderSettingsHttpTest extends TestCase
         $this->assertFalse(Settings::mailAnySenderOf($user));
     }
 
+    public function test_a_project_token_may_not_change_the_workload(): void
+    {
+        $user = $this->makeUser('ms' . bin2hex(random_bytes(4)), ['template' => 'dind']);
+        $this->actingAsToken([$user->username]);
+
+        $this->putJson("/api/projects/{$user->username}/settings/" . Settings::KEY_WORKLOAD, ['value' => 'worker'])
+            ->assertStatus(403)
+            ->assertJsonPath('code', ProjectSettingController::OPERATOR_ONLY);
+
+        $this->assertNull($user->refresh()->getWorkloadSetting());
+    }
+
     public function test_a_project_token_reads_them_back(): void
     {
         $user = $this->makeUser('ms' . bin2hex(random_bytes(4)), [

@@ -5,6 +5,7 @@ namespace App\Auth;
 use App\Http\Controllers\TokenController;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\Create\CreateShape;
+use App\Lib\Project\WorkloadChange;
 use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Api\ApiTool;
 use App\Models\PersonalAccessToken;
@@ -391,10 +392,14 @@ class TokenAbilities
         return array_values(array_intersect($owned, $sent));
     }
 
-    /** @return list<string> */
+    /**
+     * The limits, the runtime sizing and the workload: a `worker` drops the project's domain and every rule to it.
+     *
+     * @return list<string>
+     */
     private static function operatorOwnedUpdateFields(): array
     {
-        return [...ResourceLimit::keys(), ...self::RUNTIME_SIZING];
+        return [...ResourceLimit::keys(), ...self::RUNTIME_SIZING, WorkloadChange::FIELD];
     }
 
     /** A named operation implies the surface it is named on. */

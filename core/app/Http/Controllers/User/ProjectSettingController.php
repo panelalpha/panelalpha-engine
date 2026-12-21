@@ -92,7 +92,8 @@ class ProjectSettingController extends Controller
             .'is served from the next deploy, over what detection and the build decide; it takes at most 255 characters. '
             .'A `registry-auth` host takes at most 259 (a 253-character name and a port), and a value at most 16384. '
             .'`workload` (web or worker) redeploys a deployed project that runs as the other one, and `task_id` is that '
-            .'deploy: a worker gives up its domain and every rule to it, a web project gets its domain back. '
+            .'deploy: a worker gives up its domain and every rule to it, a web project gets its domain back; a token '
+            .'limited to projects may not change it. '
             .'`mail.sender_domains_extra` (domain names, comma separated, subdomains included) and `mail.any_sender` '
             .'(on or off) widen the sender addresses the project\'s mail may use beyond its own domains; even with '
             .'`mail.any_sender` it never sends as the server\'s own name, a system project\'s domain or a name under '
@@ -194,8 +195,8 @@ class ProjectSettingController extends Controller
 
     /**
      * `protected` and `system` are the operator's: a token able to clear one would lift the
-     * refusal it is being held by. The console writes them without a token. The `mail.*` keys are refused only to a
-     * token limited to projects.
+     * refusal it is being held by. The console writes them without a token. The `mail.*` keys and `workload` are
+     * refused only to a token limited to projects.
      */
     private function readOnlyRefusal(Request $request, string $username, string $key): ?JsonResponse
     {
@@ -210,8 +211,7 @@ class ProjectSettingController extends Controller
                 .'operator sets or clears it on the host.', $username);
         }
 
-        // The sender rule keeps one project from mailing as another, so the project itself may not widen it.
-        if (in_array($key, Settings::MAIL_KEYS, true) && TokenAbilities::of($token)->isProjectScoped()) {
+        if (in_array($key, Settings::PROJECT_TOKEN_REFUSED_KEYS, true) && TokenAbilities::of($token)->isProjectScoped()) {
             return Refusal::json(403, 'key', self::OPERATOR_ONLY, "The '{$key}' setting needs a token that is not "
                 .'limited to projects.', $username);
         }

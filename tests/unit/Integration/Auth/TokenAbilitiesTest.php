@@ -302,7 +302,7 @@ class TokenAbilitiesTest extends TestCase
     public function test_a_scoped_token_may_not_set_the_operators_fields(): void
     {
         $scoped = TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: false, projects: ['alice']));
-        $owned = [...ResourceLimit::keys(), 'php_fpm_pool_settings', 'lsphp_settings', 'redis_config'];
+        $owned = [...ResourceLimit::keys(), 'php_fpm_pool_settings', 'lsphp_settings', 'redis_config', 'workload'];
 
         $this->assertSame($owned, $scoped->operatorFields('PUT /projects/{username}', [...$owned, 'email', 'domain']));
         $this->assertSame([], $scoped->operatorFields('PUT /projects/{username}', ['email', 'domain']));

@@ -64,6 +64,17 @@ class Settings
         self::KEY_MAIL_ANY_SENDER,
     ];
 
+    /**
+     * Keys a token limited to projects may not set: the sender rule keeps one project from mailing as another, and a
+     * `worker` workload drops the project's domain, as the project update refuses such a token.
+     *
+     * @var list<string>
+     */
+    public const array PROJECT_TOKEN_REFUSED_KEYS = [
+        ...self::MAIL_KEYS,
+        self::KEY_WORKLOAD,
+    ];
+
     public const string DETAIL_MAIL_SENDER_DOMAINS_EXTRA = 'mail_sender_domains_extra';
 
     public const string DETAIL_MAIL_ANY_SENDER = 'mail_any_sender';
