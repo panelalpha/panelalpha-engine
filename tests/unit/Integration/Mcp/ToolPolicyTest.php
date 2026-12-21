@@ -422,6 +422,20 @@ class ToolPolicyTest extends TestCase
         $this->assertFalse($readonly->permits($class));
     }
 
+    public function test_a_readonly_token_cannot_read_wordpress_options(): void
+    {
+        $readonly = new ToolPolicy(['toolsets' => 'all', 'permission_mode' => 'readonly']);
+        $byName = [];
+        foreach ($this->everyTool() as $class) {
+            $byName[(new $class())->name()] = $class;
+        }
+
+        foreach (['wp_option_list', 'wp_option_get'] as $name) {
+            $this->assertSame('secret', $readonly->accessOf($byName[$name]), $name);
+            $this->assertFalse($readonly->permits($byName[$name]), $name);
+        }
+    }
+
     public function test_a_tool_that_hands_out_a_sign_in_is_a_credential_tool(): void
     {
         $policy = new ToolPolicy(['toolsets' => 'all', 'permission_mode' => 'modify']);

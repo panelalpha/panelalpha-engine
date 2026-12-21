@@ -40,8 +40,9 @@ class ToolPolicy
      * Tools that hand out a live credential, labelled `secret` where a token's commands are chosen. The reads change
      * nothing, but a readonly client may look, not log in, so these start at modify: the admin login generated for
      * the deployed app, files such as docker-compose.panelalpha.yml that hold the app's database password,
-     * wp-config.php's constants, among them DB_PASSWORD and the salts, and a database export, which writes the
-     * application's data into a file the client can download (WordPress's as much as MySQL's).
+     * wp-config.php's constants, among them DB_PASSWORD and the salts, WordPress's options, where plugins keep their
+     * API keys and mail passwords, and a database export, which writes the application's data into a file the client
+     * can download (WordPress's as much as MySQL's).
      *
      * A command run as the account hands out the same: `wp config get DB_PASSWORD` or `cat wp-config.php` print what
      * wp_config_get masks. What a command prints cannot be filtered reliably, so wp_cli_run and ssh_run are in this
@@ -52,6 +53,8 @@ class ToolPolicy
         'file_download',
         'wp_config_list',
         'wp_config_get',
+        'wp_option_list',
+        'wp_option_get',
         'mysql_database_export',
         'wp_database_export',
         'wp_cli_run',
