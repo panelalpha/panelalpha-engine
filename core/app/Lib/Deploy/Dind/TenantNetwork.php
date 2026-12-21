@@ -55,6 +55,16 @@ final class TenantNetwork
             && IpUtils::checkIp($ipv4, self::REFUSED_RANGES);
     }
 
+    /**
+     * Prints the network's ID, and fails where the host has no such network.
+     *
+     * @return list<string>
+     */
+    public static function idArgv(): array
+    {
+        return Privileged::docker()->networkId(self::NAME);
+    }
+
     /** @return list<string> */
     public static function accountNetworksArgv(string $account): array
     {

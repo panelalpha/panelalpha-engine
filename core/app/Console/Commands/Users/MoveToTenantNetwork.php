@@ -13,8 +13,8 @@ use App\System\Project\PhpHosting\TenantNetworkMove as PhpHostingTenantNetworkMo
 
 /**
  * Accounts (DinD or PHP hosting) created before pash-tenants existed sit
- * on pash-default-network with core; new ones start on pash-tenants. This moves the old ones, live. Safe to run
- * again: an account already moved is left as it is.
+ * on pash-default-network with core; new ones start on pash-tenants. This moves the old running ones, live, and a
+ * stopped one moves when it next starts. Safe to run again: an account already moved is left as it is.
  */
 class MoveToTenantNetwork extends ProjectFleetCommand
 {
@@ -45,7 +45,7 @@ class MoveToTenantNetwork extends ProjectFleetCommand
         $this->outcome = match ($move->run()) {
             TenantNetworkMove::MOVED => '  Moved.',
             TenantNetworkMove::ALREADY => '  Already on '.TenantNetwork::NAME.'.',
-            TenantNetworkMove::NOT_RUNNING => '  Not running, left where it is: start it and run this again.',
+            TenantNetworkMove::NOT_RUNNING => '  Not running: it moves to '.TenantNetwork::NAME.' when it next starts.',
         };
     }
 

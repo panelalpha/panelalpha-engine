@@ -3,7 +3,9 @@
 namespace App\System\Project\PhpHosting;
 
 use App\Lib\Deploy\Dind\TenantNetwork;
+use App\System as EngineSystem;
 use App\System\Privileged;
+use App\System\Project\AccountNetworkFile;
 use App\System\Project\Dind\TenantNetworkMove as DindTenantNetworkMove;
 use App\System\Project\PhpHosting;
 
@@ -19,7 +21,8 @@ final class TenantNetworkMove
 
     /**
      * The firewall goes on again once the new port exists, which carries nothing until it is bound; the proxy,
-     * which caches the account's address for 30s, is reloaded to re-resolve it.
+     * which caches the account's address for 30s, is reloaded to re-resolve it. A stopped account is moved by its
+     * next start instead: {@see beforeStart()}, {@see afterStart()}.
      *
      * @return DindTenantNetworkMove::MOVED|DindTenantNetworkMove::ALREADY|DindTenantNetworkMove::NOT_RUNNING
      */
@@ -39,19 +42,39 @@ final class TenantNetworkMove
             $system->exec(TenantNetwork::firewallArgv(), [], 60);
         }
 
-        $this->pointComposeAtTenantNetwork();
+        $this->composeFile()->pointAtTenantNetwork();
 
         if (! array_key_exists(TenantNetwork::LEGACY_NAME, $networks)) {
             return DindTenantNetworkMove::ALREADY;
         }
         $system->exec(Privileged::docker()->disconnectNetwork(TenantNetwork::LEGACY_NAME, $account), [], 60);
 
+        $this->reloadProxy($system);
+
+        return DindTenantNetworkMove::MOVED;
+    }
+
+    /**
+     * Before a stopped account starts: its compose file names pash-tenants, so it never joins pash-default-network
+     * again. Whether the file changed, and {@see afterStart()} has the rest of the move to do.
+     */
+    public function beforeStart(): bool
+    {
+        return $this->composeFile()->pointAtTenantNetworkBeforeStart();
+    }
+
+    /** Once that account is up on pash-tenants, the proxy re-resolves it, as after {@see run()}. */
+    public function afterStart(): void
+    {
+        $this->reloadProxy($this->project->system());
+    }
+
+    private function reloadProxy(EngineSystem $system): void
+    {
         try {
             $system->reloadWebserver();
         } catch (\Throwable) {
         }
-
-        return DindTenantNetworkMove::MOVED;
     }
 
     /** @return array<string, mixed> the account container's networks, by name */
@@ -64,17 +87,8 @@ final class TenantNetworkMove
     }
 
     /** The network's name only, so a recreate keeps the account where it now is. */
-    private function pointComposeAtTenantNetwork(): void
+    private function composeFile(): AccountNetworkFile
     {
-        $filesystem = $this->project->system()->filesystem();
-        $path = $this->project->composeFilePath();
-        if (! $filesystem->fileExists($path)) {
-            return;
-        }
-        $compose = $filesystem->fileGetContents($path);
-        $moved = TenantNetwork::composeOnTenantNetwork($compose);
-        if ($moved !== $compose) {
-            $filesystem->filePutContents($path, $moved);
-        }
+        return new AccountNetworkFile($this->project->system(), $this->project->composeFilePath());
     }
 }

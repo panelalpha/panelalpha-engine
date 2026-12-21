@@ -21,6 +21,7 @@ use App\System\Project\PhpHosting\PhpStackResolver;
 use App\System\Project\PhpHosting\Services\RunnerServiceManager;
 use App\System\Project\PhpHosting\Services\S6ServiceManager;
 use App\System\Project\PhpHosting\Services\ServiceManager;
+use App\System\Project\PhpHosting\TenantNetworkMove;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Yaml\Yaml;
 
@@ -127,12 +128,20 @@ class PhpHosting implements Runtime
         (new EnvironmentSetup)->createFromTemplate($this, $this->stack());
     }
 
-    /** The firewall goes on again after `up`: the account's bridge port carries nothing until it is bound. */
+    /**
+     * The firewall goes on again after `up`: the account's bridge port carries nothing until it is bound. An account
+     * still on pash-default-network is recreated on pash-tenants, as the update moves a running one.
+     */
     public function start(): void
     {
         $this->prepareTenantNetwork();
-        $this->system()->exec(Privileged::compose($this->composeFilePath())->up());
+        $move = new TenantNetworkMove($this);
+        $moved = $move->beforeStart();
+        $this->system()->exec(Privileged::compose($this->composeFilePath())->up($moved));
         $this->prepareTenantNetwork();
+        if ($moved) {
+            $move->afterStart();
+        }
     }
 
     /**

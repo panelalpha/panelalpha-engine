@@ -6,6 +6,7 @@ use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Dind\TenantNetwork;
 use App\System as EngineSystem;
 use App\System\Privileged;
+use App\System\Project\AccountNetworkFile;
 use App\System\Project\Dind as DindProject;
 use RuntimeException;
 
@@ -26,7 +27,7 @@ final class TenantNetworkMove
     ) {}
 
     /**
-     * A stopped account is left alone: started on the new network with the old pin it would not work.
+     * A stopped account is left alone here, and moved by its next start: {@see beforeStart()}, {@see afterStart()}.
      *
      * @return self::MOVED|self::ALREADY|self::NOT_RUNNING
      */
@@ -44,7 +45,7 @@ final class TenantNetworkMove
         $this->joinTenantNetwork($system, $account, $networks);
         $this->moveAppToTenantAddress($system, $account);
 
-        $this->pointComposeAtTenantNetwork();
+        $this->composeFile()->pointAtTenantNetwork();
 
         if (! $onLegacy) {
             return self::ALREADY;
@@ -54,6 +55,29 @@ final class TenantNetworkMove
         $this->reloadProxy($system);
 
         return self::MOVED;
+    }
+
+    /**
+     * Before a stopped account starts: its compose file names pash-tenants, so it never joins pash-default-network
+     * again. Whether the file changed, and {@see afterStart()} has the rest of the move to do.
+     */
+    public function beforeStart(): bool
+    {
+        return $this->composeFile()->pointAtTenantNetworkBeforeStart();
+    }
+
+    /**
+     * Once that account is up on pash-tenants: the app's database pin follows it, as in {@see run()}, and the proxy
+     * re-resolves the account. An app that is not meant to run is only re-pinned, and takes the pin when it starts.
+     */
+    public function afterStart(): void
+    {
+        $system = $this->dind->system();
+        $this->dind->awaitReady();
+        if ($this->repinToTenantAddress($system, $this->dind->username()) && $this->appShouldRun()) {
+            $this->recreateApp();
+        }
+        $this->reloadProxy($system);
     }
 
     /**
@@ -72,6 +96,14 @@ final class TenantNetworkMove
 
     private function moveAppToTenantAddress(EngineSystem $system, string $account): void
     {
+        if ($this->repinToTenantAddress($system, $account)) {
+            $this->recreateApp();
+        }
+    }
+
+    /** Whether any of the app's compose files changed. */
+    private function repinToTenantAddress(EngineSystem $system, string $account): bool
+    {
         $address = TenantNetwork::sitesDbAddressFor(
             $system->exec(TenantNetwork::accountNetworksArgv($account), [], 30)
         );
@@ -79,14 +111,25 @@ final class TenantNetworkMove
             throw new RuntimeException("{$account} joined ".TenantNetwork::NAME.' but has no address on it');
         }
 
-        if ($this->repin($address)) {
-            $up = $this->dind->projectAction('up');
-            if ($up['exit_code'] !== 0) {
-                throw new RuntimeException(
-                    "{$account}: the app did not come back up on its new database address: ".trim($up['stderr'])
-                );
-            }
+        return $this->repin($address);
+    }
+
+    private function recreateApp(): void
+    {
+        $up = $this->dind->projectAction('up');
+        if ($up['exit_code'] !== 0) {
+            throw new RuntimeException(
+                "{$this->dind->username()}: the app did not come back up on its new database address: ".trim($up['stderr'])
+            );
         }
+    }
+
+    /** Not a suspended app, nor one its owner stopped: starting the account starts neither. */
+    private function appShouldRun(): bool
+    {
+        $user = $this->dind->userModel();
+
+        return ! $user->isSuspended() && ! $user->isAppStoppedByRequest();
     }
 
     /**
@@ -110,22 +153,9 @@ final class TenantNetworkMove
         return is_array($networks) ? $networks : [];
     }
 
-    /**
-     * The account's compose file names the new network, that one line only: re-rendering the template replaced
-     * files an older account mounts (supervisord.conf), and it could not start again after a Docker restart.
-     */
-    private function pointComposeAtTenantNetwork(): void
+    private function composeFile(): AccountNetworkFile
     {
-        $filesystem = $this->dind->system()->filesystem();
-        $path = $this->dind->composeFilePath();
-        if (! $filesystem->fileExists($path)) {
-            return;
-        }
-        $compose = $filesystem->fileGetContents($path);
-        $moved = TenantNetwork::composeOnTenantNetwork($compose);
-        if ($moved !== $compose) {
-            $filesystem->filePutContents($path, $moved);
-        }
+        return new AccountNetworkFile($this->dind->system(), $this->dind->composeFilePath());
     }
 
     /**

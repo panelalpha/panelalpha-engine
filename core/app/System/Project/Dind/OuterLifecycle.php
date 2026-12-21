@@ -7,6 +7,7 @@ use App\System\AccountContainers;
 use App\System\Privileged;
 use App\System\Privileged\RootCompose;
 use App\System\Project\Dind as DindProject;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Outer account-container compose up/down/teardown on the host.
@@ -23,17 +24,20 @@ final class OuterLifecycle
      */
     public function up(): void
     {
+        $moved = $this->prepareStart();
         try {
-            $this->composeUp();
+            $this->composeUp($moved);
         } catch (\Exception $e) {
             if (! self::isSysboxStartRefusal($e)) {
                 throw $e;
             }
             (new AccountMapping($this->project))->afterRefusedStart()->recreate();
+            $this->finishTenantNetworkMove($moved);
 
             return;
         }
         (new AccountMapping($this->project))->ensureMapped();
+        $this->finishTenantNetworkMove($moved);
     }
 
     private static function isSysboxStartRefusal(\Exception $e): bool
@@ -44,7 +48,20 @@ final class OuterLifecycle
     /** A new account container in place of the old one; {@see AccountMapping}. */
     public function recreate(): void
     {
+        $moved = $this->prepareStart();
         $this->composeUp(forceRecreate: true);
+        $this->finishTenantNetworkMove($moved);
+    }
+
+    /**
+     * The tenant firewall, then an account still on pash-default-network put on pash-tenants, as the update moves a
+     * running one. Whether it was, which recreates its container.
+     */
+    private function prepareStart(): bool
+    {
+        $this->prepareTenantNetwork();
+
+        return $this->tenantNetworkMove()->beforeStart();
     }
 
     /**
@@ -53,9 +70,26 @@ final class OuterLifecycle
      */
     private function composeUp(bool $forceRecreate = false): void
     {
-        $this->prepareTenantNetwork();
         $this->project->system()->exec($this->compose()->up($forceRecreate));
         $this->prepareTenantNetwork();
+    }
+
+    /** A failure only warns: the account is on pash-tenants already, and only its app's database pin is left behind. */
+    private function finishTenantNetworkMove(bool $moved): void
+    {
+        if (! $moved) {
+            return;
+        }
+        try {
+            $this->tenantNetworkMove()->afterStart();
+        } catch (\Throwable $e) {
+            $this->warn('The account moved to '.TenantNetwork::NAME.', but its app did not follow: '.trim($e->getMessage()));
+        }
+    }
+
+    private function tenantNetworkMove(): TenantNetworkMove
+    {
+        return new TenantNetworkMove($this->project);
     }
 
     private function compose(): RootCompose
@@ -76,6 +110,13 @@ final class OuterLifecycle
                 'The tenant network firewall could not be applied: '.trim($e->getMessage())
             );
         }
+    }
+
+    /** The deploy's log when a deploy runs, and the engine's log either way. */
+    private function warn(string $message): void
+    {
+        $this->project->shell()->logger()?->warn($message);
+        Log::warning("{$this->project->username()}: {$message}");
     }
 
     public function down(): void
