@@ -46,6 +46,9 @@ return [
         'init_password' => [
             'passwords' => ['POSTGRES_PASSWORD'],
             'waivers' => ['POSTGRES_PASSWORD_FILE', 'POSTGRES_HOST_AUTH_METHOD'],
+            // The image starts without a password only under trust auth: any other method
+            // (`scram-sha-256`, `md5`) still needs POSTGRES_PASSWORD on first boot.
+            'waiver_values' => ['POSTGRES_HOST_AUTH_METHOD' => 'trust'],
         ],
         'aliases' => [
             'postgresql', 'postgis', 'pgvector', 'timescaledb',

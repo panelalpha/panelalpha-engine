@@ -294,6 +294,38 @@ YAML;
         $this->assertSame([], ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $random]], ['MYSQL_RANDOM_ROOT_PASSWORD' => 'yes'], self::SEED));
     }
 
+    /**
+     * cisagov/decider: `POSTGRES_HOST_AUTH_METHOD: scram-sha-256` beside `POSTGRES_PASSWORD: ${DB_ADMIN_PASS}`.
+     * Only trust auth lets postgres start without a password, so any other method still gets one generated.
+     */
+    public function test_an_auth_method_other_than_trust_still_needs_the_password(): void
+    {
+        $yaml = static fn (string $method): string => "services:\n  db:\n    image: postgres:16-alpine\n    env_file: .env\n"
+            ."    environment:\n      POSTGRES_HOST_AUTH_METHOD: '{$method}'\n      POSTGRES_PASSWORD: \${DB_ADMIN_PASS}\n";
+
+        $missing = ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $yaml('scram-sha-256')]], [], self::SEED);
+        $this->assertSame(['DB_ADMIN_PASS'], array_keys($missing));
+        $this->assertSame(ComposePlaceholders::generatedSecret('DB_ADMIN_PASS', self::SEED), $missing['DB_ADMIN_PASS']);
+        $this->assertSame(['DB_ADMIN_PASS'], array_keys(ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $yaml('md5')]], [], self::SEED)));
+        $this->assertSame([], ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $yaml('trust')]], [], self::SEED));
+    }
+
+    /** The method written as a variable counts with the value the project or its default gives it. */
+    public function test_an_auth_method_given_through_a_variable_is_read_through_it(): void
+    {
+        $yaml = static fn (string $method): string => "services:\n  db:\n    image: postgres\n    env_file: .env\n"
+            ."    environment:\n      POSTGRES_HOST_AUTH_METHOD: \"{$method}\"\n";
+
+        $this->assertSame([], ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $yaml('${PG_AUTH:-trust}')]], [], self::SEED));
+        $this->assertSame([], ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $yaml('${PG_AUTH}')]], ['PG_AUTH' => 'trust'], self::SEED));
+        $this->assertSame(['POSTGRES_PASSWORD'], array_keys(ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $yaml('${PG_AUTH}')]], [], self::SEED)));
+        $this->assertSame(['POSTGRES_PASSWORD'], array_keys(ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $yaml('${PG_AUTH:-scram-sha-256}')]], [], self::SEED)));
+        // Set in the `.env` the service reads, with no `environment:` entry.
+        $plain = "services:\n  db:\n    image: postgres\n    env_file: .env\n";
+        $this->assertSame([], ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $plain]], ['POSTGRES_HOST_AUTH_METHOD' => 'trust'], self::SEED));
+        $this->assertSame(['POSTGRES_PASSWORD'], array_keys(ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $plain]], ['POSTGRES_HOST_AUTH_METHOD' => 'scram-sha-256'], self::SEED)));
+    }
+
     public function test_a_database_that_reads_no_env_file_is_not_touched(): void
     {
         $yaml = "services:\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_USER: app\n";

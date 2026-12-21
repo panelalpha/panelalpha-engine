@@ -96,9 +96,10 @@ final class SidecarDialects
     /**
      * The superuser password a server image refuses to start without, the
      * variables that stand in for it (a `_FILE`, trust auth, a random one),
-     * and the waivers that make the credential no password at all.
+     * and the waivers that make the credential no password at all. A waiver named in `waiver_values`
+     * stands in only with that value (POSTGRES_HOST_AUTH_METHOD=trust); any other value still needs the password.
      *
-     * @return array{passwords: list<string>, waivers: list<string>, waived_passwords: list<string>}|null
+     * @return array{passwords: list<string>, waivers: list<string>, waived_passwords: list<string>, waiver_values: array<string, string>}|null
      */
     public static function passwordVariablesFor(string $engine): ?array
     {
@@ -112,6 +113,9 @@ final class SidecarDialects
             'passwords' => $list($entry['passwords'] ?? null),
             'waivers' => $list($entry['waivers'] ?? null),
             'waived_passwords' => $list($entry['waived_passwords'] ?? null),
+            'waiver_values' => is_array($entry['waiver_values'] ?? null)
+                ? array_map('strval', $entry['waiver_values'])
+                : [],
         ];
     }
 

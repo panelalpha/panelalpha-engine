@@ -326,11 +326,13 @@ final class ComposeRequiredEnv
     }
 
     /**
-     * A waiver (POSTGRES_HOST_AUTH_METHOD, a `*_FILE`) is the author's own way in; with nothing declared,
-     * only a `.env` the service reads can set it.
+     * A waiver (POSTGRES_HOST_AUTH_METHOD=trust, a `*_FILE`) is the author's own way in; with nothing declared,
+     * only a `.env` the service reads can set it. A waiver with a required value counts only with that value:
+     * cisagov/decider declares `POSTGRES_HOST_AUTH_METHOD: scram-sha-256` beside `POSTGRES_PASSWORD: ${DB_ADMIN_PASS}`,
+     * and postgres refuses its first start without that password.
      *
      * @param  array<string, mixed>  $service
-     * @param  array{passwords: list<string>, waivers: list<string>}  $vocabulary
+     * @param  array{passwords: list<string>, waivers: list<string>, waiver_values?: array<string, string>}  $vocabulary
      * @param  array<string, string>  $env
      */
     private static function passwordSource(array $service, array $vocabulary, string $dir, array $env): ?string
@@ -340,7 +342,18 @@ final class ComposeRequiredEnv
         $setInEnvFile = static fn (string $key): bool => $fromEnvFile && trim((string) ($env[$key] ?? '')) !== '';
 
         foreach ($vocabulary['waivers'] as $key) {
-            if (array_key_exists($key, $declared) || $setInEnvFile($key)) {
+            $required = $vocabulary['waiver_values'][$key] ?? null;
+            if ($required === null) {
+                if (array_key_exists($key, $declared) || $setInEnvFile($key)) {
+                    return null;
+                }
+
+                continue;
+            }
+            $value = array_key_exists($key, $declared)
+                ? self::resolved($declared[$key], $env)
+                : ($fromEnvFile ? trim((string) ($env[$key] ?? '')) : '');
+            if ($value === $required) {
                 return null;
             }
         }
@@ -358,6 +371,27 @@ final class ComposeRequiredEnv
         }
 
         return $fromEnvFile ? ($vocabulary['passwords'][0] ?? null) : null;
+    }
+
+    /**
+     * What a declared value comes to: a whole `${VAR}` reference reads the project's environment, then its own
+     * `:-` / `-` default; anything else is taken as written.
+     *
+     * @param  array<string, string>  $env
+     */
+    private static function resolved(string $value, array $env): string
+    {
+        $value = trim($value);
+        if (preg_match(self::WHOLE_REFERENCE, $value, $m) !== 1) {
+            return $value;
+        }
+        $set = trim((string) ($env[$m[1]] ?? ''));
+        if ($set !== '') {
+            return $set;
+        }
+        $operator = $m[2] ?? '';
+
+        return $operator === ':-' || $operator === '-' ? trim((string) ($m[3] ?? '')) : '';
     }
 
     /**
