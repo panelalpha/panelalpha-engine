@@ -6,6 +6,7 @@ use App\Lib\Git\DeployKey;
 use App\Lib\Host\ProjectMemory;
 use App\Lib\Limits\ResourceLimit;
 use App\Models\User;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 
 /**
  * The `details` blob a freshly created project starts life with. Its limits come from {@see ResourceLimit}, so a new one
@@ -40,7 +41,7 @@ final class NewProjectDetails
      */
     public static function build(array $params, array $domainDetails, array $envVars): array
     {
-        $details = self::accountPaths((string) $params['username']) + self::limits($params, ProjectMemory::resolve(...));
+        $details = self::account((string) $params['username']) + self::limits($params, ProjectMemory::resolve(...));
 
         foreach (self::SETTINGS as $key) {
             $details[$key] = $params[$key] ?? null;
@@ -64,15 +65,16 @@ final class NewProjectDetails
 
     /**
      * The blob for a clone or staging mirror, from the copied project: its stored keys, dedicated-address flags off (a copy
-     * gets its own address or none), its memory limit at most this host's ({@see ProjectMemory::forCopy()}), and the git
-     * branch and token via {@see User::copiedDeploySnapshot()} instead.
+     * gets its own address or none), its memory limit at most this host's ({@see ProjectMemory::forCopy()}), a salt of its
+     * own for its generated secrets ({@see AccountSecrets}), and the git branch and token via
+     * {@see User::copiedDeploySnapshot()} instead.
      *
      * @param  array<string, mixed>  $source  the copied project's details
      * @return array<string, mixed>
      */
     public static function forCopy(string $username, array $source): array
     {
-        $details = self::accountPaths($username) + self::limits($source, ProjectMemory::forCopy(...));
+        $details = self::account($username) + self::limits($source, ProjectMemory::forCopy(...));
 
         foreach (self::SETTINGS as $key) {
             $details[$key] = $source[$key] ?? null;
@@ -88,13 +90,17 @@ final class NewProjectDetails
     }
 
     /**
+     * Where the account lives, and the salt its generated secrets are derived with: a project that takes a deleted
+     * project's name gets secrets of its own.
+     *
      * @return array<string, string>
      */
-    private static function accountPaths(string $username): array
+    private static function account(string $username): array
     {
         return [
             'home_dir' => "/home/{$username}",
             'mysql_prefix' => $username.'_',
+            ...AccountSecrets::newProjectDetails(),
         ];
     }
 

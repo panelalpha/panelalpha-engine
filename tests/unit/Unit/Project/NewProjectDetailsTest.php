@@ -7,6 +7,7 @@ use App\Lib\Host\HostMemoryProbe;
 use App\Lib\Host\ProjectMemory;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\NewProjectDetails;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use PHPUnit\Framework\TestCase;
 
 class NewProjectDetailsTest extends TestCase
@@ -155,6 +156,7 @@ class NewProjectDetailsTest extends TestCase
         $this->assertSame([
             'home_dir',
             'mysql_prefix',
+            'secrets_salt',
             'disk_space_limit',
             'memory_limit',
             'cpu_limit',
@@ -197,6 +199,24 @@ class NewProjectDetailsTest extends TestCase
         $this->assertSame('bob_', $copy['mysql_prefix']);
     }
 
+    /** A project that takes a deleted project's name must not derive the deleted one's generated secrets. */
+    public function test_two_projects_created_one_after_another_under_one_name_get_salts_of_their_own(): void
+    {
+        $first = $this->build()[AccountSecrets::SALT_DETAIL];
+        $second = $this->build()[AccountSecrets::SALT_DETAIL];
+
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $first);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $second);
+        $this->assertNotSame($first, $second);
+    }
+
+    public function test_a_copy_gets_a_salt_of_its_own_not_the_sources(): void
+    {
+        $salt = NewProjectDetails::forCopy('bob', [AccountSecrets::SALT_DETAIL => 'the-sources-salt'])[AccountSecrets::SALT_DETAIL];
+
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $salt);
+    }
+
     /** A copy gets its own dedicated address or none; it never inherits one. */
     public function test_a_copy_never_inherits_a_dedicated_address(): void
     {
@@ -232,6 +252,7 @@ class NewProjectDetailsTest extends TestCase
         $this->assertSame([
             'home_dir',
             'mysql_prefix',
+            'secrets_salt',
             'disk_space_limit',
             'memory_limit',
             'cpu_limit',

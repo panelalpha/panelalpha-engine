@@ -354,8 +354,8 @@ class CopiedRunFileTest extends TestCase
     public function test_the_copy_answers_with_its_own_generated_secrets_not_the_sources(): void
     {
         [$live, $stg] = $this->pair(liveHasDatabase: false);
-        $liveInstance = AccountSecrets::ofAccount('live', AccountSecrets::INSTANCE_SECRET);
-        $liveKeyBase = AccountSecrets::ofAccount('live', AccountSecrets::SECRET_KEY_BASE);
+        $liveInstance = AccountSecrets::ofAccount('live', $live->getDetails(), AccountSecrets::INSTANCE_SECRET);
+        $liveKeyBase = AccountSecrets::ofAccount('live', $live->getDetails(), AccountSecrets::SECRET_KEY_BASE);
         $this->writeRunFile([
             'services' => [
                 'app' => [
@@ -371,15 +371,80 @@ class CopiedRunFileTest extends TestCase
 
         $compose = Yaml::parseFile($this->path());
         $this->assertSame([
-            'PA_INSTANCE_SECRET' => AccountSecrets::ofAccount('stg', AccountSecrets::INSTANCE_SECRET),
-            'SECRET_KEY_BASE' => AccountSecrets::ofAccount('stg', AccountSecrets::SECRET_KEY_BASE),
+            'PA_INSTANCE_SECRET' => AccountSecrets::ofAccount('stg', $stg->getDetails(), AccountSecrets::INSTANCE_SECRET),
+            'SECRET_KEY_BASE' => AccountSecrets::ofAccount('stg', $stg->getDetails(), AccountSecrets::SECRET_KEY_BASE),
             'OTHER' => $liveInstance,
         ], $compose['services']['app']['environment']);
         $this->assertSame(['SECRET_KEY_BASE=chosen-by-the-project'], $compose['services']['worker']['environment']);
         $this->assertSame(
-            'PA_INSTANCE_SECRET='.AccountSecrets::ofAccount('stg', AccountSecrets::INSTANCE_SECRET)."\n",
+            'PA_INSTANCE_SECRET='.AccountSecrets::ofAccount('stg', $stg->getDetails(), AccountSecrets::INSTANCE_SECRET)."\n",
             $this->envFile(EngineArtifacts::ENV_COMPOSE)
         );
+    }
+
+    public function test_a_copy_of_a_project_with_a_salt_answers_with_the_secrets_of_its_own_salt(): void
+    {
+        [$live, $stg] = $this->pair(liveHasDatabase: false);
+        $live->setDetails(AccountSecrets::newProjectDetails());
+        $live->save();
+        $stg->setDetails(AccountSecrets::newProjectDetails());
+        $stg->save();
+        $liveInstance = AccountSecrets::ofAccount('live', $live->getDetails(), AccountSecrets::INSTANCE_SECRET);
+        $this->writeRunFile(['services' => ['app' => ['image' => 'acme/app', 'environment' => ['PA_INSTANCE_SECRET' => $liveInstance]]]]);
+
+        $this->assertTrue($this->runFile($stg)->repointFrom($live, $this->path()));
+
+        $ownInstance = AccountSecrets::ofAccount('stg', $stg->getDetails(), AccountSecrets::INSTANCE_SECRET);
+        $this->assertNotSame(AccountSecrets::ofAccount('stg', [], AccountSecrets::INSTANCE_SECRET), $ownInstance);
+        $this->assertSame(['PA_INSTANCE_SECRET' => $ownInstance], Yaml::parseFile($this->path())['services']['app']['environment']);
+    }
+
+    /** The deleted project had no salt; the new one under its name has one, and does not answer with the deleted one's secrets. */
+    public function test_a_project_under_a_freed_name_restored_from_the_deleted_ones_backup_gets_secrets_of_its_own(): void
+    {
+        $shop = $this->makeUser('shop', ['template' => 'dind', 'mysql_prefix' => 'shop_', 'UID' => 1201, 'GID' => 1201, ...AccountSecrets::newProjectDetails()], 'shop.example.test');
+        $this->makeMainDomain($shop, 'shop.example.test');
+        $shop->setDetails([AppDatabase::PASSWORD_DETAIL => 'db-pass']);
+        $shop->save();
+        $dir = $this->root.'/home/shop/project';
+        mkdir($dir, 0777, true);
+        $path = $dir.'/'.EngineArtifacts::RUN_COMPOSE;
+        $backedUp = new StoredProject(StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::backup())));
+        $deletedInstance = AccountSecrets::ofAccount('shop', [], AccountSecrets::INSTANCE_SECRET);
+        $deletedKeyBase = AccountSecrets::ofAccount('shop', [], AccountSecrets::SECRET_KEY_BASE);
+        file_put_contents($path, Yaml::dump(['services' => ['app' => [
+            'image' => 'acme/app',
+            'user' => '1201:1201',
+            'environment' => ['PA_INSTANCE_SECRET' => $deletedInstance, 'SECRET_KEY_BASE' => $deletedKeyBase],
+        ]]], 6, 2));
+
+        $this->assertTrue($this->runFile($shop->refresh())->repoint($backedUp, $path));
+
+        $this->assertSame([
+            'PA_INSTANCE_SECRET' => AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::INSTANCE_SECRET),
+            'SECRET_KEY_BASE' => AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::SECRET_KEY_BASE),
+        ], Yaml::parseFile($path)['services']['app']['environment']);
+        $this->assertNotSame($deletedInstance, AccountSecrets::ofAccount('shop', $shop->getDetails(), AccountSecrets::INSTANCE_SECRET));
+    }
+
+    public function test_a_run_file_restored_into_its_own_project_with_a_salt_keeps_its_secrets(): void
+    {
+        $salt = AccountSecrets::newProjectDetails();
+        $shop = $this->makeUser('shop', ['template' => 'dind', 'mysql_prefix' => 'shop_', 'UID' => 1201, 'GID' => 1201, ...$salt], 'shop.example.test');
+        $this->makeMainDomain($shop, 'shop.example.test');
+        $shop->setDetails([AppDatabase::PASSWORD_DETAIL => 'db-pass']);
+        $shop->save();
+        $dir = $this->root.'/home/shop/project';
+        mkdir($dir, 0777, true);
+        $path = $dir.'/'.EngineArtifacts::RUN_COMPOSE;
+        $backedUp = new StoredProject(StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::backup(['environment' => $salt]))));
+        $instance = AccountSecrets::ofAccount('shop', $salt, AccountSecrets::INSTANCE_SECRET);
+        $written = "services:\n  app:\n    image: acme/app\n    user: \"1201:1201\"\n    environment:\n      PA_INSTANCE_SECRET: {$instance}\n";
+        file_put_contents($path, $written);
+
+        $this->assertFalse($this->runFile($shop->refresh())->repoint($backedUp, $path));
+
+        $this->assertSame($written, file_get_contents($path));
     }
 
     public function test_a_pushed_env_file_keeps_every_line_it_does_not_repoint(): void

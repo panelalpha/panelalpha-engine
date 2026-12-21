@@ -5,6 +5,7 @@ namespace App\Lib\Backup\Stored;
 use App\Models\User;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\CopiedFrom;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\PhpHosting\CopiedSite;
 
 /** The project a backup in a store was taken of, as far as its restored files name it: read from the manifest alone. */
@@ -42,7 +43,7 @@ final readonly class StoredProject implements CopiedFrom
         return $this->manifest->publicUrl();
     }
 
-    /** The deploy snapshot and the environment, with the application database password under the key a project keeps it. */
+    /** The deploy snapshot and the environment, with the application database password and the secrets' salt under the keys a project keeps them. */
     public function details(): array
     {
         $environment = $this->manifest->environment();
@@ -53,6 +54,7 @@ final readonly class StoredProject implements CopiedFrom
             ...User::copiedEnvDetails($environment),
             'app_credentials' => $this->appCredentials(),
             AppDatabase::PASSWORD_DETAIL => is_string($password) && $password !== '' ? $password : null,
+            AccountSecrets::SALT_DETAIL => AccountSecrets::saltIn($environment),
         ];
     }
 

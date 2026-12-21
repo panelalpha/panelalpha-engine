@@ -40,6 +40,12 @@ final class CopiedRunFile
     /** Where a Rails deploy puts the secret_key_base it generated. */
     private const SECRET_KEY_BASE = 'SECRET_KEY_BASE';
 
+    /** The generated secrets a deploy writes into the run file, by the name it writes them under. */
+    private const GENERATED_SECRETS = [
+        ComposeEnvironment::INSTANCE_SECRET => AccountSecrets::INSTANCE_SECRET,
+        self::SECRET_KEY_BASE => AccountSecrets::SECRET_KEY_BASE,
+    ];
+
     public function __construct(private DindProject $project) {}
 
     /**
@@ -218,29 +224,37 @@ final class CopiedRunFile
     }
 
     /**
-     * The secrets a deploy generates from the account's name ({@see AccountSecrets}), the source's against this
-     * project's: the copy's next deploy writes its own, and until then it would answer with the source's.
+     * The secrets a deploy generates from the account's name and salt ({@see AccountSecrets}), the source's against
+     * this project's: the copy's next deploy writes its own, and until then it would answer with the source's. A
+     * project under a deleted project's name has a salt of its own, so the same name is no reason to keep them.
      *
      * @return array<string, list<array{0: string, 1: string}>>
      */
     private function secretValues(CopiedFrom $source): array
     {
-        $from = $source->username();
-        $to = (string) $this->project->userModel()->username;
-        if ($from === '' || $from === $to) {
+        if ($source->username() === '') {
             return [];
         }
+        $values = [];
+        foreach (self::GENERATED_SECRETS as $key => $purpose) {
+            $renewed = $this->renewed($source, $purpose);
+            if ($renewed[0] !== $renewed[1]) {
+                $values[$key] = [$renewed];
+            }
+        }
 
-        return [
-            ComposeEnvironment::INSTANCE_SECRET => [self::renewed($from, $to, AccountSecrets::INSTANCE_SECRET)],
-            self::SECRET_KEY_BASE => [self::renewed($from, $to, AccountSecrets::SECRET_KEY_BASE)],
-        ];
+        return $values;
     }
 
     /** @return array{0: string, 1: string} */
-    private static function renewed(string $from, string $to, string $purpose): array
+    private function renewed(CopiedFrom $source, string $purpose): array
     {
-        return [AccountSecrets::ofAccount($from, $purpose), AccountSecrets::ofAccount($to, $purpose)];
+        $project = $this->project->userModel();
+
+        return [
+            AccountSecrets::ofAccount($source->username(), $source->details(), $purpose),
+            AccountSecrets::ofAccount((string) $project->username, $project->getDetails(), $purpose),
+        ];
     }
 
     /**

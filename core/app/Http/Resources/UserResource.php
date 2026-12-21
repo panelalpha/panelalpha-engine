@@ -18,6 +18,7 @@ use App\Lib\Usage\StoredProjectUsage;
 use App\Models\User;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\Networking;
+use App\System\Project\Dind\Strategy\AccountSecrets;
 use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 use App\System\Services\Mysql\TableBaseline;
@@ -232,6 +233,7 @@ class UserResource extends JsonResource
             $details[ProjectPublicRouting::DETAIL],
             $details[KeptCertificate::DETAIL],
             $details[TableBaseline::DETAIL],
+            $details[AccountSecrets::SALT_DETAIL],
         );
 
         $details['password_protection'] = $passwordProtected;

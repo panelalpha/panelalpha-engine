@@ -8,12 +8,17 @@ use App\System\Project\Dind as DindProject;
 /**
  * Secrets a generated deploy needs that nobody supplied, derived from the engine app key rather than random: stable,
  * so a rebuild neither logs sessions out nor locks the app out of its database, and not guessable from the username.
+ * A project created with a salt ({@see self::SALT_DETAIL}) derives them from it too, so a project that takes a deleted
+ * project's name does not get the deleted one's; a project created without one derives them from its name alone.
  */
 class AccountSecrets
 {
     public const SECRET_KEY_BASE = 'rails-secret-key-base';
 
     public const INSTANCE_SECRET = 'instance-secret';
+
+    /** The project's detail holding the random salt it was created with. */
+    public const SALT_DETAIL = 'secrets_salt';
 
     private DindProject $dind;
 
@@ -62,12 +67,34 @@ class AccountSecrets
      */
     public function for(string $purpose): string
     {
-        return self::ofAccount($this->dind->userModel()->username, $purpose);
+        $project = $this->dind->userModel();
+
+        return self::ofAccount((string) $project->username, $project->getDetails(), $purpose);
     }
 
-    public static function ofAccount(string $username, string $purpose): string
+    /**
+     * @param  array<string, mixed>  $details  the project's details, which hold its salt when it was created with one
+     */
+    public static function ofAccount(string $username, array $details, string $purpose): string
     {
-        return hash_hmac('sha256', $purpose.':'.$username, (string) config('app.key'));
+        $salt = self::saltIn($details);
+        $subject = $salt === null ? $purpose.':'.$username : $purpose.':'.$username.':'.$salt;
+
+        return hash_hmac('sha256', $subject, (string) config('app.key'));
+    }
+
+    /** @param  array<string, mixed>  $details */
+    public static function saltIn(array $details): ?string
+    {
+        $salt = $details[self::SALT_DETAIL] ?? null;
+
+        return is_string($salt) && $salt !== '' ? $salt : null;
+    }
+
+    /** @return array<string, string> the details a new project, a copy too, starts with: a salt of its own */
+    public static function newProjectDetails(): array
+    {
+        return [self::SALT_DETAIL => bin2hex(random_bytes(16))];
     }
 
     /**
