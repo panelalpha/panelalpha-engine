@@ -218,6 +218,45 @@ class SourceResolverTest extends TestCase
         $this->assertFileExists($this->tmpDir . '/index.html');
     }
 
+    public function test_a_projects_git_is_read_by_the_reader_it_is_given_and_not_here(): void
+    {
+        $elsewhere = $this->tmpDir . '/other';
+        mkdir($elsewhere . '/.git', 0777, true);
+        file_put_contents($elsewhere . '/.git/config', "[remote \"origin\"]\n\turl = https://example.test/other/secret.git\n");
+        mkdir($this->tmpDir . '/project/.git', 0777, true);
+        file_put_contents($this->tmpDir . '/project/.git/config', "[include]\n\tpath = {$elsewhere}/.git/config\n");
+        file_put_contents($this->tmpDir . '/project/.git/HEAD', "ref: refs/heads/main\n");
+        $asked = [];
+        $reader = static function (string $dir, array $args) use (&$asked): ?string {
+            $asked[] = [$dir, $args];
+
+            return $args[0] === 'config' ? 'https://example.test/own/repo.git' : null;
+        };
+
+        $resolved = (new SourceResolver($this->tmpDir . '/tmp'))
+            ->fromDirectory(SourceResolver::TYPE_PROJECT, 'alice', $this->tmpDir . '/project', $reader);
+
+        $this->assertSame('https://example.test/own/repo.git', $resolved->meta['repository']);
+        $this->assertCount(3, $asked);
+        $this->assertSame(realpath($this->tmpDir . '/project'), $asked[0][0]);
+    }
+
+    public function test_a_directory_without_a_checkout_asks_the_reader_nothing(): void
+    {
+        $asked = 0;
+        $reader = static function () use (&$asked): ?string {
+            $asked++;
+
+            return 'x';
+        };
+
+        $resolved = (new SourceResolver($this->tmpDir . '/tmp'))
+            ->fromDirectory(SourceResolver::TYPE_PROJECT, 'alice', $this->tmpDir, $reader);
+
+        $this->assertSame(0, $asked);
+        $this->assertNull($resolved->meta['repository']);
+    }
+
     public function test_a_missing_directory_is_an_error(): void
     {
         $this->expectException(InspectException::class);

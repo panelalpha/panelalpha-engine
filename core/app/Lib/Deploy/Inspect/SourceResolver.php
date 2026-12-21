@@ -366,8 +366,8 @@ final class SourceResolver
             $target,
             [
                 'repository' => GitUrl::sanitize($repoUrl),
-                'branch' => $branch ?? $this->gitBranch($target),
-                'commit' => $this->gitCommit($target),
+                'branch' => $branch ?? $this->gitBranch($target, $this->readGit(...)),
+                'commit' => $this->gitCommit($target, $this->readGit(...)),
                 'method' => self::METHOD_CLONE,
             ],
             $root
@@ -444,7 +444,8 @@ final class SourceResolver
      *
      * @throws InspectException
      */
-    public function fromDirectory(string $type, string $reference, string $dir): ResolvedSource
+    /** @param  (callable(string, list<string>): ?string)|null  $git  a project's reads run as its account; null reads here */
+    public function fromDirectory(string $type, string $reference, string $dir, ?callable $git = null): ResolvedSource
     {
         $real = realpath($dir);
         if ($real === false || ! is_dir($real)) {
@@ -454,10 +455,13 @@ final class SourceResolver
             throw new InspectException("Directory is not readable: {$dir}");
         }
 
+        $read = $git ?? $this->readGit(...);
+        $isCheckout = is_dir($real.'/.git') || is_file($real.'/.git');
+
         return new ResolvedSource($type, $reference, $real, [
-            'repository' => $this->gitRemote($real),
-            'branch' => $this->gitBranch($real),
-            'commit' => $this->gitCommit($real),
+            'repository' => $isCheckout ? $this->gitRemote($real, $read) : null,
+            'branch' => $isCheckout ? $this->gitBranch($real, $read) : null,
+            'commit' => $isCheckout ? $this->gitCommit($real, $read) : null,
         ]);
     }
 
@@ -603,21 +607,24 @@ final class SourceResolver
         return $relative === '' ? null : $relative;
     }
 
-    private function gitCommit(string $dir): ?string
+    /** @param  callable(string, list<string>): ?string  $read */
+    private function gitCommit(string $dir, callable $read): ?string
     {
-        return $this->readGit($dir, ['rev-parse', 'HEAD']);
+        return $read($dir, ['rev-parse', 'HEAD']);
     }
 
-    private function gitBranch(string $dir): ?string
+    /** @param  callable(string, list<string>): ?string  $read */
+    private function gitBranch(string $dir, callable $read): ?string
     {
-        $branch = $this->readGit($dir, ['rev-parse', '--abbrev-ref', 'HEAD']);
+        $branch = $read($dir, ['rev-parse', '--abbrev-ref', 'HEAD']);
 
         return $branch === 'HEAD' ? null : $branch;
     }
 
-    private function gitRemote(string $dir): ?string
+    /** @param  callable(string, list<string>): ?string  $read */
+    private function gitRemote(string $dir, callable $read): ?string
     {
-        $remote = $this->readGit($dir, ['config', '--get', 'remote.origin.url']);
+        $remote = $read($dir, ['config', '--get', 'remote.origin.url']);
 
         return $remote === null ? null : GitUrl::sanitize($remote);
     }

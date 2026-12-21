@@ -9,6 +9,7 @@ use App\Http\Requests\ProjectSourceInspectRequest;
 use App\Http\Requests\RecipeChoiceInput;
 use App\Http\Requests\SourceInspectRequest;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Inspect\AccountGitRead;
 use App\Lib\Deploy\Inspect\AppInspector;
 use App\Lib\Deploy\Inspect\DeploymentSnapshot;
 use App\Lib\Deploy\Inspect\GitHubTree;
@@ -306,7 +307,7 @@ class SourceInspectionController extends Controller
     private function readProjectDirectory(User $user, string $directory): ResolvedSource
     {
         try {
-            return $this->resolver()->fromDirectory(SourceResolver::TYPE_PROJECT, $user->username, $directory);
+            return $this->resolver()->fromDirectory(SourceResolver::TYPE_PROJECT, $user->username, $directory, AccountGitRead::of($user));
         } catch (InspectException $e) {
             $deploy = ProjectRebuild::pendingTask($user->username);
             if ($deploy !== null || DeployLogger::isLockedFor($user->username)) {
