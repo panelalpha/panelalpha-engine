@@ -45,6 +45,9 @@ final class ContainerOperations
     /** Actions whose `up` builds an image the account lacks, held as a deploy's build is. */
     private const BUILDING_ACTIONS = ['up', 'pull'];
 
+    /** Actions that create containers from the compose files, checked first since the account can rewrite them. */
+    private const CREATING_ACTIONS = ['up', 'pull'];
+
     /** The code of an action refused because the account's own container is not running. */
     public const ACCOUNT_CONTAINER_DOWN = 'account_container_down';
 
@@ -106,6 +109,7 @@ final class ContainerOperations
      */
     public function composeUpWithoutBuild(): void
     {
+        $this->project->environment()->refuseEscapingComposeFiles();
         $this->shell->execAsUser(
             $this->project->userAppCompose()->up(build: false),
             [],
@@ -183,6 +187,9 @@ final class ContainerOperations
                 (new AccountMapping($this->project))->ensureMapped();
             }
             $this->refreshRunFileBefore($action);
+            if (in_array($action, self::CREATING_ACTIONS, true)) {
+                $this->project->environment()->refuseEscapingComposeFiles();
+            }
             $stdout = $this->runAction($action);
             $this->clearStoppedByRequest($action);
 

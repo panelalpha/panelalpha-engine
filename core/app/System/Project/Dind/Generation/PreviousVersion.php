@@ -63,6 +63,7 @@ class PreviousVersion
     private function composeUp(bool $recreate): ?string
     {
         try {
+            $this->project->environment()->refuseEscapingComposeFiles();
             $this->project->shell()->execAsUserQuiet(
                 $this->project->userAppCompose()->up(removeOrphans: true, forceRecreate: $recreate, build: false),
                 [],

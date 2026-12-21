@@ -149,6 +149,7 @@ final class AppLauncher
         }
 
         $this->refuseUnreadableComposeFile();
+        $this->project->environment()->refuseEscapingComposeFiles();
         $this->preloadImages($strategy, $runtime, $skipBuild, $model->getDeployImage());
         if ($strategy === Strategies::COMPOSE || $strategy === Strategies::PAEMD) {
             (new BindSourceDirectories($this->project))->create();

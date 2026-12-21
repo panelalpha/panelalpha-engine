@@ -2,6 +2,8 @@
 
 namespace App\System\Project\Dind;
 
+use App\Lib\Deploy\Compose\ComposeYaml;
+use App\Lib\Deploy\Compose\ServiceHardener;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
 use Illuminate\Support\Facades\Log;
@@ -94,10 +96,33 @@ final class CopyVolumes
         }
     }
 
+    /**
+     * @param  list<string>  $files
+     */
+    private function refuseVolumeOptionsBeyondTmpfs(string $dir, array $files): void
+    {
+        $env = $this->project->environment()->forInterpolationIn($dir);
+        $refused = [];
+        foreach ($files as $file) {
+            $compose = ComposeYaml::parse((string) $this->project->projectTree()->read($file));
+            [, $entries] = ServiceHardener::withoutVolumeDriverOptions($compose ?? [], $env);
+            $refused = [...$refused, ...array_map(static fn (string $entry): string => basename($file).": {$entry}", $entries)];
+        }
+        if ($refused !== []) {
+            throw new \RuntimeException('Failed to prepare volumes: their options reach what hosting does not allow ('.implode('; ', $refused).').');
+        }
+    }
+
+    /**
+     * The volumes are made and then mounted to copy into, before the app's own start checks its files, so their
+     * options are checked here.
+     */
     public function prepareVolumes(?string $composeDir = null): void
     {
         $dir = $composeDir !== null ? rtrim($composeDir, '/') : $this->paths->appDir();
-        $cmd = Privileged::accountCompose($this->project->username(), $this->paths->composeStackIn($dir))->create();
+        $stack = $this->paths->composeStackIn($dir);
+        $this->refuseVolumeOptionsBeyondTmpfs($dir, $stack->files);
+        $cmd = Privileged::accountCompose($this->project->username(), $stack)->create();
         try {
             $this->project->shell()->execAsUser($cmd, [], 600);
         } catch (\Throwable $e) {

@@ -13,12 +13,13 @@ use App\System\Project\Dind\CopyVolumes;
 use App\System\Project\Dind\Paths;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
+use Tests\Integration\System\Project\LocalHostSystem;
 
 /**
  * A volume-prepare pass targets the hardened run file rather than
  * the client's own compose file once one exists: {@see CopyVolumes::prepareVolumes()}
  * reaches {@see Paths::composeStackIn()}, checked on a real temp filesystem
- * rather than a `sudo test -f` stub that cannot tell files apart.
+ * whose files the broker's own probes answer for. It makes no volume whose options reach past a tmpfs.
  */
 class CopyVolumesRunFileTest extends TestCase
 {
@@ -68,6 +69,26 @@ class CopyVolumesRunFileTest extends TestCase
             $line,
             'prepareVolumes() must target the run file once one exists'
         );
+    }
+
+    public function test_volumes_whose_options_reach_the_account_container_are_not_made(): void
+    {
+        $dind = $this->dindProject('gabe', Strategies::DOCKERFILE);
+        file_put_contents(
+            $this->appDir('gabe') . '/' . EngineArtifacts::RUN_COMPOSE,
+            "services:\n  app:\n    image: hardened\n    volumes: ['data:/data']\nvolumes:\n  data:\n    driver_opts:\n      type: tmpfs\n      o: rbind\n      device: /\n"
+        );
+
+        try {
+            (new CopyVolumes($dind, new ContainerOperations($dind, $dind->shell()), new Paths($dind)))->prepareVolumes();
+            $this->fail('a volume binding the account container\'s root was made');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(
+                'Failed to prepare volumes: their options reach what hosting does not allow (docker-compose.panelalpha.yml: volume data: driver_opts).',
+                $e->getMessage()
+            );
+        }
+        $this->assertSame([], $this->execLog);
     }
 
     private function dindProject(string $username, string $strategy): Dind
@@ -131,17 +152,7 @@ class CopyVolumesRunFileTest extends TestCase
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
-                $parts = is_array($cmd) ? $cmd : (preg_split('/\s+/', $cmd) ?: []);
-                $exitCode = (count($parts) >= 4 && $parts[0] === 'sudo' && $parts[1] === 'test' && $parts[2] === '-f')
-                    ? (is_file($parts[3]) ? 0 : 1)
-                    : 0;
-
-                // Symfony Process has no public exit-code setter, so this
-                // fakes one by actually running a trivial real process.
-                $process = new Process([PHP_BINARY, '-r', 'exit(' . $exitCode . ');']);
-                $process->run();
-
-                return $process;
+                return (new LocalHostSystem($this->engineRoot, $this->homesRoot))->runProcess($cmd, $env, $timeout);
             }
 
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string

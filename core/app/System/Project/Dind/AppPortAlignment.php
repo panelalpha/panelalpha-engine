@@ -51,6 +51,7 @@ final class AppPortAlignment
             return;
         }
         try {
+            $this->project->environment()->refuseEscapingComposeFiles();
             $this->project->shell()->exec(
                 $this->project->userAppCompose()->asRoot($this->project->shell()->dockerConfigDir())->up(build: false),
                 [],

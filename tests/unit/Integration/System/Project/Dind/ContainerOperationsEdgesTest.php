@@ -15,6 +15,7 @@ use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\ContainerOperations;
 use App\System\Project\Dind\DeployStrategy;
 use App\System\Project\Dind\InnerBuildGuard;
+use App\System\Project\Dind\ProjectEnvironment;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Yaml\Yaml;
@@ -47,6 +48,8 @@ class ContainerOperationsEdgesTest extends TestCase
     private bool $accountRuns = true;
 
     private ?string $runFile = null;
+
+    private ?string $escape = null;
 
     /** @var list<array{string, string}> */
     private array $written = [];
@@ -113,6 +116,22 @@ class ContainerOperationsEdgesTest extends TestCase
 
         $this->assertSame(0, $result['exit_code'], $result['stderr']);
         $this->assertSame([], $this->written);
+    }
+
+    public function test_a_deployed_projects_up_does_not_start_a_run_file_that_reaches_what_hosting_refuses(): void
+    {
+        $this->strategy = Strategies::STATIC;
+        $this->escape = 'Not started: the compose files reach what hosting does not allow (docker-compose.panelalpha.yml: app: volume /var/run/docker.sock:/srv/docker.sock).';
+
+        foreach (['up', 'pull'] as $action) {
+            $result = $this->operations()->projectAction($action);
+
+            $this->assertSame(1, $result['exit_code']);
+            $this->assertStringStartsWith('Not started:', $result['stderr']);
+        }
+        $this->assertSame([], array_values(array_filter($this->ran, static fn (string $ran): bool => str_starts_with($ran, 'compose '))));
+
+        $this->assertSame(0, $this->operations()->projectAction('restart')['exit_code']);
     }
 
     public function test_a_down_whose_volume_cleanup_fails_still_succeeds(): void
@@ -267,6 +286,11 @@ class ContainerOperationsEdgesTest extends TestCase
         $project->method('userModel')->willReturn($user);
         $project->method('isRunning')->willReturnCallback(fn (): bool => $this->accountRuns);
         $project->method('strategy')->willReturn($strategy);
+        $environment = $this->createStub(ProjectEnvironment::class);
+        if ($this->escape !== null) {
+            $environment->method('refuseEscapingComposeFiles')->willThrowException(new \RuntimeException($this->escape));
+        }
+        $project->method('environment')->willReturn($environment);
         $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('alice'));
         $shell = new ShellOperations($project);
         $project->method('shell')->willReturn($shell);

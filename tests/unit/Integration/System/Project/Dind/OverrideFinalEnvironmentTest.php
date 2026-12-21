@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Models\User as ModelsUser;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
@@ -10,7 +11,8 @@ use Tests\Integration\System\Project\LocalHostSystem;
 
 /**
  * The app config's override is hardened while the strategy and the final `.env` are still unknown, so a mount
- * whose variable only the final `.env` sets passed; it is checked again once that `.env` is written.
+ * whose variable only the final `.env` sets passed; it is checked again once that `.env` is written. The compose
+ * files the app starts from are checked again before each start, since the account can rewrite them.
  */
 class OverrideFinalEnvironmentTest extends TestCase
 {
@@ -61,7 +63,39 @@ class OverrideFinalEnvironmentTest extends TestCase
         file_put_contents($this->dind()->userAppComposeFilePath(), "services:\n  app:\n    image: project-app\n    volumes:\n      - \${ESCAPE_DIR:-./safe}:/srv/escape\n");
 
         $this->assertSame([], $this->dind()->environment()->refusedInComposeFiles());
-        $this->assertSame(['app: ${ESCAPE_DIR:-./safe}:/srv/escape'], $this->dind(['ESCAPE_DIR' => '/var/run'])->environment()->refusedInComposeFiles());
+        $this->assertSame(
+            ['docker-compose.panelalpha.yml: app: volume ${ESCAPE_DIR:-./safe}:/srv/escape'],
+            $this->dind(['ESCAPE_DIR' => '/var/run'])->environment()->refusedInComposeFiles()
+        );
+    }
+
+    public function test_a_value_only_an_env_file_compose_reads_in_place_of_dotenv_holds_is_checked(): void
+    {
+        $dind = $this->dind();
+        file_put_contents($dind->userAppComposeFilePath(), "services:\n  app:\n    image: project-app\n    volumes:\n      - \${ESCAPE_DIR:-./safe}:/srv/escape\n");
+        file_put_contents($this->projectDir.'/'.EngineArtifacts::ENV_COMPOSE, "ESCAPE_DIR=/run\n");
+
+        $this->assertSame(
+            ['docker-compose.panelalpha.yml: app: volume ${ESCAPE_DIR:-./safe}:/srv/escape'],
+            $dind->environment()->refusedInComposeFiles()
+        );
+    }
+
+    public function test_a_run_file_rewritten_with_a_host_mount_is_not_started(): void
+    {
+        $dind = $this->dind();
+        $engineWrote = "services:\n  app:\n    image: nginx:alpine\n    volumes:\n      - './:/usr/share/nginx/html:ro'\n"
+            ."      - type: bind\n        source: /var/lib/lxcfs/proc/meminfo\n        target: /proc/meminfo\n";
+        file_put_contents($dind->userAppComposeFilePath(), $engineWrote);
+        $dind->environment()->refuseEscapingComposeFiles();
+
+        file_put_contents($dind->userAppComposeFilePath(), $engineWrote."      - /var/run/docker.sock:/srv/docker.sock\n");
+
+        $this->expectExceptionMessage(
+            'Not started: the compose files reach what hosting does not allow '
+            .'(docker-compose.panelalpha.yml: app: volume /var/run/docker.sock:/srv/docker.sock). Redeploy the project, which writes them again.'
+        );
+        $dind->environment()->refuseEscapingComposeFiles();
     }
 
     /** @param  array<string, string>  $envVars */

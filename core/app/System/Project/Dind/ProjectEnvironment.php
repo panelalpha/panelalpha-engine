@@ -8,14 +8,15 @@ use App\Lib\Deploy\Compose\ComposeInterpolation;
 use App\Lib\Deploy\Compose\ComposePlaceholders;
 use App\Lib\Deploy\Compose\ComposeRequiredEnv;
 use App\Lib\Deploy\Compose\ComposeYaml;
-use App\Lib\Deploy\Compose\InterpolatedSources;
 use App\Lib\Deploy\Compose\NestedCompose;
 use App\Lib\Deploy\Compose\PublicUrlEnvironment;
+use App\Lib\Deploy\Compose\RunFileEscapes;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Env\ComposeEnvFiles;
 use App\Lib\Deploy\Env\EnvTemplates;
 use App\Lib\Deploy\Env\TemplateSecretHints;
 use App\Lib\Deploy\EnvFile;
+use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Project\ApiAccess;
 use App\Models\User;
@@ -761,15 +762,25 @@ class ProjectEnvironment
 
     /**
      * What compose may interpolate the project's files with, for the hardener to check mount sources against: it runs
-     * before {@see apply()} writes `.env`, so this is every value that can end up there, the app config's `env:` and
-     * the nested compose directory's `.env` included. `PWD` is the directory compose runs in, whatever `.env` says.
+     * before {@see apply()} writes `.env`, so this is every value that can end up there, the app config's `env:`,
+     * the nested compose directory's `.env` and the engine's own env files compose reads ({@see Paths::envFiles()})
+     * included. `PWD` is the directory compose runs in, whatever `.env` says.
      *
      * @return array<string, list<?string>>
      */
     public function forInterpolation(?string $composePath = null): array
     {
+        return $this->forInterpolationIn($this->dind->userAppDirPath(), $composePath);
+    }
+
+    /**
+     * {@see forInterpolation()} for the compose files in $projectDir, such as a push's incoming copy.
+     *
+     * @return array<string, list<?string>>
+     */
+    public function forInterpolationIn(string $projectDir, ?string $composePath = null): array
+    {
         $tree = $this->dind->projectTree();
-        $projectDir = $this->dind->userAppDirPath();
         $example = null;
         EnvTemplates::first(static function (string $name) use ($tree, $projectDir, &$example): bool {
             $example = $tree->readIn($projectDir, $name);
@@ -784,31 +795,50 @@ class ProjectEnvironment
         );
         $env = ComposeInterpolation::withValues($env, $this->appConfigValues());
         $env = ComposeInterpolation::withValues($env, $this->nestedComposeEnvValues($projectDir, $composePath));
+        foreach ([EngineArtifacts::ENV_COMPOSE, EngineArtifacts::ENV_OVERRIDES] as $engineEnvFile) {
+            $env = ComposeInterpolation::withValues($env, EnvFile::variables($tree->readIn($projectDir, $engineEnvFile) ?? ''));
+        }
         $env['PWD'] = [$projectDir];
 
         return $env;
     }
 
     /**
-     * What the account's compose files would reach through their variables, with the values they may have now,
-     * that a deploy refuses.
+     * What the compose files compose would start the app from reach that the hardening keeps away, with every value
+     * their variables may have now: the account can rewrite them, and its env files, between deploys.
      *
      * @return list<string>
      */
     public function refusedInComposeFiles(): array
     {
         $env = $this->forInterpolation();
-        $username = $this->dind->userModel()->username;
+        $model = $this->dind->userModel();
         $projectDir = $this->dind->userAppDirPath();
+        $composerCache = PhpHostBuild::accountCacheDirFor($model->getHomeDir());
         $refused = [];
         foreach ($this->dind->userAppComposeFiles() as $file) {
             $raw = $this->dind->projectTree()->read($file);
             if ($raw !== null) {
-                $refused = [...$refused, ...InterpolatedSources::refusedIn($raw, $env, $username, $projectDir)];
+                $escapes = RunFileEscapes::in(ComposeYaml::parse($raw), $env, $model->username, $projectDir, $composerCache);
+                $refused = [...$refused, ...array_map(static fn (string $escape): string => basename($file).": {$escape}", $escapes)];
             }
         }
 
         return array_values(array_unique($refused));
+    }
+
+    /**
+     * @throws \RuntimeException when {@see refusedInComposeFiles()} names anything
+     */
+    public function refuseEscapingComposeFiles(): void
+    {
+        $refused = $this->refusedInComposeFiles();
+        if ($refused !== []) {
+            throw new \RuntimeException(
+                'Not started: the compose files reach what hosting does not allow ('.implode('; ', $refused).'). '
+                .'Redeploy the project, which writes them again.'
+            );
+        }
     }
 
     /**

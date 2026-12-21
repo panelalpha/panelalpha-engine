@@ -414,6 +414,21 @@ class AppLauncherStartTest extends TestCase
         $this->assertSame([], $this->calls, 'no base image was preloaded and no build slot was taken');
     }
 
+    public function test_compose_files_that_reach_what_hosting_refuses_start_nothing(): void
+    {
+        foreach (['dockerfile', 'compose'] as $strategy) {
+            try {
+                $this->launcher(['deploy_strategy' => $strategy], composeFilesEscape: true)->start();
+                $this->fail("a {$strategy} run file that mounts the daemon socket was started");
+            } catch (\RuntimeException $e) {
+                $this->assertStringStartsWith('Not started:', $e->getMessage());
+            }
+        }
+
+        $this->assertSame([], $this->ran, 'nothing was pulled, built or started');
+        $this->assertSame([], $this->calls, 'no base image was preloaded and no build slot was taken');
+    }
+
     public function test_a_compose_project_with_an_unreadable_run_file_starts_as_written(): void
     {
         $this->runFile = null;
@@ -678,7 +693,7 @@ class AppLauncherStartTest extends TestCase
     }
 
     /** @param array<string, mixed> $details */
-    private function launcher(array $details = [], bool $environmentFails = false, bool $runFileFails = false, ?User $user = null): AppLauncher
+    private function launcher(array $details = [], bool $environmentFails = false, bool $runFileFails = false, ?User $user = null, bool $composeFilesEscape = false): AppLauncher
     {
         $filesystem = $this->createStub(Filesystem::class);
         if ($runFileFails) {
@@ -745,6 +760,11 @@ class AppLauncherStartTest extends TestCase
         $environment = $this->createStub(ProjectEnvironment::class);
         if ($environmentFails) {
             $environment->method('forPortDetection')->willThrowException(new \RuntimeException('.env unreadable'));
+        }
+        if ($composeFilesEscape) {
+            $environment->method('refuseEscapingComposeFiles')->willThrowException(new \RuntimeException(
+                'Not started: the compose files reach what hosting does not allow (docker-compose.panelalpha.yml: app: volume /var/run/docker.sock:/srv/docker.sock).'
+            ));
         }
 
         if ($user === null) {

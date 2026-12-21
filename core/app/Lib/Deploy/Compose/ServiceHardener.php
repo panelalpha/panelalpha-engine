@@ -1067,6 +1067,68 @@ final class ServiceHardener
     }
 
     /**
+     * What {@see withoutEscapes()} would take from a service that should already have been through it, such as a
+     * run file the account can rewrite: each forbidden key, host networking, a capability or sysctl outside the
+     * allowlists, and every mount, env file and build source outside the project.
+     *
+     * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env
+     * @return list<string>
+     */
+    public static function escapesIn(array $service, array $env = [], ?string $accountUser = null, ?string $projectDir = null): array
+    {
+        $escapes = array_values(array_intersect(self::FORBIDDEN_KEYS, array_keys($service)));
+        if (($service['network_mode'] ?? null) === 'host') {
+            $escapes[] = 'network_mode: host';
+        }
+        foreach (self::capabilitiesBeyondDefaults($service) as $capability) {
+            $escapes[] = "cap_add {$capability}";
+        }
+        foreach (self::sysctlsNotNamespaced($service) as $sysctl) {
+            $escapes[] = "sysctl {$sysctl}";
+        }
+        foreach (self::forbiddenMounts($service, $env, $accountUser, $projectDir) as $mount) {
+            $escapes[] = "volume {$mount}";
+        }
+        foreach (self::forbiddenEnvFiles($service, $env, $accountUser, $projectDir) as $file) {
+            $escapes[] = "env_file {$file}";
+        }
+
+        return [...$escapes, ...self::forbiddenBuildSources($service, $env, $accountUser, $projectDir)];
+    }
+
+    /**
+     * @param  array<string, mixed>  $service
+     * @return list<string>
+     */
+    private static function capabilitiesBeyondDefaults(array $service): array
+    {
+        $requested = is_string($service['cap_add'] ?? null) ? [$service['cap_add']] : (array) ($service['cap_add'] ?? []);
+
+        return array_values(array_filter(
+            array_map(static fn (mixed $capability): string => is_string($capability) ? trim($capability) : (string) json_encode($capability), $requested),
+            static fn (string $capability): bool => ! in_array(preg_replace('/^CAP_/', '', strtoupper($capability)), self::DEFAULT_CAPABILITIES, true)
+        ));
+    }
+
+    /**
+     * @param  array<string, mixed>  $service
+     * @return list<string>
+     */
+    private static function sysctlsNotNamespaced(array $service): array
+    {
+        $names = [];
+        foreach ((array) ($service['sysctls'] ?? []) as $key => $value) {
+            $name = self::sysctlName($key, $value);
+            if (! in_array($name, self::NAMESPACED_SYSCTLS, true)) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
      * The service's mounts {@see withoutEscapes()} removes, as written.
      *
      * @param  array<string, mixed>  $service
