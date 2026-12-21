@@ -383,7 +383,7 @@ expect "the host's sshd is told apart from the SFTP container's" "1" "$(grep -c 
 expect "and the jail says it too, over a distribution's own [sshd]" "journalmatch = _SYSTEMD_UNIT=ssh.service + _SYSTEMD_UNIT=sshd.service" "$(section sshd | grep '^journalmatch')"
 expect "SFTP is facility local5" "1" "$(grep -c '^journalmatch = SYSLOG_IDENTIFIER=sshd SYSLOG_FACILITY=21$' "$W/etc/fail2ban/filter.d/panelalpha-sftp.conf")"
 expect "FTP by its syslog name" "1" "$(grep -c '^journalmatch = SYSLOG_IDENTIFIER=pure-ftpd$' "$W/etc/fail2ban/filter.d/panelalpha-ftp.conf")"
-expect "the API filter counts 401s on /api and /mcp" "1" "$(grep -c '"\[A-Z\]+ /(?:index\\.php/)?(?:api|mcp)' "$W/etc/fail2ban/filter.d/panelalpha-api.conf")"
+expect "the API filter counts a 401 on any path of :2011" "1" "$(grep -c '"\[A-Z\]+ \\S+ HTTP/' "$W/etc/fail2ban/filter.d/panelalpha-api.conf")"
 # The filter's regex on lines in core's pa_api format (config/core/nginx.conf).
 # In ERE: \S is a class, a non-capturing group a group, and "]" first in a class is literal there.
 api_re=$(sed -n 's/^failregex = //p' "$W/etc/fail2ban/filter.d/panelalpha-api.conf" | sed 's/<HOST>/([^ ]+)/; s/(?:/(/g; s/\\S/[^ ]/g; s/\[^\\]]/[^]]/g')
@@ -392,7 +392,7 @@ expect "a refused token counts, by the caller's address" "$PUB2_4" "$(api_line /
 expect "on MCP too" "$PUB2_4" "$(api_line /mcp 401 claude token | grep -oE "$api_re" | cut -d' ' -f1)"
 expect "and through /index.php, which Laravel routes the same" "$PUB2_4" "$(api_line /index.php/api/projects 401 curl/8 token | grep -oE "$api_re" | cut -d' ' -f1)"
 expect "MCP that way too" "$PUB2_4" "$(api_line /index.php/mcp 401 claude token | grep -oE "$api_re" | cut -d' ' -f1)"
-expect "but not another page under index.php" "" "$(api_line /index.php/login 401 curl/8 token | grep -E "$api_re")"
+expect "and percent-encoded, which Laravel decodes before it routes" "$PUB2_4" "$(api_line /%61pi/projects 401 curl/8 token | grep -oE "$api_re" | cut -d' ' -f1)"
 expect "a request that sent no token does not: an uptime monitor guesses nothing" "" "$(api_line /api 401 UptimeRobot/2.0 none | grep -E "$api_re")"
 expect "nor one that a token got through" "" "$(api_line /api/projects 200 curl/8 token | grep -E "$api_re")"
 expect "nor a user agent that ends like one" "" "$(api_line /api 401 'x" token' none | grep -E "$api_re")"
