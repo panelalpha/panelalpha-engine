@@ -56,6 +56,10 @@ class ToolPolicy
         'wp_database_export',
         'wp_cli_run',
         'ssh_run',
+        'wp_app_password_create',
+        'wp_user_sso_create',
+        'app_user_sso_create',
+        'phpmyadmin_sso_token_create',
     ];
 
     /**

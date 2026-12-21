@@ -407,6 +407,19 @@ class ToolPolicyTest extends TestCase
         }
     }
 
+    public function test_a_tool_that_hands_out_a_sign_in_is_a_credential_tool(): void
+    {
+        $policy = new ToolPolicy(['toolsets' => 'all', 'permission_mode' => 'modify']);
+        $byName = [];
+        foreach ($this->everyTool() as $class) {
+            $byName[(new $class())->name()] = $class;
+        }
+
+        foreach (['wp_app_password_create', 'wp_user_sso_create', 'app_user_sso_create', 'phpmyadmin_sso_token_create'] as $name) {
+            $this->assertSame('secret', $policy->accessOf($byName[$name]), $name);
+        }
+    }
+
     /** A renamed tool would otherwise drop off the list without a sound. */
     public function test_every_listed_credential_tool_exists(): void
     {
