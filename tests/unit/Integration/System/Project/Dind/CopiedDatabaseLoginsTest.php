@@ -118,6 +118,8 @@ class CopiedDatabaseLoginsTest extends TestCase
         RenamedNames::rename($shop->pgsqlUsers()->sole(), 'user', 'shop_admin');
         $this->pgsql->roles['shop_admin'] = $this->pgsql->roles['shop_web'];
         unset($this->pgsql->roles['shop_web']);
+        $this->pgsql->databases['shop_prod'] = true;
+        $this->pgsql->members['shop_prod:owner']['shop_admin'] = true;
 
         $logins = $this->logins()->forPush($stg, $shop, []);
 
@@ -140,16 +142,94 @@ class CopiedDatabaseLoginsTest extends TestCase
         );
     }
 
+    public function test_a_name_a_database_and_its_user_share_stays_when_the_target_renamed_only_one(): void
+    {
+        [$shop, $stg] = $this->pgsqlPair(self::VERIFIER, self::VERIFIER, database: 'crm', user: 'crm');
+        RenamedNames::rename($shop->pgsqlDatabases()->sole(), 'database', 'shop_prod');
+        $this->pgsql->databases['shop_prod'] = true;
+        $this->pgsql->members['shop_prod:owner']['shop_crm'] = true;
+
+        $logins = $this->logins()->forPush($stg, $shop, []);
+
+        $this->assertSame([], $logins['names']);
+        $this->assertSame(
+            ["The pushed files still name stg's 'stg_crm': 'stg_crm' is 'shop_prod' and 'shop_crm' there. Put that right on shop "
+                ."and push again, or change the names in shop's settings."],
+            $logins['warnings']
+        );
+    }
+
+    public function test_a_name_both_servers_have_stays_when_the_target_calls_them_differently(): void
+    {
+        [$stg, $live] = $this->pushPair('same-secret', 'same-secret');
+        $stg->pgsqlDatabases()->create(['database' => 'stg_shop']);
+        RenamedNames::rename($live->pgsqlDatabases()->create(['database' => 'live_shop']), 'database', 'live_prod');
+
+        $logins = $this->logins()->forPush($stg, $live, ['stg_shop' => 'live_shop']);
+
+        $this->assertArrayNotHasKey('stg_shop', $logins['names']);
+        $this->assertStringContainsString("'stg_shop' is 'live_shop' and 'live_prod' there", $logins['warnings'][0]);
+    }
+
+    public function test_a_database_whose_user_the_target_does_not_have_keeps_its_name_with_it(): void
+    {
+        [$shop, $stg] = $this->pgsqlPair(self::VERIFIER, self::VERIFIER);
+        $stg->pgsqlDatabases()->create(['database' => 'stg_shop_new']);
+        $stg->pgsqlUsers()->create(['user' => 'stg_new']);
+        $shop->pgsqlDatabases()->create(['database' => 'shop_shop_new']);
+        $this->pgsql->databases += ['stg_shop_new' => true, 'shop_shop_new' => true];
+        $this->pgsql->members['stg_shop_new:owner']['stg_new'] = true;
+
+        $logins = $this->logins()->forPush($stg, $shop, []);
+
+        $this->assertSame(['stg_shop' => 'shop_shop', 'stg_web' => 'shop_web', 'stg_shop_new' => 'stg_shop_new'], $logins['names']);
+        $this->assertSame(
+            ["The pushed files still name stg's 'stg_shop_new': shop has no PostgreSQL user for 'stg_new'. Put that right on shop "
+                ."and push again, or change the names in shop's settings."],
+            $logins['warnings']
+        );
+    }
+
+    public function test_a_database_the_targets_user_cannot_open_keeps_its_name_and_so_does_the_user(): void
+    {
+        [$shop, $stg] = $this->pgsqlPair(self::VERIFIER, self::VERIFIER);
+        $this->pgsql->members['shop_shop:owner'] = [];
+
+        $logins = $this->logins()->forPush($stg, $shop, []);
+
+        $this->assertSame([], $logins['names']);
+        $this->assertSame(
+            ["The pushed files still name stg's 'stg_shop', 'stg_web': PostgreSQL user 'shop_web' has no access to 'shop_shop' on "
+                ."shop. Put that right on shop and push again, or change the names in shop's settings."],
+            $logins['warnings']
+        );
+    }
+
+    public function test_a_mysql_database_whose_user_the_target_renamed_keeps_its_name(): void
+    {
+        [$stg, $live] = $this->pushPair('same-secret', 'same-secret');
+        $live->mysqlUsers()->where('user', 'live_shopuser')->update(['user' => 'live_sales']);
+        $this->mysql->users['live_sales'] = $this->mysql->users['live_shopuser'];
+        unset($this->mysql->users['live_shopuser']);
+
+        $logins = $this->logins()->forPush($stg, $live, ['stg_shop' => 'live_shop']);
+
+        $this->assertSame([], $logins['names']);
+        $this->assertStringContainsString("live has no MySQL user for 'stg_shopuser'", $logins['warnings'][0]);
+    }
+
     /** @return array{0: User, 1: User} the live project and its staging copy, each with its PostgreSQL database and role */
-    private function pgsqlPair(string $liveVerifier, string $copyVerifier): array
+    private function pgsqlPair(string $liveVerifier, string $copyVerifier, string $database = 'shop', string $user = 'web'): array
     {
         $shop = $this->user('shop');
         $stg = $this->user('stg');
         foreach ([[$shop, $liveVerifier], [$stg, $copyVerifier]] as [$project, $verifier]) {
             $prefix = $project->username;
-            $project->pgsqlDatabases()->create(['database' => "{$prefix}_shop"]);
-            $project->pgsqlUsers()->create(['user' => "{$prefix}_web"]);
-            $this->pgsql->roles["{$prefix}_web"] = ['login' => true, 'password' => $verifier];
+            $project->pgsqlDatabases()->create(['database' => "{$prefix}_{$database}"]);
+            $project->pgsqlUsers()->create(['user' => "{$prefix}_{$user}"]);
+            $this->pgsql->roles["{$prefix}_{$user}"] = ['login' => true, 'password' => $verifier];
+            $this->pgsql->databases["{$prefix}_{$database}"] = true;
+            $this->pgsql->members["{$prefix}_{$database}:owner"]["{$prefix}_{$user}"] = true;
         }
 
         return [$shop, $stg];
@@ -166,6 +246,7 @@ class CopiedDatabaseLoginsTest extends TestCase
             $project->mysqlDatabases()->create(['database' => "{$prefix}_shop"]);
             $project->mysqlUsers()->create(['user' => "{$prefix}_shopuser"]);
             $this->mysql->users["{$prefix}_shopuser"] = $password;
+            $this->mysql->grants[] = ["{$prefix}_shopuser", "{$prefix}_shop", 'ALL PRIVILEGES'];
         }
 
         return $reversed ? [$live, $stg] : [$stg, $live];
