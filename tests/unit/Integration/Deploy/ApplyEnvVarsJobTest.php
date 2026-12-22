@@ -92,6 +92,7 @@ class ApplyEnvVarsJobTest extends TestCase
         $user = $this->deployedDindUser(['ESCAPE_DIR' => '/var/run']);
         $environment = Mockery::mock(ProjectEnvironment::class);
         $environment->shouldReceive('refusedInComposeFiles')->once()->andReturn(['app: ${ESCAPE_DIR:-./safe}:/srv/escape']);
+        $environment->shouldReceive('refusedInComposeFilesWithoutAccountVars')->andReturn([]);
         $runtime = Mockery::mock(Dind::class);
         $runtime->shouldReceive('environment')->andReturn($environment);
         $runtime->shouldReceive('system')->andReturn(new RecordingSystem);
@@ -101,6 +102,44 @@ class ApplyEnvVarsJobTest extends TestCase
 
         $this->assertSame(Task::STATUS_FAILED, $task->status);
         $this->assertSame('success', $user->refresh()->getDeploymentStatus());
+    }
+
+    /** A project last deployed by an earlier engine: its run file holds what a deploy now takes out. */
+    public function test_a_run_file_refused_whatever_the_values_are_is_written_again_before_the_check(): void
+    {
+        $user = $this->deployedDindUser(['FOO' => 'one']);
+        $environment = Mockery::mock(ProjectEnvironment::class);
+        $environment->shouldReceive('refusedInComposeFiles')->andReturn(['app: volume /srv:/srv']);
+        $environment->shouldReceive('refusedInComposeFilesWithoutAccountVars')->andReturn(['app: volume /srv:/srv']);
+        $written = false;
+        $environment->shouldReceive('refuseEscapingComposeFiles')->once()->andReturnUsing(function () use (&$written): void {
+            $this->assertTrue($written);
+        });
+        $runtime = $this->runtimeExpecting(['FOO' => 'one'], [], 0, null, $environment);
+        $runtime->shouldReceive('refreshRunFile')->once()->andReturnUsing(static function () use (&$written): void {
+            $written = true;
+        });
+
+        $task = $this->runJob($user, $runtime, []);
+
+        $this->assertSame(Task::STATUS_COMPLETED, $task->status);
+    }
+
+    public function test_an_older_run_file_nothing_writes_again_says_to_redeploy(): void
+    {
+        $user = $this->deployedDindUser(['FOO' => 'one']);
+        $environment = Mockery::mock(ProjectEnvironment::class);
+        $environment->shouldReceive('refusedInComposeFiles', 'refusedInComposeFilesWithoutAccountVars')->andReturn(['app: volume /srv:/srv']);
+        $environment->shouldReceive('refuseEscapingComposeFiles')->andThrow(new \RuntimeException('Not started: redeploy'));
+        $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('environment')->andReturn($environment);
+        $runtime->shouldReceive('system')->andReturn(new RecordingSystem);
+        $runtime->shouldReceive('refreshRunFile')->once();
+        $runtime->shouldNotReceive('applyProjectEnvVars', 'composeWriter', 'projectAction');
+
+        $task = $this->runJob($user, $runtime, [], 'Not started: redeploy');
+
+        $this->assertSame(Task::STATUS_FAILED, $task->status);
     }
 
     /** A PATH or PORT the app cannot run with: compose starts the container and nothing serves. */
@@ -465,14 +504,14 @@ class ApplyEnvVarsJobTest extends TestCase
      * @param  list<string>  $replaced
      * @param  ?string  $notRunning  why the started app does not run, as the health check says it; null for no app to check
      */
-    private function runtimeExpecting(array $vars, array $replaced, int $exitCode, ?string $notRunning = null): Dind
+    private function runtimeExpecting(array $vars, array $replaced, int $exitCode, ?string $notRunning = null, ?ProjectEnvironment $environment = null): Dind
     {
         $writer = Mockery::mock(ComposeWriter::class);
         $writer->shouldReceive('mergeAccountEnv')->once()->with($vars, $replaced);
         $writer->shouldReceive('mergeApiAccessEnv')->once()->andReturn(false);
 
         $runtime = Mockery::mock(Dind::class);
-        $runtime->shouldReceive('environment')->andReturn(Mockery::mock(ProjectEnvironment::class, ['refusedInComposeFiles' => []]));
+        $runtime->shouldReceive('environment')->andReturn($environment ?? Mockery::mock(ProjectEnvironment::class, ['refusedInComposeFiles' => []]));
         $runtime->shouldReceive('applyProjectEnvVars')->once();
         $runtime->shouldReceive('composeWriter')->twice()->andReturn($writer);
         $runtime->shouldReceive('system')->andReturn(new RecordingSystem);

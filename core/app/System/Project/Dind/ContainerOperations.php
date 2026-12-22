@@ -375,6 +375,12 @@ final class ContainerOperations
             && $project->userAppExistingComposeFilePath() === null;
     }
 
+    /** Writes the run file again where an `up` would, so it is checked as the `up` will find it. */
+    public function refreshRunFile(): void
+    {
+        $this->refreshRunFileBefore('up');
+    }
+
     /**
      * Rewrites the run file only; no clone, no image build, no prepare.
      */

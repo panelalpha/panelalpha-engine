@@ -143,9 +143,20 @@ class ApplyEnvVars implements ShouldQueue
         $api->confirmDelivery($this->username, $apiEnv);
     }
 
+    /**
+     * A run file refused whatever the new values are is an older one, which the `up` writes again: it is written before
+     * the check, so only what the values themselves reach stops the apply.
+     */
     private static function refuseWhatComposeWouldReach(Dind $runtime): void
     {
-        $refused = $runtime->environment()->refusedInComposeFiles();
+        $environment = $runtime->environment();
+        $refused = $environment->refusedInComposeFiles();
+        if ($refused !== [] && $environment->refusedInComposeFilesWithoutAccountVars() !== []) {
+            $runtime->refreshRunFile();
+            $environment->refuseEscapingComposeFiles();
+
+            return;
+        }
         if ($refused !== []) {
             throw new RuntimeException(
                 'Not applied: with these values the compose file would reach what hosting does not allow ('

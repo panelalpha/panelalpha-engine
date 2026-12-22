@@ -783,6 +783,15 @@ class ProjectEnvironment
      */
     public function forInterpolationIn(string $projectDir, ?string $composePath = null): array
     {
+        return $this->interpolationWith($this->dind->userModel()->getEnvVars(), $projectDir, $composePath);
+    }
+
+    /**
+     * @param  array<string, string>  $accountVars
+     * @return array<string, list<?string>>
+     */
+    private function interpolationWith(array $accountVars, string $projectDir, ?string $composePath = null): array
+    {
         $tree = $this->dind->projectTree();
         $example = null;
         EnvTemplates::first(static function (string $name) use ($tree, $projectDir, &$example): bool {
@@ -794,7 +803,7 @@ class ProjectEnvironment
         $env = ComposeInterpolation::environment(
             $tree->readIn($projectDir, '.env'),
             $example,
-            $this->dind->userModel()->getEnvVars()
+            $accountVars
         );
         $env = ComposeInterpolation::withValues($env, $this->appConfigValues());
         $env = ComposeInterpolation::withValues($env, $this->nestedComposeEnvValues($projectDir, $composePath));
@@ -818,6 +827,19 @@ class ProjectEnvironment
     }
 
     /**
+     * {@see refusedInComposeFiles()} without the account's stored env vars: what is refused whichever values are about
+     * to be applied, as in a run file an earlier engine wrote.
+     *
+     * @return list<string>
+     */
+    public function refusedInComposeFilesWithoutAccountVars(): array
+    {
+        $projectDir = $this->dind->userAppDirPath();
+
+        return $this->refusedWith($this->interpolationWith([], $projectDir), $projectDir, $this->dind->userAppComposeFiles());
+    }
+
+    /**
      * {@see refusedInComposeFiles()} for $files in $projectDir, such as a copy's or a push's incoming one.
      *
      * @param  list<string>  $files
@@ -825,7 +847,16 @@ class ProjectEnvironment
      */
     public function refusedInComposeFilesIn(string $projectDir, array $files): array
     {
-        $env = $this->forInterpolationIn($projectDir);
+        return $this->refusedWith($this->forInterpolationIn($projectDir), $projectDir, $files);
+    }
+
+    /**
+     * @param  array<string, list<?string>>  $env
+     * @param  list<string>  $files
+     * @return list<string>
+     */
+    private function refusedWith(array $env, string $projectDir, array $files): array
+    {
         $model = $this->dind->userModel();
         $composerCache = PhpHostBuild::accountCacheDirFor($model->getHomeDir());
         $refused = [];

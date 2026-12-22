@@ -98,6 +98,19 @@ class OverrideFinalEnvironmentTest extends TestCase
         $dind->environment()->refuseEscapingComposeFiles();
     }
 
+    public function test_what_only_the_accounts_variables_reach_is_told_from_what_the_file_reaches_itself(): void
+    {
+        $dind = $this->dind(['ESCAPE_DIR' => '/var/run']);
+        file_put_contents($dind->userAppComposeFilePath(), "services:\n  app:\n    image: app\n    volumes:\n      - \${ESCAPE_DIR:-./safe}:/a\n");
+        $this->assertSame([], $dind->environment()->refusedInComposeFilesWithoutAccountVars());
+
+        file_put_contents($dind->userAppComposeFilePath(), "services:\n  app:\n    image: app\n    volumes:\n      - /srv:/a\n");
+        $this->assertSame(
+            ['docker-compose.panelalpha.yml: app: volume /srv:/a'],
+            $dind->environment()->refusedInComposeFilesWithoutAccountVars()
+        );
+    }
+
     public function test_a_directory_named_after_the_account_compose_runs_as_is_no_refusal(): void
     {
         $dind = $this->dind(['USER' => '../../etc']);

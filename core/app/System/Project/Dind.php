@@ -341,6 +341,11 @@ class Dind implements DeployableDindProject, Runtime
         return $this->containerOperations()->projectAction($action);
     }
 
+    public function refreshRunFile(): void
+    {
+        $this->containerOperations()->refreshRunFile();
+    }
+
     /**
      * @return array{stdout: string, stderr: string, exit_code: int}
      */
