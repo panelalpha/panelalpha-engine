@@ -3,6 +3,7 @@
 namespace Tests\Integration\Deploy\Platform\Runtime\Python;
 
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
 
@@ -106,5 +107,49 @@ class ChainlitStartCommandTest extends TestCase
         $this->write('chat.py', "import chainlit as cl\n");
 
         $this->assertStringStartsWith('.venv/bin/streamlit run streamlit_app.py', $this->start("streamlit\nchainlit\n"));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function embeddingScripts(): array
+    {
+        return [
+            'mount_chainlit' => ["from chainlit.utils import mount_chainlit\nfrom web import app\n\n"
+                ."mount_chainlit(app=app, target='chat/ui.py', path='/chat')\n"],
+            'FastAPI in the script' => ["import chainlit as cl\nfrom fastapi import FastAPI\n\napi = FastAPI()\n"],
+            'uvicorn in the script' => ["import chainlit as cl\nimport uvicorn\n\n"
+                ."if __name__ == '__main__':\n    uvicorn.run('web:app', host='".TestNetwork::ANY."', port=8000)\n"],
+        ];
+    }
+
+    #[DataProvider('embeddingScripts')]
+    public function test_an_application_embedding_chainlit_keeps_its_own_start(string $script): void
+    {
+        $this->write('main.py', $script);
+
+        $this->assertSame('.venv/bin/python main.py', $this->start("fastapi\nchainlit\n"));
+    }
+
+    public function test_the_mounted_chainlit_script_is_not_started_in_place_of_the_application(): void
+    {
+        $this->write('main.py', "from fastapi import FastAPI\nfrom chainlit.utils import mount_chainlit\n\napp = FastAPI()\n"
+            ."mount_chainlit(app=app, target='chat.py', path='/chat')\n");
+        $this->write('chat.py', "import chainlit as cl\n");
+
+        $this->assertSame('.venv/bin/python main.py', $this->start("fastapi\nchainlit\n"));
+    }
+
+    public function test_a_commented_out_mount_does_not_count(): void
+    {
+        $this->write('app.py', "import chainlit as cl\n# mount_chainlit(app, target='app.py', path='/')\n");
+
+        $this->assertSame($this->chainlit('app.py'), $this->start("chainlit\n"));
+    }
+
+    public function test_chainlit_wins_over_a_flask_application_beside_it(): void
+    {
+        $this->write('app.py', "from flask import Flask\napp = Flask(__name__)\n\nif __name__ == '__main__':\n    app.run()\n");
+        $this->write('chat.py', "import chainlit as cl\n");
+
+        $this->assertSame($this->chainlit('chat.py'), $this->start("flask\nchainlit\n"));
     }
 }
