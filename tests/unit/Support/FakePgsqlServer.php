@@ -18,6 +18,9 @@ final class FakePgsqlServer
     /** @var list<array{database: string, sql: string, params: list<mixed>}> */
     public array $statements = [];
 
+    /** What a statement that is refused starts with. */
+    public ?string $failOn = null;
+
     /** @var array<string, true> */
     public array $databases = [];
 
@@ -26,6 +29,9 @@ final class FakePgsqlServer
 
     /** @var array<string, array<string, true>> role => members */
     public array $members = [];
+
+    /** @var array<string, list<string>> database => roles beside its owner role that own something in it */
+    public array $objectOwners = [];
 
     /** @var array<string, array<string, list<string>>> database => user => table privileges */
     public array $defaultTablePrivileges = [];
@@ -69,6 +75,9 @@ final class FakePgsqlServer
     public function run(string $database, string $sql, array $params = []): mixed
     {
         $this->statements[] = ['database' => $database, 'sql' => $sql, 'params' => $params];
+        if ($this->failOn !== null && str_starts_with($sql, $this->failOn)) {
+            throw new \RuntimeException('refused by the test');
+        }
 
         if (preg_match('/^SELECT 1 FROM pg_catalog\.pg_database WHERE datname = \?$/', $sql)) {
             return isset($this->databases[$params[0]]) ? [1] : [];
@@ -86,6 +95,12 @@ final class FakePgsqlServer
         }
         if (str_starts_with($sql, 'SELECT pg_catalog.pg_terminate_backend(')) {
             return [];
+        }
+        if (str_contains($sql, 'FROM pg_catalog.pg_shdepend')) {
+            return $this->objectOwners[$params[0]] ?? [];
+        }
+        if (str_starts_with($sql, 'SELECT r.rolname FROM pg_catalog.pg_auth_members')) {
+            return array_keys(array_filter($this->members, static fn (array $members): bool => isset($members[$params[0]])));
         }
         if (str_contains($sql, 'FROM pg_catalog.pg_auth_members') && str_contains($sql, 'u.rolname = ?')) {
             return isset($this->members[$params[0]][$params[1]]) ? [1] : [];
@@ -119,7 +134,7 @@ final class FakePgsqlServer
             (bool) preg_match("/^DROP ROLE IF EXISTS {$id}$/", $sql, $m) => $this->dropRole(self::name($m[1])),
             (bool) preg_match("/^ALTER DATABASE {$id} RENAME TO {$id}$/", $sql, $m) => $this->renameDatabase(self::name($m[1]), self::name($m[2])),
             (bool) preg_match("/^ALTER ROLE {$id} RENAME TO {$id}$/", $sql, $m) => $this->renameRole(self::name($m[1]), self::name($m[2])),
-            (bool) preg_match("/^GRANT {$id} TO {$id}$/", $sql, $m) => $this->members[self::name($m[1])][self::name($m[2])] = true,
+            (bool) preg_match("/^GRANT {$id} TO {$id}(?: WITH INHERIT (?:TRUE|FALSE), SET (?:TRUE|FALSE))?$/", $sql, $m) => $this->members[self::name($m[1])][self::name($m[2])] = true,
             (bool) preg_match("/^REVOKE {$id} FROM {$id}$/", $sql, $m) => $this->unsetMember(self::name($m[1]), self::name($m[2])),
             (bool) preg_match("/^ALTER ROLE {$id} IN DATABASE {$id} SET role = '(.*)'$/", $sql, $m) => $this->roleSettings[self::name($m[2])][self::name($m[1])] = $m[3],
             (bool) preg_match("/^ALTER ROLE {$id} IN DATABASE {$id} RESET role$/", $sql, $m) => $this->unsetSetting(self::name($m[2]), self::name($m[1])),

@@ -8,6 +8,7 @@ use App\System\Privileged\RootEngineComposeLines;
 use App\System\Services\Pgsql;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakePgsqlServer;
+use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
@@ -18,6 +19,26 @@ use Tests\TestCase;
  */
 class PgsqlDumpRestoreTest extends TestCase
 {
+    use InMemoryDatabase;
+
+    private const GIVEN_TO_DUMP = [
+        'ALTER ROLE "shop_app:load" LOGIN BYPASSRLS PASSWORD NULL',
+        'GRANT CONNECT ON DATABASE "shop_app" TO "shop_app:load"',
+        'GRANT "shop_app:owner" TO "shop_app:load" WITH INHERIT TRUE, SET TRUE',
+    ];
+
+    private const GIVEN_TO_LOAD = [
+        'ALTER ROLE "shop_app:load" LOGIN NOBYPASSRLS PASSWORD NULL',
+        'GRANT CONNECT ON DATABASE "shop_app" TO "shop_app:load"',
+        'GRANT "shop_app:owner" TO "shop_app:load" WITH INHERIT FALSE, SET TRUE',
+    ];
+
+    private const TAKEN_BACK = [
+        'ALTER ROLE "shop_app:load" NOLOGIN NOBYPASSRLS PASSWORD NULL',
+        'REVOKE "shop_app:owner" FROM "shop_app:load"',
+        'REVOKE CONNECT ON DATABASE "shop_app" FROM "shop_app:load"',
+    ];
+
     public function test_the_dump_is_asked_of_the_broker_and_checked_for_its_trailer(): void
     {
         $recorded = [];
@@ -60,10 +81,7 @@ class PgsqlDumpRestoreTest extends TestCase
             "set -o pipefail; gunzip -c '/tmp/shop_app.sql.gz' | ".self::lines()->sitesPgsqlRestore('shop_app'),
             $recorded[0][2]
         );
-        $this->assertContains('ALTER ROLE "shop_app:load" LOGIN PASSWORD NULL', $server->sql());
-        $this->assertContains('GRANT "shop_app:owner" TO "shop_app:load"', $server->sql());
-        $this->assertContains('ALTER ROLE "shop_app:load" NOLOGIN PASSWORD NULL', $server->sql());
-        $this->assertContains('REVOKE "shop_app:owner" FROM "shop_app:load"', $server->sql());
+        $this->assertSame([...self::GIVEN_TO_LOAD, ...self::TAKEN_BACK], self::afterClearing($server, 'shop_app'));
     }
 
     public function test_a_copy_streams_one_database_into_the_other(): void
@@ -76,12 +94,12 @@ class PgsqlDumpRestoreTest extends TestCase
         $pgsql->copyDatabase('shop_app', 'stage_app');
 
         $this->assertSame('set -o pipefail; '.self::lines()->sitesPgsqlCopy('shop_app', 'stage_app'), $recorded[0][2]);
-        $this->assertContains('GRANT "stage_app:owner" TO "stage_app:load"', $server->sql());
-        $this->assertContains('ALTER ROLE "stage_app:load" NOLOGIN PASSWORD NULL', $server->sql());
-        $this->assertContains('REVOKE "stage_app:owner" FROM "stage_app:load"', $server->sql());
-        $this->assertContains('GRANT "shop_app:owner" TO "shop_app:load"', $server->sql(), 'the source is read as its own load role');
-        $this->assertContains('ALTER ROLE "shop_app:load" NOLOGIN PASSWORD NULL', $server->sql());
-        $this->assertContains('REVOKE "shop_app:owner" FROM "shop_app:load"', $server->sql());
+        $this->assertSame([...self::GIVEN_TO_DUMP, ...self::TAKEN_BACK], self::afterClearing($server, 'shop_app'), 'the source is read as its own load role');
+        $this->assertSame(
+            str_replace('shop_app', 'stage_app', [...self::GIVEN_TO_LOAD, ...self::TAKEN_BACK]),
+            self::afterClearing($server, 'stage_app'),
+            'the target is filled without a way past row security'
+        );
     }
 
     public function test_the_dump_reads_the_database_as_its_load_role_only_while_it_runs(): void
@@ -97,12 +115,7 @@ class PgsqlDumpRestoreTest extends TestCase
 
         $pgsql->dumpToGzip('shop_app', '/tmp/shop_app.sql.gz');
 
-        $this->assertSame(
-            ['ALTER ROLE "shop_app:load" LOGIN PASSWORD NULL', 'GRANT CONNECT ON DATABASE "shop_app" TO "shop_app:load"',
-                'GRANT "shop_app:owner" TO "shop_app:load"', 'ALTER ROLE "shop_app:load" NOLOGIN PASSWORD NULL',
-                'REVOKE "shop_app:owner" FROM "shop_app:load"', 'REVOKE CONNECT ON DATABASE "shop_app" FROM "shop_app:load"'],
-            array_values(array_filter($server->sql(), static fn (string $sql): bool => str_contains($sql, '"shop_app:load"') && ! str_starts_with($sql, 'DO '))),
-        );
+        $this->assertSame([...self::GIVEN_TO_DUMP, ...self::TAKEN_BACK], self::afterClearing($server, 'shop_app'));
         $this->assertSame([true, false], $during, 'the role is the owner\'s member while pg_dump runs, and no longer when the dump is checked');
         $this->assertArrayNotHasKey('shop_app:load', $server->members['shop_app:owner'] ?? []);
     }
@@ -121,8 +134,73 @@ class PgsqlDumpRestoreTest extends TestCase
             $this->assertStringStartsWith('pg_dump failed', $e->getMessage());
         }
 
-        $this->assertContains('ALTER ROLE "shop_app:load" NOLOGIN PASSWORD NULL', $server->sql());
-        $this->assertContains('REVOKE "shop_app:owner" FROM "shop_app:load"', $server->sql());
+        $this->assertSame([...self::GIVEN_TO_DUMP, ...self::TAKEN_BACK], self::afterClearing($server, 'shop_app'));
+    }
+
+    public function test_the_rights_of_a_dump_that_died_are_taken_away_before_a_restore_runs(): void
+    {
+        $server = new FakePgsqlServer;
+        $recorded = [];
+        $pgsql = $this->pgsqlOn($server, $this->recordingSystem($recorded, successful: true));
+        $pgsql->databases()->createDatabase('shop_app');
+        $server->members['shop_app:owner']['shop_app:load'] = true;
+        $server->members['shop_web']['shop_app:load'] = true;
+
+        $pgsql->restoreFromGzip('shop_app', '/tmp/shop_app.sql.gz');
+
+        $this->assertSame([
+            'ALTER ROLE "shop_app:load" NOLOGIN NOBYPASSRLS PASSWORD NULL',
+            'REVOKE "shop_app:owner" FROM "shop_app:load"',
+            'REVOKE "shop_web" FROM "shop_app:load"',
+            'REVOKE CONNECT ON DATABASE "shop_app" FROM "shop_app:load"',
+            ...self::GIVEN_TO_LOAD,
+            ...self::TAKEN_BACK,
+        ], self::onLoadRole($server, 'shop_app'));
+    }
+
+    public function test_a_grant_that_fails_half_way_is_taken_back(): void
+    {
+        $server = new FakePgsqlServer;
+        $recorded = [];
+        $pgsql = $this->pgsqlOn($server, $this->recordingSystem($recorded, successful: true));
+        $pgsql->databases()->createDatabase('shop_app');
+        $server->failOn = 'GRANT "shop_app:owner" TO "shop_app:load"';
+
+        try {
+            $pgsql->dumpToGzip('shop_app', '/tmp/shop_app.sql.gz');
+            $this->fail('the grant should have failed');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('refused by the test', $e->getMessage());
+        }
+
+        $sql = self::onLoadRole($server, 'shop_app');
+        $this->assertContains('ALTER ROLE "shop_app:load" LOGIN BYPASSRLS PASSWORD NULL', $sql);
+        $this->assertSame(
+            ['ALTER ROLE "shop_app:load" NOLOGIN NOBYPASSRLS PASSWORD NULL', 'REVOKE CONNECT ON DATABASE "shop_app" FROM "shop_app:load"'],
+            array_slice($sql, -2)
+        );
+    }
+
+    public function test_the_dump_also_reads_what_the_projects_own_users_own_but_joins_no_other_projects_role(): void
+    {
+        $this->bootInMemoryDatabase();
+        foreach (['shop', 'bob'] as $username) {
+            $project = $this->makeUser($username);
+            $project->pgsqlDatabases()->create(['database' => "{$username}_app"]);
+            $project->pgsqlUsers()->create(['user' => "{$username}_web"]);
+        }
+        $server = new FakePgsqlServer;
+        $server->objectOwners['shop_app'] = ['shop_web', 'bob_web'];
+        $recorded = [];
+        $pgsql = $this->pgsqlOn($server, $this->recordingSystem($recorded, successful: true, tail: "-- PostgreSQL database dump complete\n"));
+        $pgsql->databases()->createDatabase('shop_app');
+
+        $pgsql->dumpToGzip('shop_app', '/tmp/shop_app.sql.gz');
+
+        $sql = implode("\n", self::onLoadRole($server, 'shop_app'));
+        $this->assertStringContainsString('GRANT "shop_web" TO "shop_app:load" WITH INHERIT TRUE, SET FALSE', $sql);
+        $this->assertStringContainsString('REVOKE "shop_web" FROM "shop_app:load"', $sql);
+        $this->assertStringNotContainsString('bob_web', $sql);
     }
 
     public function test_an_invalid_database_name_is_refused(): void
@@ -159,6 +237,27 @@ class PgsqlDumpRestoreTest extends TestCase
     private function pgsqlOn(FakePgsqlServer $server, System $system): Pgsql
     {
         return new Pgsql($system, fn (string $db): \PDO => $server->pgsql()->connection($db));
+    }
+
+    /** @return list<string> every statement on $database's load role once it exists */
+    private static function onLoadRole(FakePgsqlServer $server, string $database): array
+    {
+        return array_values(array_filter(
+            $server->sql(),
+            static fn (string $sql): bool => str_contains($sql, "\"{$database}:load\"") && ! str_starts_with($sql, 'DO ')
+        ));
+    }
+
+    /** @return list<string> {@see onLoadRole()} after what a run that died could have left is taken away */
+    private static function afterClearing(FakePgsqlServer $server, string $database): array
+    {
+        $sql = self::onLoadRole($server, $database);
+        self::assertSame(
+            ["ALTER ROLE \"{$database}:load\" NOLOGIN NOBYPASSRLS PASSWORD NULL", "REVOKE CONNECT ON DATABASE \"{$database}\" FROM \"{$database}:load\""],
+            array_slice($sql, 0, 2)
+        );
+
+        return array_slice($sql, 2);
     }
 
     private static function lines(): RootEngineComposeLines

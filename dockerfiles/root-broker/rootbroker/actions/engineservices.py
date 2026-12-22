@@ -523,9 +523,10 @@ def pgsql_owner(name):
 
 
 def sites_pgsql_dump(name):
-    """A plain dump without owners or grants, read as the database's load role SET ROLE to its owner, as a restore
-    loads it: core lets that role log in and join the owner only for the dump, so it reads nothing outside `name`."""
-    return ('pg_dump --username=' + escapeshellarg(name + ':load') + ' --role=' + escapeshellarg(name + ':owner')
+    """A plain dump without owners or grants, read as the database's load role: core lets that role log in, read past
+    row security and use the owner's rights only for the dump, so it reads nothing outside `name`. `--role` names the
+    load role itself, since a role setting on the database would switch the session to one without those rights."""
+    return ('pg_dump --username=' + escapeshellarg(name + ':load') + ' --role=' + escapeshellarg(name + ':load')
             + ' --no-owner --no-privileges --dbname=' + escapeshellarg(name))
 
 

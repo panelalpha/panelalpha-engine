@@ -135,11 +135,11 @@ SITES_DB_RESTORE_COPY = ['bash', '-c', engineservices.import_as('bob_app', 'bob_
 SITES_DB_DROP_TABLE = ['bash', '-c', engineservices.import_as(
     'bob_app', 'bob_wp', "printf '%s\\n' 'DROP TABLE IF EXISTS `wp_posts`;'",
 )]
-SITES_PGSQL_DUMP = ['bash', '-c', "set -o pipefail; pg_dump --username='alice_app:load' --role='alice_app:owner' "
+SITES_PGSQL_DUMP = ['bash', '-c', "set -o pipefail; pg_dump --username='alice_app:load' --role='alice_app:load' "
                                  "--no-owner --no-privileges --dbname='alice_app'"]
 SITES_PGSQL_RESTORE = ['bash', '-c', "set -o pipefail; psql -U 'bob_app:load' -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
                                     "-c 'SET ROLE \"bob_app:owner\"' -f -"]
-SITES_PGSQL_COPY = ['bash', '-c', "set -o pipefail; pg_dump --username='alice_app:load' --role='alice_app:owner' "
+SITES_PGSQL_COPY = ['bash', '-c', "set -o pipefail; pg_dump --username='alice_app:load' --role='alice_app:load' "
                                  "--no-owner --no-privileges --dbname='alice_app' "
                                  "| psql -U 'bob_app:load' -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
                                  "-c 'SET ROLE \"bob_app:owner\"' -f -"]

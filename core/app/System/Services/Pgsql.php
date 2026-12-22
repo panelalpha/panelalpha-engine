@@ -2,6 +2,8 @@
 
 namespace App\System\Services;
 
+use App\Models\PgsqlDatabase;
+use App\Models\PgsqlUser;
 use App\Support\JobBudget;
 use App\Support\PgsqlFeature;
 use App\System as EngineSystem;
@@ -38,7 +40,7 @@ class Pgsql
 
     /**
      * A database's load role is its name plus this: the non-superuser login a dump of that database or a restore
-     * into it runs as. The broker connects as it and SET ROLEs to the owner, so a function in the dump that RESETs
+     * into it runs as. A restore connects as it and SET ROLEs to the owner, so a function in the dump that RESETs
      * ROLE or SESSION AUTHORIZATION lands on a role that reaches only that database, not on the superuser the engine
      * authenticates as or another project's restore. Must match the broker's sites_pgsql_dump and sites_pgsql_restore.
      */
@@ -123,15 +125,15 @@ class Pgsql
     }
 
     /**
-     * A plain SQL dump, without owners or grants, read as the database's {@see loadRole()} set to its owner: a
-     * restore runs as that owner role and the engine puts the grants back itself. A dump that fails is removed.
+     * A plain SQL dump, without owners or grants, read as the database's {@see loadRole()} ({@see whileDumping()}): a
+     * restore runs as the database's owner role and the engine puts the grants back itself. A dump that fails is removed.
      */
     public function dumpToGzip(string $name, string $dest): void
     {
         Mysql::assertDatabaseName($name);
 
         try {
-            $this->asLoadRole($name, fn () => $this->runInCore(
+            $this->whileDumping($name, fn () => $this->runInCore(
                 $this->sitesPgsql()->sitesPgsqlDump($name).' | gzip -c > '.escapeshellarg($dest),
                 'pg_dump failed',
             ));
@@ -149,7 +151,7 @@ class Pgsql
     public function restoreFromGzip(string $name, string $sqlGzPath): void
     {
         Mysql::assertDatabaseName($name);
-        $this->asLoadRole($name, fn () => $this->runInCore(
+        $this->whileLoading($name, fn () => $this->runInCore(
             'gunzip -c '.escapeshellarg($sqlGzPath).' | '.$this->sitesPgsql()->sitesPgsqlRestore($name),
             'database restore failed'
         ));
@@ -181,52 +183,132 @@ class Pgsql
     {
         Mysql::assertDatabaseName($from);
         Mysql::assertDatabaseName($to);
-        $this->asLoadRole($from, fn () => $this->asLoadRole(
+        $this->whileDumping($from, fn () => $this->whileLoading(
             $to,
             fn () => $this->runInCore($this->sitesPgsql()->sitesPgsqlCopy($from, $to), 'database copy failed'),
         ));
     }
 
     /**
-     * Runs $work with $database's {@see loadRole()} able to log in and a member of its owner role, and only for that
-     * dump or restore: the broker authenticates as that non-superuser role and SET ROLEs to the owner, so it reads and
-     * writes nothing outside $database and nothing in a dump can climb back to the superuser. The login, membership
-     * and CONNECT are granted on the engine's own superuser connection and taken away again afterwards, pass or fail,
-     * and a password the dump gave the role goes with them.
+     * Runs $work with $database's {@see loadRole()} able to restore into it: a member of the owner role it SET ROLEs
+     * to, with no right of its own and under every row security policy.
      *
      * @param  Closure(): mixed  $work
      */
-    private function asLoadRole(string $database, Closure $work): void
+    private function whileLoading(string $database, Closure $work): void
     {
-        $this->grantLoadRole($database);
+        $this->asLoadRole($database, 'NOBYPASSRLS', [
+            self::ownerRole($database) => 'INHERIT FALSE, SET TRUE',
+        ], $work);
+    }
+
+    /**
+     * Runs $work with $database's {@see loadRole()} able to read all of it: past row security, which makes pg_dump fail
+     * on a table that forces it on its owner, and with what the owner role and each of the project's users that owns
+     * something there may do. The rights are the load role's own, never the owner role's, as the project's sessions run
+     * as that one.
+     *
+     * @param  Closure(): mixed  $work
+     */
+    private function whileDumping(string $database, Closure $work): void
+    {
+        $this->asLoadRole($database, 'BYPASSRLS', [
+            self::ownerRole($database) => 'INHERIT TRUE, SET TRUE',
+            ...array_fill_keys($this->usersOwningObjectsIn($database), 'INHERIT TRUE, SET FALSE'),
+        ], $work);
+    }
+
+    /**
+     * Runs $work with $database's {@see loadRole()} able to log in, and only for that dump or restore: the broker
+     * authenticates as that non-superuser role, so it reads and writes nothing outside $database and nothing in a dump
+     * can climb back to the superuser. The login, its rights and CONNECT are granted on the engine's own superuser
+     * connection and taken away again afterwards, pass or fail, and a password the dump gave the role goes with them.
+     * What a run that died left is taken away before the next one is granted.
+     *
+     * @param  array<string, string>  $memberships  role => the options it is granted to the load role with
+     * @param  Closure(): mixed  $work
+     */
+    private function asLoadRole(string $database, string $rowSecurity, array $memberships, Closure $work): void
+    {
+        $this->createLoadRole($database);
         try {
+            $this->revokeLoadRole($database);
+            $this->grantLoadRole($database, $rowSecurity, $memberships);
             $work();
         } finally {
             $this->revokeLoadRole($database);
         }
     }
 
-    private function grantLoadRole(string $database): void
+    private function createLoadRole(string $database): void
+    {
+        $pdo = $this->connection();
+        $pdo->exec(
+            'DO $do$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '
+            .$pdo->quote(self::loadRole($database)).') THEN CREATE ROLE '.self::quoteIdentifier(self::loadRole($database))
+            .' NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT; END IF; END $do$'
+        );
+    }
+
+    /** @param  array<string, string>  $memberships  role => the options it is granted to the load role with */
+    private function grantLoadRole(string $database, string $rowSecurity, array $memberships): void
     {
         $pdo = $this->connection();
         $role = self::quoteIdentifier(self::loadRole($database));
-        $pdo->exec(
-            'DO $do$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '
-            .$pdo->quote(self::loadRole($database)).') THEN CREATE ROLE '.$role
-            .' NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT; END IF; END $do$'
-        );
-        $pdo->exec('ALTER ROLE '.$role.' LOGIN PASSWORD NULL');
+        $pdo->exec('ALTER ROLE '.$role.' LOGIN '.$rowSecurity.' PASSWORD NULL');
         $pdo->exec('GRANT CONNECT ON DATABASE '.self::quoteIdentifier($database).' TO '.$role);
-        $pdo->exec('GRANT '.self::quoteIdentifier(self::ownerRole($database)).' TO '.$role);
+        foreach ($memberships as $granted => $options) {
+            $pdo->exec('GRANT '.self::quoteIdentifier((string) $granted).' TO '.$role.' WITH '.$options);
+        }
     }
 
     private function revokeLoadRole(string $database): void
     {
         $pdo = $this->connection();
         $role = self::quoteIdentifier(self::loadRole($database));
-        $pdo->exec('ALTER ROLE '.$role.' NOLOGIN PASSWORD NULL');
-        $pdo->exec('REVOKE '.self::quoteIdentifier(self::ownerRole($database)).' FROM '.$role);
+        $pdo->exec('ALTER ROLE '.$role.' NOLOGIN NOBYPASSRLS PASSWORD NULL');
+        foreach ($this->rolesGrantedTo(self::loadRole($database)) as $granted) {
+            $pdo->exec('REVOKE '.self::quoteIdentifier($granted).' FROM '.$role);
+        }
         $pdo->exec('REVOKE CONNECT ON DATABASE '.self::quoteIdentifier($database).' FROM '.$role);
+    }
+
+    /** @return list<string> */
+    private function rolesGrantedTo(string $member): array
+    {
+        $query = $this->connection()->prepare(
+            'SELECT r.rolname FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid = m.roleid '
+            .'JOIN pg_catalog.pg_roles u ON u.oid = m.member WHERE u.rolname = ?'
+        );
+        $query->execute([$member]);
+
+        return array_values(array_filter($query->fetchAll(PDO::FETCH_COLUMN), is_string(...)));
+    }
+
+    /**
+     * The users of $database's project that own something in it, as one does that made a table after SET ROLE NONE. A
+     * role of another project that does is left out: no project's dump runs with another's rights.
+     *
+     * @return list<string>
+     */
+    private function usersOwningObjectsIn(string $database): array
+    {
+        $query = $this->connection()->prepare(
+            'SELECT DISTINCT r.rolname FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_database b ON b.oid = d.dbid '
+            .'JOIN pg_catalog.pg_roles r ON r.oid = d.refobjid '
+            ."WHERE b.datname = ? AND d.deptype = 'o' AND d.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass "
+            .'AND NOT r.rolsuper AND r.rolname <> ?'
+        );
+        $query->execute([$database, self::ownerRole($database)]);
+        $owners = $query->fetchAll(PDO::FETCH_COLUMN);
+        if ($owners === []) {
+            return [];
+        }
+
+        $project = PgsqlDatabase::query()->where('database', $database)->value('user_id');
+
+        return array_values(PgsqlUser::query()->where('user_id', $project)->whereIn('user', $owners)
+            ->pluck('user')->map(strval(...))->all());
     }
 
     /**

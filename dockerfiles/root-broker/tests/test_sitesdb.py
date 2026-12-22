@@ -62,15 +62,15 @@ class PgsqlTest(unittest.TestCase):
         self.assertTrue(engineservices.sites_pgsql_restore('bob_app').endswith(
             "--dbname='bob_app' -c 'SET ROLE \"bob_app:owner\"' -f -"))
 
-    def test_the_dump_runs_as_the_databases_own_load_role_set_to_its_owner_and_never_as_the_superuser(self):
+    def test_the_dump_runs_as_the_databases_own_load_role_and_never_as_its_owner_or_the_superuser(self):
         self.assertEqual(engineservices.sites_pgsql_dump('alice_app'),
-                         "pg_dump --username='alice_app:load' --role='alice_app:owner' --no-owner --no-privileges "
+                         "pg_dump --username='alice_app:load' --role='alice_app:load' --no-owner --no-privileges "
                          "--dbname='alice_app'")
         for script in (engineservices.sites_pgsql_dump('alice_app'), engineservices.sites_pgsql_copy('alice_app', 'bob_app')):
             with self.subTest(script=script):
                 self.assertNotIn('postgres', script)
         self.assertTrue(engineservices.sites_pgsql_copy('alice_app', 'bob_app').startswith(
-            "pg_dump --username='alice_app:load' --role='alice_app:owner' "))
+            "pg_dump --username='alice_app:load' --role='alice_app:load' "))
 
     def test_a_name_that_could_leave_its_quotes_is_refused(self):
         for name in ("a'b", 'a"b', 'a b', 'a;id', '', 'a$b', 'a\nb', 'é'):
