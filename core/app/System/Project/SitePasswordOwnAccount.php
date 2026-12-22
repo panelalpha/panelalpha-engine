@@ -44,16 +44,23 @@ final class SitePasswordOwnAccount
         }
         $own = self::accountAddress((string) $user->username);
 
-        return $own !== '' && $own === $caller;
+        return $own !== null && $own === $caller;
     }
 
-    private static function accountAddress(string $username): string
+    /** Only an address that was found is kept: a lookup that failed says nothing about where the account is. */
+    private static function accountAddress(string $username): ?string
     {
-        return (string) Cache::remember(
-            self::CACHE_PREFIX.$username,
-            self::CACHE_SECONDS,
-            static fn (): string => self::lookUp($username) ?? ''
-        );
+        $known = Cache::get(self::CACHE_PREFIX.$username);
+        if (is_string($known) && $known !== '') {
+            return $known;
+        }
+
+        $address = self::lookUp($username);
+        if ($address !== null) {
+            Cache::put(self::CACHE_PREFIX.$username, $address, self::CACHE_SECONDS);
+        }
+
+        return $address;
     }
 
     private static function lookUp(string $username): ?string

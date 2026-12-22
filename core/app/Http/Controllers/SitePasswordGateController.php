@@ -31,15 +31,17 @@ class SitePasswordGateController extends Controller
             return new Response('', 200);
         }
 
-        $credentials = SitePasswordProtection::credentialsFromBasicHeader($request->header('Authorization'));
-        if ($credentials === null) {
-            return new Response('', 401);
-        }
-        if (SitePasswordProtection::verifyCredentials($user, $credentials[0], $credentials[1])) {
+        $authorization = $request->header('Authorization');
+        $credentials = SitePasswordProtection::credentialsFromBasicHeader($authorization);
+        if ($credentials !== null && SitePasswordProtection::verifyCredentials($user, $credentials[0], $credentials[1])) {
             return new Response('', 200);
         }
 
-        return SitePasswordOwnAccount::marked($user, $request->header('X-Real-IP'), new Response('', 401));
+        $refusal = new Response('', 401);
+
+        return SitePasswordProtection::isBasicAttempt($authorization)
+            ? SitePasswordOwnAccount::marked($user, $request->header('X-Real-IP'), $refusal)
+            : $refusal;
     }
 
     /**

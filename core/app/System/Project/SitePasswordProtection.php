@@ -286,6 +286,12 @@ class SitePasswordProtection
         return self::credentialsFromBasicHeader($authorization)[1] ?? null;
     }
 
+    /** Whether the header is a Basic one, readable or not: what the vhost logs as a failed attempt when it is refused. */
+    public static function isBasicAttempt(?string $authorization): bool
+    {
+        return preg_match('/^\s*basic\s/i', (string) $authorization) === 1;
+    }
+
     /**
      * @return array{0: string, 1: string}|null username and password of an Authorization: Basic header
      */
