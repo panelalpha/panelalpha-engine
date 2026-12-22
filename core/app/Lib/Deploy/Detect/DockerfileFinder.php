@@ -61,6 +61,9 @@ final class DockerfileFinder
     /** A whole `ENTRYPOINT` or `CMD` line, after continuations have been joined. */
     private const START_LINE_PATTERN = '/^[ \t]*(ENTRYPOINT|CMD)[ \t]+(.+)$/mi';
 
+    /** A command of a `RUN` line that puts files already in the image at another path. */
+    private const MOVES_FILES = '/(?:^[ \t]*RUN[ \t]+(?:--\S+[ \t]+)*|&&|\|\||;)[ \t]*(?:(?:\w+[ \t]+)?(?:cp|mv|ln|rsync)|install)[ \t]/i';
+
     /** A `FROM` line: the base it starts from, and the stage name it gives, if any. */
     public const FROM_LINE_PATTERN = '/^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$/i';
 
@@ -473,12 +476,12 @@ final class DockerfileFinder
 
     /**
      * The file an image starts with when only a bind of the checkout can provide it: its ENTRYPOINT (or CMD) runs
-     * `./<file>`, or `<WORKDIR>/<file>`, that the checkout has, yet nothing in the Dockerfile puts it there. No
-     * `COPY`/`ADD` reads it (or a directory above it) from the context, nothing comes from another stage, image, URL or
-     * archive, nothing clones, and no other instruction names it. Such a dev image copies at most a lockfile to
+     * `./<file>`, or `<WORKDIR>/<file>`, that the checkout has, yet nothing in the Dockerfile puts it there. The base is a
+     * plain language or OS image, no `COPY`/`ADD` can produce it ({@see copyMayProvide()}), nothing clones, and no other
+     * instruction names it. Such a dev image copies at most a lockfile to
      * install dependencies; compose mounts `.:/app` over WORKDIR for the rest. Built alone it fails at running:
      * ifmeorg/ifme `exec: "./docker-entrypoint.sh": no such file`, DeepInsight-AI/DeepBI and openaustralia/morph
-     * `exec: "/app/bin/docker-entrypoint": no such file`.
+     * `exec: "/app/bin/docker-entrypoint": no such file`. Anything not certain keeps the Dockerfile.
      */
     public static function uncopiedStartFile(string $contents, string $contextDir): ?string
     {
@@ -486,25 +489,67 @@ final class DockerfileFinder
         if (preg_match('/\bgit\s+clone\b/i', $instructions) === 1) {
             return null;
         }
+        $joined = preg_replace('/\\\\[ \t]*\r?\n/', ' ', $instructions) ?? $instructions;
+        $lines = preg_split('/\r?\n/', $joined) ?: [];
         $declared = self::declaredValues($contents);
         $start = self::startArgv($contents)[0] ?? '';
-        $relative = self::checkoutPathOf($start, self::finalWorkdir($instructions, $declared));
-        if ($relative === null || ! is_file(rtrim($contextDir, '/').'/'.$relative)) {
+        $workdir = array_reduce($lines, static fn (?string $dir, string $line): ?string => self::workdirAfter($line, $dir, $declared));
+        $relative = self::checkoutPathOf($start, $workdir);
+        if ($relative === null || ! is_file(rtrim($contextDir, '/').'/'.$relative) || self::baseImageMayCarryFiles($contents, $declared)) {
             return null;
         }
 
-        $joined = preg_replace('/\\\\[ \t]*\r?\n/', ' ', $instructions) ?? $instructions;
-        foreach (preg_split('/\r?\n/', $joined) ?: [] as $line) {
+        return self::instructionsMayProvide($lines, $relative, $workdir, $contextDir, $declared) ? null : $start;
+    }
+
+    /**
+     * Whether any instruction could put checkout file `$relative` into the final `$workdir`: a `COPY`/`ADD`, a `RUN` that
+     * moves a directory copied in before, or any other line naming the file.
+     *
+     * @param  list<string>  $lines
+     * @param  array<string, string>  $declared
+     */
+    private static function instructionsMayProvide(array $lines, string $relative, ?string $workdir, string $contextDir, array $declared): bool
+    {
+        $current = null;
+        $holdsDirectory = false;
+        foreach ($lines as $line) {
+            $current = self::workdirAfter($line, $current, $declared);
             if (preg_match('/^[ \t]*(COPY|ADD)[ \t]+(.+)$/i', $line, $copy) === 1) {
-                if (self::copyMayProvide(strtoupper($copy[1]) === 'ADD', trim($copy[2]), $relative, $declared)) {
-                    return null;
+                $sources = self::contextSources(strtoupper($copy[1]) === 'ADD', trim($copy[2]), $declared);
+                if ($sources === null || self::copyMayProvide($sources, $relative, $current, $workdir, $contextDir)) {
+                    return true;
                 }
-            } elseif (preg_match(self::START_LINE_PATTERN, $line) !== 1 && str_contains($line, $relative)) {
-                return null;
+                $holdsDirectory = $holdsDirectory || self::namesDirectory($sources['paths'], $contextDir);
+            } elseif (preg_match(self::START_LINE_PATTERN, $line) !== 1
+                && (str_contains($line, $relative) || ($holdsDirectory && preg_match(self::MOVES_FILES, $line) === 1))
+            ) {
+                return true;
             }
         }
 
-        return $start;
+        return false;
+    }
+
+    /**
+     * Whether the image the last stage starts from may hold an application of its own, through any stage it is built on.
+     *
+     * @param  array<string, string>  $declared
+     */
+    private static function baseImageMayCarryFiles(string $contents, array $declared): bool
+    {
+        [$names, $references] = self::stageGraph($contents);
+        $index = array_key_last($names);
+        while ($index !== null) {
+            $base = self::substitute($references[$index][0], $declared);
+            $earlier = self::stageIndex(array_slice($names, 0, $index), $base);
+            if ($earlier === null) {
+                return ! PlainBaseImage::is($base);
+            }
+            $index = $earlier;
+        }
+
+        return true;
     }
 
     /**
@@ -515,8 +560,8 @@ final class DockerfileFinder
     {
         if (preg_match('#^\./(.+)$#', $start, $m) === 1) {
             $relative = $m[1];
-        } elseif ($workdir !== null && $workdir !== '/' && str_starts_with($start, rtrim($workdir, '/').'/')) {
-            $relative = substr($start, strlen(rtrim($workdir, '/')) + 1);
+        } elseif ($workdir !== null && $workdir !== '/' && str_starts_with($start, $workdir.'/')) {
+            $relative = substr($start, strlen($workdir) + 1);
         } else {
             return null;
         }
@@ -529,59 +574,111 @@ final class DockerfileFinder
     }
 
     /**
-     * The WORKDIR the last stage runs in, relative ones joined onto the one before; null when there is none or it
-     * holds a variable the file does not define.
+     * The WORKDIR in force after $line, given the one before it; null when it is not known: none was set since the last
+     * `FROM`, or it holds a variable the file does not define.
      *
      * @param  array<string, string>  $declared
      */
-    private static function finalWorkdir(string $instructions, array $declared): ?string
+    private static function workdirAfter(string $line, ?string $before, array $declared): ?string
     {
-        $workdir = null;
-        foreach (preg_split('/\r?\n/', $instructions) ?: [] as $line) {
-            if (preg_match(self::FROM_LINE_PATTERN, $line) === 1) {
-                $workdir = null;
-
-                continue;
-            }
-            if (preg_match('/^[ \t]*WORKDIR[ \t]+(.+)$/i', $line, $m) !== 1) {
-                continue;
-            }
-            $dir = trim(self::substitute(trim($m[1]), $declared), "\"' \t");
-            if ($dir === '' || str_contains($dir, '$')) {
-                return null;
-            }
-            $workdir = str_starts_with($dir, '/') ? $dir : ($workdir === null ? null : rtrim($workdir, '/').'/'.$dir);
+        if (preg_match(self::FROM_LINE_PATTERN, $line) === 1) {
+            return null;
+        }
+        if (preg_match('/^[ \t]*WORKDIR[ \t]+(.+)$/i', $line, $m) !== 1) {
+            return $before;
         }
 
-        return $workdir;
+        return self::imagePath(trim(self::substitute(trim($m[1]), $declared), "\"' \t"), $before);
+    }
+
+    /** $path in the image, joined onto $workdir when relative, as Docker cleans it; null when that is not known. */
+    private static function imagePath(string $path, ?string $workdir): ?string
+    {
+        if ($path === '' || str_contains($path, '$') || ($workdir === null && ! str_starts_with($path, '/'))) {
+            return null;
+        }
+        $segments = [];
+        foreach (explode('/', str_starts_with($path, '/') ? $path : $workdir.'/'.$path) as $segment) {
+            if ($segment === '..') {
+                array_pop($segments);
+            } elseif ($segment !== '' && $segment !== '.') {
+                $segments[] = $segment;
+            }
+        }
+
+        return '/'.implode('/', $segments);
     }
 
     /**
-     * Whether one `COPY`/`ADD` could put checkout file `$relative` into the image: a source naming it or a directory
-     * above it, the whole context, a glob or variable that may match it, another stage or image, a URL, a local
-     * archive `ADD` unpacks, or a heredoc that writes a file of its own.
+     * What a `COPY`/`ADD` reads from the build context, as clean literal paths, and where it writes them. Null when that is
+     * not all of it or not certain: the whole context, a glob or an undefined variable, another stage or image, a URL, a
+     * local archive `ADD` unpacks, a heredoc that writes a file of its own, or `--parents`.
      *
      * @param  array<string, string>  $declared
+     * @return array{paths: list<string>, destination: string}|null
      */
-    private static function copyMayProvide(bool $add, string $arguments, string $relative, array $declared): bool
+    private static function contextSources(bool $add, string $arguments, array $declared): ?array
     {
         $argv = self::instructionArgv($arguments);
-        foreach ($argv as $arg) {
-            if (str_starts_with(strtolower($arg), '--from=')) {
+        if (preg_grep('/^--(?:from=|parents\b)/i', $argv) !== []) {
+            return null;
+        }
+        $words = array_values(array_filter($argv, static fn (string $a): bool => ! str_starts_with($a, '--')));
+        $destination = self::substitute((string) array_pop($words), $declared);
+        $paths = [];
+        foreach ($words as $source) {
+            $archive = $add && preg_match('/\.(?:tar|tgz|tbz2?|txz|tar\.(?:gz|bz2|xz|zst))$/i', $source) === 1;
+            $source = self::withPlatformArgs(self::substitute($source, $declared));
+            $path = strpbrk($source, '$*?[') === false ? self::literalPrefix($source) : null;
+            if ($archive || $path === null || str_starts_with($source, '<<') || self::isRemote($source)) {
+                return null;
+            }
+            $paths[] = $path;
+        }
+
+        return ['paths' => $paths, 'destination' => $destination];
+    }
+
+    /**
+     * Whether a `COPY`/`ADD` run in $current could put checkout file $relative at $relative under the final $workdir: it
+     * reads that file or a directory above it, or its destination and what it reads make up that path. A directory's contents
+     * go into the destination, a file goes to it or into it. With either place unknown, a directory or a file of that name could.
+     *
+     * @param  array{paths: list<string>, destination: string}  $copy
+     */
+    private static function copyMayProvide(array $copy, string $relative, ?string $current, ?string $workdir, string $contextDir): bool
+    {
+        $target = self::imagePath($relative, $workdir);
+        $destination = self::imagePath($copy['destination'], $current);
+        foreach ($copy['paths'] as $path) {
+            if ($path === $relative || str_starts_with($relative, $path.'/')) {
+                return true;
+            }
+            $isDirectory = self::namesDirectory([$path], $contextDir);
+            if ($target === null || $destination === null) {
+                if ($isDirectory || in_array(basename($relative), [basename($path), basename($copy['destination'])], true)) {
+                    return true;
+                }
+
+                continue;
+            }
+            $into = rtrim($destination, '/').'/';
+            if ($isDirectory
+                ? str_starts_with($target, $into) && file_exists(rtrim($contextDir, '/').'/'.$path.'/'.substr($target, strlen($into)))
+                : in_array($target, [$destination, $into.basename($path)], true)
+            ) {
                 return true;
             }
         }
-        $paths = array_values(array_filter($argv, static fn (string $a): bool => ! str_starts_with($a, '--')));
-        array_pop($paths);
-        foreach ($paths as $source) {
-            if (str_starts_with($source, '<<') || self::isRemote($source)) {
-                return true;
-            }
-            if ($add && preg_match('/\.(?:tar|tgz|tbz2?|txz|tar\.(?:gz|bz2|xz|zst))$/i', $source) === 1) {
-                return true;
-            }
-            $prefix = self::literalPrefix(self::withPlatformArgs(self::substitute($source, $declared)));
-            if ($prefix === null || $prefix === $relative || str_starts_with($relative, $prefix.'/')) {
+
+        return false;
+    }
+
+    /** @param  list<string>  $paths  relative to the build context */
+    private static function namesDirectory(array $paths, string $contextDir): bool
+    {
+        foreach ($paths as $path) {
+            if (is_dir(rtrim($contextDir, '/').'/'.$path)) {
                 return true;
             }
         }

@@ -154,4 +154,78 @@ final class DockerfileUncopiedStartFileTest extends TestCase
             $this->assertNull(DockerfileFinder::uncopiedStartFile($dockerfile, $this->dir), $case);
         }
     }
+
+    /** The checkout has a file of the start file's name at its root, and the image gets another one from below it. */
+    public function test_a_copy_whose_destination_makes_the_start_file_keeps_the_dockerfile(): void
+    {
+        file_put_contents($this->dir.'/start.sh', "#!/bin/sh\n");
+        mkdir($this->dir.'/backend/bin', 0o755, true);
+        foreach (['start.sh', 'run.sh', 'requirements.txt', 'bin/docker-entrypoint'] as $file) {
+            file_put_contents($this->dir.'/backend/'.$file, '');
+        }
+        $python = "FROM python:3.12\nWORKDIR /app\n";
+        foreach ([
+            'a directory into workdir' => $python."COPY backend/requirements.txt .\nCOPY backend/ .\nCMD [\"./start.sh\"]",
+            'a directory to an absolute path' => $python."COPY backend /app\nENTRYPOINT [\"/app/bin/docker-entrypoint\"]",
+            'a directory below workdir' => $python."COPY backend/bin bin\nENTRYPOINT [\"/app/bin/docker-entrypoint\"]",
+            'a file to the start path' => $python."COPY backend/start.sh /app/start.sh\nCMD [\"/app/start.sh\"]",
+            'a file renamed' => $python."COPY backend/run.sh ./start.sh\nCMD [\"./start.sh\"]",
+            'a file into a directory' => $python."COPY backend/run.sh backend/start.sh ./\nCMD [\"./start.sh\"]",
+            'workdir changed after the copy' => "FROM python:3.12\nWORKDIR /srv\nCOPY backend/ app/\nWORKDIR app\nCMD [\"./start.sh\"]",
+            'a parent segment' => "FROM python:3.12\nWORKDIR /srv/app/tmp\nCOPY backend/ ../\nWORKDIR /srv/app\nCMD [\"./start.sh\"]",
+            'the workdir of the image' => "FROM php:8.3-apache\nCOPY backend/start.sh /var/www/html/\nCMD [\"./start.sh\"]",
+            'an undefined destination' => $python."COPY backend/ \$APP_HOME\nCMD [\"./start.sh\"]",
+            'a workdir defined by an argument' => "FROM python:3.12\nARG HOME_DIR=/app\nWORKDIR \${HOME_DIR}\nCOPY backend/ /app/\nCMD [\"./start.sh\"]",
+            'a glob below a directory' => $python."COPY backend/*.sh ./\nCMD [\"./start.sh\"]",
+            'moved into place' => $python."COPY backend /tmp/backend\nRUN pip install x && mv /tmp/backend/* /app/\nCMD [\"./start.sh\"]",
+            'parents' => $python."COPY --parents backend/start.sh /\nCMD [\"./start.sh\"]",
+        ] as $case => $dockerfile) {
+            $this->assertNull(DockerfileFinder::uncopiedStartFile($dockerfile, $this->dir), $case);
+        }
+    }
+
+    public function test_a_copy_that_lands_elsewhere_or_lacks_the_file_does_not_provide_it(): void
+    {
+        file_put_contents($this->dir.'/start.sh', "#!/bin/sh\n");
+        mkdir($this->dir.'/config');
+        file_put_contents($this->dir.'/config/start.sh', '');
+        file_put_contents($this->dir.'/config/app.ini', '');
+        mkdir($this->dir.'/etc');
+        file_put_contents($this->dir.'/etc/app.ini', '');
+        foreach ([
+            'another directory' => 'COPY config /etc/app',
+            'a directory without it' => 'COPY etc/ .',
+            'a file beside it' => 'COPY config/app.ini .',
+        ] as $case => $copy) {
+            $dockerfile = "FROM python:3.12\nWORKDIR /app\n{$copy}\nCMD [\"./start.sh\"]";
+            $this->assertSame('./start.sh', DockerfileFinder::uncopiedStartFile($dockerfile, $this->dir), $case);
+        }
+    }
+
+    /** Only a language's or an operating system's own image is known to hold no application. */
+    public function test_a_base_image_that_may_carry_the_start_file_keeps_the_dockerfile(): void
+    {
+        $rest = "\nWORKDIR /app\nCOPY config.yml /app/config.yml\nENTRYPOINT [\"./docker-entrypoint.sh\"]";
+        foreach (['ghcr.io/acme/app:1', 'acme/app', 'node:8-onbuild', '${BASE}', 'nginx:1.29', 'registry.example.org/python:3.12'] as $base) {
+            $this->assertNull(DockerfileFinder::uncopiedStartFile('FROM '.$base.$rest, $this->dir), $base);
+        }
+        $this->assertNull(DockerfileFinder::uncopiedStartFile("FROM acme/app AS base\nFROM base AS final".$rest, $this->dir));
+
+        foreach (['python:3.12', 'docker.io/library/ruby:3.3', 'node:${NODE_VERSION}-alpine', 'public.ecr.aws/docker/library/node:22',
+            'mcr.microsoft.com/dotnet/aspnet:9.0', '--platform=linux/amd64 debian:bookworm'] as $base) {
+            $this->assertSame('./docker-entrypoint.sh', DockerfileFinder::uncopiedStartFile('FROM '.$base.$rest, $this->dir), $base);
+        }
+        $this->assertSame('./docker-entrypoint.sh', DockerfileFinder::uncopiedStartFile("ARG BASE=ruby:3.3\nFROM \$BASE AS base\nFROM base".$rest, $this->dir));
+        $this->assertSame('./docker-entrypoint.sh', DockerfileFinder::uncopiedStartFile('FROM python AS python'.$rest, $this->dir));
+    }
+
+    public function test_a_dockerfile_copying_the_application_from_a_subdirectory_is_found(): void
+    {
+        file_put_contents($this->dir.'/start.sh', "#!/bin/sh\n");
+        mkdir($this->dir.'/backend');
+        file_put_contents($this->dir.'/backend/start.sh', "#!/bin/sh\n");
+        file_put_contents($this->dir.'/Dockerfile', "FROM python:3.12\nWORKDIR /app\nCOPY backend/ .\nCMD [\"./start.sh\"]\n");
+
+        $this->assertSame('Dockerfile', DockerfileFinder::find($this->dir, ['dockerfile' => true]));
+    }
 }
