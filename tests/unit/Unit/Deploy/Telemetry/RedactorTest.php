@@ -305,6 +305,14 @@ class RedactorTest extends TestCase
             'custom scheme' => ['Authorization: CustomScheme first second', 'Authorization: CustomScheme ***'],
             'proxy api key' => ['Proxy-Authorization: ApiKey proxysecret', 'Proxy-Authorization: ApiKey ***'],
             'existing bearer' => ['Authorization: Bearer abc.def.ghi', 'Authorization: Bearer ***'],
+            'one word' => ['Authorization: supersecret123', 'Authorization: ***'],
+            'proxy one word' => ['Proxy-Authorization: proxysecret', 'Proxy-Authorization: ***'],
+            'one word, more of the line after it' => ['Authorization: supersecret123 HTTP/1.1', 'Authorization: ***'],
+            'one word in a quoted curl header' => ['curl -H "Authorization: supersecret" https://api.example.test', 'curl -H "Authorization: ***'],
+            'assigned api key' => ['Authorization=ApiKey supersecret123', 'Authorization=ApiKey ***'],
+            'assigned digest' => ['Authorization=Digest username="bob", response="secretdigest"', 'Authorization=Digest ***'],
+            'assigned proxy basic' => ['Proxy-Authorization = Basic proxysecret', 'Proxy-Authorization = Basic ***'],
+            'assigned one word' => ['Authorization=supersecret NODE_ENV=production', 'Authorization=*** NODE_ENV=production'],
         ];
     }
 

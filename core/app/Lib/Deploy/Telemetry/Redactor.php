@@ -41,6 +41,13 @@ class Redactor
     private const SECRET_KEY_WORDS =
         'TOKEN|SECRET|PASSWORD|PASSWD|PWD|APIKEY|KEY|DSN|CREDENTIAL|AUTH|SALT|SIGNATURE|PRIVATE|SESSION|COOKIE|LICENSE';
 
+    /** The Authorization scheme names known as such, so what follows one is the credential. */
+    private const AUTHORIZATION_SCHEMES =
+        '(?:Bearer|Basic|Token|Api-?Key|Digest|Negotiate|NTLM|Hawk|HMAC|OAuth|DPoP|SharedKey(?:Lite)?|Signature|AWS|AWS4-HMAC-SHA256|GSS-API|Mutual|SCRAM-SHA-(?:1|256))';
+
+    /** A first word before more words in an Authorization header that reads as the name of a scheme. */
+    private const AUTHORIZATION_SCHEME_LIKE = '(?:'.self::AUTHORIZATION_SCHEMES.'|[a-z][a-z-]{2,23})';
+
     /**
      * Vendor token shapes, matched on their prefix so a bare pasted token is caught: GitHub classic and
      * fine-grained, GitLab, npm, an AWS access key id, Slack, Stripe, OpenAI-style and a JWT, in that order.
@@ -284,18 +291,22 @@ class Redactor
         );
     }
 
+    /**
+     * Everything after the scheme goes, as a header's value runs to the end of the line. A value of one word, or one
+     * whose first word is no scheme name, is the credential itself and goes whole.
+     */
     private static function maskAuthorizationHeaders(string $line): string
     {
         return self::replace(
-            '/((?:Authorization|Proxy-Authorization)\s*:\s*\S+)\s+.*$/i',
-            '$1 '.self::MASK,
+            '/(Authorization\s*(?::\s*(?:'.self::AUTHORIZATION_SCHEME_LIKE.'\s+)?|=\s*'.self::AUTHORIZATION_SCHEMES.'\s+))\S.*$/i',
+            '$1'.self::MASK,
             $line
         );
     }
 
     /**
      * KEY=value, KEY: value, --key=value and "key": "value", tried only where an assigned identifier starts: one pass.
-     * A bare `Authorization:` is left to maskAuthorizationHeaders(), or the scheme would be masked and the token kept.
+     * An `Authorization` that maskAuthorizationHeaders() masked is left out, or its scheme would be masked too.
      */
     private static function maskSecretAssignments(string $line): string
     {
@@ -327,7 +338,7 @@ class Redactor
         $assigned = '(?='.$id.'++["\']?\s*[:=])';
         $secret = '(?='.$id.'*?(?:'.self::SECRET_KEY_WORDS.'))';
 
-        return '(?<!'.$id.')(?!Authorization\s*:)(?!Proxy-Authorization\s*:)'.$assigned.$secret.'('.$id.'++)';
+        return '(?<!'.$id.')(?!(?:Proxy-)?Authorization\s*(?::|=\s*'.self::AUTHORIZATION_SCHEMES.'\s))'.$assigned.$secret.'('.$id.'++)';
     }
 
     private static function maskVendorTokens(string $line): string
