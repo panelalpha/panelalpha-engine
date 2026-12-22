@@ -7,7 +7,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-apache
-    image: ghcr.io/panelalpha/engine-apache:v2.5.4-20261221
+    image: ghcr.io/panelalpha/engine-apache:v2.5.5
     pull_policy: missing
     labels:
       - com.panelalpha.php-server=apache
