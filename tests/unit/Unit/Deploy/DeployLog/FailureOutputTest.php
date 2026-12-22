@@ -1436,4 +1436,66 @@ NPMUSAGE;
     {
         return dirname(__DIR__, 3).'/fixtures/failure-output/'.$name;
     }
+
+    private const TYPESCRIPT_WARNING = "src/cart.ts(12,5): error TS2532: Object is possibly 'undefined'.";
+
+    /** `tsc || true` prints its errors and the build carries on: what stops it later is the reason. */
+    public function test_a_typescript_error_the_build_went_past_does_not_lead(): void
+    {
+        $chunks = implode("\n", array_map(static fn (int $n): string => "rendering chunk {$n}", range(1, 30)));
+        $npm = "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/nope";
+
+        $log = "> tsc || true\n".self::TYPESCRIPT_WARNING."\n{$chunks}\n{$npm}";
+
+        $this->assertStringStartsWith('npm error code E404', FailureOutput::select($log));
+        $this->assertSame($npm, FailureOutput::causeLines($log));
+        $this->assertSame('npm error code E404', FailureOutput::causeLine($log));
+    }
+
+    /** The error of a build step that passed says nothing about the step that did not. */
+    public function test_a_typescript_error_of_another_build_step_does_not_lead(): void
+    {
+        $log = '#8 2.1 '.self::TYPESCRIPT_WARNING."\n#8 DONE 3.0s\n#9 0.4 the disk of the moon is missing\n"
+            .'#9 ERROR: process "/bin/sh -c ./prepare" did not complete successfully: exit code: 3';
+
+        $this->assertStringNotContainsString('TS2532', FailureOutput::select($log));
+        $this->assertSame('build-step-failed', DeployFailureExplainer::match(FailureOutput::select($log))['rule'] ?? null);
+    }
+
+    /** A cause only the explainer's rules know keeps its rule: no line pattern announces it. */
+    public function test_a_failure_a_rule_names_wins_over_a_typescript_error_above_it(): void
+    {
+        $log = '#9 2.1 '.self::TYPESCRIPT_WARNING."\n".implode("\n", array_map(static fn (int $n): string => "#9 3.0 chunk {$n}", range(1, 20)))
+            ."\n#9 9.0 /bin/sh: 1: uv: not found\n".'#9 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 127';
+
+        $this->assertSame('build-command-missing', DeployFailureExplainer::match(FailureOutput::select($log), $log)['rule'] ?? null);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function typescriptFailures(): array
+    {
+        $five = "src/cart.ts(12,5): error TS18048: 'cart.items' is possibly 'undefined'.";
+
+        return [
+            'pnpm in a turborepo task' => ["@acme/web:build: {$five}\n@acme/web:build:  ELIFECYCLE  Command failed with exit code 2.\n ELIFECYCLE  Command failed with exit code 1.", '@acme/web:build: '.$five],
+            'yarn in a turborepo task' => ["@acme/web:build: {$five}\n@acme/web:build: error Command failed with exit code 2.", '@acme/web:build: '.$five],
+            'an npm workspace' => ["> web@1.0.0 build\n> tsc\n{$five}\nnpm error Lifecycle script `build` failed with error:\nnpm error code 2\n"
+                ."npm error path /app/web\nnpm error workspace web@1.0.0\nnpm error location /app/web\nnpm error command failed\nnpm error command sh -c tsc", $five],
+            'a build step' => ["#9 1.2 {$five}\n#9 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 2\n"
+                .'failed to solve: process "/bin/sh -c npm run build" did not complete successfully: exit code: 2', '#9 1.2 '.$five],
+        ];
+    }
+
+    #[DataProvider('typescriptFailures')]
+    public function test_a_typescript_error_leads_when_only_exit_reports_follow(string $log, string $first): void
+    {
+        $this->assertSame($first, strtok(FailureOutput::select($log), "\n"));
+    }
+
+    public function test_a_failed_steps_tail_keeps_its_typescript_error(): void
+    {
+        $log = '#9 1.2 '.self::TYPESCRIPT_WARNING."\n#9 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 2";
+
+        $this->assertSame(self::TYPESCRIPT_WARNING, FailureOutput::failedStepTail($log));
+    }
 }

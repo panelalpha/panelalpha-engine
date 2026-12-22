@@ -88,10 +88,6 @@ final class FailureOutput
         '/^\s*(?:Could not connect to [\w.-]+:\w+ \(|Unable to connect to [\w.-]+:\w+:)/',
         '/^npm error (?!npm error)/',
         '/^npm ERR!/',
-        // TypeScript's own diagnostic (`src/x.ts(12,5): error TS1117: ...`), as `tsc` prints it and as a Turborepo task
-        // relays it under its `<package>:<task>: ` prefix. A workspace task fails with nothing else announcing why:
-        // turbo's exit lines and pnpm's ELIFECYCLE name only the exit, so without this the region was that last line.
-        '/\berror TS\d{4}:/',
         '/^gyp ERR!/',
         '/^\s*error Command failed/i',
         '/^ERR!/',
@@ -132,6 +128,26 @@ final class FailureOutput
         '/^Killed\b/',
         '/^[\w@.\/-]+:[a-z][\w:-]*: (?:Error|ERROR|error)(?::|\s)/',
     ];
+
+    /**
+     * TypeScript's own diagnostic (`src/x.ts(12,5): error TS1117: ...`), as `tsc` prints it and as a Turborepo task relays it
+     * under its `<package>:<task>: ` prefix. Not one of {@see CAUSE}: a build may print it and carry on (`tsc || true`), so it is
+     * the cause only when nothing else in the window is one ({@see typescriptErrorAt()}).
+     */
+    private const TYPESCRIPT_ERROR = '/\berror TS\d{4,5}:/';
+
+    /**
+     * Lines of {@see CAUSE} that say a command failed and not why, a turbo task's prefix taken off: a TypeScript error above
+     * them is the reason. The lines npm closes a failed workspace script with, and BuildKit's for a step that exited.
+     */
+    private const REPORTS_ONLY_THE_EXIT = [
+        self::SCRIPT_FAILED,
+        '/^npm (?:error|ERR!)\s+(?:code \d+$|errno \d+$|path |workspace |location |command |Lifecycle script |A complete log of this run|\/\S+\.log$)/',
+        '/^ERROR\s+\S+#\S+: command .* exited \(\d+\)$/',
+        '/^(?:#\d+ )?(?:ERROR: )?(?:failed to solve: )?process .* did not complete successfully: exit code: \d+/',
+    ];
+
+    private const TURBO_PREFIX = '/^[\w@.\/-]+:[a-z][\w:-]*: /';
 
     /** How much of a runner's own output to keep above the exit line it closed with: a workspace build's cause sits well above it. */
     private const SUMMARY_CONTEXT = 24;
@@ -248,10 +264,75 @@ final class FailureOutput
             }
         }
 
-        return self::causeRegion($lines, $window)
+        $region = self::causeRegion($lines, $window)
             ?? self::cargoRegionAboveWindow($lines)
             ?? self::summaryRegion($window)
             ?? trim(implode("\n", $window));
+
+        return self::typescriptRegion($window, $region) ?? $region;
+    }
+
+    /**
+     * The region from the TypeScript error that failed the build, when $region, chosen without it, names no cause: neither a
+     * line of the window nor a rule of the explainer's says more than that a command failed.
+     *
+     * @param  list<string>  $window
+     */
+    private static function typescriptRegion(array $window, string $region): ?string
+    {
+        $at = self::typescriptErrorAt($window);
+        if ($at === null || ! in_array(DeployFailureExplainer::match($region)['rule'] ?? null, [null, DeployFailureExplainer::BUILD_STEP_FAILED], true)) {
+            return null;
+        }
+
+        return trim(implode("\n", array_slice($window, $at, self::CONTEXT)));
+    }
+
+    /**
+     * The first TypeScript error in $window, when no line there announces a cause of its own; a BuildKit step's only when that
+     * step is the one that failed. Null otherwise.
+     *
+     * @param  list<string>  $window
+     */
+    private static function typescriptErrorAt(array $window): ?int
+    {
+        $first = null;
+        $failedStep = self::failedStepNumber($window);
+        foreach ($window as $i => $line) {
+            if (self::isCause($line) && ! self::reportsOnlyTheExit($line)) {
+                return null;
+            }
+            $ofAnotherStep = $failedStep !== null && preg_match('/^#(\d+) /', $line, $m) === 1 && $m[1] !== $failedStep;
+            if ($first === null && ! $ofAnotherStep && preg_match(self::TYPESCRIPT_ERROR, $line) === 1) {
+                $first = $i;
+            }
+        }
+
+        return $first;
+    }
+
+    /** @param  list<string>  $lines */
+    private static function failedStepNumber(array $lines): ?string
+    {
+        foreach ($lines as $line) {
+            if (preg_match('/^#(\d+) ERROR:/', $line, $m) === 1) {
+                return $m[1];
+            }
+        }
+
+        return null;
+    }
+
+    private static function reportsOnlyTheExit(string $line): bool
+    {
+        $bare = (string) preg_replace([self::STEP_PREFIX, self::TURBO_PREFIX], '', $line);
+        foreach (self::REPORTS_ONLY_THE_EXIT as $pattern) {
+            if (preg_match($pattern, $bare) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -293,17 +374,14 @@ final class FailureOutput
         return null;
     }
 
-    /** The first line of $output that announces a cause, without a BuildKit prefix; null when none does. */
+    /** The line of $output that announces a cause, the first of several, without a BuildKit prefix; null when none does. */
     public static function causeLine(string $output): ?string
     {
         $lines = array_values(array_filter(preg_split('/\r?\n/', $output) ?: [], static fn (string $l): bool => ! self::isNoise($l)));
-        foreach (array_slice($lines, -self::WINDOW) as $line) {
-            if (self::isCause($line)) {
-                return trim((string) preg_replace(self::STEP_PREFIX, '', $line));
-            }
-        }
+        $window = array_slice($lines, -self::WINDOW);
+        $at = self::typescriptErrorAt($window) ?? array_key_first(array_filter($window, self::isCause(...)));
 
-        return null;
+        return $at === null ? null : trim((string) preg_replace(self::STEP_PREFIX, '', $window[$at]));
     }
 
     /**
@@ -380,13 +458,7 @@ final class FailureOutput
     public static function failedBuildStep(string $stdout): string
     {
         $lines = preg_split('/\r?\n/', $stdout) ?: [];
-        $step = null;
-        foreach ($lines as $line) {
-            if (preg_match('/^#(\d+) ERROR:/', $line, $m) === 1) {
-                $step = $m[1];
-                break;
-            }
-        }
+        $step = self::failedStepNumber($lines);
         if ($step === null) {
             return '';
         }
@@ -470,7 +542,7 @@ final class FailureOutput
     public static function namesCause(string $region): bool
     {
         foreach (preg_split('/\r?\n/', $region) ?: [] as $line) {
-            if (self::isCause($line)) {
+            if (self::isCause($line) || preg_match(self::TYPESCRIPT_ERROR, $line) === 1) {
                 return true;
             }
         }
