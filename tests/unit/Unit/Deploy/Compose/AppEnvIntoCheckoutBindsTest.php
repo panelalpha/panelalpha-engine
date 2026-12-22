@@ -46,11 +46,11 @@ class AppEnvIntoCheckoutBindsTest extends TestCase
         $this->assertArrayNotHasKey('LOG_FILE', $env);
     }
 
+    /** A directory the app creates itself, a level, a file outside every bind. */
     public function test_the_rest_of_the_app_env_is_carried_as_before(): void
     {
         $env = self::revdeck()['app_env'];
 
-        // A directory the app creates itself, a level, a file outside every bind.
         $this->assertSame('/data/chats', $env['CHATS_DIR'] ?? null);
         $this->assertSame('INFO', $env['LOG_LEVEL'] ?? null);
         $this->assertSame('/etc/revdeck/app.yaml', $env['CONFIG_FILE'] ?? null);

@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\Compose;
 
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\CacheManager\ImageTransfer;
+use App\Lib\Deploy\Platform\ManifestPath;
 use App\Lib\Deploy\Port\EnvVarDefault;
 use App\Lib\Deploy\Sidecar\ComposeService;
 use App\Lib\Deploy\Sidecar\ServiceRole;
@@ -492,7 +493,7 @@ final class RuntimeSidecars
      */
     private function noteVariantEnv(string $name, array $service): void
     {
-        [$env, $left] = self::withoutFilesInCheckoutBinds(
+        [$env, $left] = $this->withoutFilesInCheckoutBinds(
             SidecarCredentials::envFromWorkstationAppService($service, $this->placeholderSeed),
             $service
         );
@@ -507,15 +508,16 @@ final class RuntimeSidecars
      * The variant's env without the keys naming a file inside a directory the variant binds from the checkout
      * (`LOG_FILE: /var/log/revdeck/web.log` on `./data/logs:/var/log/revdeck`). The build standing in for the
      * variant gets none of its binds, so that directory does not exist there, and an app opening the file dies
-     * at boot (`FileNotFoundError`) and restart-loops. Without the key the app uses its own default. A directory
-     * value (`DATA_DIR: /data`) stays, since apps create their data directory; so does a bind of the checkout
-     * root (`./:/app`), which is the code the build copies in itself.
+     * at boot (`FileNotFoundError`) and restart-loops. Without the key the app uses its own default. A file the
+     * checkout holds stays (`CONFIG_FILE: /app/config/x.yaml` with a committed config/x.yaml), as the build can copy
+     * it in; so does a directory value (`DATA_DIR: /data`), since apps create their data directory, and a bind of
+     * the checkout root (`./:/app`), which is the code the build copies in itself.
      *
      * @param  array<string, string>  $env
      * @param  array<string, mixed>  $service
      * @return array{0: array<string, string>, 1: list<string>} the env kept, and `KEY (mount)` for each key left out
      */
-    private static function withoutFilesInCheckoutBinds(array $env, array $service): array
+    private function withoutFilesInCheckoutBinds(array $env, array $service): array
     {
         $targets = self::checkoutBindTargets($service);
         if ($targets === []) {
@@ -524,11 +526,13 @@ final class RuntimeSidecars
         $kept = [];
         $left = [];
         foreach ($env as $key => $value) {
-            $mount = self::bindHoldingFile(trim($value), $targets);
-            if ($mount === null) {
+            $target = self::bindHoldingFile(trim($value), array_keys($targets));
+            if ($target === null
+                || $this->checkoutHolds($targets[$target]['source'].substr(trim($value), strlen($target)))
+            ) {
                 $kept[$key] = $value;
             } else {
-                $left[] = $key.' ('.$mount.')';
+                $left[] = $key.' ('.$targets[$target]['mount'].')';
             }
         }
 
@@ -536,9 +540,23 @@ final class RuntimeSidecars
     }
 
     /**
-     * The mount, as written, of the bind whose directory $value names a file inside; null when it names none.
+     * Whether the checkout has something at $relative. A path with `..`, or one a link leads out of the checkout, is
+     * never looked at and counts as absent.
+     */
+    private function checkoutHolds(string $relative): bool
+    {
+        if ($this->projectDir === null || $this->projectDir === '' || in_array('..', explode('/', $relative), true)) {
+            return false;
+        }
+        $path = ManifestPath::resolve($this->projectDir, $relative);
+
+        return $path !== null && file_exists($path);
+    }
+
+    /**
+     * The bound container directory $value names a file inside, the innermost of nested ones; null when it names none.
      *
-     * @param  array<string, string>  $targets  container directory => the mount as written
+     * @param  list<string>  $targets  container directories
      */
     private static function bindHoldingFile(string $value, array $targets): ?string
     {
@@ -547,13 +565,14 @@ final class RuntimeSidecars
         ) {
             return null;
         }
-        foreach ($targets as $target => $mount) {
-            if (str_starts_with($value, $target.'/')) {
-                return $mount;
+        $holding = null;
+        foreach ($targets as $target) {
+            if (str_starts_with($value, $target.'/') && strlen($target) > strlen((string) $holding)) {
+                $holding = $target;
             }
         }
 
-        return null;
+        return $holding;
     }
 
     /**
@@ -561,7 +580,7 @@ final class RuntimeSidecars
      * the long form with `type: bind`), the checkout root itself left out.
      *
      * @param  array<string, mixed>  $service
-     * @return array<string, string> container directory => the mount as written
+     * @return array<string, array{source: string, mount: string}> container directory => its path in the checkout, the mount as written
      */
     private static function checkoutBindTargets(array $service): array
     {
@@ -593,7 +612,7 @@ final class RuntimeSidecars
             }
             $target = rtrim($target, '/');
             if ($target !== '') {
-                $targets[$target] = $written;
+                $targets[$target] = ['source' => $inCheckout, 'mount' => $written];
             }
         }
 
