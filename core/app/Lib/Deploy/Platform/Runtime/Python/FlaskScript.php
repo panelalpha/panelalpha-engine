@@ -12,7 +12,8 @@ use App\Lib\Deploy\Port\ListeningSockets;
  * one as the default of an environment variable), or a literal port the engine does not forward to. Any other host keeps the
  * script, whatever port it takes: the container's HOST and PORT name the published address, and the engine follows an
  * application to another web port it binds. A host that cannot be read keeps it too. Arguments the CLI would drop, such as
- * `ssl_context`, are kept with the script, and dropped only where nothing could have reached it.
+ * `ssl_context`, are kept with the script, and dropped only where nothing could have reached it. A script too large or too
+ * deeply nested to match is run as it is.
  */
 final class FlaskScript
 {
@@ -45,7 +46,8 @@ final class FlaskScript
             return null;
         }
         foreach ($calls as $call) {
-            if (! self::isUnreachable(self::arguments($call), $code, $publishedPort)) {
+            $arguments = self::arguments($call);
+            if ($arguments === null || ! self::isUnreachable($arguments, $code, $publishedPort)) {
                 return null;
             }
         }
@@ -53,36 +55,48 @@ final class FlaskScript
         return $match[1];
     }
 
-    /** @return list<string>|null the parenthesised arguments of each run call, null when the script does more than run */
+    /** @return list<string>|null the parenthesised arguments of each run call, null when the script does more than run or cannot be read */
     private static function runCalls(string $code, string $callable): ?array
     {
         $run = $callable.'\.run\s*(?<arguments>(?&group))';
-        if (preg_match(self::MAIN_BLOCK, $code, $block) === 1) {
+        $hasMain = preg_match(self::MAIN_BLOCK, $code, $block);
+        if ($hasMain === 1) {
             return preg_match('/'.self::GRAMMAR.'^\s*'.$run.'[\s;]*$/D', $block[1], $call) === 1
                 ? [$call['arguments']]
                 : null;
         }
-        if (str_contains($code, '__main__')) {
+        if ($hasMain === false || str_contains($code, '__main__')) {
             return null;
         }
-        preg_match_all('/'.self::GRAMMAR.'(?<![\w.])'.$run.'/', $code, $calls);
+        $mentioned = preg_match_all('/(?<![\w.])'.$callable.'\.run\b/', $code);
+        $read = preg_match_all('/'.self::GRAMMAR.'(?<![\w.])'.$run.'/', $code, $calls);
 
-        return $calls['arguments'];
+        return $read === false || $read !== $mentioned ? null : $calls['arguments'];
     }
 
-    /** @return array<int|string, string> positional arguments by index, keyword ones by name, an unpacked one under `*` */
-    private static function arguments(string $call): array
+    /**
+     * @return array<int|string, string>|null positional arguments by index, keyword ones by name, an unpacked one under `*`;
+     *                                        null when they cannot be read
+     */
+    private static function arguments(string $call): ?array
     {
-        preg_match_all(
+        $read = preg_match_all(
             '/'.self::GRAMMAR.'(?:[^,()\[\]{}\'"]++|(?&string)|(?&group))++/',
             substr($call, 1, -1),
             $matches
         );
+        if ($read === false) {
+            return null;
+        }
         $arguments = [];
         foreach (array_filter(array_map(trim(...), $matches[0]), static fn (string $part): bool => $part !== '') as $part) {
+            $isKeyword = preg_match('/^(\w+)\s*=(?!=)\s*(.+)$/s', $part, $keyword);
+            if ($isKeyword === false) {
+                return null;
+            }
             if ($part[0] === '*') {
                 $arguments['*'] = $part;
-            } elseif (preg_match('/^(\w+)\s*=(?!=)\s*(.+)$/s', $part, $keyword) === 1) {
+            } elseif ($isKeyword === 1) {
                 $arguments[$keyword[1]] = $keyword[2];
             } else {
                 $arguments[] = $part;

@@ -202,4 +202,34 @@ class FlaskStartCommandTest extends TestCase
 
         $this->assertSame('.venv/bin/python app.py', $command);
     }
+
+    /** @return array<string, array{string}> */
+    public static function unreadableRuns(): array
+    {
+        $deep = str_repeat('(', 200000).'8000'.str_repeat(')', 200000);
+        $run = "app.run(port={$deep}, host='".TestNetwork::ANY."')\n";
+
+        return [
+            'in a main block' => ["if __name__ == '__main__':\n    ".$run],
+            'with no main block' => [$run],
+            'never closed' => ["app.run(host='".TestNetwork::ANY."'\n"],
+        ];
+    }
+
+    /** A call the matcher gives up on says nothing about its host, so the script is run as it is. */
+    #[DataProvider('unreadableRuns')]
+    public function test_a_run_that_cannot_be_read_is_left_alone(string $run): void
+    {
+        $command = $this->start('app.py', "from flask import Flask\napp = Flask(__name__)\n\n".$run);
+
+        $this->assertSame('.venv/bin/python app.py', $command);
+    }
+
+    public function test_a_large_script_is_still_judged_by_its_run(): void
+    {
+        $command = $this->start('app.py', "from flask import Flask\napp = Flask(__name__)\n"
+            .str_repeat("ROW = ('a', [1, 2, {'b': 3}])\n", 50000)."app.run(host='".TestNetwork::ANY."')\n");
+
+        $this->assertSame('.venv/bin/python app.py', $command);
+    }
 }
