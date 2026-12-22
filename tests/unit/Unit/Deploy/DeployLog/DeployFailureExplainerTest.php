@@ -5547,4 +5547,17 @@ OUT;
 
         $this->assertStringContainsString('Debian 10 (buster)', DeployFailureExplainer::match($output)['message'] ?? '');
     }
+
+    /** A frontend's `.env.production` is often committed and then excluded by `.dockerignore`, which has to be said. */
+    public function test_a_missing_environment_file_a_repository_may_hold_names_dockerignore(): void
+    {
+        $match = DeployFailureExplainer::match('failed to solve: failed to compute cache key: failed to calculate checksum of ref '
+            .'u8coats6oieh60tzgrj611y0r::5g54hfnverr439j1loddkidss: "/.env.production": not found');
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('.dockerignore excludes it', $match['message']);
+        $this->assertStringContainsString('build without it', $match['message']);
+        $this->assertStringNotContainsString('which is not in the repository', $match['message']);
+        $this->assertStringNotContainsString('has to stay out', $match['message']);
+    }
 }

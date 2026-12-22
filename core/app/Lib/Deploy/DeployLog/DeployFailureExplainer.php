@@ -3599,14 +3599,27 @@ class DeployFailureExplainer
         }
 
         if (self::isEnvironmentFile($path)) {
-            return $sentence.'It is an environment file, which holds the settings, and often the secrets, of one '
-                .'machine, so the project keeps it out of the repository and a clean checkout never has it. It has to '
-                .'stay out of the repository: the Dockerfile has to build without it, and the app takes those values as '
-                .'its environment variables (as build arguments where the build itself reads them).';
+            return self::missingEnvironmentFile($path);
         }
 
         return $sentence.'It is produced by a step that has to run before the image is built (usually CI), so the '
             .'image cannot be built from a clean checkout. If the repository does have it, .dockerignore excludes it.';
+    }
+
+    /** Only a `.local` file is never committed: another, such as the `.env.production` of a frontend build, may be and be ignored. */
+    private static function missingEnvironmentFile(string $path): string
+    {
+        $holds = 'It is an environment file, which holds the settings, and often the secrets, of one machine, so ';
+        $without = 'the Dockerfile has to build without it, and the app takes those values as its environment variables (as '
+            .'build arguments where the build itself reads them).';
+        if (str_ends_with(strtolower($path), '.local')) {
+            return "The repository's Dockerfile copies `{$path}`, which is not in the repository. {$holds}the project keeps it "
+                ."out of the repository and a clean checkout never has it. It has to stay out of the repository: {$without}";
+        }
+
+        return "The repository's Dockerfile copies `{$path}`, which the build did not find. If the repository does have it, "
+            .".dockerignore excludes it, and the build finds it once .dockerignore lets it through. {$holds}a project usually "
+            ."keeps it out of the repository. When it does, {$without}";
     }
 
     /**
