@@ -204,4 +204,75 @@ class ChainlitStartCommandTest extends TestCase
 
         $this->assertSame($this->chainlit('chat.py'), $this->start("chainlit\n"));
     }
+
+    /** @return array<string, array{string}> */
+    public static function frameworkEntryPoints(): array
+    {
+        return [
+            'Gradio' => ["import gradio as gr\n\ndemo = gr.Blocks()\n\nif __name__ == '__main__':\n    demo.launch(server_name='".TestNetwork::ANY."', server_port=8000)\n"],
+            'Gradio among other imports' => ["import os, gradio as gr\n\ngr.Blocks().launch()\n"],
+            'NiceGUI' => ["from nicegui import ui\n\nui.label('x')\nui.run(host='".TestNetwork::ANY."', port=8000)\n"],
+            'Dash' => ["import dash\n\nweb = dash.Dash(__name__)\nweb.run_server(host='".TestNetwork::ANY."', port=8000)\n"],
+            'tornado' => ["import tornado.web\n\ntornado.web.Application([]).listen(8000)\n"],
+            'aiohttp server' => ["from aiohttp import ClientSession, web\n\nweb.Application()\n"],
+            'a server started as a command' => ["import subprocess\n\nsubprocess.run(['uvicorn', 'backend.web:api', '--port', '8000'])\n"],
+        ];
+    }
+
+    #[DataProvider('frameworkEntryPoints')]
+    public function test_a_web_framework_entry_point_beside_a_chainlit_script_keeps_its_own_start(string $app): void
+    {
+        $this->write('app.py', $app);
+        $this->write('chat.py', "import chainlit as cl\n");
+
+        $this->assertSame('.venv/bin/python app.py', $this->start("gradio\nnicegui\ndash\ntornado\nchainlit\n"));
+    }
+
+    /** @return array<string, array{string, string, string}> */
+    public static function importedServers(): array
+    {
+        $server = "import gradio as gr\n\ndef start():\n    gr.Blocks().launch()\n";
+
+        return [
+            'a module below the root' => ["from src.api import start\n\nstart()\n", 'src/api.py', $server],
+            'a package' => ["import web\n\nweb.start()\n", 'web/__init__.py', $server],
+            'a module named in parentheses' => ["from web import (\n    config,  # settings\n    server,\n)\n\nserver.start()\n", 'web/server.py', $server],
+            'a module under src' => ["from api import start\n\nstart()\n", 'src/api.py', $server],
+        ];
+    }
+
+    #[DataProvider('importedServers')]
+    public function test_an_entry_point_importing_the_module_that_serves_keeps_its_own_start(string $main, string $file, string $module): void
+    {
+        $this->write('main.py', $main);
+        $this->write('chat.py', "import chainlit as cl\n");
+        mkdir($this->dir.'/'.dirname($file));
+        $this->write($file, $module);
+
+        $this->assertSame('.venv/bin/python main.py', $this->start("gradio\nchainlit\n"));
+    }
+
+    public function test_the_modules_an_entry_point_imports_are_followed_through_relative_imports(): void
+    {
+        $this->write('main.py', "from web.cli import main\n\nmain()\n");
+        $this->write('chat.py', "import chainlit as cl\n");
+        mkdir($this->dir.'/web');
+        $this->write('web/cli.py', "from . import server\n\ndef main():\n    server.start()\n");
+        $this->write('web/server.py', "from nicegui import ui\n\ndef start():\n    ui.run()\n");
+
+        $this->assertSame('.venv/bin/python main.py', $this->start("nicegui\nchainlit\n"));
+    }
+
+    /** A command-line entry point sharing its modules with the chat, as deep-research-agent's does. */
+    public function test_a_command_line_entry_point_and_its_modules_leave_the_chainlit_script_to_chainlit(): void
+    {
+        $this->write('main.py', "import asyncio\nimport aiohttp\nfrom src.graph import run\nfrom src import settings\n\n"
+            ."if __name__ == '__main__':\n    asyncio.run(run(input('Topic: ')))\n");
+        $this->write('chat.py', "import chainlit as cl\nfrom src.graph import run\n");
+        mkdir($this->dir.'/src');
+        $this->write('src/graph.py', "from .settings import KEY\nfrom .graph import run as again\n\nasync def run(topic):\n    return topic\n");
+        $this->write('src/settings.py', "KEY = 1\n");
+
+        $this->assertSame($this->chainlit('chat.py'), $this->start("chainlit\naiohttp\n"));
+    }
 }
