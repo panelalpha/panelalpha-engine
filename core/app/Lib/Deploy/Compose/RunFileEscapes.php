@@ -32,7 +32,7 @@ final class RunFileEscapes
             if (! is_array($service)) {
                 continue;
             }
-            foreach (ServiceHardener::escapesIn(self::withoutEngineBinds($service, $composerCache), $env, $accountUser, $projectDir) as $escape) {
+            foreach (ServiceHardener::escapesIn(self::withoutEngineBinds($service, $composerCache, $projectDir), $env, $accountUser, $projectDir) as $escape) {
                 $escapes[] = "{$name}: {$escape}";
             }
         }
@@ -66,27 +66,27 @@ final class RunFileEscapes
      * @param  array<string, mixed>  $service
      * @return array<string, mixed>
      */
-    private static function withoutEngineBinds(array $service, string $composerCache): array
+    private static function withoutEngineBinds(array $service, string $composerCache, string $projectDir): array
     {
         if (! is_array($service['volumes'] ?? null)) {
             return $service;
         }
         $service['volumes'] = array_values(array_filter(
             $service['volumes'],
-            static fn (mixed $volume): bool => ! self::isEngineBind($volume, $composerCache)
+            static fn (mixed $volume): bool => ! self::isEngineBind($volume, $composerCache, $projectDir)
         ));
 
         return $service;
     }
 
-    private static function isEngineBind(mixed $volume, string $composerCache): bool
+    private static function isEngineBind(mixed $volume, string $composerCache, string $projectDir): bool
     {
         [$source, $target] = self::sourceAndTarget($volume);
         if ($source === null || $target === null) {
             return false;
         }
         if ($source === $composerCache && $target === PhpBaseImage::COMPOSER_CACHE_DIR) {
-            return true;
+            return ! LinkedSource::escapes($source, $projectDir);
         }
         $file = basename($source);
 

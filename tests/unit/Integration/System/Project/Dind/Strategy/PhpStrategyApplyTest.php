@@ -94,6 +94,26 @@ class PhpStrategyApplyTest extends TestCase
         $this->assertMatchesGolden('php-symfony-installed');
     }
 
+    /** The check before a start refuses the bind, so a deploy that wrote it would never start again. */
+    public function test_a_composer_cache_that_is_a_link_out_of_the_project_is_not_mounted(): void
+    {
+        $root = $this->dir;
+        foreach (['../.panelalpha/cache' => true, '/var/run' => false] as $target => $mounted) {
+            $this->dir = $root.'/'.($mounted ? 'kept' : 'dropped').'/project';
+            $this->putFile('composer.json', '{"require":{"php":"^8.3"}}');
+            $this->putFile('index.php', "<?php echo 1;\n");
+            mkdir(dirname($this->dir).'/.cache');
+            symlink($target, dirname($this->dir).'/.cache/composer');
+            $account = basename(dirname($this->dir));
+
+            $this->apply(['UID' => 1001, 'GID' => 1001, 'home_dir' => '/home/'.$account], false, DetectProjectStrategy::detect($this->dir), ['tag' => 'panelalpha/php:8.3-test', 'baked' => []]);
+
+            $bind = '/home/'.$account.'/.cache/composer:/var/cache/pa-composer';
+            $this->assertSame($mounted, str_contains($this->snapshot(), $bind), $target);
+        }
+        $this->dir = $root;
+    }
+
     /** The env stage runs after the strategy: the nested `.env` copies are written before the frontend compiles. */
     public function test_nested_env_copies_are_written_between_composer_and_the_frontend_build(): void
     {

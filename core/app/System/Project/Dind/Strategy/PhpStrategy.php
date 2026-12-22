@@ -6,6 +6,7 @@ use App\Lib\Deploy\CacheManager\PhpBaseImage;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Compose\FrameworkService;
+use App\Lib\Deploy\Compose\LinkedSource;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
@@ -382,6 +383,9 @@ class PhpStrategy
             $system = $this->dind->system();
             $system->exec(Privileged::scripts()->makeHomeEntry(dirname($dir), '0755', $uid.':'.$gid), [], 30);
             $system->exec(Privileged::accountFiles($uid, $gid)->makeDirectories($dir), [], 30);
+            if (LinkedSource::escapes($dir, $this->dind->userAppDirPath())) {
+                throw new \RuntimeException("{$dir} is a link that leads outside the project");
+            }
 
             return $dir;
         } catch (\Exception $e) {

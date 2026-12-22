@@ -16,7 +16,10 @@ final class LinkedSource
 
     private const PANELALPHA_DIR = '.panelalpha';
 
-    /** Whether a path in the account's ~/.panelalpha, which core may not search, is a link (null: root could not tell). */
+    /** Entries of the home the account may keep closed to core and the engine binds: root looks in them instead. */
+    private const SEARCHED_AS_ROOT = [self::PANELALPHA_DIR, '.cache'];
+
+    /** Whether a path in the account's ~/.panelalpha or ~/.cache, which core may not search, is a link (null: root could not tell). */
     private static ?\Closure $isLinkAsRoot = null;
 
     /**
@@ -54,7 +57,7 @@ final class LinkedSource
         };
     }
 
-    /** Test seam for the root check of a link in ~/.panelalpha (true, false, or null when root could not tell), null restores it. */
+    /** Test seam for the root check of a link (true, false, or null when root could not tell), null restores it. */
     public static function checkLinksAsRootWith(?\Closure $isLink): void
     {
         self::$isLinkAsRoot = $isLink;
@@ -169,7 +172,7 @@ final class LinkedSource
         if (! is_link($path)) {
             if (@lstat($path) === false) {
                 if (! is_executable($parent)) {
-                    return self::inPanelalphaCoreCannotSearch($walk, $path);
+                    return self::whereCoreCannotSearch($walk, $path);
                 }
                 $walk['missing'] = 1;
             }
@@ -183,15 +186,16 @@ final class LinkedSource
     }
 
     /**
-     * ~/.panelalpha is the account's 0700, so core cannot see a link the account made in it: root says whether
-     * $path is one, and a link or no answer is refused (the engine makes none there). Anywhere else, an unsearchable directory is.
+     * ~/.panelalpha is the account's 0700, and ~/.cache may be, so core cannot see a link the account made in it: root
+     * says whether $path is one, and a link or no answer is refused (the engine makes none there). Anywhere else, an
+     * unsearchable directory is.
      *
      * @param  array{segments: list<string>, pending: list<string>, missing: int, followed: int}  $walk
      * @return array{segments: list<string>, pending: list<string>, missing: int, followed: int}|null
      */
-    private static function inPanelalphaCoreCannotSearch(array $walk, string $path): ?array
+    private static function whereCoreCannotSearch(array $walk, string $path): ?array
     {
-        if (($walk['segments'][0] ?? null) !== self::PANELALPHA_DIR) {
+        if (! in_array($walk['segments'][0] ?? null, self::SEARCHED_AS_ROOT, true)) {
             return null;
         }
         $isLink = self::$isLinkAsRoot ?? self::isLinkAsRoot(...);

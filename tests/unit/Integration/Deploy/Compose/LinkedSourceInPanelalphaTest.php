@@ -3,6 +3,7 @@
 namespace Tests\Integration\Deploy\Compose;
 
 use App\Lib\Deploy\Compose\LinkedSource;
+use App\Lib\Deploy\Compose\RunFileEscapes;
 use App\Lib\Deploy\Compose\ServiceHardener;
 use PHPUnit\Framework\TestCase;
 
@@ -105,6 +106,37 @@ class LinkedSourceInPanelalphaTest extends TestCase
         ], accountUser: 'acct', projectDir: $this->home . '/project');
 
         $this->assertSame(['./data:/data'], $service['volumes']);
+    }
+
+    public function test_the_engines_own_cache_bind_is_refused_once_the_cache_is_a_link(): void
+    {
+        $compose = ['services' => ['app' => ['volumes' => ['/home/acct/.cache/composer:/var/cache/pa-composer']]]];
+        $escapes = fn (): array => RunFileEscapes::in($compose, [], 'acct', $this->home . '/project', '/home/acct/.cache/composer');
+        $this->assertSame([], $escapes(), 'not made yet');
+
+        mkdir($this->home . '/.cache/composer', 0755, true);
+        $this->assertSame([], $escapes());
+
+        rmdir($this->home . '/.cache/composer');
+        symlink('/var/run', $this->home . '/.cache/composer');
+        $this->assertSame(['app: volume /home/acct/.cache/composer:/var/cache/pa-composer'], $escapes());
+    }
+
+    public function test_a_cache_the_account_closed_to_core_is_asked_of_root(): void
+    {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('root searches every directory');
+        }
+        mkdir($this->home . '/.cache/composer', 0755, true);
+        chmod($this->home . '/.cache', 0000);
+        $answers = [];
+        foreach ([false, true, null] as $isLink) {
+            LinkedSource::checkLinksAsRootWith(static fn (string $path): ?bool => $isLink);
+            $answers[] = LinkedSource::escapes('/home/acct/.cache/composer', $this->home . '/project');
+        }
+        chmod($this->home . '/.cache', 0755);
+
+        $this->assertSame([false, true, true], $answers);
     }
 
     private function hidePanelalphaFromCore(): void
