@@ -81,6 +81,46 @@ class OverrideFinalEnvironmentTest extends TestCase
         );
     }
 
+    public function test_a_line_only_compose_reads_as_a_variable_is_checked(): void
+    {
+        $dind = $this->dind();
+        file_put_contents($dind->userAppComposeFilePath(), "services:\n  app:\n    image: project-app\n    volumes:\n      - \${ESCAPE_DIR:-./safe}:/srv/escape\n");
+        foreach (['.env', EngineArtifacts::ENV_OVERRIDES, EngineArtifacts::ENV_COMPOSE] as $name) {
+            file_put_contents($this->projectDir.'/'.$name, "ESCAPE_DIR: /run\n");
+            $this->assertCount(1, $dind->environment()->refusedInComposeFiles(), $name);
+            unlink($this->projectDir.'/'.$name);
+        }
+    }
+
+    public function test_a_variable_set_to_nothing_is_told_from_one_not_set(): void
+    {
+        $dind = $this->dind();
+        file_put_contents($dind->userAppComposeFilePath(), "services:\n  app:\n    image: project-app\n    volumes:\n      - ./safe\${UP+/../../docker}:/srv\n");
+        $this->assertSame([], $dind->environment()->refusedInComposeFiles());
+
+        file_put_contents($this->projectDir.'/'.EngineArtifacts::ENV_OVERRIDES, "UP=\n");
+
+        $this->assertCount(1, $dind->environment()->refusedInComposeFiles());
+    }
+
+    public function test_a_variable_the_file_compose_reads_in_place_of_dotenv_lacks_is_unset(): void
+    {
+        $dind = $this->dind();
+        file_put_contents($dind->userAppComposeFilePath(), "services:\n  app:\n    image: project-app\n    volumes:\n      - \${DATA_DIR:-/run}:/srv\n      - ./\${USER}:/u\n      - ./x\${PWD}:/p\n");
+        file_put_contents($this->projectDir.'/.env', "DATA_DIR=./data\n");
+        $this->assertSame([], $dind->environment()->refusedInComposeFiles());
+
+        file_put_contents($this->projectDir.'/'.EngineArtifacts::ENV_COMPOSE, "DATA_DIR=./data\n");
+        $this->assertSame([], $dind->environment()->refusedInComposeFiles());
+
+        file_put_contents($this->projectDir.'/'.EngineArtifacts::ENV_COMPOSE, "# nothing\n");
+        $this->assertCount(1, $dind->environment()->refusedInComposeFiles());
+        $this->assertSame([['./data']], array_values(array_intersect_key($dind->environment()->forInterpolation(), ['DATA_DIR' => 0])));
+
+        file_put_contents($this->projectDir.'/'.EngineArtifacts::ENV_OVERRIDES, "DATA_DIR=./data\n");
+        $this->assertSame([], $dind->environment()->refusedInComposeFiles());
+    }
+
     public function test_a_run_file_rewritten_with_a_host_mount_is_not_started(): void
     {
         $dind = $this->dind();

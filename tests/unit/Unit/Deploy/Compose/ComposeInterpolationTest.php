@@ -97,5 +97,17 @@ class ComposeInterpolationTest extends TestCase
             ['A' => ['./env', '/etc'], 'B' => [null, '/var/run']],
             ComposeInterpolation::withValues(['A' => ['./env']], ['A' => '/etc', 'B' => '/var/run', 'C' => ''])
         );
+        $this->assertSame(
+            ['A' => ['./env'], 'C' => [null, '']],
+            ComposeInterpolation::withFileValues(['A' => ['./env']], ['A' => './env', 'C' => ''])
+        );
+    }
+
+    public function test_a_variable_the_files_compose_reads_do_not_set_may_be_unset(): void
+    {
+        $this->assertSame(
+            ['A' => ['a'], 'B' => ['b', null], 'C' => [null]],
+            ComposeInterpolation::withUnsetOutside(['A' => ['a'], 'B' => ['b'], 'C' => [null]], ['A' => 'a'])
+        );
     }
 }

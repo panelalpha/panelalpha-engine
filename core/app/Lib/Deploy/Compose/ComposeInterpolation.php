@@ -2,8 +2,6 @@
 
 namespace App\Lib\Deploy\Compose;
 
-use App\Lib\Deploy\EnvFile;
-
 /**
  * Every value a compose string can take once Compose interpolates it, taking each variable with every
  * value the project may give it, so the hardener can refuse a mount source if any result is forbidden.
@@ -44,7 +42,7 @@ final class ComposeInterpolation
     public static function environment(?string $dotEnv, ?string $example, array $accountVars): array
     {
         $env = [];
-        foreach (self::withoutProcessVariables(EnvFile::variables($dotEnv ?? $example ?? '')) as $key => $value) {
+        foreach (self::withoutProcessVariables(ComposeDotEnv::variables($dotEnv ?? $example ?? '')) as $key => $value) {
             $env[$key] = $dotEnv === null ? [$value, null] : [$value];
         }
 
@@ -60,14 +58,49 @@ final class ComposeInterpolation
      */
     public static function withValues(array $env, array $values): array
     {
+        return self::withFileValues($env, array_filter($values, static fn (string $value): bool => $value !== ''));
+    }
+
+    /**
+     * {@see withValues()} for what an env file Compose reads holds now. There an empty value counts: it is set, which
+     * `${X+word}` and `${X-word}` tell from unset, while the engine writes none of its own.
+     *
+     * @param  array<string, list<?string>>  $env
+     * @param  array<string, string>  $values
+     * @return array<string, list<?string>>
+     */
+    public static function withFileValues(array $env, array $values): array
+    {
         foreach (self::withoutProcessVariables($values) as $key => $value) {
-            $states = $env[$key] ?? [null];
-            if (is_string($key) && (string) $value !== '' && ! in_array((string) $value, $states, true)) {
-                $env[$key] = [...$states, (string) $value];
-            }
+            $env[$key] = self::withState($env[$key] ?? [null], (string) $value);
         }
 
         return $env;
+    }
+
+    /**
+     * $env with each variable $known lacks also unset: Compose reads other files than the `.env` that sets it.
+     *
+     * @param  array<string, list<?string>>  $env
+     * @param  array<string, mixed>  $known
+     * @return array<string, list<?string>>
+     */
+    public static function withUnsetOutside(array $env, array $known): array
+    {
+        foreach (array_diff_key($env, $known) as $key => $states) {
+            $env[$key] = self::withState($states, null);
+        }
+
+        return $env;
+    }
+
+    /**
+     * @param  list<?string>  $states
+     * @return list<?string>
+     */
+    private static function withState(array $states, ?string $state): array
+    {
+        return in_array($state, $states, true) ? $states : [...$states, $state];
     }
 
     /**

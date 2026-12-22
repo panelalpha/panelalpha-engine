@@ -3,6 +3,7 @@
 namespace App\System\Project\Dind;
 
 use App\Lib\Deploy\Checkout\EngineArtifacts;
+use App\Lib\Deploy\Compose\ComposeDotEnv;
 use App\Lib\Deploy\Compose\ComposeEnvironment;
 use App\Lib\Deploy\Compose\ComposeInterpolation;
 use App\Lib\Deploy\Compose\ComposePlaceholders;
@@ -808,7 +809,7 @@ class ProjectEnvironment
         $env = ComposeInterpolation::withValues($env, $this->appConfigValues());
         $env = ComposeInterpolation::withValues($env, $this->nestedComposeEnvValues($projectDir, $composePath));
         foreach ([EngineArtifacts::ENV_COMPOSE, EngineArtifacts::ENV_OVERRIDES] as $engineEnvFile) {
-            $env = ComposeInterpolation::withValues($env, EnvFile::variables($tree->readIn($projectDir, $engineEnvFile) ?? ''));
+            $env = ComposeInterpolation::withFileValues($env, ComposeDotEnv::variables($tree->readIn($projectDir, $engineEnvFile) ?? ''));
         }
         $client = Privileged::accountCompose($this->dind->username())->clientEnvironment($this->dind->homeDirPath(), ['PWD' => $projectDir]);
 
@@ -857,6 +858,7 @@ class ProjectEnvironment
      */
     private function refusedWith(array $env, string $projectDir, array $files): array
     {
+        $env = $this->asComposeReadsNow($env, $projectDir);
         $model = $this->dind->userModel();
         $composerCache = PhpHostBuild::accountCacheDirFor($model->getHomeDir());
         $refused = [];
@@ -869,6 +871,27 @@ class ProjectEnvironment
         }
 
         return array_values(array_unique($refused));
+    }
+
+    /**
+     * $env with what Compose does not find: once {@see EngineArtifacts::ENV_COMPOSE} is there it reads that in place of
+     * `.env`. Only for a check before a start, as a deploy writes that file again after it checks.
+     *
+     * @param  array<string, list<?string>>  $env
+     * @return array<string, list<?string>>
+     */
+    private function asComposeReadsNow(array $env, string $projectDir): array
+    {
+        $files = (new Paths($this->dind))->envFiles($projectDir);
+        if (! in_array(EngineArtifacts::ENV_COMPOSE, array_map(basename(...), $files), true)) {
+            return $env;
+        }
+        $read = array_flip(self::KNOWN_CLIENT_VARIABLES);
+        foreach ($files as $file) {
+            $read += ComposeDotEnv::variables($this->dind->projectTree()->read($file) ?? '');
+        }
+
+        return ComposeInterpolation::withUnsetOutside($env, $read);
     }
 
     /**
