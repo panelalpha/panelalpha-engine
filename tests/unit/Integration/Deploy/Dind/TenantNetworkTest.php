@@ -194,7 +194,7 @@ class TenantNetworkTest extends TestCase
 
         $this->assertStringContainsString('php artisan project:network:move --all || true', $installer);
         $this->assertLessThan(
-            strpos($installer, 'project:network:move --all'),
+            strrpos($installer, 'move_projects_off_core_network'),
             strpos($installer, 'php artisan migrate --force')
         );
         $this->assertStringContainsString('project:network:move --all', $this->repo('scripts/bootstrap-from-source.sh'));

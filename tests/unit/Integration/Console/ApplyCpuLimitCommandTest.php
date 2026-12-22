@@ -91,7 +91,7 @@ class ApplyCpuLimitCommandTest extends TestCase
 
         $this->assertStringContainsString('php artisan project:cpu-limit:apply --all || true', $installer);
         $this->assertLessThan(
-            strpos($installer, 'project:cpu-limit:apply --all'),
+            strrpos($installer, 'refresh_project_configuration'),
             strpos($installer, 'php artisan migrate --force')
         );
         $this->assertStringContainsString('project:cpu-limit:apply --all || warn', $this->repo('scripts/bootstrap-from-source.sh'));
