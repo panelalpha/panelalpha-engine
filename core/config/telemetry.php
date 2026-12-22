@@ -127,7 +127,7 @@ return [
     | (the account may be rolled back seconds later) and is uploaded only if
     | the ingest server explicitly asks for that report's source.
     |
-    | See docs/08-telemetry/what-is-collected.md for how to switch this on for one investigation
+    | See docs/02-getting-started/what-is-collected.md for how to switch this on for one investigation
     | and back off again.
     |
     */
