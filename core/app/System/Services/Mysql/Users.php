@@ -49,7 +49,8 @@ class Users
 
     /**
      * Whether sites-db can give $name a sign-in of its own for a load: it exists, is not locked, and signs in first with
-     * mysql_native_password. A suspended project's accounts are locked.
+     * mysql_native_password. A suspended project's accounts are locked: MariaDB stores that as a JSON true, which
+     * JSON_VALUE reads as 1.
      */
     public function canLoadAs(string $name): bool
     {
@@ -58,7 +59,7 @@ class Users
             .'FROM mysql.global_priv WHERE User = ? AND Host = ?';
         $row = $conn->selectOne($query, [$name, $this->host]);
 
-        return is_object($row) && ($row->plugin ?? null) === 'mysql_native_password' && ($row->locked ?? null) !== 'true';
+        return is_object($row) && ($row->plugin ?? null) === 'mysql_native_password' && ! in_array((string) ($row->locked ?? ''), ['1', 'true'], true);
     }
 
     /**
