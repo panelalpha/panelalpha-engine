@@ -8,6 +8,7 @@ use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Project\AccountNetworkFile;
 use App\System\Project\Dind as DindProject;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
@@ -64,6 +65,19 @@ final class TenantNetworkMove
     public function beforeStart(): bool
     {
         return $this->composeFile()->pointAtTenantNetworkBeforeStart();
+    }
+
+    /**
+     * A start that failed leaves the whole move to the next one. The start's own error is the one to report, so a
+     * failure here is only logged.
+     */
+    public function startFailed(): void
+    {
+        try {
+            $this->composeFile()->pointBackAfterFailedStart();
+        } catch (\Throwable $e) {
+            Log::warning("The network move of {$this->dind->username()} was not put back after a failed start: {$e->getMessage()}");
+        }
     }
 
     /**

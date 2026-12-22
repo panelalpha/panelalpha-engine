@@ -41,6 +41,19 @@ final class AccountNetworkFile
         return $this->hostHasTenantNetwork() && $this->rename($compose);
     }
 
+    /**
+     * After a start that failed: the file names pash-default-network again, so the next start sees the move is still to
+     * be done, the application's database address included.
+     */
+    public function pointBackAfterFailedStart(): void
+    {
+        $compose = $this->contents();
+        if ($compose === null) {
+            return;
+        }
+        $this->system->filesystem()->filePutContents($this->path, TenantNetwork::composeOnLegacyNetwork($compose));
+    }
+
     private function rename(string $compose): bool
     {
         $moved = TenantNetwork::composeOnTenantNetwork($compose);

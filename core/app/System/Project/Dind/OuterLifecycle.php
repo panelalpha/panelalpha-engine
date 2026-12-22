@@ -24,7 +24,11 @@ final class OuterLifecycle
      */
     public function up(): void
     {
-        $moved = $this->prepareStart();
+        $this->startMovingNetwork($this->startMapped(...));
+    }
+
+    private function startMapped(bool $moved): void
+    {
         try {
             $this->composeUp($moved);
         } catch (\Exception $e) {
@@ -32,12 +36,10 @@ final class OuterLifecycle
                 throw $e;
             }
             (new AccountMapping($this->project))->afterRefusedStart()->recreate();
-            $this->finishTenantNetworkMove($moved);
 
             return;
         }
         (new AccountMapping($this->project))->ensureMapped();
-        $this->finishTenantNetworkMove($moved);
     }
 
     private static function isSysboxStartRefusal(\Exception $e): bool
@@ -48,8 +50,26 @@ final class OuterLifecycle
     /** A new account container in place of the old one; {@see AccountMapping}. */
     public function recreate(): void
     {
+        $this->startMovingNetwork(fn () => $this->composeUp(forceRecreate: true));
+    }
+
+    /**
+     * $start with the network move around it: an account the start puts on pash-tenants has the rest of its move done
+     * once it is up, and keeps the whole move for its next start when this one fails.
+     *
+     * @param  callable(bool): void  $start  told whether the account's compose file changed networks
+     */
+    private function startMovingNetwork(callable $start): void
+    {
         $moved = $this->prepareStart();
-        $this->composeUp(forceRecreate: true);
+        try {
+            $start($moved);
+        } catch (\Throwable $e) {
+            if ($moved) {
+                $this->tenantNetworkMove()->startFailed();
+            }
+            throw $e;
+        }
         $this->finishTenantNetworkMove($moved);
     }
 

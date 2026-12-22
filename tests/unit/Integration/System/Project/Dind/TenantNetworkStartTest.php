@@ -10,6 +10,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\OuterLifecycle;
 use App\System\Project\Dind\ShellOperations;
 use Illuminate\Support\Facades\Log;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
@@ -44,6 +45,9 @@ class TenantNetworkStartTest extends TestCase
     public bool $hostHasTenantNetwork = true;
 
     public int $appUpExit = 0;
+
+    /** Docker's error for the account's next `up`; it fails once. */
+    public ?string $upFails = null;
 
     public bool $appStoppedByRequest = false;
 
@@ -111,6 +115,48 @@ class TenantNetworkStartTest extends TestCase
         $this->assertSame([TenantNetwork::NAME], $this->networks);
     }
 
+    #[DataProvider('starts')]
+    public function test_a_failed_first_start_leaves_the_whole_move_to_the_next_one(string $start): void
+    {
+        $this->upFails = 'no space left on device';
+        $before = $this->files;
+        try {
+            (new OuterLifecycle($this->dind()))->{$start}();
+            $this->fail('The start should fail.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('no space left on device', $e->getMessage());
+        }
+        $this->assertSame($before, $this->files);
+
+        (new OuterLifecycle($this->dind()))->{$start}();
+
+        $this->assertSame([TenantNetwork::NAME], $this->networks);
+        $this->assertStringContainsString('palocal:' . TestNetwork::container(2), $this->files[self::RUN_FILE]);
+        $this->assertContains('app up', $this->events);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function starts(): iterable
+    {
+        yield 'a start' => ['up'];
+        yield 'a recreate' => ['recreate'];
+    }
+
+    public function test_a_moved_account_whose_start_fails_keeps_its_network(): void
+    {
+        $this->files[self::ACCOUNT_FILE] = TenantNetwork::composeOnTenantNetwork(self::ACCOUNT_COMPOSE);
+        $before = $this->files;
+        $this->upFails = 'no space left on device';
+
+        try {
+            (new OuterLifecycle($this->dind()))->up();
+            $this->fail('The start should fail.');
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertSame($before, $this->files);
+    }
+
     public function test_an_account_already_moved_starts_unchanged(): void
     {
         $this->files[self::ACCOUNT_FILE] = TenantNetwork::composeOnTenantNetwork(self::ACCOUNT_COMPOSE);
@@ -154,6 +200,11 @@ class TenantNetworkStartTest extends TestCase
                 if (LocalRoot::action($argv) === 'compose.up' && LocalRoot::values($argv)[0] === TenantNetworkStartTest::ACCOUNT_FILE) {
                     $forced = in_array('force-recreate', LocalRoot::values($argv), true);
                     $this->test->events[] = $forced ? 'up --force-recreate' : 'up';
+                    if ($this->test->upFails !== null) {
+                        $error = $this->test->upFails;
+                        $this->test->upFails = null;
+                        throw new \RuntimeException($error);
+                    }
                     $this->test->networks = [
                         str_contains($this->test->files[TenantNetworkStartTest::ACCOUNT_FILE], 'name: ' . TenantNetwork::NAME)
                             ? TenantNetwork::NAME

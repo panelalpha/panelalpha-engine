@@ -8,6 +8,7 @@ use App\System\Privileged;
 use App\System\Project\AccountNetworkFile;
 use App\System\Project\Dind\TenantNetworkMove as DindTenantNetworkMove;
 use App\System\Project\PhpHosting;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Moves a running PHP-hosting account to pash-tenants without a restart, as {@see DindTenantNetworkMove} does for DinD:
@@ -61,6 +62,19 @@ final class TenantNetworkMove
     public function beforeStart(): bool
     {
         return $this->composeFile()->pointAtTenantNetworkBeforeStart();
+    }
+
+    /**
+     * A start that failed leaves the whole move to the next one. The start's own error is the one to report, so a
+     * failure here is only logged.
+     */
+    public function startFailed(): void
+    {
+        try {
+            $this->composeFile()->pointBackAfterFailedStart();
+        } catch (\Throwable $e) {
+            Log::warning("The network move of {$this->project->username()} was not put back after a failed start: {$e->getMessage()}");
+        }
     }
 
     /** Once that account is up on pash-tenants, the proxy re-resolves it, as after {@see run()}. */

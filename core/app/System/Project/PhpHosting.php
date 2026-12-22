@@ -137,7 +137,14 @@ class PhpHosting implements Runtime
         $this->prepareTenantNetwork();
         $move = new TenantNetworkMove($this);
         $moved = $move->beforeStart();
-        $this->system()->exec(Privileged::compose($this->composeFilePath())->up($moved));
+        try {
+            $this->system()->exec(Privileged::compose($this->composeFilePath())->up($moved));
+        } catch (\Throwable $e) {
+            if ($moved) {
+                $move->startFailed();
+            }
+            throw $e;
+        }
         $this->prepareTenantNetwork();
         if ($moved) {
             $move->afterStart();

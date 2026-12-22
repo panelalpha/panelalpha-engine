@@ -77,11 +77,18 @@ final class TenantNetwork
      */
     public static function composeOnTenantNetwork(string $yaml): string
     {
-        return (string) preg_replace(
-            '/^(\s*name:\s*)'.preg_quote(self::LEGACY_NAME, '/').'\s*$/m',
-            '${1}'.self::NAME,
-            $yaml
-        );
+        return self::renamed($yaml, self::LEGACY_NAME, self::NAME);
+    }
+
+    /** {@see composeOnTenantNetwork()} undone, for an account that did not start on this network. */
+    public static function composeOnLegacyNetwork(string $yaml): string
+    {
+        return self::renamed($yaml, self::NAME, self::LEGACY_NAME);
+    }
+
+    private static function renamed(string $yaml, string $from, string $to): string
+    {
+        return (string) preg_replace('/^(\s*name:\s*)'.preg_quote($from, '/').'\s*$/m', '${1}'.$to, $yaml);
     }
 
     /**
