@@ -2527,6 +2527,29 @@ OUT;
         );
     }
 
+    #[DataProvider('registriesNeverReached')]
+    public function test_a_registry_that_was_never_reached_keeps_the_private_network_advice(string $error): void
+    {
+        $match = DeployFailureExplainer::match(
+            'failed to solve: registry.corp.example/base:1: failed to resolve source metadata for registry.corp.example/base:1: '
+            .'failed to do request: Head "https://registry.corp.example/v2/base/manifests/1": '.$error
+        );
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertStringContainsString('only exists on the project\'s own network or CI', $match['message'] ?? '');
+        $this->assertStringNotContainsString('mirror', $match['message'] ?? '');
+    }
+
+    /** @return array<string, array{string}> */
+    public static function registriesNeverReached(): array
+    {
+        return [
+            'private address' => ['dial tcp 10.1.2.3:443: i/o timeout'],
+            'firewalled public address' => ['dial tcp 203.0.113.9:443: i/o timeout'],
+            'deadline only' => ['context deadline exceeded'],
+        ];
+    }
+
     public function test_a_real_entrypoint_failure_after_buildkit_git_warning_is_still_named(): void
     {
         $output = self::BUILDKIT_GIT_WARNING . "\n"

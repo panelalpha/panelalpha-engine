@@ -59,7 +59,7 @@ OUT;
 
     /**
      * yaojingang/GEORank pins MinIO by digest. Docker Hub no longer has minio/minio, and the mirror answers 500 for a digest
-     * Docker Hub does not have (404 only for a missing tag), so "rate limit, deploy again later" sent the reader the wrong way.
+     * Docker Hub does not have (404 only for a missing tag), so the rate limit is named second, after the withdrawn image.
      */
     public function test_a_docker_hub_mirror_500_for_a_digest_names_a_withdrawn_image_not_only_a_rate_limit(): void
     {
@@ -81,8 +81,9 @@ OUT;
                 .'fetching it from Docker Hub directly failed as well. The mirror answers 500 not only for a fault of its own '
                 .'but also for an image pinned by digest that Docker Hub no longer has. If the image\'s repository page on '
                 .'Docker Hub is gone, the publisher has withdrawn it: no tag or digest of it can be pulled, deploying again '
-                .'will not help, and the service needs an equivalent image. If the page is still there, deploy again later; '
-                .'if it repeats, the server administrator should read `docker logs panelalpha-registry-proxy`.',
+                .'will not help, and the service needs an equivalent image. If the page is still there, Docker Hub most often '
+                .'refused on its rate limit for anonymous downloads: deploy again later; if it repeats, the server administrator '
+                .'can raise the limit by giving the mirror a Docker Hub login, and should read `docker logs panelalpha-registry-proxy`.',
             $match['message'] ?? null
         );
     }

@@ -776,13 +776,13 @@ class DeployFailureExplainer
     }
 
     /**
-     * A registry that was reached but did not answer in time, as a slow or throttled mirror does, not one that refused the
-     * connection or whose name did not resolve; a timed-out DNS lookup is the resolver's failure, not the registry's.
+     * A registry that was reached but did not answer in time, as a slow or throttled mirror does. A connection that was never
+     * made (`dial tcp`) or a bare expired deadline may as well be a private network's registry, so neither counts.
      */
     private static function registryTimedOut(string $line): bool
     {
-        return preg_match('/TLS handshake timeout|i\/o timeout|deadline exceeded/i', $line) === 1
-            && preg_match('/\blookup \S+/i', $line) !== 1;
+        return preg_match('/TLS handshake timeout|i\/o timeout/i', $line) === 1
+            && preg_match('/\bdial tcp\b|\blookup \S+/i', $line) !== 1;
     }
 
     /**
@@ -876,8 +876,9 @@ class DeployFailureExplainer
             .'fetching it from Docker Hub directly failed as well. The mirror answers 500 not only for a fault of its own '
             .'but also for an image pinned by digest that Docker Hub no longer has. If the image\'s repository page on '
             .'Docker Hub is gone, the publisher has withdrawn it: no tag or digest of it can be pulled, deploying again '
-            .'will not help, and the service needs an equivalent image. If the page is still there, deploy again later; '
-            ."if it repeats, the server administrator should read `docker logs {$mirror}`.";
+            .'will not help, and the service needs an equivalent image. If the page is still there, Docker Hub most often '
+            .'refused on its rate limit for anonymous downloads: deploy again later; if it repeats, the server administrator '
+            ."can raise the limit by giving the mirror a Docker Hub login, and should read `docker logs {$mirror}`.";
     }
 
     /**
