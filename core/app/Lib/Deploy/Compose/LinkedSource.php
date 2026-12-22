@@ -66,18 +66,18 @@ final class LinkedSource
         $projectDir = rtrim($projectDir, '/');
         $home = dirname($projectDir);
         $project = basename($projectDir);
-        $accountHome = '/home/'.basename($home);
+        $accountHomes = AccountHome::pathsFor($projectDir);
         if (! is_dir($home)) {
             return false;
         }
 
-        $start = self::walkStart(trim($source), $project, $accountHome);
+        $start = self::walkStart(trim($source), $project, $accountHomes);
         if (is_bool($start)) {
             return $start;
         }
 
         clearstatcache();
-        $walk = self::walk(['segments' => $start[0], 'pending' => $start[1], 'missing' => 0, 'followed' => 0], $home, $accountHome);
+        $walk = self::walk(['segments' => $start[0], 'pending' => $start[1], 'missing' => 0, 'followed' => 0], $home, $accountHomes);
         if ($walk === null) {
             return true;
         }
@@ -92,12 +92,13 @@ final class LinkedSource
     /**
      * Outside the home only an absolute source's text can be judged, but a `..` in it may climb back in.
      *
+     * @param  list<string>  $accountHomes
      * @return bool|array{0: list<string>, 1: list<string>} the verdict, or the walk's segments and pending parts
      */
-    private static function walkStart(string $source, string $project, string $accountHome): bool|array
+    private static function walkStart(string $source, string $project, array $accountHomes): bool|array
     {
         if (str_starts_with($source, '/')) {
-            $pending = self::inHome($source, $accountHome);
+            $pending = self::inHome($source, $accountHomes);
             if ($pending === null) {
                 return in_array('..', explode('/', $source), true);
             }
@@ -112,16 +113,17 @@ final class LinkedSource
      * `missing` counts the trailing segments that do not exist (yet); null once the walk escapes.
      *
      * @param  array{segments: list<string>, pending: list<string>, missing: int, followed: int}  $walk
+     * @param  list<string>  $accountHomes
      * @return array{segments: list<string>, pending: list<string>, missing: int, followed: int}|null
      */
-    private static function walk(array $walk, string $home, string $accountHome): ?array
+    private static function walk(array $walk, string $home, array $accountHomes): ?array
     {
         while ($walk['pending'] !== []) {
             $name = array_shift($walk['pending']);
             if ($name === '' || $name === '.') {
                 continue;
             }
-            $walk = $name === '..' ? self::stepBack($walk) : self::stepInto($walk, $name, $home, $accountHome);
+            $walk = $name === '..' ? self::stepBack($walk) : self::stepInto($walk, $name, $home, $accountHomes);
             if ($walk === null) {
                 return null;
             }
@@ -151,9 +153,10 @@ final class LinkedSource
      * An absent part is fine, as compose creates it; a directory we may not search could hide a link.
      *
      * @param  array{segments: list<string>, pending: list<string>, missing: int, followed: int}  $walk
+     * @param  list<string>  $accountHomes
      * @return array{segments: list<string>, pending: list<string>, missing: int, followed: int}|null
      */
-    private static function stepInto(array $walk, string $name, string $home, string $accountHome): ?array
+    private static function stepInto(array $walk, string $name, string $home, array $accountHomes): ?array
     {
         $parent = self::join($home, $walk['segments']);
         $walk['segments'][] = $name;
@@ -176,7 +179,7 @@ final class LinkedSource
 
         array_pop($walk['segments']);
 
-        return self::throughLink($walk, $path, $accountHome);
+        return self::throughLink($walk, $path, $accountHomes);
     }
 
     /**
@@ -208,16 +211,17 @@ final class LinkedSource
 
     /**
      * @param  array{segments: list<string>, pending: list<string>, missing: int, followed: int}  $walk
+     * @param  list<string>  $accountHomes
      * @return array{segments: list<string>, pending: list<string>, missing: int, followed: int}|null
      */
-    private static function throughLink(array $walk, string $path, string $accountHome): ?array
+    private static function throughLink(array $walk, string $path, array $accountHomes): ?array
     {
         $target = @readlink($path);
         if ($target === false || ++$walk['followed'] > self::MAX_LINKS) {
             return null;
         }
         if (str_starts_with($target, '/')) {
-            $next = self::inHome($target, $accountHome);
+            $next = self::inHome($target, $accountHomes);
             if ($next === null) {
                 return null;
             }
@@ -231,20 +235,26 @@ final class LinkedSource
     }
 
     /**
-     * The parts of absolute $path below $home, `..` kept for the walk, or null when it does not start there.
-     * Not normalised first: `link/..` is the parent of the link's target.
+     * The parts of absolute $path below the first of $homes it starts in, `..` kept for the walk, or null when it
+     * starts in none. Not normalised first: `link/..` is the parent of the link's target.
      *
+     * @param  list<string>  $homes
      * @return list<string>|null
      */
-    private static function inHome(string $path, string $home): ?array
+    private static function inHome(string $path, array $homes): ?array
     {
         $parts = array_values(array_filter(
             explode('/', $path),
             static fn (string $part): bool => $part !== '' && $part !== '.'
         ));
-        $prefix = array_values(array_filter(explode('/', $home), static fn (string $part): bool => $part !== ''));
+        foreach ($homes as $home) {
+            $prefix = explode('/', trim($home, '/'));
+            if (array_slice($parts, 0, count($prefix)) === $prefix) {
+                return array_slice($parts, count($prefix));
+            }
+        }
 
-        return array_slice($parts, 0, count($prefix)) === $prefix ? array_slice($parts, count($prefix)) : null;
+        return null;
     }
 
     /** @param list<string> $segments */

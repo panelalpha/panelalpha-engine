@@ -175,34 +175,40 @@ final class MountSourcePolicy
         if ($source === '/') {
             return true;
         }
-        if (self::isOwnPanelalpha($source, $accountUser)) {
+        if (self::isOwnPanelalpha($source, $accountUser, $projectDir)) {
             return false;
         }
         if ($projectDir === null || ! str_starts_with($projectDir, '/')) {
             return true;
         }
-        $checkout = self::checkoutInAccount($projectDir);
+        $checkout = basename(rtrim($projectDir, '/'));
 
-        return $source !== $checkout && ! str_starts_with($source, $checkout.'/');
+        return ! self::isUnderAny($source, array_map(static fn (string $home): string => $home.'/'.$checkout, AccountHome::pathsFor($projectDir)));
     }
 
-    /** The checkout as the account container sees it, as LinkedSource maps it. */
-    private static function checkoutInAccount(string $projectDir): string
-    {
-        $projectDir = rtrim($projectDir, '/');
-
-        return '/home/'.basename(dirname($projectDir)).'/'.basename($projectDir);
-    }
-
-    /** Whether normalised absolute $source is the account's ~/.panelalpha or under it. */
-    private static function isOwnPanelalpha(string $source, ?string $accountUser): bool
+    /** Whether normalised absolute $source is the account's ~/.panelalpha, or the one staged beside $projectDir, or under it. */
+    private static function isOwnPanelalpha(string $source, ?string $accountUser, ?string $projectDir): bool
     {
         if ($accountUser === null || preg_match('/^[a-z_][a-z0-9_.-]*$/i', $accountUser) !== 1) {
             return false;
         }
-        $keep = "/home/{$accountUser}/.panelalpha";
+        $live = "/home/{$accountUser}";
+        $homes = $projectDir === null ? [] : AccountHome::pathsFor($projectDir);
+        $own = array_filter($homes, static fn (string $home): bool => str_starts_with($home.'/', $live.'/'));
 
-        return $source === $keep || str_starts_with($source, $keep.'/');
+        return self::isUnderAny($source, array_map(static fn (string $home): string => $home.'/'.self::PANELALPHA_DIR, [$live, ...$own]));
+    }
+
+    /** @param  list<string>  $directories */
+    private static function isUnderAny(string $source, array $directories): bool
+    {
+        foreach ($directories as $directory) {
+            if ($source === $directory || str_starts_with($source, $directory.'/')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function untagged(mixed $value): mixed

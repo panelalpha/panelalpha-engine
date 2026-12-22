@@ -108,6 +108,21 @@ class CopyVolumesRunFileTest extends TestCase
         $this->assertSame([], $this->execLog);
     }
 
+    public function test_a_pushed_tree_binding_its_checkout_by_its_full_path_gets_its_volumes(): void
+    {
+        $dind = $this->dindProject('gabe', Strategies::COMPOSE);
+        $staged = $this->homeRoot . '/gabe/.incoming/project';
+        mkdir($staged, 0777, true);
+        file_put_contents(
+            $staged . '/' . EngineArtifacts::RUN_COMPOSE,
+            "services:\n  app:\n    image: hardened\n    volumes: ['/home/gabe/project/data:/data', '/home/gabe/.panelalpha/app:/app', 'db:/db']\nvolumes:\n  db: {}\n"
+        );
+
+        (new CopyVolumes($dind, new ContainerOperations($dind, $dind->shell()), new Paths($dind)))->prepareVolumes($staged);
+
+        $this->assertStringContainsString('.incoming/project', implode(' | ', $this->execLog));
+    }
+
     private function dindProject(string $username, string $strategy): Dind
     {
         $model = new ModelsUser();

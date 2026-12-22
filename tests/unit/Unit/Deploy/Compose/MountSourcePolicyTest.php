@@ -68,6 +68,38 @@ class MountSourcePolicyTest extends TestCase
         $this->assertTrue(MountSourcePolicy::isForbiddenSourceIn('${DATA_DIR}', ['DATA_DIR' => ['./data', '/etc']], self::USER, self::PROJECT_DIR));
     }
 
+    public function test_a_staged_checkout_may_bind_what_it_becomes_once_it_is_in_place(): void
+    {
+        $staged = '/home/shop/.incoming/project';
+        $env = ['PWD' => [$staged]];
+        foreach ([
+            '${PWD}/data:/data',
+            './data:/data',
+            '../.panelalpha/data:/data',
+            '${PWD}/../.panelalpha/data:/data',
+            '/home/shop/project/data:/data',
+            '/home/shop/.panelalpha/data:/data',
+        ] as $volume) {
+            $this->assertFalse(MountSourcePolicy::isForbiddenMount($volume, $env, self::USER, $staged), $volume);
+        }
+        foreach ([
+            '/home/shop/.incoming:/data',
+            '/home/shop/docker:/data',
+            '/home/shop/.incoming/docker:/data',
+            '/home/shop/project/../docker:/data',
+            '/home/other/project/data:/data',
+            '/home/.incoming/project/data:/data',
+            '${PWD}/../../docker:/data',
+        ] as $volume) {
+            $this->assertTrue(MountSourcePolicy::isForbiddenMount($volume, $env, self::USER, $staged), $volume);
+        }
+    }
+
+    public function test_the_staged_tree_is_no_source_of_the_live_checkout(): void
+    {
+        $this->assertTrue(MountSourcePolicy::isForbiddenMount('/home/shop/.incoming/project/data:/data', [], self::USER, '/home/shop/project'));
+    }
+
     public function test_source_without_a_leading_dot_is_read_as_a_path(): void
     {
         $this->assertSame('./data', MountSourcePolicy::asPath('data'));

@@ -109,6 +109,32 @@ class LinkedSourceTest extends TestCase
         $this->assertTrue(LinkedSource::escapes('/home/other/../acct/project/data', $this->project));
     }
 
+    /** A push checks the tree before it takes the live one's place, so a link naming the live path leads into the tree. */
+    public function test_a_link_in_a_staged_checkout_is_followed_as_it_will_lead_in_place(): void
+    {
+        $staged = $this->root . '/acct/.incoming/project';
+        mkdir($staged . '/real', 0755, true);
+        mkdir($this->root . '/acct/.incoming/.panelalpha/deep', 0755, true);
+        foreach ([
+            'live' => '/home/acct/project/real',
+            'own' => '/home/acct/.incoming/project/real',
+            'pa' => '/home/acct/.panelalpha/deep',
+            'run' => '/var/run',
+            'dk' => '/home/acct/docker',
+            'other' => '/home/other/project',
+            'through' => '/home/acct/project/run',
+        ] as $link => $target) {
+            symlink($target, $staged . '/' . $link);
+        }
+
+        foreach (['./live', './own', './pa', '/home/acct/project/live', '/home/acct/project/real'] as $source) {
+            $this->assertFalse(LinkedSource::escapes($source, $staged), $source);
+        }
+        foreach (['./run', './dk', './other', './through', '/home/acct/project/run', '/home/acct/.incoming/project/run'] as $source) {
+            $this->assertTrue(LinkedSource::escapes($source, $staged), $source);
+        }
+    }
+
     public function test_a_link_loop_is_refused(): void
     {
         $this->assertTrue(LinkedSource::escapes('./loop1', $this->project));
