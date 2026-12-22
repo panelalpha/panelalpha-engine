@@ -4,6 +4,7 @@ namespace Tests\Unit\Deploy\Compose;
 
 use App\Lib\Deploy\Compose\RuntimeSidecars;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /**
  * The build that stands in for a compose app service gets the service's env but none of its binds. A key naming
@@ -15,11 +16,11 @@ class AppEnvIntoCheckoutBindsTest extends TestCase
     /** @return array<string, mixed> */
     private static function revdeck(): array
     {
-        return RuntimeSidecars::fromYaml(<<<'YAML'
+        return RuntimeSidecars::fromYaml(str_replace('LOOPBACK', TestNetwork::LOOPBACK, <<<'YAML'
         services:
           ghidra:
             image: biniamfd/ghidra-headless-rest:1.2.1
-            ports: ["127.0.0.1:9090:9090"]
+            ports: ["LOOPBACK:9090:9090"]
             volumes: ["./data/ghidra_projects:/data/ghidra_projects"]
           web:
             build:
@@ -32,11 +33,11 @@ class AppEnvIntoCheckoutBindsTest extends TestCase
               LOG_FILE: "/var/log/revdeck/web.log"
               LOG_LEVEL: "${LOG_LEVEL:-INFO}"
               CONFIG_FILE: "/etc/revdeck/app.yaml"
-            ports: ["127.0.0.1:5000:5000"]
+            ports: ["LOOPBACK:5000:5000"]
             volumes:
               - ./data/chats:/data/chats
               - ./data/logs:/var/log/revdeck
-        YAML, false, null, 'github.com/biniamf/ai-reverse-engineering');
+        YAML), false, null, 'github.com/biniamf/ai-reverse-engineering');
     }
 
     public function test_a_file_inside_a_bound_directory_is_left_out_of_the_app_env(): void

@@ -2544,8 +2544,8 @@ OUT;
     public static function registriesNeverReached(): array
     {
         return [
-            'private address' => ['dial tcp 10.1.2.3:443: i/o timeout'],
-            'firewalled public address' => ['dial tcp 203.0.113.9:443: i/o timeout'],
+            'private address' => ['dial tcp '.TestNetwork::PRIVATE_10.':443: i/o timeout'],
+            'firewalled public address' => ['dial tcp '.TestNetwork::DOCUMENTATION_3.':443: i/o timeout'],
             'deadline only' => ['context deadline exceeded'],
         ];
     }
