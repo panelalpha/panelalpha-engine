@@ -23,9 +23,11 @@ final class RunFileEscapes
             return ['the file cannot be read'];
         }
         $escapes = array_key_exists('include', $compose) ? ['include'] : [];
-        [$compose] = CheckoutBindVolumes::asServiceBinds($compose);
         [, $fileSources] = ServiceHardener::withoutUnsafeFileSources($compose, $env, $accountUser, $projectDir);
-        [, $driverOptions] = ServiceHardener::withoutVolumeDriverOptions($compose, $env);
+        [, $driverOptions] = ServiceHardener::withoutVolumeDriverOptions(
+            self::withoutCheckoutVolumes($compose, $env, $accountUser, $projectDir),
+            $env
+        );
         foreach (is_array($compose['services'] ?? null) ? $compose['services'] : [] as $name => $service) {
             if (! is_array($service)) {
                 continue;
@@ -36,6 +38,28 @@ final class RunFileEscapes
         }
 
         return [...$escapes, ...$fileSources, ...$driverOptions];
+    }
+
+    /**
+     * $compose without the volumes that bind a path in the checkout ({@see CheckoutBindVolumes}). A deploy writes those
+     * as binds of the services, so one still here is judged as the volume Compose makes of it, whoever mounts it.
+     *
+     * @param  array<array-key, mixed>  $compose
+     * @param  array<string, list<?string>|string>  $env
+     * @return array<array-key, mixed>
+     */
+    private static function withoutCheckoutVolumes(array $compose, array $env, string $accountUser, string $projectDir): array
+    {
+        if (! is_array($compose['volumes'] ?? null)) {
+            return $compose;
+        }
+        $compose['volumes'] = array_filter($compose['volumes'], static function (mixed $volume) use ($env, $accountUser, $projectDir): bool {
+            $source = CheckoutBindVolumes::sourceOf($volume);
+
+            return $source === null || MountSourcePolicy::isForbiddenPathIn($source, $env, $accountUser, $projectDir);
+        });
+
+        return $compose;
     }
 
     /**

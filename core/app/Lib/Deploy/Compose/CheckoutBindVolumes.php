@@ -52,6 +52,12 @@ final class CheckoutBindVolumes
         return [$compose, $rewritten];
     }
 
+    /** The path $volume binds, relative to the checkout, or null when it is no bind of one under `$PWD`. */
+    public static function sourceOf(mixed $volume): ?string
+    {
+        return self::checkoutBind($volume)['source'] ?? null;
+    }
+
     /**
      * `./<path>` when $volume binds a path under `$PWD`, read-only when its `o` says `ro`; null for anything else, a
      * tmpfs, an absolute device or an external volume among them, which keep what

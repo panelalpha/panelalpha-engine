@@ -109,6 +109,18 @@ YAML;
         $this->assertSame(['the file cannot be read'], RunFileEscapes::in(null, [], 'shop', self::PROJECT, self::COMPOSER_CACHE));
     }
 
+    public function test_a_volume_that_binds_a_path_under_the_checkout_is_judged_by_where_it_leads(): void
+    {
+        $file = static fn (string $device): string => "services:\n  app:\n    volumes:\n      - {type: '\${KIND:-volume}', source: data, target: /data}\n"
+            ."volumes:\n  data:\n    driver_opts: {type: none, o: bind, device: '{$device}'}\n";
+
+        $this->assertSame([], $this->escapes($file('$PWD/data')));
+        $this->assertSame([], $this->escapes($file('${PWD}')));
+        $this->assertSame(['volume data: driver_opts'], $this->escapes($file('$PWD/../docker')));
+        $this->assertSame(['volume data: driver_opts'], $this->escapes($file('${PWD}/../../../run')));
+        $this->assertSame(['volume data: driver_opts'], $this->escapes($file('/run')));
+    }
+
     public function test_a_build_context_named_by_a_variable_is_checked(): void
     {
         $raw = "services:\n  app:\n    build:\n      context: \${CTX:-.}\n";
