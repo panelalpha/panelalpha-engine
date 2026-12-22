@@ -2,9 +2,12 @@
 
 namespace Tests\Integration\Domains;
 
+use App\Http\Middleware\Authenticate;
 use App\Jobs\RebuildProject;
 use App\Lib\Domains\MainDomainRename;
+use App\Lib\Project\ProjectRebuild;
 use App\Models\Domain as DomainModel;
+use App\Models\Task;
 use App\Models\User;
 use App\System;
 use App\System\Project;
@@ -68,6 +71,41 @@ class MainDomainRenamePublicUrlTest extends TestCase
 
         $this->assertNull(MainDomainRename::applyAndRedeploy($user, 'new.test'));
         Queue::assertNotPushed(RebuildProject::class);
+    }
+
+    public function test_the_answer_of_a_rename_names_the_redeploy_it_queued(): void
+    {
+        $this->withoutMiddleware(Authenticate::class);
+        $user = $this->makeUser('alice', ['template' => 'dind', 'app_port' => 8080], 'old.test');
+        $this->makeMainDomain($user, 'old.test');
+        $this->bindVhosts($user, new ArrayObject);
+
+        $answer = $this->putJson('/api/projects/alice', ['domain' => 'new.test'])->assertOk();
+
+        $task = Task::query()->sole();
+        $answer->assertJsonPath('redeploy_task.id', $task->id)->assertJsonPath('task', null);
+    }
+
+    public function test_a_rename_while_a_deploy_of_the_container_project_waits_is_refused_and_changes_nothing(): void
+    {
+        $this->withoutMiddleware(Authenticate::class);
+        $user = $this->makeUser('alice', ['template' => 'dind', 'app_port' => 8080], 'old.test');
+        $this->makeMainDomain($user, 'old.test');
+        $user->setEnvVars(['APP_URL' => 'https://old.test'], null);
+        $user->save();
+        $calls = new ArrayObject;
+        $this->bindVhosts($user, $calls);
+        $deploy = app(ProjectRebuild::class)->queue($user, ProjectRebuild::REBUILD, null, null, null);
+
+        $this->putJson('/api/projects/alice', ['domain' => 'new.test', 'email' => 'ops@example.test'])
+            ->assertStatus(409)
+            ->assertJsonPath('task_id', $deploy->id);
+
+        $kept = User::findByUsernameOrFail('alice');
+        $this->assertSame(['old.test', $user->email], [$kept->domain, $kept->email]);
+        $this->assertSame('https://old.test', $kept->getEnvVars()['APP_URL'] ?? null);
+        $this->assertSame([], $calls->getArrayCopy());
+        $this->assertSame(1, Task::query()->count());
     }
 
     private function bindVhosts(User $user, ArrayObject $calls): void

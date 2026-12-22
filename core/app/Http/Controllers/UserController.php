@@ -1259,10 +1259,11 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'Updated project. A project takes a new memory or CPU limit at once on its account container; '
                 .'`warnings` is present when its running container could not take the CPU limit, which then applies when '
                 .'the container is next recreated, and for a container project\'s new memory limit, which its app\'s own '
-                .'containers take at the next rebuild. `task` is the redeploy a changed `workload` queued', content: new OA\JsonContent(ref: '#/components/schemas/User')),
+                .'containers take at the next rebuild. `task` is the redeploy a changed `workload` queued, '
+                .'and `redeploy_task` the one a new `domain` queued so that a container project\'s app is told its new address', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A new `domain` while a backup or restore of the project is queued or running, while it is being deleted, or while it is suspended (`project_suspended`); `limits_busy` when another change of its limits is still being applied (the limits are saved: send the same request again). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'A new `domain` while a backup or restore of the project is queued or running, for a container project while a deploy or another change of it is (`task_id` names its task), while it is being deleted, or while it is suspended (`project_suspended`); `limits_busy` when another change of its limits is still being applied (the limits are saved: send the same request again). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error; on domain: domain_taken when the domain is already on this engine, domain_proxy_zone for a name under panelalpha.online, domain_has_tunnels while the main domain has tunnels other than its own PanelAlpha Online name, domain_rename_failed when the rename itself fails', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -1313,12 +1314,7 @@ class UserController extends Controller
         $this->applyResourceLimits($user, $params);
         $this->applyServiceSettings($user, $params);
 
-        if ($renames) {
-            // Not under a running backup or restore, and none starts while the main domain moves.
-            app(ProjectRebuild::class)->whileNoBackup($user, static function () use ($user, $params): void {
-                MainDomainRename::applyAndRedeploy($user, (string) $params['domain']);
-            });
-        }
+        $redeploy = $renames ? MainDomainRename::applyAndRedeploy($user, (string) $params['domain']) : null;
 
         $user->save();
         app(LsphpSettingsChange::class)->apply($user, $lsphpBefore);
@@ -1329,6 +1325,7 @@ class UserController extends Controller
         return $resource->additional(array_filter([
             'warnings' => $warnings === [] ? null : $warnings,
             'task' => $task === null ? null : new TaskResource($task),
+            'redeploy_task' => $redeploy === null ? null : new TaskResource($redeploy),
         ]));
     }
 

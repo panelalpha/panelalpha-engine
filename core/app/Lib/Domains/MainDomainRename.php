@@ -2,6 +2,7 @@
 
 namespace App\Lib\Domains;
 
+use App\Exceptions\DeployBusyException;
 use App\Exceptions\DockerErrorException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
@@ -23,6 +24,7 @@ use App\System;
 use App\System\Project\Dind\Networking;
 use App\System\Project\Domain as ProjectDomain;
 use App\System\Project\PhpHosting\PhpErrorLogConfig;
+use App\System\Projects;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -72,9 +74,23 @@ final class MainDomainRename
     /**
      * {@see apply()}, saved, then a redeploy of a container project whose public URL moved, so the running app starts
      * with the address its env overrides now carry. A deploy that renames as it routes needs none: it starts the app
-     * itself.
+     * itself. Refused before anything changes while a backup or restore runs and, for a container project, while a
+     * deploy does: that one may have told the app its old address already, and the redeploy could not start beside it.
+     *
+     * @return ?Task the redeploy
+     *
+     * @throws DeployBusyException while a deploy of the container project is queued or running
+     * @throws ProjectBusyException while a backup, restore, copy or push of it is
      */
     public static function applyAndRedeploy(User $user, string $newFqdn): ?Task
+    {
+        $rebuild = app(ProjectRebuild::class);
+        $change = static fn (): ?Task => self::moveAndQueue($rebuild, $user, $newFqdn);
+
+        return Projects::isDind($user) ? $rebuild->whileIdle($user, $change) : $rebuild->whileNoBackup($user, $change);
+    }
+
+    private static function moveAndQueue(ProjectRebuild $rebuild, User $user, string $newFqdn): ?Task
     {
         $publicUrlBefore = Networking::publicUrlOf($user);
         self::apply($user, $newFqdn);
@@ -83,7 +99,7 @@ final class MainDomainRename
             return null;
         }
 
-        return app(ProjectRebuild::class)->queue($user, ProjectRebuild::REBUILD, null, null, null);
+        return $rebuild->queue($user, ProjectRebuild::REBUILD, null, null, null);
     }
 
     /**
