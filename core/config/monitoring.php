@@ -6,7 +6,7 @@
 |--------------------------------------------------------------------------
 |
 | Where an engine reports what it did: metrics, and the deploy telemetry,
-| recovered signals and bug reports described in docs/08-telemetry/what-is-collected.md. All of it
+| recovered signals and bug reports described in docs/02-getting-started/what-is-collected.md. All of it
 | arrives on one shared event route, told apart by the event `type`.
 |
 | Deliberately not `config('connect.url')`. Connect is an integration the engine
