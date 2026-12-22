@@ -7,6 +7,7 @@ use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\Python\ApplicationObject;
 use App\Lib\Deploy\Platform\Runtime\Python\ChainlitScript;
+use App\Lib\Deploy\Platform\Runtime\Python\FlaskScript;
 use App\Lib\Deploy\Platform\Runtime\Python\StreamlitScript;
 use App\Lib\Deploy\Platform\SampleDirectory;
 use App\Lib\Deploy\Platform\TomlTable;
@@ -510,8 +511,8 @@ final class PythonRuntime implements Runtime
 
     /**
      * A declared WSGI or ASGI server wins over running the module (a Flask `app.run()` binds 127.0.0.1:5000, answering nothing on
-     * the published port), and with neither a root Flask app runs under Flask's own CLI; the root, where a project states itself,
-     * before a nested Django project, then the project's scripts.
+     * the published port); without one a root Flask app bound to loopback runs under Flask's own CLI; the root, where a project
+     * states itself, before a nested Django project, then the project's scripts.
      *
      * @param  list<string>  $manifests  contents of requirements.txt and friends
      */
@@ -559,8 +560,8 @@ final class PythonRuntime implements Runtime
     }
 
     /**
-     * A declared server over a root application module, a Streamlit or Chainlit app, a root entry script, then a declared server over
-     * a nested module: what the project states it runs, before its scripts.
+     * A declared server over a root application module, a Streamlit app, a Chainlit app, a Flask app its own script would not make
+     * reachable, a root entry script, then a declared server over a nested module: what the project states it runs, before its scripts.
      *
      * @param  list<string>  $manifests
      */
@@ -683,84 +684,20 @@ final class PythonRuntime implements Runtime
     }
 
     /**
-     * A root Flask application under Flask's own CLI, on the published address and port. Run as a script, `app.run()` binds
-     * the development default, 127.0.0.1 (on 5000 or the port it names), which nothing outside the container reaches; with
-     * no `__main__` block the script imports and exits. Only when Flask is declared and the module's `__main__` block does
-     * nothing but `<app>.run(...)`, so nothing the script would run first is skipped. `env` because the serve line is exec'd,
-     * and FLASK_APP rather than `--app`, which Flask before 2.2 does not know.
+     * A root Flask application under Flask's own CLI, on the published address and port, when Flask is declared and the
+     * script's own `app.run()` could not be reached ({@see FlaskScript}); otherwise the script runs as it is. `env` because the
+     * serve line is exec'd, and FLASK_APP rather than `--app`, which Flask before 2.2 does not know.
      *
      * @param  list<string>  $manifests
      */
     private static function flaskCommand(string $projectDir, array $manifests): ?string
     {
-        if (! self::declares($manifests, 'flask')) {
-            return null;
-        }
-        $file = self::rootScript($projectDir);
+        $file = self::declares($manifests, 'flask') ? self::rootScript($projectDir) : null;
         $contents = $file === null ? null : AccountHomeRead::contents($projectDir.'/'.$file);
-        if ($file === null || ! is_string($contents)) {
-            return null;
-        }
-        $callable = null;
-        foreach (['app', 'application'] as $name) {
-            if (preg_match('/^'.$name.'\s*=\s*(?:flask\.)?Flask\s*\(/m', $contents) === 1) {
-                $callable = $name;
-                break;
-            }
-        }
-        if ($callable === null || ! self::mainOnlyRuns($contents, $callable)) {
-            return null;
-        }
+        $callable = is_string($contents) ? FlaskScript::callableForCli($contents, self::PORT) : null;
 
-        return 'env FLASK_APP='.substr($file, 0, -3).':'.$callable
+        return $file === null || $callable === null ? null : 'env FLASK_APP='.substr($file, 0, -3).':'.$callable
             .' '.self::python().' -m flask run --host 0.0.0.0 --port '.self::PORT;
-    }
-
-    /**
-     * Whether the module's top-level `__main__` block, if it has one, is a single `<callable>.run(...)` call and nothing else.
-     */
-    private static function mainOnlyRuns(string $contents, string $callable): bool
-    {
-        $lines = preg_split('/\R/', $contents) ?: [];
-        $body = null;
-        foreach ($lines as $line) {
-            if ($body === null) {
-                if (preg_match('/^if\s+__name__\s*==\s*[\'"]__main__[\'"]\s*:(.*)$/', $line, $m) === 1) {
-                    $body = [$m[1]];
-                } elseif (preg_match('/^if\s+__name__\s*==/', $line) === 1) {
-                    return false;
-                }
-
-                continue;
-            }
-            if (trim($line) !== '' && preg_match('/^[ \t]/', $line) !== 1 && ! str_starts_with($line, '#')) {
-                break;
-            }
-            $body[] = $line;
-        }
-        if ($body === null) {
-            return true;
-        }
-
-        $statement = trim(self::withoutComments(implode("\n", $body)));
-        $prefix = $callable.'.run(';
-        if (! str_starts_with($statement, $prefix)) {
-            return false;
-        }
-        $depth = 0;
-        $length = strlen($statement);
-        for ($i = strlen($prefix) - 1; $i < $length; $i++) {
-            $depth += match ($statement[$i]) {
-                '(' => 1,
-                ')' => -1,
-                default => 0,
-            };
-            if ($depth === 0) {
-                return trim(substr($statement, $i + 1), " \t\n;") === '';
-            }
-        }
-
-        return false;
     }
 
     /** The console script the project declares, else its one root script with a `__main__` guard. */
