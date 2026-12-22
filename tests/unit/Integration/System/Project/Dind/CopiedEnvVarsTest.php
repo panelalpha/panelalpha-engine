@@ -51,6 +51,7 @@ class CopiedEnvVarsTest extends TestCase
             'env_vars' => [
                 'FOO' => 'one',
                 'APP_URL' => 'https://live.example.test/shop',
+                'DATA_DIR' => '/home/live/project/data',
                 'DB_DATABASE' => $liveDatabase,
                 'PANELALPHA_ENGINE_TOKEN' => 'the-sources-token',
             ],
@@ -64,7 +65,7 @@ class CopiedEnvVarsTest extends TestCase
 
         $stg = User::findByUsernameOrFail('stg');
         $this->assertSame(
-            ['FOO' => 'one', 'APP_URL' => 'https://stg.example.test/shop', 'DB_DATABASE' => 'stg_app'],
+            ['FOO' => 'one', 'APP_URL' => 'https://stg.example.test/shop', 'DATA_DIR' => '/home/stg/project/data', 'DB_DATABASE' => 'stg_app'],
             $stg->getEnvVars()
         );
         $this->assertTrue($stg->getDetails()['used_custom_env_vars']);

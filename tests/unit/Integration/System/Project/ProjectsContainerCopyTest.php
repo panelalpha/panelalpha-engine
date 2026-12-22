@@ -63,6 +63,7 @@ class ProjectsContainerCopyTest extends TestCase
 
         $this->assertSame([
             'stg copyHomeDirFrom live while running',
+            'stg repointCopiedRunFile live',
             'stg provideCopiedImages',
             'stg buildCopiedImages',
             'stg copyHomeDirFrom live',

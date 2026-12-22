@@ -66,9 +66,9 @@ final class CopiedRunFile
         $database = $this->databaseValues($source);
         $keyed = $database + $this->secretValues($source);
         $address = $this->addressValues($source);
-        $this->repointEnvFiles(dirname($path), $keyed, $address);
         $identity = $this->identityValues($source);
         $home = $this->homeValues($source);
+        $this->repointEnvFiles(dirname($path), $keyed, $address + $home);
         if ($keyed === [] && $address === [] && $identity === [] && $home === []) {
             return false;
         }
@@ -143,27 +143,27 @@ final class CopiedRunFile
 
     /**
      * The source's stored env vars for this project: a value the deploy
-     * derived from the source's database or address becomes this project's.
+     * derived from the source's database or address, or a path in its home, becomes this project's.
      *
      * @param  array<mixed>  $vars
      * @return array<mixed>
      */
     public function repointedEnvVars(CopiedFrom $source, array $vars): array
     {
-        return self::repointedEnvironment($vars, $this->databaseValues($source) + $this->secretValues($source), $this->addressValues($source));
+        return self::repointedEnvironment($vars, $this->databaseValues($source) + $this->secretValues($source), $this->addressValues($source) + $this->homeValues($source));
     }
 
     /**
      * @param  array<string, list<array{0: string, 1: string}>>  $database
-     * @param  array<string, string>  $address
+     * @param  array<string, string>  $places  the source's address and home against this project's
      */
-    private function repointEnvFiles(string $projectDir, array $database, array $address): void
+    private function repointEnvFiles(string $projectDir, array $database, array $places): void
     {
-        if ($database === [] && $address === []) {
+        if ($database === [] && $places === []) {
             return;
         }
         foreach (self::ENV_FILES as $name) {
-            $this->repointEnvFile(rtrim($projectDir, '/').'/'.$name, $database, $address);
+            $this->repointEnvFile(rtrim($projectDir, '/').'/'.$name, $database, $places);
         }
     }
 
@@ -172,9 +172,9 @@ final class CopiedRunFile
      * replace the link with whatever it points at.
      *
      * @param  array<string, list<array{0: string, 1: string}>>  $database
-     * @param  array<string, string>  $address
+     * @param  array<string, string>  $places
      */
-    private function repointEnvFile(string $path, array $database, array $address): void
+    private function repointEnvFile(string $path, array $database, array $places): void
     {
         $fs = $this->project->system()->filesystem();
         if (! $fs->fileExists($path) || $fs->isSymlink($path)) {
@@ -183,7 +183,7 @@ final class CopiedRunFile
         $contents = $fs->fileGetContents($path);
         $repointed = EnvFileValues::replaced(
             $contents,
-            static fn (string $key, string $value): string => self::repointedValue($key, $value, $database, $address)
+            static fn (string $key, string $value): string => self::repointedValue($key, $value, $database, $places)
         );
         if ($repointed === $contents) {
             return;

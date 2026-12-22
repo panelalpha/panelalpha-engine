@@ -2089,7 +2089,7 @@ class Projects
             ? $this->containerSiteCopy()->sourceHosts($copy->source)
             : [];
         if ($copy->isDindDest) {
-            $this->provideCopyImagesWhileRunning($copy->sourceProject, $copy->destProject);
+            $this->provideCopyImagesWhileRunning($copy);
         }
     }
 
@@ -2454,11 +2454,14 @@ class Projects
 
     /**
      * A first copy of the source's home and the images its run file names reach the copy while the source runs, as a
-     * Railpack build or base image transfer takes minutes; the copy once it is stopped moves only what changed.
+     * Railpack build or base image transfer takes minutes; the copy once it is stopped moves only what changed. The
+     * first copy's run file is pointed at the copy too, as the source's home is no place for the copy to build from.
      */
-    private function provideCopyImagesWhileRunning(Project $sourceProject, Project $destProject): void
+    private function provideCopyImagesWhileRunning(CopyAttempt $copy): void
     {
-        $destProject->copyHomeDirFrom($sourceProject, sourceRunning: true);
+        $destProject = $copy->destProject;
+        $destProject->copyHomeDirFrom($copy->sourceProject, sourceRunning: true);
+        $destProject->repointCopiedRunFile($copy->source);
         $destProject->provideCopiedImages();
         $destProject->buildCopiedImages();
     }

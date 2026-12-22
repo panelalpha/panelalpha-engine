@@ -191,6 +191,23 @@ class CopiedRunFileTest extends TestCase
         $this->assertSame('600', $this->envFileMode(EngineArtifacts::RUN_COMPOSE_OVERRIDE));
     }
 
+    public function test_a_path_in_the_sources_home_an_env_file_holds_becomes_the_copys(): void
+    {
+        [$live, $stg] = $this->pair(liveHasDatabase: false);
+        $this->writeRunFile(['services' => ['app' => ['image' => 'acme/app', 'volumes' => ['${DATA_DIR}:/data']]]]);
+        file_put_contents(
+            dirname($this->path()).'/.env',
+            "DATA_DIR=/home/live/project/data\nHOME_DIR=/home/live\nOTHER=/home/livestock/data\nTEXT=see /home/live/project\n"
+        );
+
+        $this->runFile($stg)->repointFrom($live, $this->path());
+
+        $this->assertSame(
+            "DATA_DIR=/home/stg/project/data\nHOME_DIR=/home/stg\nOTHER=/home/livestock/data\nTEXT=see /home/live/project\n",
+            $this->envFile('.env')
+        );
+    }
+
     public function test_an_override_naming_another_user_is_left_as_it_was_written(): void
     {
         [$live, $stg] = $this->pair(liveHasDatabase: false);

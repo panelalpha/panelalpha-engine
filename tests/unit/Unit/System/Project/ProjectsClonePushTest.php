@@ -162,7 +162,7 @@ class ProjectsClonePushTest extends TestCase
         $pushBlock = $this->methodBody($source, 'pushToApp');
 
         $this->assertStringContainsString(
-            'provideCopyImagesWhileRunning($copy->sourceProject, $copy->destProject)',
+            'provideCopyImagesWhileRunning($copy)',
             $this->methodBody($source, 'prepareCopyWhileRunning'),
             'a container copy must get its images',
         );
@@ -174,8 +174,13 @@ class ProjectsClonePushTest extends TestCase
         $this->assertStringNotContainsString('provideCopiedImages(', $copyBlock);
         $clone = $this->methodBody($source, 'provideCopyImagesWhileRunning');
         $this->assertLessThan(
+            strpos($clone, 'repointCopiedRunFile($copy->source)'),
+            strpos($clone, 'copyHomeDirFrom($copy->sourceProject, sourceRunning: true)'),
+        );
+        $this->assertLessThan(
             strpos($clone, 'provideCopiedImages()'),
-            strpos($clone, 'copyHomeDirFrom($sourceProject, sourceRunning: true)'),
+            strpos($clone, 'repointCopiedRunFile($copy->source)'),
+            'images are built from the copy\'s own paths',
         );
 
         $this->assertStringContainsString(
