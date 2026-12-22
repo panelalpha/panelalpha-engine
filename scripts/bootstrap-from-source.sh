@@ -529,6 +529,7 @@ start_stack() {
         exit 1
     }
     bash scripts/retire-dockerhub-mirror.sh .env
+    bash scripts/keep-mail-queue.sh "$PWD" || warn "Mail that was waiting for delivery could not be kept"
     # shellcheck disable=SC2086
     docker compose up -d $SERVICES
 }

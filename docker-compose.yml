@@ -132,6 +132,8 @@ services:
       - ./config/exim/panelalpha:/etc/exim4/panelalpha:ro
       # mainlog keeps the deliveries that failed (GET /system/mail/failures); the broker's logrotate rotates it
       - ./logs/exim:/var/log/exim4
+      # mail waiting for delivery; without it a recreate loses the queue
+      - ./data/exim-spool:/var/spool/exim4
     mem_limit: ${MEM_LIMIT_MAIL:-${MEM_LIMIT_EXIM:-3G}}
     memswap_limit: ${MEMSWAP_LIMIT_MAIL:-${MEMSWAP_LIMIT_EXIM:-0}}
   sites-dns:

@@ -4088,6 +4088,8 @@ EOF
     fi
 
     remove_unstarted_containers
+    bash /opt/panelalpha/shared-hosting/scripts/keep-mail-queue.sh /opt/panelalpha/shared-hosting ||
+        echo_warning "Mail that was waiting for delivery could not be kept"
     echo_info "Starting the engine's services"
     start_engine_stack
     check_engine_stack sites-backend
