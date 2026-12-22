@@ -57,6 +57,7 @@ use App\System\Services\Mysql\TableBaseline;
 use App\System\Services\Mysql\TableReplacement;
 use App\System\Services\Mysql\Tables;
 use App\System\Services\Pgsql\ProjectDatabaseCopier;
+use App\System\Services\Webserver\LiteSpeedPhpCookieIsolation;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 
@@ -675,7 +676,7 @@ class Projects
             $push->prePushDir,
             self::PUSH_SWAP_SKIP_ENTRIES,
             'push swap',
-            $push->isDindDest ? [] : OtherDomainRoots::entries($push->to),
+            $push->isDindDest ? [] : [...OtherDomainRoots::entries($push->to), LiteSpeedPhpCookieIsolation::FILENAME],
             $push->siteEntries,
         );
         $push->volumesSwapStarted = true;

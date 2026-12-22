@@ -1605,6 +1605,7 @@ class Project
         }
         $this->chownTree($home, $uid, $gid);
         $this->restoreProtectedDirectories($home);
+        $this->restoreCookieIsolationPrepend();
         $this->chownLscacheDirectories($home, $uid);
     }
 
@@ -1687,6 +1688,15 @@ class Project
         $trace = $home.'/'.self::ENGINE_TRACE;
         if ($this->isRealDirectory($trace)) {
             $this->system->runProcess(Privileged::files()->changeMode('700', $trace));
+        }
+    }
+
+    private function restoreCookieIsolationPrepend(): void
+    {
+        try {
+            $this->system->webserver()->keepCookieIsolationPrepend($this->model);
+        } catch (\Throwable $e) {
+            Log::warning("The PHP prepend of {$this->username()} was not written again: {$e->getMessage()}");
         }
     }
 

@@ -15,6 +15,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
+use App\System\Services\Webserver;
 use Symfony\Component\Process\Process;
 use Tests\Support\HostCommand;
 use Tests\TestCase;
@@ -138,7 +139,7 @@ class BackupRestoreTest extends TestCase
         $restore->restore();
 
         $this->assertSame('completed', $backup->fresh()->restoreStatus());
-        $this->assertSame(['addon.test', 'blog.alice.example.test', 'public_html'], $restore->keptHomeEntries);
+        $this->assertSame(['addon.test', 'blog.alice.example.test', '.panelalpha-cookie-isolation.php', 'public_html'], $restore->keptHomeEntries);
     }
 
     /** @return iterable<string, array{string, string}> */
@@ -200,6 +201,38 @@ class BackupRestoreTest extends TestCase
             ['removeHomeEntry:' . $incoming, 'mergeIntoHome:' . $incoming, 'removeHomeEntry:' . $incoming],
             $this->homeFileCalls($restore->calls),
         );
+    }
+
+    #[DataProvider('classicRestores')]
+    public function test_a_classic_restore_writes_the_php_prepend_again(bool $deleteExistingFiles): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $user->setDetails(['template' => 'default', 'UID' => 1001, 'GID' => 1001]);
+        $user->save();
+        $storage = new FakeStorage();
+        $created = $this->makeCompletedBackup($user, $this->makeContainer(), $storage);
+        $backup = $created->model()->fresh(['items']);
+        $system = $this->systemWithFreeSpace();
+        $system->homes = $this->tmpRoot . '/homes';
+        mkdir($system->homes . '/alice', 0777, true);
+        $system->webserver = $this->createMock(Webserver::class);
+        $prepends = [];
+        $system->webserver->expects($this->atLeastOnce())->method('keepCookieIsolationPrepend')->with($user)
+            ->willReturnCallback(static function () use (&$prepends): void {
+                $prepends[] = 'written';
+            });
+
+        (new BackupDouble(new Project($system, $user), $backup, $storage))->restore([], [], $deleteExistingFiles);
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus(), (string) $backup->fresh()->error);
+        $this->assertSame('written', end($prepends));
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function classicRestores(): iterable
+    {
+        yield 'replacing the files' => [true];
+        yield 'over the files there now' => [false];
     }
 
     public function test_a_failed_merge_still_removes_the_scratch_directory(): void
@@ -936,8 +969,22 @@ class BackupRestoreTest extends TestCase
         $engineRoot = $this->tmpRoot;
 
         return new class ($engineRoot) extends System {
+            public ?Webserver $webserver = null;
+
+            public string $homes = '/home';
+
+            public function homesDirPath(): string
+            {
+                return $this->homes;
+            }
+
             public function __construct(private string $engineRoot)
             {
+            }
+
+            public function webserver(): Webserver
+            {
+                return $this->webserver ?? parent::webserver();
             }
 
             public function engineDirPath(): string

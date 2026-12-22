@@ -29,7 +29,7 @@ trait LiteSpeedTrait
     private function cookieIsolationPrependVars(Domain $domain, User $user): array
     {
         if (! array_key_exists($user->username, $this->cookieIsolationPrepends)) {
-            $this->cookieIsolationPrepends[$user->username] = $this->writtenCookieIsolationPrepend($user);
+            $this->cookieIsolationPrepends[$user->username] = $this->writeCookieIsolationPrepend($user);
         }
         $prepend = $this->cookieIsolationPrepends[$user->username];
 
@@ -37,7 +37,7 @@ trait LiteSpeedTrait
     }
 
     /** The account's prepend, rewritten from its current names; null where there is nothing to isolate or no home. */
-    private function writtenCookieIsolationPrepend(User $user): ?string
+    public function writeCookieIsolationPrepend(User $user): ?string
     {
         if ($user->getTemplate() === 'dind') {
             return null;

@@ -5,6 +5,7 @@ namespace Tests\Integration\System\Project;
 use App\Models\User;
 use App\System;
 use App\System\Project;
+use App\System\Services\Webserver;
 use Symfony\Component\Process\Process;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
@@ -54,6 +55,15 @@ class FixPermissionsHandOverTest extends TestCase
         ), $commands);
     }
 
+    /** The vhosts of a LiteSpeed host name a file at the top of the home, which the hand-over has just given away. */
+    public function test_the_prepend_the_vhosts_name_is_written_again_after_the_home_is_handed_over(): void
+    {
+        $commands = $this->fixPermissions(['UID' => 1001, 'GID' => 1001]);
+
+        $handedOver = array_search(sprintf('find %s -mindepth 1 -exec chown -h 1001:1001 {} +', $this->home), $commands, true);
+        $this->assertGreaterThan($handedOver, array_search('prepend of live', $commands, true));
+    }
+
     /**
      * @param array<string, mixed> $details
      *
@@ -62,9 +72,18 @@ class FixPermissionsHandOverTest extends TestCase
     private function fixPermissions(array $details): array
     {
         $record = new \ArrayObject();
-        $system = new class ($record) extends System {
-            public function __construct(private \ArrayObject $record)
+        $webserver = $this->createStub(Webserver::class);
+        $webserver->method('keepCookieIsolationPrepend')->willReturnCallback(
+            static fn (User $user) => $record->append('prepend of ' . $user->username)
+        );
+        $system = new class ($record, $webserver) extends System {
+            public function __construct(private \ArrayObject $record, private Webserver $webserver)
             {
+            }
+
+            public function webserver(): Webserver
+            {
+                return $this->webserver;
             }
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process

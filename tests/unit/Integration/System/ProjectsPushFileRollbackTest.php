@@ -11,6 +11,7 @@ use App\System\Services\Mysql;
 use App\System\Services\Mysql\Databases;
 use App\System\Services\Mysql\ImportAccount;
 use App\System\Services\Mysql\Privileges;
+use App\System\Services\Webserver;
 use PDO;
 use Symfony\Component\Process\Process;
 use Tests\Support\InMemoryDatabase;
@@ -41,6 +42,8 @@ class ProjectsPushFileRollbackTest extends TestCase
             'failCommand' => null,
             'restores' => [],
             'startedCommits' => [],
+            'webserver' => null,
+            'handedOver' => false,
         ];
         $this->writeHome('live', ['index.php' => 'live site', '.htaccess' => 'live rules']);
         $this->writeHome('stg', ['index.php' => 'staging site', 'new.php' => 'only on staging']);
@@ -77,6 +80,41 @@ class ProjectsPushFileRollbackTest extends TestCase
         $details = User::findByUsernameOrFail('live')->getDetails();
         $this->assertSame('stg-commit', $details['git_commit'] ?? null);
         $this->assertSame('Staging only', $details['deploy_label'] ?? null);
+    }
+
+    /** A LiteSpeed vhost names the file, so PHP answers nothing while the home is without it. */
+    public function test_a_push_of_a_whole_home_without_the_php_prepend_keeps_the_targets(): void
+    {
+        rename($this->root . '/stg/stg.example.test', $this->root . '/stg/site');
+        file_put_contents($this->live('.panelalpha-cookie-isolation.php'), 'the prepend');
+        $this->record->failStartTimes = 1;
+        $this->pushFails('start exploded');
+        $this->assertStringEqualsFile($this->live('.panelalpha-cookie-isolation.php'), 'the prepend');
+
+        $this->push();
+
+        $this->assertStringEqualsFile($this->live('.panelalpha-cookie-isolation.php'), 'the prepend');
+        $this->assertStringEqualsFile($this->live('site/public_html/index.php'), 'staging site');
+        $this->assertNoPushLeftovers();
+    }
+
+    /** Handing the home over gives the file to the account, which could then edit it. */
+    public function test_the_php_prepend_is_written_again_once_a_push_handed_the_home_to_the_account(): void
+    {
+        $prepend = $this->live('.panelalpha-cookie-isolation.php');
+        file_put_contents($prepend, 'the prepend');
+        $live = User::findByUsernameOrFail('live');
+        $live->setDetails(['UID' => 1001, 'GID' => 1001]);
+        $live->save();
+        $webserver = $this->createStub(Webserver::class);
+        $webserver->method('keepCookieIsolationPrepend')->willReturnCallback(function (User $user) use ($prepend): void {
+            file_put_contents($prepend, $user->username . ($this->record->handedOver ? ' after' : ' before') . ' the hand-over');
+        });
+        $this->record->webserver = $webserver;
+
+        $this->push();
+
+        $this->assertStringEqualsFile($prepend, 'live after the hand-over');
     }
 
     public function test_a_failed_push_puts_the_targets_deploy_snapshot_back_before_starting_it_again(): void
@@ -235,6 +273,11 @@ class ProjectsPushFileRollbackTest extends TestCase
             {
             }
 
+            public function webserver(): Webserver
+            {
+                return $this->record->webserver ?? parent::webserver();
+            }
+
             public function pushRollbacksDirPath(): string
             {
                 return $this->root.'/rollbacks';
@@ -242,9 +285,10 @@ class ProjectsPushFileRollbackTest extends TestCase
 
             public function project(User $model): Project
             {
-                return new class ($this->root . '/' . $model->username, $this->record, $model) extends Project {
-                    public function __construct(private string $home, private object $record, private User $user)
+                return new class ($this, $this->root . '/' . $model->username, $this->record, $model) extends Project {
+                    public function __construct(System $system, private string $home, private object $record, private User $user)
                     {
+                        parent::__construct($system, $user);
                     }
 
                     public function homeDirPath(): string
@@ -264,6 +308,9 @@ class ProjectsPushFileRollbackTest extends TestCase
 
                     public function fixPermissions(): void
                     {
+                        if ($this->record->webserver !== null) {
+                            parent::fixPermissions();
+                        }
                     }
 
                     public function handStagedHomeToAccount(string $stagedHome): void
@@ -303,8 +350,22 @@ class ProjectsPushFileRollbackTest extends TestCase
                     'df' => $this->finished(['printf', "Filesystem 1K-blocks Used Available Use%% Mounted\nfs 1 1 99999999 1%% /\n"]),
                     'rsync' => $this->finished(['cp', '-a', $argv[count($argv) - 2] . '.', end($argv)]),
                     'chown', 'chmod' => $this->finished(['true']),
+                    'find' => $this->handedOver($argv),
                     default => $this->finished($argv),
                 };
+            }
+
+            /**
+             * @param list<string> $argv
+             */
+            private function handedOver(array $argv): Process
+            {
+                if (! in_array('chown', $argv, true)) {
+                    return $this->finished($argv);
+                }
+                $this->record->handedOver = true;
+
+                return $this->finished(['true']);
             }
 
             /**

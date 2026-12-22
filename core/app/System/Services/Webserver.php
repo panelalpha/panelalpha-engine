@@ -6,11 +6,14 @@ use App\Exceptions\WebserverConfigRejectedException;
 use App\Exceptions\WebserverNotRunningException;
 use App\Lib\Domains\MainDomainRename;
 use App\Models\Domain;
+use App\Models\User;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Services\Webserver\AbstractWebserver;
 use App\System\Services\Webserver\Apache;
+use App\System\Services\Webserver\CookieScope;
 use App\System\Services\Webserver\Litespeed;
+use App\System\Services\Webserver\LiteSpeedPhpCookieIsolation;
 use App\System\Services\Webserver\Nginx;
 use App\System\Services\Webserver\NginxProxy;
 use App\System\Services\Webserver\Openlitespeed;
@@ -414,6 +417,27 @@ class Webserver implements WebserverInterface
                 $driver->rebuildDomainConfig($domain);
             }
         });
+    }
+
+    /**
+     * The file the project's vhosts name as PHP's prepend where LiteSpeed serves PHP, written again as root's: PHP fails
+     * every request without it, and a replaced or handed-over home has another one, the account's, or none.
+     */
+    public function keepCookieIsolationPrepend(User $user): void
+    {
+        $this->cookieIsolatingDriver($user)?->writeCookieIsolationPrepend($user);
+    }
+
+    /** The driver whose vhosts give this project's PHP the prepend; null when no webserver here does. */
+    private function cookieIsolatingDriver(User $user): Litespeed|Openlitespeed|null
+    {
+        if ($user->getTemplate() === 'dind' || ! $this->isLiteSpeed()
+            || ! LiteSpeedPhpCookieIsolation::isNeeded(CookieScope::forAccount($user))) {
+            return null;
+        }
+        $driver = $this->phpDriver();
+
+        return $driver instanceof Litespeed || $driver instanceof Openlitespeed ? $driver : null;
     }
 
     /**

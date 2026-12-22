@@ -14,6 +14,7 @@ use App\System\Project\OtherDomainRoots;
 use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Project\PhpHosting\WpConfigRestriction;
+use App\System\Services\Webserver\LiteSpeedPhpCookieIsolation;
 use Illuminate\Support\Collection;
 use Throwable;
 
@@ -240,15 +241,16 @@ final class BackupRestore
 
     /**
      * The home entries a replacing restore leaves where they are unless the backup brings its own: the other domains'
-     * directories and, in place, the main site's. A backup taken before the main domain was switched or its document
-     * root moved holds no copy of that directory, and replacing the home would leave the main domain answering 404.
+     * directories, the PHP prepend a LiteSpeed vhost names and, in place, the main site's. A backup taken before the
+     * main domain was switched or its document root moved holds no copy of that directory, and replacing the home would
+     * leave the main domain answering 404.
      *
      * @return list<string>
      */
     private function keptHomeEntries(): array
     {
         $account = $this->project->model();
-        $entries = OtherDomainRoots::entries($account);
+        $entries = [...OtherDomainRoots::entries($account), LiteSpeedPhpCookieIsolation::FILENAME];
         $site = $this->copy === null ? OtherDomainRoots::siteEntry($account) : null;
 
         return $site === null ? $entries : array_values(array_unique([...$entries, $site]));
