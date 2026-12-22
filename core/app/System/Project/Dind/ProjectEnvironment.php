@@ -54,6 +54,9 @@ class ProjectEnvironment
      */
     private const PROCESS_VARIABLES = ['PATH', 'HOME', 'HOSTNAME', 'USER', 'SHELL', 'PWD', 'TMPDIR', 'LD_LIBRARY_PATH'];
 
+    /** What the compose client runs with that is the same on every run and names no path outside the project. */
+    private const KNOWN_CLIENT_VARIABLES = ['PWD', 'USER', 'LOGNAME'];
+
     private DindProject $dind;
 
     public function __construct(DindProject $dind)
@@ -764,7 +767,7 @@ class ProjectEnvironment
      * What compose may interpolate the project's files with, for the hardener to check mount sources against: it runs
      * before {@see apply()} writes `.env`, so this is every value that can end up there, the app config's `env:`,
      * the nested compose directory's `.env` and the engine's own env files compose reads ({@see Paths::envFiles()})
-     * included. `PWD` is the directory compose runs in, whatever `.env` says.
+     * included. `PWD` is the directory compose runs in and `USER` the account it runs as, whatever `.env` says.
      *
      * @return array<string, list<?string>>
      */
@@ -798,9 +801,9 @@ class ProjectEnvironment
         foreach ([EngineArtifacts::ENV_COMPOSE, EngineArtifacts::ENV_OVERRIDES] as $engineEnvFile) {
             $env = ComposeInterpolation::withValues($env, EnvFile::variables($tree->readIn($projectDir, $engineEnvFile) ?? ''));
         }
-        $env['PWD'] = [$projectDir];
+        $client = Privileged::accountCompose($this->dind->username())->clientEnvironment($this->dind->homeDirPath(), ['PWD' => $projectDir]);
 
-        return $env;
+        return ComposeInterpolation::withClientValues($env, array_intersect_key($client, array_flip(self::KNOWN_CLIENT_VARIABLES)));
     }
 
     /**

@@ -12,7 +12,10 @@ final class ComposeInterpolation
 {
     private const NAME = '[A-Za-z_][A-Za-z0-9_]*';
 
-    /** Set in the compose client's own environment, which outranks `.env`: the engine cannot know them. */
+    /**
+     * Set in the compose client's own environment, which outranks `.env`, so an env file or the account's variables do
+     * not say what they are: unknown, unless {@see withClientValues()} tells.
+     */
     private const PROCESS_VARIABLES = ['HOME', 'PATH', 'HOSTNAME', 'USER', 'LOGNAME', 'DOCKER_HOST', 'DOCKER_CONFIG'];
 
     /** Past this many combinations the value is treated as unknowable. */
@@ -41,12 +44,8 @@ final class ComposeInterpolation
     public static function environment(?string $dotEnv, ?string $example, array $accountVars): array
     {
         $env = [];
-        foreach (EnvFile::parse($dotEnv ?? $example ?? '') as $row) {
-            if (($row['type'] ?? '') === 'variable') {
-                $env[(string) $row['key']] = $dotEnv === null
-                    ? [(string) ($row['value'] ?? ''), null]
-                    : [(string) ($row['value'] ?? '')];
-            }
+        foreach (self::withoutProcessVariables(EnvFile::variables($dotEnv ?? $example ?? '')) as $key => $value) {
+            $env[$key] = $dotEnv === null ? [$value, null] : [$value];
         }
 
         return self::withValues($env, $accountVars);
@@ -61,7 +60,7 @@ final class ComposeInterpolation
      */
     public static function withValues(array $env, array $values): array
     {
-        foreach ($values as $key => $value) {
+        foreach (self::withoutProcessVariables($values) as $key => $value) {
             $states = $env[$key] ?? [null];
             if (is_string($key) && (string) $value !== '' && ! in_array((string) $value, $states, true)) {
                 $env[$key] = [...$states, (string) $value];
@@ -69,6 +68,27 @@ final class ComposeInterpolation
         }
 
         return $env;
+    }
+
+    /**
+     * $env with the values the compose client itself starts with, which nothing in an env file changes.
+     *
+     * @param  array<string, list<?string>>  $env
+     * @param  array<string, string>  $values
+     * @return array<string, list<?string>>
+     */
+    public static function withClientValues(array $env, array $values): array
+    {
+        return array_replace($env, array_map(static fn (string $value): array => [$value], $values));
+    }
+
+    /**
+     * @param  array<string, string>  $values
+     * @return array<string, string>
+     */
+    private static function withoutProcessVariables(array $values): array
+    {
+        return array_diff_key($values, array_flip(self::PROCESS_VARIABLES));
     }
 
     /**
@@ -164,7 +184,7 @@ final class ComposeInterpolation
      */
     private static function variable(string $name, string $operator, string $word, array $env): ?array
     {
-        if (in_array($name, self::PROCESS_VARIABLES, true)) {
+        if (in_array($name, self::PROCESS_VARIABLES, true) && ! array_key_exists($name, $env)) {
             return null;
         }
         $words = null;

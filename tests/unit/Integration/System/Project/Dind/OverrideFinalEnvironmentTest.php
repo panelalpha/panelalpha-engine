@@ -98,6 +98,23 @@ class OverrideFinalEnvironmentTest extends TestCase
         $dind->environment()->refuseEscapingComposeFiles();
     }
 
+    public function test_a_directory_named_after_the_account_compose_runs_as_is_no_refusal(): void
+    {
+        $dind = $this->dind(['USER' => '../../etc']);
+        file_put_contents($this->projectDir.'/.env', "LOGNAME=/var/run\n");
+        file_put_contents($dind->userAppComposeFilePath(), "services:\n  app:\n    image: app\n    volumes:\n      - ./\${USER}/data:/a\n      - ./\${LOGNAME:-x}:/b\n");
+
+        $this->assertSame([], $dind->environment()->refusedInComposeFiles());
+    }
+
+    public function test_the_home_of_the_account_by_variable_is_still_refused(): void
+    {
+        $dind = $this->dind();
+        file_put_contents($dind->userAppComposeFilePath(), "services:\n  app:\n    image: app\n    volumes:\n      - \${HOME}/docker:/a\n      - /home/\${USER}/docker:/b\n");
+
+        $this->assertCount(2, $dind->environment()->refusedInComposeFiles());
+    }
+
     /** @param  array<string, string>  $envVars */
     private function dind(array $envVars = []): Dind
     {

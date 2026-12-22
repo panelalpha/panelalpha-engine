@@ -390,8 +390,8 @@ class UserComposeStrategyTest extends TestCase
 
     /**
      * The values a deploy writes into `.env` after the run file is made (the app config's `env:`, a nested compose
-     * directory's `.env`) are checked too, and the compose client's own variables are never guessed: `PWD` is the
-     * checkout, the others cannot be known.
+     * directory's `.env`) are checked too, and an env file never says what the compose client's own variables are:
+     * `PWD` is the checkout, `USER` the account, the others cannot be known.
      */
     public function test_mount_sources_are_checked_against_what_the_deploy_writes_and_the_clients_own_variables(): void
     {
@@ -405,6 +405,7 @@ class UserComposeStrategyTest extends TestCase
         ]);
         $dind = $this->stubbedDind($system, $clientPath);
         $dind->userModel()->details = ['UID' => 1001, 'GID' => 1001, 'deploy_strategy' => 'compose'];
+        $dind->method('username')->willReturn('shop');
         $dind->method('userAppDirPath')->willReturn(self::PROJECT_DIR);
         $dind->method('appConfig')->willReturn(AppConfig::fromYaml("env:\n  DECLARED_DIR: /var/run\n"));
         $dind->method('environment')->willReturnCallback(fn (): ProjectEnvironment => new ProjectEnvironment($dind));

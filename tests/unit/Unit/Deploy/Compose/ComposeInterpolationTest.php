@@ -59,13 +59,25 @@ class ComposeInterpolationTest extends TestCase
         $this->assertNull(ComposeInterpolation::candidates('${HOME:-./x}', []));
         $this->assertNull(ComposeInterpolation::candidates('$HOME/x', []));
         foreach (['USER', 'LOGNAME', 'DOCKER_HOST', 'DOCKER_CONFIG'] as $name) {
-            $this->assertNull(ComposeInterpolation::candidates('${'.$name.':+../../../etc}', [$name => ['shop']]), $name);
+            $written = ComposeInterpolation::environment("{$name}=shop\n", null, [$name => 'shop']);
+            $this->assertNull(ComposeInterpolation::candidates('${'.$name.':+../../../etc}', $written), $name);
         }
         $this->assertNull(ComposeInterpolation::candidates('${X', []));
         $this->assertNull(ComposeInterpolation::candidates('${X:=d}', []));
         $this->assertNull(ComposeInterpolation::candidates('$', []));
         // A value in .env that interpolates again is not followed.
         $this->assertNull(ComposeInterpolation::candidates('${X}', ['X' => '${Y:-/var/run}']));
+    }
+
+    public function test_a_variable_of_the_client_has_the_clients_value_whatever_env_files_say(): void
+    {
+        $env = ComposeInterpolation::withClientValues(
+            ComposeInterpolation::environment("USER=../../etc\nDATA=./data\n", null, ['LOGNAME' => 'root']),
+            ['USER' => 'shop', 'LOGNAME' => 'shop']
+        );
+
+        $this->assertSame(['./shop-data:/home/shop/data'], ComposeInterpolation::candidates('./${USER}-data:/home/$LOGNAME/data', $env));
+        $this->assertSame(['./data'], ComposeInterpolation::candidates('${DATA}', $env));
     }
 
     public function test_the_environment_is_every_value_the_deploy_can_write(): void
