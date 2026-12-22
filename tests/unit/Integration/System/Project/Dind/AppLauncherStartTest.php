@@ -429,6 +429,21 @@ class AppLauncherStartTest extends TestCase
         $this->assertSame([], $this->calls, 'no base image was preloaded and no build slot was taken');
     }
 
+    public function test_compose_files_written_while_the_images_were_pulled_are_checked_before_the_up(): void
+    {
+        $this->running = self::APP;
+        $this->config = ['name' => 'project', 'services' => ['cache' => ['image' => 'redis:7']]];
+
+        try {
+            $this->launcher(escapeAfter: 'pull --policy missing cache')->start();
+            $this->fail('the app was started from files written after the first check');
+        } catch (\RuntimeException $e) {
+            $this->assertStringStartsWith('Not started:', $e->getMessage());
+        }
+
+        $this->assertSame(['pull --policy missing cache'], $this->ran);
+    }
+
     public function test_a_compose_project_with_an_unreadable_run_file_starts_as_written(): void
     {
         $this->runFile = null;
@@ -693,7 +708,7 @@ class AppLauncherStartTest extends TestCase
     }
 
     /** @param array<string, mixed> $details */
-    private function launcher(array $details = [], bool $environmentFails = false, bool $runFileFails = false, ?User $user = null, bool $composeFilesEscape = false): AppLauncher
+    private function launcher(array $details = [], bool $environmentFails = false, bool $runFileFails = false, ?User $user = null, bool $composeFilesEscape = false, ?string $escapeAfter = null): AppLauncher
     {
         $filesystem = $this->createStub(Filesystem::class);
         if ($runFileFails) {
@@ -761,11 +776,13 @@ class AppLauncherStartTest extends TestCase
         if ($environmentFails) {
             $environment->method('forPortDetection')->willThrowException(new \RuntimeException('.env unreadable'));
         }
-        if ($composeFilesEscape) {
-            $environment->method('refuseEscapingComposeFiles')->willThrowException(new \RuntimeException(
-                'Not started: the compose files reach what hosting does not allow (docker-compose.panelalpha.yml: app: volume /var/run/docker.sock:/srv/docker.sock).'
-            ));
-        }
+        $environment->method('refuseEscapingComposeFiles')->willReturnCallback(function () use ($composeFilesEscape, $escapeAfter): void {
+            if ($composeFilesEscape || ($escapeAfter !== null && in_array($escapeAfter, $this->ran, true))) {
+                throw new \RuntimeException(
+                    'Not started: the compose files reach what hosting does not allow (docker-compose.panelalpha.yml: app: volume /var/run/docker.sock:/srv/docker.sock).'
+                );
+            }
+        });
 
         if ($user === null) {
             $user = new User();

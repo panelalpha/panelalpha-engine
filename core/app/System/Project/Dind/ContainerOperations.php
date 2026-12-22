@@ -267,6 +267,7 @@ final class ContainerOperations
     private function pullAndUp(): string
     {
         $pullOut = $this->shell->execAsUser($this->project->userAppCompose()->pull(), [], 600);
+        $this->project->environment()->refuseEscapingComposeFiles();
         $upOut = $this->shell->execAsUser(
             $this->project->userAppCompose()->up(removeOrphans: true),
             [],

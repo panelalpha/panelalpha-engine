@@ -1717,12 +1717,16 @@ final class AppLauncher
     }
 
     /**
-     * @param  list<string>  $command
+     * The account can write its compose files while an earlier step pulls or builds, so each command checks them again.
+     *
+     * @param  list<string>  $command  a `docker compose` command that reads them
      *
      * @throws DeployCancelledException
+     * @throws \RuntimeException when they reach what hosting does not allow
      */
     private function run(array $command, string $announce = 'Starting application (docker compose up -d)'): Process
     {
+        $this->project->environment()->refuseEscapingComposeFiles();
         $shell = $this->project->shell();
         $logger = $shell->logger();
         if ($logger === null) {

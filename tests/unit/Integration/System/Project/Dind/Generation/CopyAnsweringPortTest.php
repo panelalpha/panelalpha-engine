@@ -69,6 +69,8 @@ class CopyAnsweringPortTest extends TestCase
 
     private ?User $user = null;
 
+    private bool $composeFilesEscape = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -147,6 +149,23 @@ class CopyAnsweringPortTest extends TestCase
         $this->assertSame([6077 => 32769], (new GenerationState($this->username))->get(GenerationState::NEXT)['routes']);
         $this->assertSame([], $this->loggedMatching('Asking the new version'));
         $this->assertNull($this->user->getDetails()[self::PROVEN], 'used up: only a rebuild that serves again writes it back');
+    }
+
+    /** The account may have written them while the new version was built. */
+    public function test_the_copy_is_not_started_from_compose_files_that_reach_what_hosting_refuses(): void
+    {
+        $this->deployedOn(6077);
+        $this->rebuilding(served: 6077);
+        $this->composeFilesEscape = true;
+
+        try {
+            $this->plan()->begin();
+            $this->fail('the copy was started');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Not started: x', $e->getMessage());
+        }
+
+        $this->assertSame([], array_intersect([32768, 32769], $this->probed), 'no port of the copy was asked');
     }
 
     /** The lowest port served last time: kept as well, and the other one is not asked. */
@@ -389,6 +408,9 @@ class CopyAnsweringPortTest extends TestCase
         });
         $environment = $this->createStub(ProjectEnvironment::class);
         $environment->method('forPortDetection')->willReturn([]);
+        if ($this->composeFilesEscape) {
+            $environment->method('refuseEscapingComposeFiles')->willThrowException(new \RuntimeException('Not started: x'));
+        }
         $networking = $this->createStub(Networking::class);
         $networking->method('routeTo')->willReturnCallback(function (User $user, int $port): void {
             $user->setAppPort($port);

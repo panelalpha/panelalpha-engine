@@ -51,6 +51,9 @@ class ContainerOperationsEdgesTest extends TestCase
 
     private ?string $escape = null;
 
+    /** The command the compose files escape after; from the start when null. */
+    private ?string $escapeAfter = null;
+
     /** @var list<array{string, string}> */
     private array $written = [];
 
@@ -132,6 +135,20 @@ class ContainerOperationsEdgesTest extends TestCase
         $this->assertSame([], array_values(array_filter($this->ran, static fn (string $ran): bool => str_starts_with($ran, 'compose '))));
 
         $this->assertSame(0, $this->operations()->projectAction('restart')['exit_code']);
+    }
+
+    public function test_compose_files_written_while_the_images_were_pulled_are_checked_before_the_up(): void
+    {
+        $this->strategy = Strategies::STATIC;
+        $this->escape = 'Not started: the compose files reach what hosting does not allow (x).';
+        $this->escapeAfter = 'compose pull';
+
+        $result = $this->operations()->projectAction('pull');
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertStringStartsWith('Not started:', $result['stderr']);
+        $this->assertContains('compose pull', $this->ran);
+        $this->assertSame([], preg_grep('/^compose up/', $this->ran));
     }
 
     public function test_a_down_whose_volume_cleanup_fails_still_succeeds(): void
@@ -288,7 +305,11 @@ class ContainerOperationsEdgesTest extends TestCase
         $project->method('strategy')->willReturn($strategy);
         $environment = $this->createStub(ProjectEnvironment::class);
         if ($this->escape !== null) {
-            $environment->method('refuseEscapingComposeFiles')->willThrowException(new \RuntimeException($this->escape));
+            $environment->method('refuseEscapingComposeFiles')->willReturnCallback(function (): void {
+                if ($this->escapeAfter === null || in_array($this->escapeAfter, $this->ran, true)) {
+                    throw new \RuntimeException((string) $this->escape);
+                }
+            });
         }
         $project->method('environment')->willReturn($environment);
         $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('alice'));

@@ -907,6 +907,7 @@ final class ZeroDowntimeRedeploy
     /** Null once the second copy started, else compose's output. */
     private function startCopy(bool $recreate): ?string
     {
+        $this->project->environment()->refuseEscapingComposeFiles();
         $shell = $this->project->shell();
         $process = $shell->streamProcess(
             $this->project->userAppCompose()->asRoot($shell->dockerConfigDir())->upBeside(
