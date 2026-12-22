@@ -82,6 +82,17 @@ final class LiteSpeedPhpCookieIsolation
         return false;
     }
 
+    /** The open_basedir a .htaccess gives as a php_value, the last one as the server applies them; empty when none does. */
+    public static function htaccessOpenBasedir(string $htaccess): string
+    {
+        $value = '/^[ \t]*php_(?:admin_)?value[ \t]+open_basedir[ \t]+(?:"([^"]*)"|\'([^\']*)\'|(\S+))/mi';
+        if (preg_match_all($value, $htaccess, $matches, PREG_SET_ORDER) < 1) {
+            return '';
+        }
+
+        return implode('', array_slice($matches[count($matches) - 1], 1));
+    }
+
     private static function library(): string
     {
         $library = file_get_contents(self::libraryPath());

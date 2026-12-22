@@ -105,6 +105,14 @@ class LiteSpeedPhpCookieIsolationTest extends TestCase
         $this->assertFalse(LiteSpeedPhpCookieIsolation::openBasedirAllows('/var/www/:.', self::PREPEND));
     }
 
+    public function test_the_last_open_basedir_of_a_htaccess_counts(): void
+    {
+        $this->assertSame('', LiteSpeedPhpCookieIsolation::htaccessOpenBasedir("RewriteEngine On\n# php_value open_basedir /tmp\nphp_value memory_limit 64M\n"));
+        $this->assertSame('/tmp', LiteSpeedPhpCookieIsolation::htaccessOpenBasedir("php_value open_basedir /home/shop\n  PHP_Value\topen_basedir /tmp\r\n"));
+        $this->assertSame('/a b:/tmp', LiteSpeedPhpCookieIsolation::htaccessOpenBasedir("<IfModule Litespeed>\nphp_value open_basedir \"/a b:/tmp\"\n</IfModule>\n"));
+        $this->assertSame('/tmp', LiteSpeedPhpCookieIsolation::htaccessOpenBasedir("php_admin_value open_basedir '/tmp'"));
+    }
+
     private function sharedScope(): CookieScope
     {
         return CookieScope::of($this->zones(), [self::NAME], [self::NAME, 'shop.example.com'], false);

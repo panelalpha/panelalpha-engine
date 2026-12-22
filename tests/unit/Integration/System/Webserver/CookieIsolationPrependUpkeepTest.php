@@ -11,14 +11,16 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * PHP fails every request while its vhost names a prepend that is missing, so the prepend is written again after a
- * home changed hands.
+ * PHP fails every request while its vhost names a prepend that is missing or that open_basedir keeps it from opening,
+ * so the prepend is written again after a home changed hands, and the vhost follows the project's open_basedir.
  */
 class CookieIsolationPrependUpkeepTest extends TestCase
 {
     use InMemoryDatabase;
 
     private const string DOMAIN = 'shop-4f2a.panelalpha.online';
+
+    private const string ROOT = '/home/shop/shop-4f2a.panelalpha.online/public_html';
 
     private const string PREPEND = '/home/shop/.panelalpha-cookie-isolation.php';
 
@@ -91,9 +93,59 @@ class CookieIsolationPrependUpkeepTest extends TestCase
         foreach ([['nginx-proxy', $this->shop], ['apache', $this->shop], ['nginx', $this->shop], ['openlitespeed', $bob], ['openlitespeed', $container]] as [$webserver, $user]) {
             $this->serveWith($webserver);
             $this->host->webserver()->keepCookieIsolationPrepend($user);
+            $this->host->webserver()->followOpenBasedir($user);
         }
 
         $this->assertSame([], $this->host->journal);
+    }
+
+    #[DataProvider('liteSpeedServers')]
+    public function test_the_vhost_drops_the_prepend_while_the_domains_open_basedir_excludes_it(string $webserver): void
+    {
+        $this->serveWith($webserver);
+
+        $this->assertPrependNamedWith([self::ROOT.'/.user.ini' => 'open_basedir='.self::ROOT.":/tmp\n"], false, $webserver);
+        $this->assertPrependNamedWith([self::ROOT.'/.user.ini' => "open_basedir=/home/shop/:/tmp\n"], true, $webserver);
+        $this->assertPrependNamedWith([self::ROOT.'/.user.ini' => null], true, $webserver);
+    }
+
+    public function test_the_vhost_follows_the_php_versions_open_basedir(): void
+    {
+        $this->serveWith('openlitespeed');
+        $ini = $this->engineDir.'/users/shop/php/8.3/custom.ini';
+
+        file_put_contents($ini, 'open_basedir='.self::ROOT.":/tmp\n");
+        $this->assertPrependNamedWith([], false, 'openlitespeed');
+
+        file_put_contents($ini, '');
+        $this->assertPrependNamedWith([], true, 'openlitespeed');
+    }
+
+    public function test_the_vhost_drops_the_prepend_while_a_htaccess_open_basedir_excludes_it(): void
+    {
+        $this->serveWith('openlitespeed');
+
+        $this->assertPrependNamedWith([self::ROOT.'/.htaccess' => 'php_value open_basedir "'.self::ROOT."/:/tmp\"\n"], false, 'openlitespeed');
+        $this->assertPrependNamedWith([self::ROOT.'/.htaccess' => "RewriteEngine On\n"], true, 'openlitespeed');
+    }
+
+    /** @param  array<string, ?string>  $files  what the home holds by then; null for a file that is gone */
+    private function assertPrependNamedWith(array $files, bool $named, string $webserver): void
+    {
+        foreach ($files as $path => $contents) {
+            if ($contents === null) {
+                unset($this->host->files[$path]);
+            } else {
+                $this->host->files[$path] = $contents;
+            }
+        }
+        $this->host->journal = [];
+
+        $this->host->webserver()->followOpenBasedir($this->shop);
+
+        $vhost = $this->engineDir."/webserver-config/{$webserver}/vhosts/".self::DOMAIN.($webserver === 'litespeed' ? '.xml' : '.conf');
+        $this->assertSame($named, str_contains($this->host->files[$vhost], 'auto_prepend_file '.self::PREPEND), json_encode($files) ?: '');
+        $this->assertStringContainsString('compose.litespeedControl', $this->host->snapshot(), 'the webserver reads the new vhost');
     }
 
     /** @return list<string> */

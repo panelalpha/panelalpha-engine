@@ -62,11 +62,13 @@ class Php
         $this->applyPhpErrorLogConfig();
         $path = $this->customIniFilePath($phpVersion);
         $previous = is_file($path) ? file_get_contents($path) : false;
+        $limitChanged = self::changesOpenBasedir($stored, $settings);
         file_put_contents($path, $contents);
         try {
+            $this->followOpenBasedir($limitChanged);
             $this->reloadPhpConfig($phpVersion);
         } catch (\Throwable $e) {
-            $this->putCustomIniBack($phpVersion, $path, $previous);
+            $this->putCustomIniBack($phpVersion, $path, $previous, $limitChanged);
             throw $e;
         }
     }
@@ -75,7 +77,7 @@ class Php
      * A save whose restart failed must not leave the refused directive written for the next restart to put in force.
      * The file goes back to what it was, and the handler is restarted on it where it still can be.
      */
-    private function putCustomIniBack(string $phpVersion, string $path, string|false $previous): void
+    private function putCustomIniBack(string $phpVersion, string $path, string|false $previous, bool $limitChanged): void
     {
         if ($previous === false) {
             @unlink($path);
@@ -83,6 +85,7 @@ class Php
             file_put_contents($path, $previous);
         }
         try {
+            $this->followOpenBasedir($limitChanged);
             $this->reloadPhpConfig($phpVersion);
         } catch (\Throwable $e) {
             Log::warning("PHP {$phpVersion} settings of {$this->project->username()} were put back, but php-fpm could not be restarted on them: ".$e->getMessage());
@@ -129,6 +132,7 @@ class Php
             ]);
         }
 
+        $limitChanged = true;
         if ($settings === []) {
             $this->removeDirectivesFile($system, $path);
         } else {
@@ -142,9 +146,28 @@ class Php
             PhpDirectiveValues::refuseUnreadable($settings, $stored, static fn (): string => $domain->getDocumentRoot(), $this->phpHome(...));
             $this->refuseMissingScripts($settings, $stored);
             $this->installDirectivesFile($contents, $path);
+            $limitChanged = self::changesOpenBasedir($stored, $settings);
         }
 
+        $this->followOpenBasedir($limitChanged);
         $this->reloadDomainPhpHandler($domain);
+    }
+
+    /**
+     * @param  array<string, string>  $stored
+     * @param  array<string, string>  $settings
+     */
+    private static function changesOpenBasedir(array $stored, array $settings): bool
+    {
+        return ($stored['open_basedir'] ?? '') !== ($settings['open_basedir'] ?? '');
+    }
+
+    /** Before the PHP handler restarts, so the vhost never names a prepend the new open_basedir keeps it from opening. */
+    private function followOpenBasedir(bool $changed): void
+    {
+        if ($changed && $this->project->runtime() instanceof PhpHosting) {
+            $this->project->system()->webserver()->followOpenBasedir($this->project->model());
+        }
     }
 
     private function phpHome(): string

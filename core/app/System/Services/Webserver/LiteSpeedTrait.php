@@ -71,7 +71,8 @@ trait LiteSpeedTrait
 
     /**
      * A prepend open_basedir keeps PHP from opening stops every request with a fatal error, so it is not named there.
-     * The domain's own .user.ini decides over the version's custom.ini, as PHP reads them.
+     * The domain's own .user.ini decides over the version's custom.ini, as PHP reads them; a .htaccess php_value has to
+     * allow it as well.
      */
     private function phpMayOpen(Domain $domain, User $user, string $prepend): bool
     {
@@ -81,6 +82,7 @@ trait LiteSpeedTrait
             $openBasedir = $php->getDomainDirectives($domain)['open_basedir']
                 ?? ($version === null ? null : $php->getCustomIniSettings($version)['open_basedir'] ?? null)
                 ?? '';
+            $htaccess = LiteSpeedPhpCookieIsolation::htaccessOpenBasedir($this->htaccessOf($domain, $user));
         } catch (\Throwable $e) {
             Log::warning('Cookie isolation prepend not named: the domain\'s PHP settings could not be read', [
                 'domain' => $domain->domain,
@@ -89,15 +91,27 @@ trait LiteSpeedTrait
 
             return false;
         }
-        if (LiteSpeedPhpCookieIsolation::openBasedirAllows($openBasedir, $prepend)) {
+        if (LiteSpeedPhpCookieIsolation::openBasedirAllows($openBasedir, $prepend)
+            && LiteSpeedPhpCookieIsolation::openBasedirAllows($htaccess, $prepend)) {
             return true;
         }
         Log::warning('Cookie isolation prepend not named: open_basedir keeps PHP from opening it', [
             'domain' => $domain->domain,
             'open_basedir' => $openBasedir,
+            'htaccess' => $htaccess,
         ]);
 
         return false;
+    }
+
+    /** The document root's .htaccess, read inside the home without following a link; empty when there is none. */
+    private function htaccessOf(Domain $domain, User $user): string
+    {
+        $home = rtrim($this->system->homesDirPath(), '/').'/'.$user->username;
+        $path = $home.'/'.ltrim(rtrim($domain->getDocumentRoot(), '/').'/.htaccess', '/');
+        $process = $this->system->runProcess(Privileged::account()->readInHome($home, $path));
+
+        return $process->isSuccessful() ? $process->getOutput() : '';
     }
 
     /** lswsctrl in sites-http, or in the shared PHP server behind the front. */

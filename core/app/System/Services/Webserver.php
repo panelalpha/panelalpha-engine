@@ -428,6 +428,21 @@ class Webserver implements WebserverInterface
         $this->cookieIsolatingDriver($user)?->writeCookieIsolationPrepend($user);
     }
 
+    /**
+     * The project's vhosts rendered again after its open_basedir may have changed: where LiteSpeed serves PHP, a vhost
+     * names the cookie isolation prepend only while open_basedir lets PHP open it.
+     */
+    public function followOpenBasedir(User $user): void
+    {
+        $driver = $this->cookieIsolatingDriver($user);
+        $domain = $user->getDomains()[0] ?? null;
+        if ($driver === null || $domain === null) {
+            return;
+        }
+        VhostLock::run(static fn () => $driver->rebuildDomainConfig($domain));
+        $this->system->reloadWebserver();
+    }
+
     /** The driver whose vhosts give this project's PHP the prepend; null when no webserver here does. */
     private function cookieIsolatingDriver(User $user): Litespeed|Openlitespeed|null
     {

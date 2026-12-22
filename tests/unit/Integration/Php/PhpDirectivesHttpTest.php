@@ -1174,6 +1174,37 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertSame("memory_limit=256M\n", file_get_contents($path));
     }
 
+    /** The vhost reads open_basedir from the file just written, and PHP starts again only once it has. */
+    public function test_an_open_basedir_change_reaches_the_vhosts_before_the_handler_and_nothing_else_does(): void
+    {
+        $this->account();
+        $this->domain('alice.example', '/alice.example/public_html', phpVersion: '8.3');
+        $this->makeDocumentRoot('alice.example');
+        $followed = [];
+        $webserver = $this->createStub(Webserver::class);
+        $webserver->method('phpServingWebserver')->willReturn('nginx');
+        $webserver->method('followOpenBasedir')->willReturnCallback(function (User $user) use (&$followed): void {
+            $followed[] = [$user->username, @file_get_contents($this->userIni('alice.example')), @file_get_contents($this->accountIni('8.3')), $this->reloadCount('8.3')];
+        });
+        $this->system->webserver = $webserver;
+        $this->writeAccountIni('8.3', '');
+        $limit = '/home/alice/alice.example/public_html:/tmp';
+
+        $this->putJson('/api/domains/alice.example/php-directives', ['settings' => ['memory_limit' => '64M']])->assertNoContent();
+        $this->assertSame([], $followed);
+
+        $this->putJson('/api/domains/alice.example/php-directives', ['settings' => ['open_basedir' => $limit]])->assertNoContent();
+        $this->putJson('/api/domains/alice.example/php-directives', ['settings' => []])->assertNoContent();
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', ['php_version' => '8.3', 'settings' => ['open_basedir' => $limit]])->assertNoContent();
+
+        $this->assertSame([
+            ['alice', "open_basedir={$limit}\n", '', 0],
+            ['alice', false, '', 0],
+            ['alice', false, "open_basedir={$limit}\n", 0],
+        ], $followed);
+        $this->assertSame(1, $this->reloadCount('8.3'));
+    }
+
     private function account(string $template = 'default'): User
     {
         $user = new User();
@@ -1334,6 +1365,14 @@ class PhpDirectivesHttpTest extends TestCase
 
             /** Whether a PHP webserver switch is running. */
             public bool $switching = false;
+
+            /** The webserver facade this host answers with, when a test needs its own. */
+            public ?Webserver $webserver = null;
+
+            public function webserver(): Webserver
+            {
+                return $this->webserver ?? parent::webserver();
+            }
 
             /** A script that fails when run, as a restart does while a switch rebuilds the account. */
             public ?string $failing = null;

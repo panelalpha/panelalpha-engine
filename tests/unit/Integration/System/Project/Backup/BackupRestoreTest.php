@@ -204,7 +204,7 @@ class BackupRestoreTest extends TestCase
     }
 
     #[DataProvider('classicRestores')]
-    public function test_a_classic_restore_writes_the_php_prepend_again(bool $deleteExistingFiles): void
+    public function test_a_classic_restore_has_the_vhosts_follow_the_restored_php_settings(bool $deleteExistingFiles): void
     {
         $user = $this->makeUser('alice', template: 'default');
         $user->setDetails(['template' => 'default', 'UID' => 1001, 'GID' => 1001]);
@@ -221,11 +221,15 @@ class BackupRestoreTest extends TestCase
             ->willReturnCallback(static function () use (&$prepends): void {
                 $prepends[] = 'written';
             });
+        $system->webserver->expects($this->once())->method('followOpenBasedir')->with($user)
+            ->willReturnCallback(static function () use (&$prepends): void {
+                $prepends[] = 'followed';
+            });
 
         (new BackupDouble(new Project($system, $user), $backup, $storage))->restore([], [], $deleteExistingFiles);
 
         $this->assertSame('completed', $backup->fresh()->restoreStatus(), (string) $backup->fresh()->error);
-        $this->assertSame('written', end($prepends));
+        $this->assertSame(['written', 'followed'], array_slice($prepends, -2));
     }
 
     /** @return iterable<string, array{bool}> */

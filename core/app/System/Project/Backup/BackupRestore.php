@@ -16,6 +16,7 @@ use App\System\Project\PhpHosting\WordPress\SiteDatabase;
 use App\System\Project\PhpHosting\WpConfigRestriction;
 use App\System\Services\Webserver\LiteSpeedPhpCookieIsolation;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -304,6 +305,19 @@ final class BackupRestore
         $account = $this->project->model();
         if ($runtime instanceof PhpHosting && $account->getUid() !== null && $account->getGid() !== null) {
             (new WpConfigRestriction($runtime))->apply();
+        }
+        if ($this->copy === null) {
+            $this->followRestoredOpenBasedir();
+        }
+    }
+
+    /** The backup brings each site's own PHP settings. The files are back either way, so a failure is only logged. */
+    private function followRestoredOpenBasedir(): void
+    {
+        try {
+            $this->project->system()->webserver()->followOpenBasedir($this->project->model());
+        } catch (Throwable $e) {
+            Log::warning("The vhosts of {$this->project->username()} were not rendered after its restore: {$e->getMessage()}");
         }
     }
 

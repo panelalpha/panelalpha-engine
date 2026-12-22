@@ -63,6 +63,11 @@ final class WebserverHostDouble extends System
             && in_array(LocalRoot::action(array_values($cmd)), ['compose.litespeedControl', 'compose.phpServerLitespeedControl'], true)) {
             return FakeProcess::ok(array_shift($this->litespeedStatuses) ?? "litespeed is running with PID 41.\n");
         }
+        if (is_array($cmd) && LocalRoot::action(array_values($cmd)) === 'account.readInHome') {
+            $path = LocalRoot::values(array_values($cmd))[1];
+
+            return isset($this->files[$path]) ? FakeProcess::ok($this->files[$path]) : FakeProcess::failed();
+        }
         $argv = is_array($cmd) ? $this->plain($cmd) : [];
         if (array_slice($argv, 0, 2) === ['test', '-e']) {
             return isset($this->files[$argv[2]]) ? FakeProcess::ok() : FakeProcess::failed();
