@@ -5,9 +5,11 @@ namespace Tests\Integration\Http;
 use App\Auth\TokenAbilities;
 use App\Http\Middleware\EnsureProjectNotProtected;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Project\ApiAccess;
 use App\Models\Admin;
 use App\Models\Domain;
 use App\Models\PersonalAccessToken;
+use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,6 +26,8 @@ use Tests\TestCase;
 class EnsureProjectNotProtectedTest extends TestCase
 {
     use InMemoryDatabase;
+
+    private const DOMAIN_URI = 'api/projects/{username}/domains/{domain}';
 
     private bool $nextCalled = false;
 
@@ -336,6 +340,81 @@ class EnsureProjectNotProtectedTest extends TestCase
         });
 
         return $request;
+    }
+
+    /** @return array<string, array{0: string, 1: array<string, mixed>}> */
+    public static function moves(): array
+    {
+        return [
+            'another domain made the main one' => ['addon.panel.example.test', ['main' => true]],
+            'another domain made the main one, on a port' => ['addon.panel.example.test', ['main' => true, 'https_ports' => [8443], 'https_port' => 8443]],
+            'the main domain on another port' => ['panel.example.test', ['https_ports' => [8443], 'https_port' => 8443]],
+        ];
+    }
+
+    /** @param array<string, mixed> $body */
+    #[DataProvider('moves')]
+    public function test_a_system_project_moves_its_own_address_with_its_own_token(string $domain, array $body): void
+    {
+        $this->projectWithToken('panel', ['system' => 'on'], 41);
+
+        $this->assertSame(200, $this->statusAs(41, 'PUT', self::DOMAIN_URI, ['username' => 'panel', 'domain' => $domain], $body));
+    }
+
+    /** @param array<string, mixed> $body */
+    #[DataProvider('moves')]
+    public function test_no_other_token_moves_a_system_projects_address(string $domain, array $body): void
+    {
+        $this->projectWithToken('panel', ['system' => 'on'], 41);
+        $params = ['username' => 'panel', 'domain' => $domain];
+
+        $this->assertSame(409, $this->statusAs(42, 'PUT', self::DOMAIN_URI, $params, $body));
+        $this->assertSame(409, $this->dispatched('PUT', self::DOMAIN_URI, $params, $body)->getStatusCode());
+    }
+
+    /** @param array<string, mixed> $body */
+    #[DataProvider('moves')]
+    public function test_a_protected_project_that_is_no_system_project_is_refused_its_own_token(string $domain, array $body): void
+    {
+        $this->projectWithToken('panel', ['protected' => 'on'], 41);
+
+        $this->assertSame(409, $this->statusAs(41, 'PUT', self::DOMAIN_URI, ['username' => 'panel', 'domain' => $domain], $body));
+    }
+
+    public function test_a_system_projects_own_token_moves_no_other_protected_project_and_gets_no_other_operation(): void
+    {
+        $this->projectWithToken('panel', ['system' => 'on'], 41);
+
+        $this->assertSame(409, $this->statusAs(41, 'PUT', self::DOMAIN_URI, ['username' => 'alice', 'domain' => 'addon.alice.example.test'], ['main' => true]));
+        $this->assertSame(409, $this->statusAs(41, 'DELETE', self::DOMAIN_URI, ['username' => 'panel', 'domain' => 'panel.example.test'], []));
+        $this->assertSame(409, $this->statusAs(41, 'PUT', 'api/projects/{username}', ['username' => 'panel'], ['domain' => 'new.example.test']));
+        $this->assertSame(409, $this->statusAs(41, 'POST', 'api/projects/{username}/rebuild', ['username' => 'panel'], []));
+        $this->assertSame(200, $this->statusAs(41, 'DELETE', self::DOMAIN_URI, ['username' => 'panel', 'domain' => 'addon.panel.example.test'], []));
+    }
+
+    /** @param array<string, string> $details */
+    private function projectWithToken(string $username, array $details, int $tokenId): void
+    {
+        $user = $this->makeUser($username, ['template' => 'dind'] + $details);
+        $this->makeMainDomain($user, "{$username}.example.test");
+        $this->addonDomain($user, "addon.{$username}.example.test");
+        Setting::set(ApiAccess::SETTING, (string) json_encode([['project' => $username, 'token_id' => $tokenId, 'scope' => 'all']]));
+    }
+
+    /**
+     * @param array<string, string> $params
+     * @param array<string, mixed> $body
+     */
+    private function statusAs(int $tokenId, string $method, string $uri, array $params, array $body): int
+    {
+        $admin = $this->adminWithToken();
+        $token = $admin->currentAccessToken();
+        $this->assertInstanceOf(PersonalAccessToken::class, $token);
+        $token->id = $tokenId;
+        $request = $this->request($method, $uri, $params, $body);
+        $request->setUserResolver(fn (): Admin => $admin);
+
+        return $this->statusOf($request);
     }
 
     private function adminWithToken(): Admin

@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Auth\ApiSurface;
 use App\Auth\ProjectFields;
 use App\Auth\RequestToken;
+use App\Auth\SystemProjects;
 use App\Http\Responses\Refusal;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Project\WorkloadChange;
@@ -38,6 +39,8 @@ class EnsureProjectNotProtected
      */
     private const STOPPING_ACTIONS = ['stop', 'down', 'restart', 'pull'];
 
+    private const UPDATE_DOMAIN = 'PUT /projects/{username}/domains/{domain}';
+
     /** Service-level docker actions that stop the app. */
     private const STOPPING_SERVICE_ACTIONS = ['stop', 'restart'];
 
@@ -69,7 +72,7 @@ class EnsureProjectNotProtected
         'PUT /projects/{username}/env-vars',
         'POST /projects/{username}/containers/action',
         'POST /projects/{username}/containers/{service}/action',
-        'PUT /projects/{username}/domains/{domain}',
+        self::UPDATE_DOMAIN,
         'DELETE /projects/{username}/domains/{domain}',
         'POST /projects/{username}/git/deploy-hook',
         'POST /projects/{username}/git/deploy-hook/rotate',
@@ -102,12 +105,25 @@ class EnsureProjectNotProtected
         }
 
         foreach ($this->targets($request, $operation) as $username) {
-            if (User::findByUsername($username)?->isProtected() === true) {
+            $user = User::findByUsername($username);
+            if ($user?->isProtected() === true && ! $this->movesItself($request, $operation, $user)) {
                 return $username;
             }
         }
 
         return null;
+    }
+
+    /**
+     * A system project moves its own address with the token its API access holds, as the PanelAlpha panel does when its
+     * URL changes: no other token, an unscoped one included, may. A project protected without being a system one is
+     * refused its own token too, since that setting is there to hold it.
+     */
+    private function movesItself(Request $request, string $operation, User $user): bool
+    {
+        return $operation === self::UPDATE_DOMAIN
+            && $user->isSystem()
+            && strcasecmp((string) SystemProjects::forRequest($request)->own(), (string) $user->username) === 0;
     }
 
     /**
@@ -143,7 +159,7 @@ class EnsureProjectNotProtected
             'PUT /projects/{username}/env-vars' => $request->input('apply', 'recreate') !== 'none',
             'PUT /projects/{username}' => $request->filled('domain') || $request->filled(WorkloadChange::FIELD),
             'PUT /projects/{username}/settings/{key}' => Settings::normalizeKey((string) $request->route('key')) === Settings::KEY_WORKLOAD,
-            'PUT /projects/{username}/domains/{domain}' => $this->movesTheAppAddress($request),
+            self::UPDATE_DOMAIN => $this->movesTheAppAddress($request),
             'DELETE /projects/{username}/domains/{domain}' => $this->deletesMainDomain($request),
             default => true,
         };

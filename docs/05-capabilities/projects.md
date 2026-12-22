@@ -233,7 +233,7 @@ Your own `pae` commands on the server are not affected. Details: [CLI commands](
 
 A system project is the engine's own application, such as the PanelAlpha panel that `--full-privileges` installs. No token sees it: it is left out of every project list, task list and API access list, and a call that names it, its domains or its tasks is answered exactly as for a project that does not exist. The one exception is the project's own API token, which still reaches it by name, so the application can manage its own domains. Even that token does not find it in a list.
 
-A system project is always protected ([Protecting](#protecting)), and protection cannot be turned off while it is a system project. Only you can turn it on or off, on the server.
+A system project is always protected ([Protecting](#protecting)), and protection cannot be turned off while it is a system project. Its own token may still make another domain its main one and change its main domain's HTTPS ports, which is how the panel moves to a new address. Only you can turn it on or off, on the server.
 
 ```bash
 pae project:settings:set system on --project=<name>
