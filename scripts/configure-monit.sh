@@ -13,7 +13,7 @@ example_script_file="$engine_dir/scripts/monit-script.sh.example"
 script_file="$engine_dir/scripts/monit-script.sh"
 
 # The defaults older engines copied there (sha256): on every cycle with host memory over 91% they restarted the two
-# containers using the most memory, a site outage that freed nothing for long (panelalpha/engine#3624). A copy still
+# containers using the most memory, a site outage that freed nothing for long. A copy still
 # equal to one of them was never changed on the host, so it takes the current default; a changed one is kept.
 old_default_scripts=(
     3089a21ce9d32d5b8c1f4254bd5c0077dd90b5cba2eea3663ff61975ae7e8927 # Engine 1.x and 2.0
@@ -65,12 +65,23 @@ if grep -q 'docker restart' "$script_file"; then
         "The engine's default only records it ($example_script_file)."
 fi
 
+# A script changed on the host may do its work whatever its arguments, a restart included, so the default conf calls it
+# with --recovered only when it reads that.
+conf_without_recovery() {
+    sed '/^[[:space:]]*else if succeeded then/,/--recovered/d' "$conf_file"
+}
+installed_conf() { cat "$conf_file"; }
+if cmp -s "$conf_file" "$example_conf_file" && ! grep -vE '^[[:space:]]*#' "$script_file" | grep -qE -- '--recovered|memory-pressure\.sh'; then
+    installed_conf() { conf_without_recovery; }
+    echo "monit: $script_file does not know --recovered, so monit runs it only while host memory is high."
+fi
+
 # add config file to monit's conf.d, saying where it comes from
 mkdir -p "$(dirname "$monit_conf_file")"
 {
     echo "# Installed from $conf_file by $engine_dir/scripts/configure-monit.sh."
     echo "# Every engine install and update overwrites this file: change $conf_file instead."
-    cat "$conf_file"
+    installed_conf
 } >"$monit_conf_file"
 
 # restart monit to apply the new configuration

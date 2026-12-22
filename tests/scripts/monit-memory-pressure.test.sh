@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# High host memory is recorded, not answered with a restart of the biggest sites (panelalpha/engine#3624):
+# High host memory is recorded, not answered with a restart of the biggest sites:
 # configure-monit.sh moves a host still on an old restarting default to the current one and keeps a copy changed on
 # the host, and memory-pressure.sh logs by default and, when asked to restart, picks only a tenant container at its
 # own memory limit, within a cooldown and an hourly cap.
@@ -90,6 +90,22 @@ check "a script changed on the host is kept" "yes" "$(has "$ENGINE/scripts/monit
 check "  with a warning that it still restarts containers" "yes" "$(grep -q 'warning: .*restarts containers' <<<"$out" && echo yes || echo no)"
 check "a changed monit.conf is kept and installed" "yes yes" \
     "$(has "$ENGINE/scripts/monit.conf" '# mine') $(has "$PANELALPHA_MONIT_CONF" '# mine')"
+
+rm -f "$ENGINE/scripts/monit.conf"
+printf '%s\n' "$old_conf" >"$ENGINE/scripts/monit.conf"
+out="$(configure)"
+check "a changed script beside an unchanged monit.conf: the new conf is taken" "yes" \
+    "$(cmp -s "$ENGINE/scripts/monit.conf" "$ENGINE/scripts/monit.conf.example" && echo yes || echo no)"
+check "  still runs the script on high memory" "yes" "$(grep -q 'exec ".*/monit-script.sh" repeat' "$PANELALPHA_MONIT_CONF" && echo yes || echo no)"
+check "  but never once memory is back, as it would restart containers then too" "no no" \
+    "$(grep -v '^#' "$PANELALPHA_MONIT_CONF" | grep -q -- '--recovered' && echo yes || echo no) $(has "$PANELALPHA_MONIT_CONF" 'else if succeeded')"
+check "  and says so" "yes" "$(grep -q 'does not know --recovered' <<<"$out" && echo yes || echo no)"
+printf '#!/bin/bash\n[ "${1:-}" = --recovered ] && exit 0\ndocker restart mine\n' >"$ENGINE/scripts/monit-script.sh"
+configure >/dev/null
+check "a changed script that knows --recovered is told" "yes" "$(has "$PANELALPHA_MONIT_CONF" 'monit-script.sh --recovered"')"
+rm -f "$ENGINE/scripts/monit-script.sh"
+configure >/dev/null
+check "  as is the default script" "yes" "$(has "$PANELALPHA_MONIT_CONF" 'monit-script.sh --recovered"')"
 
 PRESSURE="$SCRIPT_DIR/memory-pressure.sh"
 reset_run() {

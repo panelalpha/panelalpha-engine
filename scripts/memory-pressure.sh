@@ -11,7 +11,7 @@
 # No container is restarted. When the host as a whole is short of memory (many
 # sites, PHP opcache in each), restarting the biggest site frees little for a
 # few minutes and takes that site down, so a restart every cycle only moves the
-# outage from one site to the next (panelalpha/engine#3624).
+# outage from one site to the next.
 #
 # The log is under /var/log because monit.service on Ubuntu 24.04 runs it with ProtectSystem=strict: of the host it may
 # write only /run, /var/lib/monit and /var/log, so an older default writing to /opt/panelalpha/log wrote nothing.
