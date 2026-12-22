@@ -18,8 +18,8 @@ final class CopiedAppFiles
     private const CONFIG_DIRECTORY = '.panelalpha';
 
     /**
-     * $1 the checkout, $2 the source's password, then sed arguments. Regular files only, never through a
-     * link, below 1 MiB, outside .git and node_modules; each file changed is printed relative to the checkout.
+     * $1 the checkout, $2 what a file must hold one of, a line each, then sed arguments. Regular files only, never
+     * through a link, below 1 MiB, outside .git and node_modules; each file changed is printed relative to the checkout.
      */
     private const REWRITE = 'root=$(cd -- "$1" 2>/dev/null && pwd -P) || exit 0; needle=$2; shift 2; '
         .'find "$root" \( -name .git -o -name node_modules \) -prune -o -type f -size -1025k -print '
@@ -60,7 +60,9 @@ final class CopiedAppFiles
 
     /**
      * A database beside the application's keeps its password in a copy, under a new name, so a file that names its
-     * database or user gets only the names changed. Longest first, so a name that starts another is not taken for it.
+     * database or user gets only the names changed, each file in one pass over all of them: a new name can hold an old
+     * one. A name mapped to itself is left alone, also where it holds another. Longest first, so a name that starts
+     * another is not taken for it.
      * A failure is thrown, not logged: the old names still sign in, to the source's database.
      *
      * @param  array<string, string>  $names  source database or user => this project's
@@ -73,12 +75,7 @@ final class CopiedAppFiles
             return [];
         }
 
-        $arguments = self::sedArguments($names);
-        $rewritten = [];
-        foreach (array_keys($names) as $needle) {
-            array_push($rewritten, ...$this->rewrite((string) $needle, $arguments));
-        }
-        $rewritten = array_values(array_unique($rewritten));
+        $rewritten = $this->rewrite(self::changing($names), self::sedArguments($names));
         if ($rewritten !== []) {
             $this->project->shell()->logger()?->info('Pointed the copied application files at this project\'s databases: '.implode(', ', $rewritten));
         }
@@ -87,8 +84,9 @@ final class CopiedAppFiles
     }
 
     /**
+     * @param  string  $needle  one or more values, a line each
      * @param  list<string>  $sedArguments
-     * @return list<string> the files holding $needle, rewritten
+     * @return list<string> the files holding one of them, rewritten
      */
     private function rewrite(string $needle, array $sedArguments): array
     {
@@ -113,17 +111,31 @@ final class CopiedAppFiles
     }
 
     /**
-     * The names that change, longest first, so a name that starts another is not replaced inside it.
+     * The names to look for, longest first, so a name that starts another is not replaced inside it; none when none
+     * changes.
      *
      * @param  array<string, string>  $names
      * @return array<string, string>
      */
     public static function renames(array $names): array
     {
-        $names = array_filter($names, static fn (string $to, int|string $from): bool => (string) $from !== '' && (string) $from !== $to, ARRAY_FILTER_USE_BOTH);
+        $names = array_filter($names, static fn (int|string $from): bool => (string) $from !== '', ARRAY_FILTER_USE_KEY);
+        if (self::changing($names) === '') {
+            return [];
+        }
         uksort($names, static fn (int|string $a, int|string $b): int => strlen((string) $b) <=> strlen((string) $a) ?: strcmp((string) $a, (string) $b));
 
         return $names;
+    }
+
+    /**
+     * What a file must hold for a rename to concern it: each name that changes, a line each.
+     *
+     * @param  array<string, string>  $names
+     */
+    public static function changing(array $names): string
+    {
+        return implode("\n", array_keys(array_filter($names, static fn (string $to, int|string $from): bool => (string) $from !== $to, ARRAY_FILTER_USE_BOTH)));
     }
 
     /**
@@ -159,19 +171,23 @@ final class CopiedAppFiles
     }
 
     /**
-     * One literal sed substitution per pair, in order.
+     * Every pair replaced literally in one pass, the earlier pair first: each value found becomes a marker of its own
+     * before any marker becomes its new value, so a new value holding another pair's old one is not replaced again.
      *
      * @param  array<string, string>  $replacements
      * @return list<string>
      */
     public static function sedArguments(array $replacements): array
     {
-        $arguments = [];
-        foreach ($replacements as $from => $to) {
-            array_push($arguments, '-e', 's/'.self::literalPattern((string) $from).'/'.self::literalReplacement($to).'/g');
+        $found = [];
+        $replaced = [];
+        foreach (array_keys($replacements) as $i => $from) {
+            $marker = "@@pa-copied-{$i}@@";
+            array_push($found, '-e', 's/'.self::literalPattern((string) $from).'/'.$marker.'/g');
+            array_push($replaced, '-e', 's/'.$marker.'/'.self::literalReplacement($replacements[$from]).'/g');
         }
 
-        return $arguments;
+        return [...$found, ...$replaced];
     }
 
     /** A basic regular expression matching $value and nothing else. */

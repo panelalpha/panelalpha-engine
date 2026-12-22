@@ -30,7 +30,7 @@ class CopiedAppFilesTest extends TestCase
     public function test_each_value_is_matched_literally_whatever_it_holds(): void
     {
         $this->assertSame(
-            ['-e', 's/a\.b\*c\[d\^e\$f\/g\\\\h/x\&y\/z\\\\w/g'],
+            ['-e', 's/a\.b\*c\[d\^e\$f\/g\\\\h/@@pa-copied-0@@/g', '-e', 's/@@pa-copied-0@@/x\&y\/z\\\\w/g'],
             CopiedAppFiles::sedArguments(['a.b*c[d^e$f/g\h' => 'x&y/z\w'])
         );
     }

@@ -74,19 +74,38 @@ class CopiedAppFilesRewriteTest extends TestCase
     {
         file_put_contents($this->dir.'/.env', "SHOP_DB=alice_shop\nSHOP_USER=alice_shopuser\nSHOP_PASSWORD=Same1\n");
         file_put_contents($this->dir.'/notes.txt', "nothing of the shop here\n");
-        $names = CopiedAppFiles::renames(['alice_shop' => 'bob_shop', 'alice_shopuser' => 'bob_shopuser', 'alice_x' => 'alice_x']);
 
-        $this->assertSame(['alice_shopuser' => 'bob_shopuser', 'alice_shop' => 'bob_shop'], $names);
-        $changed = [];
-        foreach (array_keys($names) as $needle) {
-            $process = new Process(CopiedAppFiles::command($this->dir, $needle, CopiedAppFiles::sedArguments($names)));
-            $process->mustRun();
-            array_push($changed, ...array_filter(explode("\n", trim($process->getOutput()))));
-        }
-
-        $this->assertSame(['.env'], array_values(array_unique($changed)));
+        $this->assertSame(['.env'], $this->rename(['alice_shop' => 'bob_shop', 'alice_shopuser' => 'bob_shopuser', 'alice_x' => 'alice_x']));
         $this->assertSame("SHOP_DB=bob_shop\nSHOP_USER=bob_shopuser\nSHOP_PASSWORD=Same1\n", file_get_contents($this->dir.'/.env'));
         $this->assertSame("nothing of the shop here\n", file_get_contents($this->dir.'/notes.txt'));
+    }
+
+    /** The copy `devshop` of `shop`: each new name holds the old one, which must not be renamed inside it. */
+    public function test_a_new_name_that_ends_with_the_old_one_is_written_once(): void
+    {
+        file_put_contents($this->dir.'/.env', "URL=mysql://shop_usr:pw@db/shop_crm\nREPORTS=shop_crmuser\n");
+        file_put_contents($this->dir.'/one.ini', "db=shop_crm\n");
+
+        $changed = $this->rename(['shop_crm' => 'devshop_crm', 'shop_usr' => 'devshop_usr', 'shop_crmuser' => 'devshop_crmuser']);
+
+        sort($changed);
+        $this->assertSame(['.env', 'one.ini'], $changed);
+        $this->assertSame("URL=mysql://devshop_usr:pw@db/devshop_crm\nREPORTS=devshop_crmuser\n", file_get_contents($this->dir.'/.env'));
+        $this->assertSame("db=devshop_crm\n", file_get_contents($this->dir.'/one.ini'));
+    }
+
+    public function test_a_name_that_stays_is_not_changed_where_it_holds_one_that_does_not(): void
+    {
+        file_put_contents($this->dir.'/.env', "A=stg_crm\nB=stg_crm_new\n");
+
+        $this->rename(['stg_crm' => 'live_crm', 'stg_crm_new' => 'stg_crm_new']);
+
+        $this->assertSame("A=live_crm\nB=stg_crm_new\n", file_get_contents($this->dir.'/.env'));
+    }
+
+    public function test_names_that_all_stay_are_not_looked_for(): void
+    {
+        $this->assertSame([], CopiedAppFiles::renames(['stg_crm' => 'stg_crm', '' => 'live']));
     }
 
     public function test_a_missing_checkout_rewrites_nothing(): void
@@ -95,6 +114,19 @@ class CopiedAppFilesRewriteTest extends TestCase
         $process->mustRun();
 
         $this->assertSame('', $process->getOutput());
+    }
+
+    /**
+     * @param  array<string, string>  $names
+     * @return list<string> the files changed
+     */
+    private function rename(array $names): array
+    {
+        $names = CopiedAppFiles::renames($names);
+        $process = new Process(CopiedAppFiles::command($this->dir, CopiedAppFiles::changing($names), CopiedAppFiles::sedArguments($names)));
+        $process->mustRun();
+
+        return array_values(array_filter(explode("\n", trim($process->getOutput()))));
     }
 
     /** @return list<string> */
