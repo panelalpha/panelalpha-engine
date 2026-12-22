@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Platform\Runtime;
 
+use App\Lib\Deploy\Platform\Probes\AstroPages;
+
 /**
  * What a static build actually left behind when the predicted `<output>/index.html` is not there: the files
  * the build wrote, where the project keeps its own index.html, and what a static site needs. It goes to the
@@ -18,15 +20,25 @@ final class StaticOutputReport
     /**
      * One log line: what the build wrote, what the project has instead, and what a static site needs.
      *
+     * $pagesNote replaces the sentences about a hand-written index.html when the project builds its pages from
+     * sources instead ({@see AstroPages::noPagesNote()}): it names where the pages are and what to change, which no
+     * checkout index.html can say.
+     *
      * @param  list<string>  $written  names the build left in the output directory, in any order
      * @param  callable(string): bool  $has  whether the project has that file, relative to its root
      */
-    public static function describe(string $output, array $written, bool $outputExists, callable $has): string
+    public static function describe(string $output, array $written, bool $outputExists, callable $has, ?string $pagesNote = null): string
     {
         $written = self::names($written);
         $sentences = [$output === '.'
             ? 'The project has no index.html at its root.'
             : self::produced($output, $written, $outputExists)];
+
+        if ($pagesNote !== null) {
+            $sentences[] = $pagesNote;
+
+            return implode(' ', $sentences);
+        }
 
         $page = $output === '.' ? null : self::pageDir($has);
         if ($page !== null) {

@@ -209,6 +209,39 @@ class HostCompileRunTest extends TestCase
         );
     }
 
+    /**
+     * An Astro repository with a stub root astro.config and the site in a nested package no workspace declaration
+     * names (an Nx layout): the report names where the pages are instead of claiming the project has no page at all.
+     */
+    public function test_an_astro_build_whose_root_config_has_no_pages_names_the_nested_site(): void
+    {
+        $dir = $this->home . '/project';
+        file_put_contents($dir . '/package.json', '{"name":"ddd-toolbox","private":true,"scripts":{"postinstall":"cd apps/ddd-toolbox && pnpm install"},"dependencies":{"astro":"5.14.1"}}');
+        file_put_contents($dir . '/pnpm-lock.yaml', "lockfileVersion: '9.0'\n");
+        file_put_contents($dir . '/astro.config.mjs', "export default defineConfig({});\n");
+        mkdir($dir . '/apps/ddd-toolbox/src/pages', 0777, true);
+        file_put_contents($dir . '/apps/ddd-toolbox/package.json', '{"name":"ddd-toolbox-app","scripts":{"build":"astro build"},"dependencies":{"astro":"5.7.4"}}');
+        file_put_contents($dir . '/apps/ddd-toolbox/astro.config.mjs', "export default defineConfig({});\n");
+        file_put_contents($dir . '/apps/ddd-toolbox/src/pages/index.astro', "<h1>hi</h1>\n");
+        $logger = DeployLogger::start($this->username);
+        $logger->stage(DeployLogger::STAGE_RUNNING);
+
+        try {
+            $this->compile(['streamBuild' => true]);
+            $this->fail('the deploy was expected to fail on the missing index.html');
+        } catch (\Exception $e) {
+            $this->assertSame('Static build finished but dist/index.html is missing', $e->getMessage());
+        }
+        $logger->finish(DeployLogger::STATUS_FAILED, 'done');
+
+        $this->assertContains(
+            'The build created no dist/. The astro.config at the repository root has no src/pages, so Astro built 0 pages. '
+            .'The Astro site is in apps/ddd-toolbox/ (its own astro.config and src/pages), which this build does not run: '
+            .'build that folder, or move the site to the repository root.',
+            array_column($logger->read()['lines'], 'msg')
+        );
+    }
+
     /** Detection already sets YARN_IGNORE_PATH for the app; the host build still says why it runs another Yarn. */
     public function test_a_yarn_path_outside_the_checkout_is_ignored_and_named_once(): void
     {

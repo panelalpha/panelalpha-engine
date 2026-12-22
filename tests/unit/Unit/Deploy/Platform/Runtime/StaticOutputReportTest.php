@@ -81,6 +81,18 @@ class StaticOutputReportTest extends TestCase
     }
 
     /**
+     * A framework that builds its pages from sources has no index.html to point at: the note says where the pages are
+     * and what to change, in place of the two index.html sentences.
+     */
+    public function test_a_pages_note_replaces_the_index_html_sentences(): void
+    {
+        $note = 'The astro.config at the repository root has no src/pages, so Astro built 0 pages.';
+        $report = StaticOutputReport::describe('dist', [], true, static fn (string $relative): bool => false, $note);
+
+        $this->assertSame('The build left dist/ empty. '.$note, $report);
+    }
+
+    /**
      * @param  list<string>  $written
      * @param  list<string>  $project  files of the project, relative to its root
      */

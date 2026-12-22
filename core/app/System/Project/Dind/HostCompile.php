@@ -21,6 +21,7 @@ use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\ManifestPath;
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Platform\Probes\AstroPages;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
 use App\Lib\Deploy\Platform\Runtime\GoEmbeddedFrontends;
@@ -943,9 +944,27 @@ class HostCompile
                 $m[1],
                 $exists ? $filesystem->ls($dir) : [],
                 $exists,
-                static fn (string $relative): bool => $filesystem->fileExists($appDir.'/'.$relative)
+                static fn (string $relative): bool => $filesystem->fileExists($appDir.'/'.$relative),
+                $this->staticPagesNote($build, $m[1])
             ));
         } catch (\Throwable) {
+        }
+    }
+
+    /**
+     * Where an Astro project's pages are when the build wrote none: its sources are not index.html files, so the
+     * report would otherwise say the project has no page at all ({@see AstroPages::noPagesNote()}).
+     */
+    private function staticPagesNote(BuildOutput $build, string $output): ?string
+    {
+        if ($output === '.' || ($build->decision['strategy'] ?? null) !== Strategies::ASTRO) {
+            return null;
+        }
+
+        try {
+            return AstroPages::noPagesNote($build->appDir());
+        } catch (\Throwable) {
+            return null;
         }
     }
 
