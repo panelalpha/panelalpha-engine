@@ -5517,4 +5517,34 @@ OUT;
 
         $this->assertSame('disk-full', $match['rule'] ?? null);
     }
+
+    /** @return array<string, array{list<string>}> */
+    public static function repositoriesWithoutTheReleaseProvider(): array
+    {
+        return [
+            'two vendors on Debian' => [['https://download.docker.com/linux/debian trixie', 'https://packages.gitlab.com/runner/gitlab-runner/debian trixie']],
+            'two PPAs' => [['https://ppa.launchpadcontent.net/ondrej/php/ubuntu questing', 'https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu questing']],
+            'one vendor with and without a slash' => [['http://download.docker.com/linux/debian trixie', 'http://download.docker.com/linux/debian/ trixie']],
+        ];
+    }
+
+    /** @param  list<string>  $repositories */
+    #[DataProvider('repositoriesWithoutTheReleaseProvider')]
+    public function test_several_third_party_repositories_without_the_release_are_not_an_end_of_life_release(array $repositories): void
+    {
+        $output = implode("\n", array_map(static fn (string $r): string => "#9 1.3 E: The repository '{$r} Release' does not have a Release file.", $repositories))
+            ."\n#9 ERROR: process \"/bin/sh -c apt-get update\" did not complete successfully: exit code: 100";
+
+        $this->assertNotSame('package-archive-gone', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /** The mirror is the distribution's, however its security archive is addressed. */
+    public function test_a_mirrors_archive_and_its_security_archive_are_one(): void
+    {
+        $output = "#9 1.3 E: The repository 'https://mirrors.example.org/debian buster Release' does not have a Release file.\n"
+            ."#9 1.3 E: The repository 'https://mirrors.example.org/debian-security buster/updates Release' does not have a Release file.\n"
+            ."#9 1.3 E: The repository 'https://download.docker.com/linux/debian buster Release' does not have a Release file.";
+
+        $this->assertStringContainsString('Debian 10 (buster)', DeployFailureExplainer::match($output)['message'] ?? '');
+    }
 }

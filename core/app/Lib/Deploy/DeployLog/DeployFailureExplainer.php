@@ -1000,7 +1000,8 @@ class DeployFailureExplainer
 
     /**
      * An end-of-life Debian or Ubuntu release moved to the archive: two suites of one codename are gone (buster and
-     * buster-updates), where a PPA or a vendor repository that skips a release lacks only its own one suite.
+     * buster-updates) from one distribution or mirror, where a PPA or a vendor repository that skips a release lacks only its
+     * own one suite, however many of them the Dockerfile adds.
      */
     private static function releaseFileGone(string $output): ?string
     {
@@ -1008,14 +1009,15 @@ class DeployFailureExplainer
         $suites = [];
         foreach ($lines as $line) {
             $codename = strtolower($line[3]);
-            $suites[$codename][$line[1].' '.$codename.$line[4]] = $line[2] !== '' ? strtolower($line[2]) : 'debian';
+            $suites[$codename.' '.self::packageArchive($line[1])][rtrim($line[1], '/').$line[4]] = $line[2] !== '' ? strtolower($line[2]) : 'debian';
         }
         $gone = array_filter($suites, static fn (array $named): bool => count($named) > 1);
         if ($gone === []) {
             return null;
         }
-        $codename = (string) array_key_first($gone);
-        $ubuntu = str_starts_with((string) reset($gone[$codename]), 'ubuntu');
+        $first = (string) array_key_first($gone);
+        $codename = explode(' ', $first)[0];
+        $ubuntu = str_starts_with((string) reset($gone[$first]), 'ubuntu');
         $version = $ubuntu ? (self::UBUNTU_RELEASES[$codename] ?? null) : (self::DEBIAN_RELEASES[$codename] ?? null);
         $release = $version === null
             ? "the base image's distribution release (`{$codename}`)"
@@ -1026,6 +1028,20 @@ class DeployFailureExplainer
             ."distribution's mirror no longer has that release, which is what happens once a release reaches end of life "
             ."and moves to {$archive}. Every package install after it fails, so the Dockerfile has to build on a "
             ."supported base image, or point apt at {$archive} to keep the old release.";
+    }
+
+    /**
+     * The archive an apt repository URL belongs to: every host of the distribution is one, a mirror's `debian-security` is
+     * the archive of its `debian`, and any other URL, such as each PPA's, is one of its own.
+     */
+    private static function packageArchive(string $url): string
+    {
+        $url = strtolower(rtrim((string) preg_replace('#^[a-z+]+://#i', '', $url), '/'));
+        if (preg_match('#^(?:[a-z0-9-]+\.)*(?:debian\.org|(?:archive|security|ports|old-releases)\.ubuntu\.com)/#', $url.'/') === 1) {
+            return 'distribution';
+        }
+
+        return (string) preg_replace('#/(debian|ubuntu)-(?:security|ports)$#', '/$1', $url);
     }
 
     /**
