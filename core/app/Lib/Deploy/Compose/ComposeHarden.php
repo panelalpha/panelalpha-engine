@@ -66,7 +66,7 @@ class ComposeHarden
         $oneShot = self::oneShotServices(
             is_array($asWritten) ? ['services' => $asWritten] + $compose : $compose
         );
-        $publishers = self::webPublishers($compose['services']);
+        $publishers = self::webPublishers($compose['services'], $env);
         $needed = ServiceReferences::needed($compose['services']);
         foreach ($compose['services'] as $name => $service) {
             if (is_array($service)) {
@@ -91,13 +91,14 @@ class ComposeHarden
 
     /**
      * @param  array<array-key, mixed>  $services
+     * @param  array<string, list<?string>|string>  $env
      * @return list<array-key>
      */
-    private static function webPublishers(array $services): array
+    private static function webPublishers(array $services, array $env): array
     {
         return array_keys(array_filter(
             $services,
-            static fn ($service): bool => is_array($service) && ServiceHardener::publishesWebPort($service)
+            static fn ($service): bool => is_array($service) && ServiceHardener::publishesWebPort($service, $env)
         ));
     }
 

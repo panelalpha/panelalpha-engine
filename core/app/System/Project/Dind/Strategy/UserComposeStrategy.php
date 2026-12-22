@@ -440,7 +440,7 @@ class UserComposeStrategy
         $parsed = $this->withGatedDependencies($parsed, $env, $logger);
         $parsed = $this->withoutPortEntriesNamingNoPort($parsed, $env, $logger);
         $parsed = $this->withWorkers($parsed, $logger);
-        $parsed = Workload::isWorker($this->dind->userModel()) ? $parsed : $this->withPublishedPorts($parsed, $composePath, $projectDir, $logger);
+        $parsed = Workload::isWorker($this->dind->userModel()) ? $parsed : $this->withPublishedPorts($parsed, $env, $composePath, $projectDir, $logger);
         $this->reportServiceAdjustments($parsed, $logger);
         $parsed = $this->withNamedVolumesForUnsetSources($parsed, $env, $logger);
 
@@ -513,11 +513,12 @@ class UserComposeStrategy
      * nothing there, so it is published explicitly.
      *
      * @param  array<string, mixed>  $parsed
+     * @param  array<string, list<?string>>  $env
      * @return array<string, mixed>
      */
-    private function withPublishedPorts(array $parsed, string $composePath, string $projectDir, ?DeployLogger $logger): array
+    private function withPublishedPorts(array $parsed, array $env, string $composePath, string $projectDir, ?DeployLogger $logger): array
     {
-        $parsed = $this->withUnpublishedAppPort($parsed, $composePath, $projectDir, $logger);
+        $parsed = $this->withUnpublishedAppPort($parsed, $env, $composePath, $projectDir, $logger);
         $binding = ComposeHarden::withPublishedPrimaryPort($parsed);
         $parsed = $binding['compose'];
         if ($binding['published'] !== null) {
@@ -664,15 +665,16 @@ class UserComposeStrategy
      * rather than being routed to 8080, and a remaining guess is said to be one.
      *
      * @param  array<string, mixed>  $parsed
+     * @param  array<string, list<?string>>  $env
      * @return array<string, mixed>
      */
-    private function withUnpublishedAppPort(array $parsed, string $composePath, string $projectDir, ?DeployLogger $logger): array
+    private function withUnpublishedAppPort(array $parsed, array $env, string $composePath, string $projectDir, ?DeployLogger $logger): array
     {
         $this->rememberGuessedPort(false, $logger);
         if (isset(ComposePortScan::ofParsed($parsed)['primary'])) {
             return $parsed;
         }
-        if ($this->hardenerPublishesWebPort($parsed)) {
+        if ($this->hardenerPublishesWebPort($parsed, $env)) {
             return $parsed;
         }
 
@@ -696,11 +698,12 @@ class UserComposeStrategy
      * A host-network service's PORT is published by the hardener later on.
      *
      * @param  array<string, mixed>  $parsed
+     * @param  array<string, list<?string>>  $env
      */
-    private function hardenerPublishesWebPort(array $parsed): bool
+    private function hardenerPublishesWebPort(array $parsed, array $env): bool
     {
         foreach ($parsed['services'] ?? [] as $service) {
-            if (is_array($service) && ServiceHardener::publishesWebPort($service)) {
+            if (is_array($service) && ServiceHardener::publishesWebPort($service, $env)) {
                 return true;
             }
         }

@@ -32,11 +32,22 @@ class NetworkModeInterpolationTest extends TestCase
         $this->assertArrayNotHasKey('network_mode', ServiceHardener::withoutEscapes($service, $env));
     }
 
+    /** @param  array<string, list<?string>>  $env */
+    #[DataProvider('becomesHost')]
+    public function test_a_variable_that_becomes_host_keeps_its_port_published(string $mode, array $env): void
+    {
+        $service = ['image' => 'acme/app', 'network_mode' => $mode, 'environment' => ['PORT' => '3000']];
+
+        $this->assertTrue(ServiceHardener::publishesWebPort($service, $env));
+        $this->assertSame(['3000:3000'], ServiceHardener::harden('app', $service, env: $env)['ports']);
+    }
+
     public function test_another_mode_is_left_alone(): void
     {
         $service = ['image' => 'busybox', 'network_mode' => '${NM:-service:app}'];
 
         $this->assertNotContains('network_mode: host', ServiceHardener::escapesIn($service, []));
         $this->assertSame('${NM:-service:app}', ServiceHardener::withoutEscapes($service, [])['network_mode']);
+        $this->assertFalse(ServiceHardener::publishesWebPort($service + ['environment' => ['PORT' => '3000']], []));
     }
 }

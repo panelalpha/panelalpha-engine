@@ -176,7 +176,7 @@ final class ServiceHardener
         ?callable $imageEnvironment = null,
         bool $systemProject = false
     ): array {
-        $service = self::withHostNetworkPortPublished($service);
+        $service = self::withHostNetworkPortPublished($service, $env);
         $service = self::withoutEscapes($service, $env, $accountUser, $projectDir);
         $service = self::withRestartPolicy($service);
         $service = self::withLogRotation($service);
@@ -287,11 +287,12 @@ final class ServiceHardener
      * publishing nothing, so the port its `PORT` env names is published instead.
      *
      * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env
      * @return array<string, mixed>
      */
-    private static function withHostNetworkPortPublished(array $service): array
+    private static function withHostNetworkPortPublished(array $service, array $env): array
     {
-        if (($service['network_mode'] ?? null) !== 'host' || ! empty($service['ports']) || ! empty($service['expose'])) {
+        if (! self::mayShareTheHostNetwork($service, $env) || ! empty($service['ports']) || ! empty($service['expose'])) {
             return $service;
         }
         $port = self::environmentValue($service['environment'] ?? null, 'PORT');
@@ -563,10 +564,11 @@ final class ServiceHardener
      * its host-port variables are defaulted.
      *
      * @param  array<string, mixed>  $service
+     * @param  array<string, list<?string>|string>  $env  what compose may interpolate the file with
      */
-    public static function publishesWebPort(array $service): bool
+    public static function publishesWebPort(array $service, array $env = []): bool
     {
-        $ports = self::withHostNetworkPortPublished($service)['ports'] ?? null;
+        $ports = self::withHostNetworkPortPublished($service, $env)['ports'] ?? null;
         foreach (is_array($ports) ? $ports : [] as $port) {
             $mapping = PortMapping::parse(is_string($port) ? self::withDefaultedHostPort($port) : $port);
             if ($mapping !== null && ! InternalPorts::coversBinding($mapping, $service)) {
