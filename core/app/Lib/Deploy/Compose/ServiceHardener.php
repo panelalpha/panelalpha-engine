@@ -833,7 +833,7 @@ final class ServiceHardener
         $path = self::envFilePath($entry);
 
         return $path !== null && trim($path) !== ''
-            && MountSourcePolicy::isForbiddenSourceIn(MountSourcePolicy::asPath($path), $env, $accountUser, $projectDir);
+            && MountSourcePolicy::isForbiddenPathIn($path, $env, $accountUser, $projectDir);
     }
 
     /**
@@ -887,10 +887,11 @@ final class ServiceHardener
             return [$build, []];
         }
         $forbidden = static fn (string $source): bool => self::isForbiddenBuildSource($source, $env, $accountUser, $projectDir);
+        $forbiddenDockerfile = static fn (string $context, string $dockerfile): bool => self::isForbiddenDockerfile($context, $dockerfile, $env, $accountUser, $projectDir);
         $removed = [];
 
         $build = self::withoutForbiddenContext($build, $forbidden, $removed);
-        $build = self::withoutForbiddenDockerfile($build, $forbidden, $removed);
+        $build = self::withoutForbiddenDockerfile($build, $forbiddenDockerfile, $removed);
         $build = self::withoutForbiddenAdditionalContexts($build, $forbidden, $removed);
 
         return [self::retagged($tag, $build), $removed];
@@ -917,7 +918,7 @@ final class ServiceHardener
      * The Dockerfile is read from the context it names, so it is checked against that context; a remote context holds it.
      *
      * @param  array<mixed>  $build
-     * @param  \Closure(string): bool  $forbidden
+     * @param  \Closure(string, string): bool  $forbidden  given the context and the Dockerfile
      * @param  list<string>  $removed
      * @return array<mixed>
      */
@@ -926,7 +927,7 @@ final class ServiceHardener
         $context = is_string($build['context'] ?? null) && trim($build['context']) !== '' ? trim($build['context']) : '.';
         $dockerfile = self::untagged($build['dockerfile'] ?? null);
         if (is_string($dockerfile) && trim($dockerfile) !== '' && ! self::isRemoteBuildSource($context)
-            && $forbidden(self::dockerfileFrom($context, trim($dockerfile)))
+            && $forbidden($context, trim($dockerfile))
         ) {
             $removed[] = "build dockerfile {$dockerfile}";
             unset($build['dockerfile']);
@@ -971,22 +972,21 @@ final class ServiceHardener
     }
 
     /**
-     * A git or HTTP URL, an image (`docker-image://`) or another service's image (`service:`) is no path on the host;
-     * an OCI layout is a host directory under a URL and is checked as none.
+     * A git or HTTP URL, an image (`docker-image://`) or another service's image (`service:`) is no path on the host,
+     * and read as one it stays in the checkout, so only one that climbs out is refused; an OCI layout is a host
+     * directory under a URL.
      *
      * @param  array<string, list<?string>|string>  $env
      */
     private static function isForbiddenBuildSource(string $source, array $env, ?string $accountUser, ?string $projectDir): bool
     {
-        $source = trim($source);
-        if (preg_match('#^oci-layout://#i', $source) === 1) {
-            return true;
-        }
-        if ($source === '' || self::isRemoteBuildSource($source)) {
-            return false;
+        $candidates = ComposeInterpolation::candidates($source, $env);
+        if ($candidates === null) {
+            return ! self::isRemoteBuildSource($source);
         }
 
-        return MountSourcePolicy::isForbiddenSourceIn(MountSourcePolicy::asPath($source), $env, $accountUser, $projectDir);
+        return preg_grep('#^\s*oci-layout://#i', $candidates) !== []
+            || MountSourcePolicy::isAnyForbiddenPath($candidates, $accountUser, $projectDir);
     }
 
     private static function isRemoteBuildSource(string $source): bool
@@ -995,10 +995,26 @@ final class ServiceHardener
             && preg_match('#^oci-layout://#i', trim($source)) !== 1;
     }
 
-    /** Compose reads a relative Dockerfile from the context. */
-    private static function dockerfileFrom(string $context, string $dockerfile): string
+    /**
+     * Compose reads a relative Dockerfile from the context, whichever values the two take.
+     *
+     * @param  array<string, list<?string>|string>  $env
+     */
+    private static function isForbiddenDockerfile(string $context, string $dockerfile, array $env, ?string $accountUser, ?string $projectDir): bool
     {
-        return str_starts_with($dockerfile, '/') ? $dockerfile : rtrim(MountSourcePolicy::asPath($context), '/').'/'.$dockerfile;
+        $contexts = ComposeInterpolation::candidates($context, $env);
+        $dockerfiles = ComposeInterpolation::candidates($dockerfile, $env);
+        if ($contexts === null || $dockerfiles === null) {
+            return true;
+        }
+        $paths = [];
+        foreach ($dockerfiles as $file) {
+            foreach (str_starts_with(trim($file), '/') ? [''] : $contexts as $from) {
+                $paths[] = trim($from) === '' ? $file : rtrim(MountSourcePolicy::asPath($from), '/').'/'.trim($file);
+            }
+        }
+
+        return MountSourcePolicy::isAnyForbiddenPath($paths, $accountUser, $projectDir);
     }
 
     /**
@@ -1205,7 +1221,7 @@ final class ServiceHardener
         $removed = [];
         foreach ($entries as $name => $entry) {
             $file = self::fileOfEntry($entry);
-            if ($file !== null && MountSourcePolicy::isForbiddenSourceIn(MountSourcePolicy::asPath($file), $env, $accountUser, $projectDir)) {
+            if ($file !== null && MountSourcePolicy::isForbiddenPathIn($file, $env, $accountUser, $projectDir)) {
                 unset($entries[$name]);
                 $names[] = (string) $name;
                 $removed[] = rtrim($section, 's')." {$name}: file {$file}";

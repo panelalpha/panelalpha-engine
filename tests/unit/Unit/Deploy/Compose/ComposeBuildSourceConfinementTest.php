@@ -84,6 +84,26 @@ class ComposeBuildSourceConfinementTest extends TestCase
         $this->assertArrayNotHasKey('dockerfile', $result['compose']['services']['climbing']['build']);
     }
 
+    public function test_a_build_source_a_variable_or_a_scheme_leads_outside_is_removed(): void
+    {
+        $builds = [
+            'undotted' => ['context' => '${CTX:-x/../../../etc}'],
+            'layout' => ['context' => '.', 'additional_contexts' => ['a' => '${LAYOUT:-oci-layout:///etc}']],
+            'scheme' => ['context' => 'a://../../../etc'],
+            'dockerfile' => ['context' => './app', 'dockerfile' => '${FILE:-/etc/Dockerfile}'],
+        ];
+        $compose = ['services' => array_map(static fn (array $build): array => ['build' => $build], $builds)];
+
+        $result = ComposeHarden::applyReporting($compose, accountUser: 'acct', projectDir: self::PROJECT);
+
+        $this->assertSame([
+            'undotted: build context ${CTX:-x/../../../etc}',
+            'layout: build additional_contexts a=${LAYOUT:-oci-layout:///etc}',
+            'scheme: build context a://../../../etc',
+            'dockerfile: build dockerfile ${FILE:-/etc/Dockerfile}',
+        ], $result['removed']);
+    }
+
     /** The checkout by any spelling, its folders, a git or HTTP context and the Dockerfile in a remote one stay. */
     public function test_builds_inside_the_project_or_remote_are_kept_and_not_reported(): void
     {
@@ -95,6 +115,10 @@ class ComposeBuildSourceConfinementTest extends TestCase
             'git' => ['context' => 'https://github.com/example/app.git#main', 'dockerfile' => '../Dockerfile'],
             'ssh' => 'git@github.com:example/app.git',
             'interpolated' => ['context' => '${CTX:-./app}'],
+            'undotted' => ['context' => '${CTX:-app}', 'dockerfile' => '${FILE:-Dockerfile}'],
+            'unset' => ['context' => '${CTX}', 'dockerfile' => 'docker/Dockerfile'],
+            'chosen' => ['context' => '${CTX:-https://github.com/example/app.git}'],
+            'token' => ['context' => 'https://${HOSTNAME}@github.com/example/app.git'],
         ];
         $compose = ['services' => array_map(static fn (array|string $build): array => ['build' => $build], $builds)];
 

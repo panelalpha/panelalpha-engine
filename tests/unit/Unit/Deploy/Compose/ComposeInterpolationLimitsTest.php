@@ -30,7 +30,7 @@ class ComposeInterpolationLimitsTest extends TestCase
 
     public function test_an_unknowable_source_is_refused_as_a_mount(): void
     {
-        $this->assertTrue(MountSourcePolicy::isForbiddenSourceIn('${DATA_DIR}/x', ['DATA_DIR' => '$HOME/data']));
-        $this->assertFalse(MountSourcePolicy::isForbiddenSourceIn('${DATA_DIR:-./data}', []));
+        $this->assertTrue(MountSourcePolicy::isForbiddenPathIn('${DATA_DIR}/x', ['DATA_DIR' => '$HOME/data']));
+        $this->assertFalse(MountSourcePolicy::isForbiddenPathIn('${DATA_DIR:-./data}', []));
     }
 }

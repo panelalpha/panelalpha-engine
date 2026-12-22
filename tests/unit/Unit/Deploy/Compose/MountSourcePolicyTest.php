@@ -31,6 +31,11 @@ class MountSourcePolicyTest extends TestCase
             'a long form with the socket as target' => [['type' => 'bind', 'source' => './s', 'target' => '/var/run/docker.sock']],
             'a long form bind of a bare outside path' => [['type' => 'bind', 'source' => '/etc', 'target' => '/etc']],
             'a Windows drive path' => ['C:\\data:/data'],
+            'a long form whose type is a variable' => [['type' => '${KIND:-bind}', 'source' => 'x/../../docker', 'target' => '/x']],
+            'a long form without a type' => [['source' => 'x/../../docker', 'target' => '/x']],
+            'a volume named as a path' => [['type' => 'volume', 'source' => 'x/../../docker', 'target' => '/x']],
+            'a bind that takes the source of the mount below it' => [['type' => 'bind', 'target' => '/x']],
+            'a bind whose variable is a path without a dot' => [['type' => 'bind', 'source' => '${DIR:-x/../../docker}', 'target' => '/x']],
         ];
     }
 
@@ -46,6 +51,12 @@ class MountSourcePolicyTest extends TestCase
             'the account panelalpha directory' => ['/home/shop/.panelalpha/config:/config'],
             'a path under the checkout in the account' => ['/home/shop/project/app:/app'],
             'a dotted path that stays in the checkout' => ['./a/../b:/b'],
+            'a named volume in the long form' => [['type' => 'volume', 'source' => 'pgdata', 'target' => '/data']],
+            'a named volume by variable' => [['type' => 'volume', 'source' => '${VOLUME:-pgdata}', 'target' => '/data']],
+            'a tmpfs' => [['type' => 'tmpfs', 'target' => '/tmp']],
+            'an image' => [['type' => 'image', 'source' => 'ghcr.io/acme/assets:1', 'target' => '/assets']],
+            'a bind by variable without a dot' => [['type' => 'bind', 'source' => '${DIR:-data}', 'target' => '/data']],
+            'a mount whose type is a variable, in the checkout' => [['type' => '${KIND:-bind}', 'source' => 'data', 'target' => '/data']],
         ];
     }
 
@@ -63,9 +74,9 @@ class MountSourcePolicyTest extends TestCase
 
     public function test_interpolated_source_is_checked_for_every_value_it_can_take(): void
     {
-        $this->assertFalse(MountSourcePolicy::isForbiddenSourceIn('${DATA_DIR:-./data}', [], self::USER, self::PROJECT_DIR));
-        $this->assertTrue(MountSourcePolicy::isForbiddenSourceIn('${DATA_DIR:-/var/run}', [], self::USER, self::PROJECT_DIR));
-        $this->assertTrue(MountSourcePolicy::isForbiddenSourceIn('${DATA_DIR}', ['DATA_DIR' => ['./data', '/etc']], self::USER, self::PROJECT_DIR));
+        $this->assertFalse(MountSourcePolicy::isForbiddenPathIn('${DATA_DIR:-./data}', [], self::USER, self::PROJECT_DIR));
+        $this->assertTrue(MountSourcePolicy::isForbiddenPathIn('${DATA_DIR:-/var/run}', [], self::USER, self::PROJECT_DIR));
+        $this->assertTrue(MountSourcePolicy::isForbiddenPathIn('${DATA_DIR}', ['DATA_DIR' => ['./data', '/etc']], self::USER, self::PROJECT_DIR));
     }
 
     public function test_a_staged_checkout_may_bind_what_it_becomes_once_it_is_in_place(): void

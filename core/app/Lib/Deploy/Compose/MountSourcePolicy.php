@@ -19,6 +19,9 @@ final class MountSourcePolicy
      */
     private const DOCKER_SOCKET_PATTERN = '#(^|:)\s*/(?:var/)?run(?:/docker\.sock)?(?:/)?(?::|$)#';
 
+    /** @var list<string> */
+    private const TYPES_BINDING_NOTHING = ['volume', 'tmpfs', 'image', 'cluster', 'npipe'];
+
     /** The account's own writable tree, trusted like `leavesProject()` documents. */
     private const PANELALPHA_DIR = '.panelalpha';
 
@@ -44,22 +47,25 @@ final class MountSourcePolicy
     }
 
     /**
-     * {@see isForbiddenSource()} for a source Compose will interpolate: every value it can take is
-     * checked and an unknowable one refused, so `${DATA_DIR:-./data}` passes and `${X:-/var/run}` not.
+     * Whether $source, which Compose reads as a path (a bind's source, an env file, a secret's `file:`), may lead
+     * outside: every value it can take is checked, `data` as `./data`, and an unknowable one is refused, so
+     * `${DATA_DIR:-./data}` passes and `${X:-/var/run}` does not.
      *
      * @param  array<string, list<?string>|string>  $env
      */
-    public static function isForbiddenSourceIn(string $source, array $env, ?string $accountUser = null, ?string $projectDir = null): bool
+    public static function isForbiddenPathIn(string $source, array $env, ?string $accountUser = null, ?string $projectDir = null): bool
     {
-        if (! str_contains($source, '$')) {
-            return self::isForbiddenSource($source, $accountUser, $projectDir);
-        }
         $candidates = ComposeInterpolation::candidates($source, $env);
-        if ($candidates === null) {
-            return true;
-        }
-        foreach ($candidates as $candidate) {
-            if (preg_match(self::DOCKER_SOCKET_PATTERN, trim($candidate)) === 1 || self::isForbiddenSource($candidate, $accountUser, $projectDir)) {
+
+        return $candidates === null || self::isAnyForbiddenPath($candidates, $accountUser, $projectDir);
+    }
+
+    /** @param  list<string>  $paths  with no variable left in them */
+    public static function isAnyForbiddenPath(array $paths, ?string $accountUser, ?string $projectDir): bool
+    {
+        foreach ($paths as $path) {
+            $path = self::asPath($path);
+            if (preg_match(self::DOCKER_SOCKET_PATTERN, $path) === 1 || self::isForbiddenSource($path, $accountUser, $projectDir)) {
                 return true;
             }
         }
@@ -67,12 +73,12 @@ final class MountSourcePolicy
         return false;
     }
 
-    /** A source compose reads as a path, spelled so it is checked as one: `data` is `./data`. */
+    /** A value Compose reads as a path, spelled so it is checked as one: `data` is `./data`. */
     public static function asPath(string $source): string
     {
         $source = trim($source);
 
-        return $source === '' || preg_match('#^[./~$]#', $source) === 1 ? $source : './'.$source;
+        return $source === '' || preg_match('#^[./~]#', $source) === 1 ? $source : './'.$source;
     }
 
     /**
@@ -112,8 +118,9 @@ final class MountSourcePolicy
     }
 
     /**
-     * A bind source is a path even without a leading `./`, and the socket's
-     * directory counts here too: `source: /var/run` hands over the daemon.
+     * A bind source is a path even without a leading `./`, and the socket's directory counts here too:
+     * `source: /var/run` hands over the daemon. A named volume's source is no path, but one with a slash or a leading
+     * dot is no volume's name either, and a bind naming no source takes the one of the mount it is merged over.
      *
      * @param  array<mixed>  $volume
      * @param  array<string, list<?string>|string>  $env
@@ -123,14 +130,33 @@ final class MountSourcePolicy
         $volume = array_map(self::untagged(...), $volume);
         $source = is_scalar($volume['source'] ?? null) ? (string) $volume['source'] : '';
         $target = is_scalar($volume['target'] ?? null) ? (string) $volume['target'] : '';
-        if (($volume['type'] ?? null) === 'bind') {
-            $source = self::asPath($source);
+        if (in_array($target, self::DOCKER_SOCKETS, true)) {
+            return true;
         }
+        $type = $volume['type'] ?? null;
+        $mayBeBind = self::mayBeBind($type, $env);
+        if (trim($source) === '') {
+            return $mayBeBind && $type !== null;
+        }
+        $candidates = ComposeInterpolation::candidates($source, $env);
+        if ($candidates === null) {
+            return true;
+        }
+        $paths = $mayBeBind ? $candidates : array_values(array_filter($candidates, static fn (string $name): bool => preg_match('#^\s*[.~]|/#', $name) === 1));
 
-        return in_array($source, self::DOCKER_SOCKETS, true)
-            || in_array($target, self::DOCKER_SOCKETS, true)
-            || preg_match(self::DOCKER_SOCKET_PATTERN, trim($source)) === 1
-            || self::isForbiddenSourceIn($source, $env, $accountUser, $projectDir);
+        return self::isAnyForbiddenPath($paths, $accountUser, $projectDir);
+    }
+
+    /**
+     * A mount's `type:` as Compose will read it: anything but the types that bind nothing, a missing one included.
+     *
+     * @param  array<string, list<?string>|string>  $env
+     */
+    private static function mayBeBind(mixed $type, array $env): bool
+    {
+        $types = is_string($type) ? ComposeInterpolation::candidates($type, $env) : null;
+
+        return $types === null || array_diff($types, self::TYPES_BINDING_NOTHING) !== [];
     }
 
     /**
