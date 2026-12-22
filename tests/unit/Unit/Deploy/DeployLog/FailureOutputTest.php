@@ -54,6 +54,41 @@ class FailureOutputTest extends TestCase
         $this->assertStringContainsString('needs GITHUB_ID while it builds', (string) DeployFailureExplainer::explain($reason));
     }
 
+    /**
+     * github.com/yuanzui0728/Enclave: a Turborepo host build whose task fails on TypeScript errors. Turbo writes the task's
+     * output to stdout under its `<package>:<task>: ` prefix and only its exit summaries to stderr; pnpm's `ELIFECYCLE` ends
+     * stdout. The stderr names no cause, and the bare ELIFECYCLE line was reported as the whole failure (Monitoring grouped
+     * every pnpm failure under `sig:elifecycle command failed with exit code <n>`), while the TypeScript error sat above it.
+     */
+    public function test_a_turborepo_typescript_error_leads_not_pnpms_exit_line(): void
+    {
+        $stderr = "\nAttention:\nTurborepo now collects completely anonymous telemetry regarding usage.\n"
+            ."This information is used to shape the Turborepo roadmap and prioritize features.\n"
+            ."You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:\n"
+            ."https://turborepo.dev/docs/telemetry\n\n"
+            ." ERROR  @yinjie/i18n#build: command (/app/packages/i18n) /tmp/corepack-bin/pnpm run build exited (1)\n"
+            ." ERROR  run failed: command  exited (1)\n";
+        $diagnostics = '';
+        foreach (range(2596, 2612) as $line) {
+            $diagnostics .= "@yinjie/i18n:build: src/runtime/surface-text-dictionaries-cloud-console.ts({$line},5): "
+                ."error TS1117: An object literal cannot have multiple properties with the same name.\n";
+        }
+        $stdout = "Scope: all 16 workspace projects\n\n".$diagnostics
+            ."@yinjie/i18n:build:  ELIFECYCLE  Command failed with exit code 2.\n"
+            ."\n Tasks:    1 successful, 3 total\nCached:    0 cached, 3 total\n Time:    5.08s\nFailed:    @yinjie/i18n#build\n\n"
+            ." ELIFECYCLE  Command failed with exit code 1.\n";
+
+        $reason = FailureOutput::fromStreams($stderr, $stdout);
+
+        $this->assertStringStartsWith(
+            '@yinjie/i18n:build: src/runtime/surface-text-dictionaries-cloud-console.ts(2596,5): error TS1117:',
+            $reason
+        );
+        $this->assertStringStartsWith('@yinjie/i18n:build: src/runtime/surface-text-dictionaries-cloud-console.ts(2596,5): error TS1117:', FailureOutput::select($reason));
+        $this->assertStringNotContainsString('ELIFECYCLE', $reason);
+        $this->assertStringNotContainsString('Turborepo now collects', $reason);
+    }
+
     /** Next 16's newer wording of the same stop: Turbopack wraps the cause, so it sits below the line that leads. */
     public function test_a_wrapped_cause_still_names_the_variable_the_app_needs(): void
     {

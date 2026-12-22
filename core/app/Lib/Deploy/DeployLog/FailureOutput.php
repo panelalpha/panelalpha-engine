@@ -88,6 +88,10 @@ final class FailureOutput
         '/^\s*(?:Could not connect to [\w.-]+:\w+ \(|Unable to connect to [\w.-]+:\w+:)/',
         '/^npm error (?!npm error)/',
         '/^npm ERR!/',
+        // TypeScript's own diagnostic (`src/x.ts(12,5): error TS1117: ...`), as `tsc` prints it and as a Turborepo task
+        // relays it under its `<package>:<task>: ` prefix. A workspace task fails with nothing else announcing why:
+        // turbo's exit lines and pnpm's ELIFECYCLE name only the exit, so without this the region was that last line.
+        '/\berror TS\d{4}:/',
         '/^gyp ERR!/',
         '/^\s*error Command failed/i',
         '/^ERR!/',
