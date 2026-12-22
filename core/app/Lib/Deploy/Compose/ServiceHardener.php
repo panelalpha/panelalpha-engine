@@ -20,7 +20,7 @@ final class ServiceHardener
     /**
      * Escapes and cgroup/runtime/OOM opt-outs, denied so new keys survive; `privileged`: its caps go singly.
      * An `extends` here skipped the file reader and merges unhardened; `storage_opt` fails off xfs+pquota.
-     * `gpus` hands the host's GPUs (or CDI devices) over like `devices`.
+     * `gpus` hands the host's GPUs (or CDI devices) over like `devices`; `use_api_socket` mounts the daemon's socket.
      *
      * @see MountSourcePolicy bind sources, an allowlist
      * @see withSafeCapabilities() `cap_add`, an allowlist
@@ -46,7 +46,15 @@ final class ServiceHardener
         'oom_kill_disable',
         'oom_score_adj',
         'storage_opt',
+        'use_api_socket',
     ];
+
+    /**
+     * Commands Compose runs in a started container, each with a `privileged` of its own.
+     *
+     * @var list<string>
+     */
+    private const LIFECYCLE_HOOKS = ['post_start', 'pre_stop'];
 
     /**
      * Docker's defaults, which `cap_add` may re-add without exceeding a default container's reach, and
@@ -744,6 +752,7 @@ final class ServiceHardener
         foreach (self::FORBIDDEN_KEYS as $key) {
             unset($service[$key]);
         }
+        $service = self::withoutPrivilegedHooks($service);
         $service = self::withDomainInHostname($service);
         $service = self::withSafeCapabilities($service);
         $service = self::withoutMemlockUlimit($service);
@@ -1099,6 +1108,9 @@ final class ServiceHardener
         if (self::mayShareTheHostNetwork($service, $env)) {
             $escapes[] = 'network_mode: host';
         }
+        foreach (array_keys(self::privilegedHooks($service)) as $hook) {
+            $escapes[] = "{$hook}: privileged";
+        }
         foreach (self::capabilitiesBeyondDefaults($service) as $capability) {
             $escapes[] = "cap_add {$capability}";
         }
@@ -1113,6 +1125,47 @@ final class ServiceHardener
         }
 
         return [...$escapes, ...self::forbiddenBuildSources($service, $env, $accountUser, $projectDir)];
+    }
+
+    /**
+     * A hook still runs, with what its container may do and no more.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withoutPrivilegedHooks(array $service): array
+    {
+        foreach (self::privilegedHooks($service) as $name => $indexes) {
+            $hooks = self::untagged($service[$name]);
+            foreach ($indexes as $index) {
+                $hook = self::untagged($hooks[$index]);
+                unset($hook['privileged']);
+                $hooks[$index] = self::retagged(self::tagOf($hooks[$index]), $hook);
+            }
+            $service[$name] = self::retagged(self::tagOf($service[$name]), $hooks);
+        }
+
+        return $service;
+    }
+
+    /**
+     * @param  array<string, mixed>  $service
+     * @return array<string, list<array-key>> hook name => which of its entries may be privileged
+     */
+    private static function privilegedHooks(array $service): array
+    {
+        $privileged = [];
+        foreach (self::LIFECYCLE_HOOKS as $name) {
+            $hooks = self::untagged($service[$name] ?? null);
+            foreach (is_array($hooks) ? $hooks : [] as $index => $hook) {
+                $hook = self::untagged($hook);
+                if (is_array($hook) && ! in_array(self::untagged($hook['privileged'] ?? false), [false, 'false'], true)) {
+                    $privileged[$name][] = $index;
+                }
+            }
+        }
+
+        return $privileged;
     }
 
     /**

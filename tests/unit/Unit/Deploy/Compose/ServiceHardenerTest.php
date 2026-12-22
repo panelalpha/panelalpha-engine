@@ -56,9 +56,31 @@ class ServiceHardenerTest extends TestCase
             'oom_kill_disable' => true,
             'oom_score_adj' => -1000,
             'storage_opt' => ['size' => '20G'],
+            'use_api_socket' => true,
         ]);
 
         $this->assertSame(['image' => 'acme/app'], $service);
+    }
+
+    public function test_a_lifecycle_hook_runs_without_the_privileges_it_asks_for(): void
+    {
+        $service = [
+            'image' => 'acme/app',
+            'post_start' => [
+                ['command' => './warm.sh', 'user' => 'root', 'privileged' => true],
+                ['command' => './ready.sh', 'privileged' => false],
+            ],
+            'pre_stop' => [['command' => './drain.sh', 'privileged' => '${ASK:-true}']],
+        ];
+
+        $this->assertSame(['post_start: privileged', 'pre_stop: privileged'], ServiceHardener::escapesIn($service));
+        $clean = ServiceHardener::withoutEscapes($service);
+        $this->assertSame([
+            ['command' => './warm.sh', 'user' => 'root'],
+            ['command' => './ready.sh', 'privileged' => false],
+        ], $clean['post_start']);
+        $this->assertSame([['command' => './drain.sh']], $clean['pre_stop']);
+        $this->assertSame([], ServiceHardener::escapesIn($clean));
     }
 
     /** `gpus:` asks the daemon for the host's GPUs or CDI devices, like `devices:`; a merge key hid it no better. */

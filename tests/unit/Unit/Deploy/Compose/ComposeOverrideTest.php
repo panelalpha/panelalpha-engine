@@ -314,6 +314,19 @@ class ComposeOverrideTest extends TestCase
         ], $result['removed']);
     }
 
+    public function test_a_privileged_hook_and_the_api_socket_are_taken_from_an_override(): void
+    {
+        $raw = "services:\n  app:\n    use_api_socket: true\n    post_start: !override\n      - command: ./warm.sh\n        privileged: !override true\n";
+
+        $result = ComposeOverride::harden($raw);
+
+        $this->assertStringNotContainsString('use_api_socket', (string) $result['yaml']);
+        $this->assertStringNotContainsString('privileged', (string) $result['yaml']);
+        $this->assertStringContainsString('!override', (string) $result['yaml']);
+        $this->assertStringContainsString('./warm.sh', (string) $result['yaml']);
+        $this->assertCount(2, $result['removed']);
+    }
+
     public function test_a_service_only_the_override_names_and_cannot_run_is_dropped(): void
     {
         // BookStack's recipe silences a `node` service the run file does not have.

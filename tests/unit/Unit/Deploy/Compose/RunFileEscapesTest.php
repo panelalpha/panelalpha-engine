@@ -69,6 +69,8 @@ services:
     image: nginx:alpine
     privileged: true
     network_mode: host
+    use_api_socket: true
+    post_start: [{command: id, privileged: true}]
     cap_add: [SYS_ADMIN, CHOWN]
     sysctls: [kernel.core_pattern=|/tmp/x]
     volumes:
@@ -79,7 +81,9 @@ YAML;
 
         $this->assertSame([
             'app: privileged',
+            'app: use_api_socket',
             'app: network_mode: host',
+            'app: post_start: privileged',
             'app: cap_add SYS_ADMIN',
             'app: sysctl kernel.core_pattern',
             'app: volume /var/run/docker.sock:/srv/docker.sock',
