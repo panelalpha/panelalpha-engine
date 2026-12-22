@@ -281,8 +281,12 @@ for f in users users/alice users/alice/docker-compose.yml .env docker-compose.ov
 done
 expect_check "  .env and the override are handed to root" \
     test "$(grep -cxE "$HOST/(\.env|docker-compose\.override\.yml)" "$WORK_DIR/chowned")" = 2
-expect_check "  users/, at this user's uid as a workstation upload leaves it, is handed to root" \
-    grep -qxF "$HOST/users" "$WORK_DIR/chowned"
+if [ "$(id -u)" -eq 0 ]; then
+    expect_check "  users/, already root's, is not handed over" test "$(grep -cxF "$HOST/users" "$WORK_DIR/chowned")" = 0
+else
+    expect_check "  users/, at this user's uid as a workstation upload leaves it, is handed to root" \
+        grep -qxF "$HOST/users" "$WORK_DIR/chowned"
+fi
 expect_check "  the account directories below it keep their owner" test "$(grep -c "/users/" "$WORK_DIR/chowned")" = 0
 expect_check "the bootstrap does it before the stack starts" test "$(sed -n '/^parse_args "\$@"$/,$p' \
     "$SCRIPT_DIR/bootstrap-from-source.sh" | grep -oxE 'hand_host_files_to_root|start_stack' | tr '\n' ' ')" = \
