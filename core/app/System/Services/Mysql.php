@@ -155,9 +155,11 @@ class Mysql
     }
 
     /**
-     * The account a load into $database signs in as, limited to $database for the load: importAccount()'s, or one
-     * sites-db makes for the load when that one is locked or signs in some other way than mysql_native_password, which
-     * sites-db cannot add a sign-in to. Refused before anything runs unless $database is $owner's.
+     * The account a load into $database signs in as, limited to $database for the load: importAccount()'s, else another
+     * user of $owner's, as a database made again after a delete has nobody granted on it and what the dump defines is
+     * given to the account. One sites-db makes for the load when all are locked or sign in some other way than
+     * mysql_native_password, which sites-db cannot add a sign-in to. Refused before anything runs unless $database is
+     * $owner's.
      *
      * @throws RuntimeException
      */
@@ -165,8 +167,19 @@ class Mysql
     {
         RestoredDatabaseOwner::refuseUnlessOwnedBy($owner, $database, MysqlDatabase::class, self::RESERVED_DATABASES);
         $account = $this->importAccount($owner, $database);
+        if ($account->user !== '' && $this->users()->canLoadAs($account->user)) {
+            return $account;
+        }
 
-        return $account->user === '' || $this->users()->canLoadAs($account->user) ? $account : ImportAccount::temporary();
+        return ImportAccount::choose($database, array_fill_keys($this->loadableUsers($owner), ''));
+    }
+
+    /** @return list<string> $owner's users sites-db can give a sign-in for a load */
+    private function loadableUsers(User $owner): array
+    {
+        $names = array_filter($owner->mysqlUsers()->pluck('user')->all(), is_string(...));
+
+        return array_values(array_filter($names, fn (string $name): bool => $this->users()->canLoadAs($name)));
     }
 
     /**

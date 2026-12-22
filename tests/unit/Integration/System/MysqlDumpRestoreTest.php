@@ -168,6 +168,17 @@ class MysqlDumpRestoreTest extends TestCase
         );
     }
 
+    /** What a dump defines is given to the account it loads as, so one that stays is picked over one dropped at the end. */
+    public function test_a_database_nobody_is_granted_on_loads_as_a_user_of_the_project(): void
+    {
+        $this->alice->mysqlUsers()->createMany([['user' => 'alice_locked'], ['user' => 'alice_web']]);
+        $this->bob->mysqlUsers()->create(['user' => 'bob_web']);
+        $recorded = [];
+        $mysql = $this->limitedMysql($this->recordingSystem($recorded, successful: true), account: '', loadableOnly: ['alice_web', 'bob_web']);
+
+        $this->assertSame('alice_web', $mysql->loadAccount($this->alice, 'alice_app')->user);
+    }
+
     public function test_a_table_is_dropped_as_the_projects_account_on_its_database(): void
     {
         $recorded = [];
@@ -321,11 +332,17 @@ class MysqlDumpRestoreTest extends TestCase
         return $user;
     }
 
-    /** A Mysql whose chosen account for every database is $account, which sites-db can or cannot add a sign-in to. */
-    private function limitedMysql(System $system, bool $loadable = true, string $account = 'alice_app'): Mysql
+    /**
+     * A Mysql whose chosen account for every database is $account; sites-db can add a sign-in to every account, to none
+     * ($loadable false) or to $loadableOnly.
+     *
+     * @param  list<string>|null  $loadableOnly
+     */
+    private function limitedMysql(System $system, bool $loadable = true, string $account = 'alice_app', ?array $loadableOnly = null): Mysql
     {
-        return new class ($system, $loadable, $account) extends Mysql {
-            public function __construct(System $system, private bool $loadable, private string $account)
+        return new class ($system, $loadable, $account, $loadableOnly) extends Mysql {
+            /** @param  list<string>|null  $loadableOnly */
+            public function __construct(System $system, private bool $loadable, private string $account, private ?array $loadableOnly)
             {
                 parent::__construct($system);
             }
@@ -337,15 +354,16 @@ class MysqlDumpRestoreTest extends TestCase
 
             public function users(): Users
             {
-                return new class (new PDO('sqlite::memory:'), '%', $this->loadable) extends Users {
-                    public function __construct(PDO $pdo, string $host, private bool $loadable)
+                return new class (new PDO('sqlite::memory:'), '%', $this->loadable, $this->loadableOnly) extends Users {
+                    /** @param  list<string>|null  $loadableOnly */
+                    public function __construct(PDO $pdo, string $host, private bool $loadable, private ?array $loadableOnly)
                     {
                         parent::__construct($pdo, $host);
                     }
 
                     public function canLoadAs(string $name): bool
                     {
-                        return $this->loadable;
+                        return $this->loadableOnly === null ? $this->loadable : in_array($name, $this->loadableOnly, true);
                     }
                 };
             }
