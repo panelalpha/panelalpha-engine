@@ -58,6 +58,35 @@ class PassboltManifestTest extends TestCase
         $this->assertSame('false', $manifest->env['PASSBOLT_SECURITY_DISPLAY_NON_WEBUSER_WARNING'] ?? null);
     }
 
+    /** `install --force` drops every table there is. */
+    public function test_only_an_empty_database_is_installed_into(): void
+    {
+        $this->assertSame([0, 'passbolt install --no-admin --force'], $this->runInstallOver('tables=0'));
+        $this->assertSame([0, 'passbolt migrate --no-clear-cache'], $this->runInstallOver('tables=41'));
+        $this->assertSame([1, ''], $this->runInstallOver('PHP Fatal error: Uncaught PDOException', 0));
+        $this->assertSame([1, ''], $this->runInstallOver('', 255));
+    }
+
+    /** @return array{0: int, 1: string} the exit code and the cake command that ran */
+    private function runInstallOver(string $answer, int $phpExit = 0): array
+    {
+        $ran = $this->app . '/cake-ran';
+        file_put_contents($ran, '');
+        file_put_contents($this->app . '/bin/cake', "#!/bin/sh\nprintf '%s' \"$*\" > {$ran}\n");
+        file_put_contents($this->app . '/bin/php', "#!/bin/sh\necho '{$answer}'\nexit {$phpExit}\n");
+        chmod($this->app . '/bin/php', 0755);
+        $manifest = PlatformRegistry::find('passbolt');
+        $this->assertNotNull($manifest);
+        $command = current(array_filter($manifest->commands, static fn (PlatformCommand $c): bool => $c->id === 'passbolt-install'));
+        $this->assertInstanceOf(PlatformCommand::class, $command);
+
+        $boot = "set -e\n" . str_replace('/app', $this->app, $command->run) . "\necho started\n";
+        exec('PATH=' . escapeshellarg($this->app . '/bin') . ':"$PATH" sh -c ' . escapeshellarg($boot) . ' 2>&1', $output, $exit);
+        $this->assertSame($exit === 0, end($output) === 'started', implode("\n", $output));
+
+        return [$exit === 0 ? 0 : 1, (string) file_get_contents($ran)];
+    }
+
     private function runJwtKeys(): void
     {
         $manifest = PlatformRegistry::find('passbolt');

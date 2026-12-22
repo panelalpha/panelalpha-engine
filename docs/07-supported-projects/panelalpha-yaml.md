@@ -112,11 +112,11 @@ commands:
 | `precheck` | In the project's account, before the repository is cloned. |
 | `prepare` | In the project's account, after the clone, before the build. |
 | `build` | While the image is built. |
-| `install` | In the container, once: on the first deploy. |
-| `upgrade` | In the container, on every later deploy, over the existing data. |
+| `install` | In the container, once: on the first deploy. If it fails, the next start runs it again. |
+| `upgrade` | In the container, on every later deploy, over the existing data. Also on a restart, so it must be safe to run again. |
 | `start` | In the container, on every start, restarts included. |
 
-A list such as `[install, upgrade]` runs the command whenever the code changed, never on a plain restart.
+A list such as `[install, upgrade]` runs the command on every deploy and on every restart, so it must be safe to run again. A command that must run only once, such as one that adds the first records, belongs in `install` alone.
 
 | Field | What it does |
 |---|---|

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\Lib\Project\ApiAccess;
 use App\Models\User as ModelsUser;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind as DindProject;
@@ -159,6 +160,47 @@ class ComposeWriterMergeAccountEnvTest extends TestCase
 
         $this->assertFalse($this->dind()->composeWriter()->mergeAccountEnv([], []));
         $this->assertSame($before, (string) file_get_contents($path));
+    }
+
+    /** A changed variable recreates the container, which would install over the live database. */
+    public function test_a_change_after_the_first_deploy_no_longer_says_install(): void
+    {
+        $path = $this->writeRunFile($this->generatedCompose(['A' => '1', 'PA_DEPLOY_PHASE' => 'install']));
+
+        $this->dindFor($this->deployedModel())->composeWriter()->mergeAccountEnv(['A' => '2'], []);
+
+        $this->assertSame(['A' => '2', 'PA_DEPLOY_PHASE' => 'upgrade'], $this->environment($path));
+    }
+
+    public function test_the_engine_api_address_added_after_the_first_deploy_no_longer_says_install(): void
+    {
+        $path = $this->writeRunFile($this->generatedCompose(['PA_DEPLOY_PHASE' => 'install']));
+
+        $changed = $this->dindFor($this->deployedModel())->composeWriter()->mergeApiAccessEnv([ApiAccess::ENV_TOKEN => 'placeholder']);
+
+        $this->assertTrue($changed);
+        $this->assertSame('upgrade', $this->environment($path)['PA_DEPLOY_PHASE']);
+    }
+
+    public function test_the_install_is_finished_only_once_a_deploy_succeeded(): void
+    {
+        $path = $this->writeRunFile($this->generatedCompose(['PA_DEPLOY_PHASE' => 'install']));
+
+        $this->assertFalse($this->dind()->composeWriter()->finishInstallOnceDeployed());
+        $this->assertSame('install', $this->environment($path)['PA_DEPLOY_PHASE']);
+
+        $writer = $this->dindFor($this->deployedModel())->composeWriter();
+        $this->assertTrue($writer->finishInstallOnceDeployed());
+        $this->assertSame('upgrade', $this->environment($path)['PA_DEPLOY_PHASE']);
+        $this->assertFalse($writer->finishInstallOnceDeployed());
+    }
+
+    private function deployedModel(): ModelsUser
+    {
+        $model = $this->model();
+        $model->setDetails(['deployment_status' => 'success']);
+
+        return $model;
     }
 
     private function dind(): DindProject

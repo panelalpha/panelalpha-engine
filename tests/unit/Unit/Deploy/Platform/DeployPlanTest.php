@@ -89,7 +89,7 @@ class DeployPlanTest extends TestCase
         $this->assertStringContainsString('timeout --foreground 900', $script);
 
         // The manifest's own upgrade command is gone, not run alongside.
-        $upgrade = substr($script, (int) strpos($script, '"upgrade"'));
+        $upgrade = substr($script, (int) strpos($script, 'if [ "$PA_PHASE" = "upgrade" ]; then'));
         $this->assertStringNotContainsString("app migrate\n", $upgrade);
     }
 

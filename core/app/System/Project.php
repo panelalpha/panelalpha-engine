@@ -43,6 +43,7 @@ use App\System\Project\Dind\CopiedImages;
 use App\System\Project\Dind\CopiedRunFile;
 use App\System\Project\Dind\CopyVolumes;
 use App\System\Project\Dind\HeldImage;
+use App\System\Project\Dind\InstallProgress;
 use App\System\Project\Domain as DomainProject;
 use App\System\Project\FileLogins;
 use App\System\Project\FileManager;
@@ -1216,6 +1217,22 @@ class Project
     {
         if ($this->runtime instanceof Dind) {
             (new CopiedRunFile($this->runtime))->repoint($source, $path ?? $this->runtime->userAppComposeFilePath());
+        }
+    }
+
+    /** Whether the first deploy's install commands have yet to finish ({@see InstallProgress}). */
+    public function hasUnfinishedInstall(): bool
+    {
+        $runtime = $this->runtime();
+
+        return $runtime instanceof Dind && (new InstallProgress($runtime))->finished() === false;
+    }
+
+    /** The copied data is installed already: the run file's first start must not install over it. */
+    public function finishCopiedInstall(): void
+    {
+        if ($this->runtime instanceof Dind) {
+            $this->runtime->composeWriter()->finishInstall();
         }
     }
 

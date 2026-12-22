@@ -11,11 +11,17 @@ use App\Lib\Deploy\Template\Template;
 
 /**
  * The container entrypoint: the install or upgrade block by {@see PlatformStage::PHASE_ENV} (upgrade when unset,
- * so seeders never re-run over live rows), then start, then `exec` of the serve command.
+ * so seeders never re-run over live rows; also once {@see INSTALLED_MARKER} is there), then start, then `exec` of the serve command.
  */
 final class StageScript
 {
     public const FILENAME = 'panelalpha-entrypoint.sh';
+
+    /**
+     * Left in the container once the install block finished: its environment says install until it is recreated, so a
+     * restart would install over live data. A new container has none, and the run file then says upgrade.
+     */
+    public const INSTALLED_MARKER = '/var/tmp/.panelalpha-installed';
 
     /** @var list<string> */
     private const PHASE_STAGES = [PlatformStage::INSTALL, PlatformStage::UPGRADE];
@@ -42,6 +48,8 @@ final class StageScript
             'platform' => $manifest->id.' ('.$manifest->label.')',
             'phase_env' => PlatformStage::PHASE_ENV,
             'default_phase' => PlatformStage::UPGRADE,
+            'install_phase' => PlatformStage::INSTALL,
+            'installed_marker' => self::INSTALLED_MARKER,
             'stage_blocks' => self::stageBlocks($manifest, $context, $overrides, $extraInstall, $prepend, $appConfig, $plan),
             'start_commands' => self::startCommands($manifest, $context, $overrides, $appConfig, $plan),
             'serve' => self::serve($manifest, $overrides, $appConfig, $plan, $context),

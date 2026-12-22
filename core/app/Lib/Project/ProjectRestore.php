@@ -308,6 +308,7 @@ class ProjectRestore
         $project = $this->system->project($target);
         $project->fixPermissions();
         $source->repointCopiedFiles($project);
+        $project->finishCopiedInstall();
         $project->renameCopiedDatabaseLogins([...$databases->databases, ...$databases->users]);
 
         if (! $project->hasUserApp()) {

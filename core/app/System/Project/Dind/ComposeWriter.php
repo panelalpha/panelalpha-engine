@@ -10,6 +10,7 @@ use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
+use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Deploy\Platform\Probes\ProcfileWebProbe;
 use App\Lib\Deploy\Sidecar\EnvSidecars;
 use App\Lib\Deploy\Workload\WorkerCompose;
@@ -102,8 +103,37 @@ class ComposeWriter
         }
         $compose['services'][GeneratedCompose::APP_SERVICE]['environment'] = $merged;
         $this->writeRunFile($path, ComposeYaml::dump($compose, $raw, 6, 2), $this->project->userModel()->getChownString());
+        $this->finishInstallOnceDeployed();
 
         return true;
+    }
+
+    /**
+     * Makes the generated run file say upgrade where it still says install, for a container about to be created over
+     * data an install already made: the file keeps the phase of the deploy that wrote it.
+     *
+     * @return bool whether the run file changed
+     */
+    public function finishInstall(): bool
+    {
+        $run = $this->generatedRunFile();
+        if ($run === null) {
+            return false;
+        }
+        [$path, $raw, $compose, $environment] = $run;
+        if (($environment[PlatformStage::PHASE_ENV] ?? null) !== PlatformStage::INSTALL) {
+            return false;
+        }
+        $compose['services'][GeneratedCompose::APP_SERVICE]['environment'][PlatformStage::PHASE_ENV] = PlatformStage::UPGRADE;
+        $this->writeRunFile($path, ComposeYaml::dump($compose, $raw, 6, 2), $this->project->userModel()->getChownString());
+
+        return true;
+    }
+
+    /** {@see finishInstall()}, unless the install has yet to finish: the next start must still install. */
+    public function finishInstallOnceDeployed(): bool
+    {
+        return (new InstallProgress($this->project))->finished() === true && $this->finishInstall();
     }
 
     /** Replaces whatever sits at $path, so a symlink a tenant planted there is never written through. */
@@ -231,6 +261,9 @@ class ComposeWriter
             return false;
         }
         $this->writeRunFile($path, ComposeYaml::dump($changed, $raw, 6, 2), $this->project->userModel()->getChownString());
+        if ($path === $this->project->userAppComposeFilePath()) {
+            $this->finishInstallOnceDeployed();
+        }
 
         return true;
     }

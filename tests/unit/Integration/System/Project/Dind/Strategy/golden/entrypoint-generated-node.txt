@@ -5,6 +5,8 @@
 set -e
 
 PA_PHASE="${PA_DEPLOY_PHASE:-upgrade}"
+PA_INSTALLED=/var/tmp/.panelalpha-installed
+if [ "$PA_PHASE" = "install" ] && [ -e "$PA_INSTALLED" ]; then PA_PHASE="upgrade"; fi
 
 pa_step() { printf '[panelalpha] %s: %s\n' "$1" "$2" >&2; }
 pa_skip() { printf '[panelalpha] %s: %s failed (optional, continuing)\n' "$1" "$2" >&2; }
@@ -12,6 +14,10 @@ pa_skip() { printf '[panelalpha] %s: %s failed (optional, continuing)\n' "$1" "$
 if [ "$PA_PHASE" = "install" ]; then
   pa_step install 'wait-for-db'
   until nc -z db 3306; do sleep 1; done
+fi
+
+if [ "$PA_PHASE" = "install" ]; then
+  touch "$PA_INSTALLED" || pa_skip install 'recording that it finished'
 fi
 
 pa_step start 'serve'

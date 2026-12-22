@@ -64,6 +64,9 @@ class PreviousVersion
     {
         try {
             $this->project->environment()->refuseEscapingComposeFiles();
+            if ($this->project->userModel()->deploysAsUpgrade()) {
+                $this->project->composeWriter()->finishInstall();
+            }
             $this->project->shell()->execAsUserQuiet(
                 $this->project->userAppCompose()->up(removeOrphans: true, forceRecreate: $recreate, build: false),
                 [],

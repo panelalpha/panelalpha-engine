@@ -379,6 +379,12 @@ final class ContainerCopyProject extends Project
         return $runtime;
     }
 
+    /** None of these projects was ever deployed. */
+    public function hasUnfinishedInstall(): bool
+    {
+        return true;
+    }
+
     public function domain(DomainModel $domainModel): DomainProject
     {
         return new class ($this, $domainModel) extends DomainProject {

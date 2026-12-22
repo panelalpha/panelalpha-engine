@@ -2118,6 +2118,9 @@ class Projects
                 $copy->databaseResult = $this->appDatabaseCopy()->otherDatabasesIntoCopy($copy->source, $copy->dest, $copy->databaseResult);
             }
             $copy->destProject->repointCopiedRunFile($copy->source);
+            if (self::copiesInstalledData($copy)) {
+                $copy->destProject->finishCopiedInstall();
+            }
             $copy->destProject->adoptCopiedEnvVars($copy->source);
             $copy->destProject->repointCopiedAppFiles($copy->source);
             $logins = self::copiedLogins($copy);
@@ -2126,6 +2129,12 @@ class Projects
             }
             $copy->destProject->buildCopiedImages();
         }
+    }
+
+    /** An application database left empty still needs the install; data in the volumes always goes with the copy. */
+    private static function copiesInstalledData(CopyAttempt $copy): bool
+    {
+        return ! $copy->sourceProject->hasUnfinishedInstall() && ($copy->copyDatabases || ! AppDatabase::isOwnedBy($copy->source));
     }
 
     /**

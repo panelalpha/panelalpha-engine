@@ -125,7 +125,12 @@ check "install_panelalpha_engine restricts root after the accounts moved to pash
     "move_projects_off_core_network restrict-sites-db-root.sh" \
     "$(grep -oE 'move_projects_off_core_network|restrict-sites-db-root\.sh' <<<"$install" | tr '\n' ' ' | sed 's/ $//')"
 check "  on a fresh install too, which moves and refreshes no project, having none" "1|1|1" \
-    "$(grep -c '^    bash /opt/panelalpha/shared-hosting/scripts/restrict-sites-db-root.sh' <<<"$install")|$(grep -B2 '^        move_projects_off_core_network$' <<<"$install" | grep -c '^    if \[ "\$ENGINE_OP" = update \]; then$')|$(grep -c '^    \[ "\$ENGINE_OP" != update \] || refresh_project_configuration$' <<<"$install")"
+    "$(grep -c '^    bash /opt/panelalpha/shared-hosting/scripts/restrict-sites-db-root.sh' <<<"$install")|$(grep -B3 '^        move_projects_off_core_network$' <<<"$install" | grep -c '^    if \[ "\$ENGINE_OP" = update \]; then$')|$(grep -c '^    \[ "\$ENGINE_OP" != update \] || refresh_project_configuration$' <<<"$install")"
+
+# The move can touch a project's container, and a restart must not repeat its install commands by then.
+check "an update stops restarts from repeating installs before it moves the projects" \
+    "keep_installs_from_repeating move_projects_off_core_network" \
+    "$(grep -oE '^        (keep_installs_from_repeating|move_projects_off_core_network)$' <<<"$install" | xargs)"
 
 echo
 echo "restrict-sites-db-root: ${PASS} passed, ${FAIL} failed"

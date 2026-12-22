@@ -117,6 +117,7 @@ if [ -f "$IN/logins.tgz" ]; then
 fi
 
 # What the installer runs over existing accounts on every update; there were none when it ran.
+artisan projects:install-once --all || true
 artisan project:network:move --all || true
 artisan projects:php-config:refresh --all || true
 artisan project:cpu-limit:apply --all || true

@@ -51,8 +51,8 @@ commands:
     run: 'cd /app && chmod u+w config/jwt && { [ -f config/jwt/jwt.key ] || bin/cake passbolt create_jwt_keys; } && chmod a-w config/jwt'
   - id: passbolt-install
     stage: install
-    description: 'Creates the schema. --no-admin because an admin account needs a name, an email and a password that only the operator has; Passbolt then offers its own registration page for the first user.'
-    run: 'cd /app && bin/cake passbolt install --no-admin --force'
+    description: 'Creates the schema. --no-admin because an admin account needs a name, an email and a password that only the operator has; Passbolt then offers its own registration page for the first user. `--force` drops every table there is, so a database that has any is migrated instead, and one that cannot be read stops the start.'
+    run: 'cd /app && { T=$(php -r ''$d = new PDO("mysql:host=" . getenv("DB_HOST") . ";port=" . (getenv("DB_PORT") ?: "3306") . ";dbname=" . getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); echo "tables=" . $d->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()")->fetchColumn();'') || T="failed $T"; case "$T" in tables=0) bin/cake passbolt install --no-admin --force ;; tables=[1-9]*) bin/cake passbolt migrate --no-clear-cache ;; *) echo "passbolt-install: could not read the database: $T" >&2; false ;; esac; }'
   - id: passbolt-migrate
     stage: upgrade
     description: 'A redeploy over an existing database migrates rather than installing, which is what the install/upgrade split is for.'

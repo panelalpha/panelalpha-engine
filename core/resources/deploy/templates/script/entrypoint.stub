@@ -4,10 +4,16 @@
 set -e
 
 PA_PHASE="${{{ phase_env }}:-{{ default_phase }}}"
+PA_INSTALLED={{ installed_marker }}
+if [ "$PA_PHASE" = "{{ install_phase }}" ] && [ -e "$PA_INSTALLED" ]; then PA_PHASE="{{ default_phase }}"; fi
 
 pa_step() { printf '[panelalpha] %s: %s\n' "$1" "$2" >&2; }
 pa_skip() { printf '[panelalpha] %s: %s failed (optional, continuing)\n' "$1" "$2" >&2; }
 
 {{ stage_blocks }}
+if [ "$PA_PHASE" = "{{ install_phase }}" ]; then
+  touch "$PA_INSTALLED" || pa_skip install 'recording that it finished'
+fi
+
 {{ start_commands }}
 {{ serve }}

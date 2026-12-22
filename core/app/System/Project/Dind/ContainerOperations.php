@@ -3,6 +3,7 @@
 namespace App\System\Project\Dind;
 
 use App\Exceptions\ProblemException;
+use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Task\LogStreamLimiter;
 use App\Support\JobBudget;
@@ -110,11 +111,37 @@ final class ContainerOperations
     public function composeUpWithoutBuild(): void
     {
         $this->project->environment()->refuseEscapingComposeFiles();
+        $this->finishInstallBefore('up');
         $this->shell->execAsUser(
             $this->project->userAppCompose()->up(build: false),
             [],
             self::COMPOSE_TIMEOUT,
         );
+    }
+
+    /**
+     * A container made from the run file of the first deploy would install again. One that stays is not touched: the
+     * changed phase would recreate it, and what the app wrote inside it would go. `down` counts, as it removes the
+     * container that tells whether the install finished.
+     */
+    private function finishInstallBefore(string $action): void
+    {
+        if (! $this->project->userModel()->deploysAsUpgrade()) {
+            return;
+        }
+        if (in_array($action, ['pull', 'down'], true) || ! $this->appHasContainer()) {
+            $this->project->composeWriter()->finishInstallOnceDeployed();
+        }
+    }
+
+    /** A daemon that cannot say has none, as {@see finishInstallBefore()} then loses no data. */
+    private function appHasContainer(): bool
+    {
+        try {
+            return $this->project->accountDaemon()->stackContainerIds(stopped: true, service: GeneratedCompose::APP_SERVICE) !== [];
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -189,6 +216,9 @@ final class ContainerOperations
             $this->refreshRunFileBefore($action);
             if (in_array($action, self::CREATING_ACTIONS, true)) {
                 $this->project->environment()->refuseEscapingComposeFiles();
+            }
+            if ($action === 'down' || in_array($action, self::CREATING_ACTIONS, true)) {
+                $this->finishInstallBefore($action);
             }
             $stdout = $this->runAction($action);
             $this->clearStoppedByRequest($action);

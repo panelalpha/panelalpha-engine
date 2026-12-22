@@ -3898,6 +3898,13 @@ prepare_kept_webserver_images() { # <images prepared> <compose command...>
     done
 }
 
+# A project deployed once by an engine before 2.5.5 repeats its install commands, which can empty its database, on every
+# restart. Before any step that may restart a project.
+keep_installs_from_repeating() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan projects:install-once --all ||
+        echo_warning "A restart of some projects may still repeat their install commands; 'pae projects:install-once --all' retries"
+}
+
 # Accounts from before it leave core's network for pash-tenants, live. Already-moved and stopped ones are left alone,
 # and one that cannot move keeps working where it is, so it never fails the update. A fresh install has no project.
 move_projects_off_core_network() {
@@ -4111,6 +4118,7 @@ EOF
     update_recipes
     if [ "$ENGINE_OP" = update ]; then
         echo_info "Bringing every project's configuration up to date"
+        keep_installs_from_repeating
         move_projects_off_core_network
     fi
     # With the accounts off core's network, the sites database's root signs in from there only, not from
