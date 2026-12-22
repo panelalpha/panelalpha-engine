@@ -15,6 +15,9 @@ use Throwable;
  */
 final class RepositoryAddress
 {
+    /** The stable code of a remote only a private address answers for, which git in a project's container cannot reach. */
+    public const PRIVATE_REMOTE = 'git_remote_private';
+
     /**
      * The reason a repository URL must not be contacted, or null when it may.
      *
@@ -126,6 +129,30 @@ final class RepositoryAddress
     public static function refused(string $repoUrl): bool
     {
         return self::problem($repoUrl) !== null;
+    }
+
+    /**
+     * Why git in a project's own container cannot reach a repository, or null when nothing says so. The tenant network
+     * refuses every internal address, and EGRESS_ALLOW_PRIVATE and EGRESS_ALLOW_HOSTS open them to core alone: opened
+     * to a project they would be open to its code too. This server's own addresses answer there on the web ports.
+     */
+    public static function containerRefusal(string $repoUrl): ?string
+    {
+        $host = self::host($repoUrl);
+        if ($host === null) {
+            return null;
+        }
+
+        $addresses = filter_var($host, FILTER_VALIDATE_IP) !== false ? [$host] : OutboundUrl::resolve($host);
+        foreach ($addresses as $address) {
+            if (! OutboundUrl::isInternal($address) || self::isEngineAddress($address)) {
+                return null;
+            }
+        }
+
+        return $addresses === [] ? null : "{$host} is on a private network ({$addresses[0]}), which a project's own "
+            .'container cannot reach, and git for this project runs there. EGRESS_ALLOW_PRIVATE and EGRESS_ALLOW_HOSTS '
+            .'let only the engine itself fetch from it. Use a repository on a public address.';
     }
 
     /** The host of a git remote, or null when it is not a remote with a host. */

@@ -207,9 +207,8 @@ class GitActions
     }
 
     /**
-     * The connect runs git on the host, whose network reaches the metadata and internal services: a host the
-     * egress guard refuses, or cannot resolve to check, or one of the host's own addresses, is a 422 before anything
-     * is connected.
+     * Core contacts a git host itself too, for a deploy key's scan and a deploy hook's webhook: a host the egress guard
+     * refuses, or cannot resolve to check, or one of the host's own addresses, is a 422 before anything is connected.
      *
      * @throws ProblemException
      */

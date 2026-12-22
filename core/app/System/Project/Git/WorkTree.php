@@ -525,8 +525,8 @@ abstract class WorkTree
         if (! $connected) {
             throw new GitException('Git is not connected.', 422);
         }
-        $siteGit = $this->user()->getSiteGit($this->pathKey);
-        $this->fetchBranch($siteGit['branch'] ?? '', $siteGit['token'] ?? null);
+        $siteGit = $this->requireConnected();
+        $this->fetchBranch($siteGit['branch'], $siteGit['token']);
     }
 
     /**
@@ -1094,6 +1094,7 @@ abstract class WorkTree
     private function assertRemoteReadable(string $repoUrl, string $branch, ?string $token, string $nothingDone = self::NOTHING_CONNECTED): void
     {
         $this->assertUrlSafeForToken($repoUrl, $token);
+        $this->refuseUnreachableRemote($repoUrl);
 
         try {
             $heads = self::headNamesFromLsRemote($this->lsRemoteOutsideCheckout($repoUrl, $token));
@@ -1801,7 +1802,11 @@ abstract class WorkTree
     }
 
     /**
+     * The connection of a checkout about to talk to its remote.
+     *
      * @return array{repo_url: string, branch: string, token: ?string}
+     *
+     * @throws GitException
      */
     private function requireConnected(): array
     {
@@ -1810,9 +1815,17 @@ abstract class WorkTree
             $this->refuseWhileConnecting();
             throw new GitException('Git is not connected.', 422);
         }
+        $this->refuseUnreachableRemote($siteGit['repo_url']);
 
         return $siteGit;
     }
+
+    /**
+     * For a work tree that knows its git cannot reach a remote, so the refusal says why before git times out or fails.
+     *
+     * @throws GitException
+     */
+    protected function refuseUnreachableRemote(string $repoUrl): void {}
 
     private function createBackup(): void
     {

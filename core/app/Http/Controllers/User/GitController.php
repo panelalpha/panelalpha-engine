@@ -183,7 +183,9 @@ class GitController extends Controller
             .'or password in it, fails validation first: send the credential as `token`, which is never written to .git/config. The remote is read '
             .'before anything changes: a repository these credentials cannot read, and a branch it does not have, are refused 422 '
             .'with `problems[].code` `git_repository_not_found`, `git_token_refused`, `git_repository_unreachable` or '
-            .'`git_branch_not_found`, and the checkout and the stored connection stay as they were. When the remote was read but '
+            .'`git_branch_not_found`, and so is a host only a private address answers for with a traditional PHP project '
+            .'(`git_remote_private`: its git runs in its own container, which reaches no private network whatever the operator '
+            .'allows the engine); the checkout and the stored connection stay as they were. When the remote was read but '
             .'the first fetch into a new checkout then fails, as for an empty repository, the directory is still connected '
             .'(a first push can fill it) and the answer carries `sync_error`: why, and that the work tree has none of the '
             .'repository\'s files until a pull.',

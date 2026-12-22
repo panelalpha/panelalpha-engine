@@ -236,8 +236,18 @@ final class OutboundUrl
      */
     public static function refusesAddress(string $address): bool
     {
+        return self::refusesUnder($address, self::allowsPrivate());
+    }
+
+    /** Whether an address is internal whatever the operator allows core: what a project's own network never reaches. */
+    public static function isInternal(string $address): bool
+    {
+        return self::refusesUnder($address, false);
+    }
+
+    private static function refusesUnder(string $address, bool $allowPrivate): bool
+    {
         $address = self::translated(trim($address, '[]'));
-        $allowPrivate = self::allowsPrivate();
 
         if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
             if ($allowPrivate && IpUtils::checkIp($address, self::PRIVATE_IPV4_RANGES)) {

@@ -3,9 +3,11 @@
 namespace App\System\Project;
 
 use App\Exceptions\ProblemException;
+use App\Lib\Deploy\Source\RepositoryAddress;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
 use App\System\Project as UserProject;
+use App\System\Project\Git\Exception as GitException;
 use App\System\Project\Git\Path as GitPath;
 use App\System\Project\Git\WorkTree;
 
@@ -60,6 +62,15 @@ class Git extends WorkTree
                     ? "The project home itself cannot be a git checkout: it holds the engine's own .panelalpha beside every site. Give a folder inside it, such as the document root."
                     : 'The .panelalpha folder is the engine\'s own and cannot be a git checkout.',
             );
+        }
+    }
+
+    /** @throws GitException 422 `git_remote_private` for a PHP hosting project, whose git runs in its own container */
+    protected function refuseUnreachableRemote(string $repoUrl): void
+    {
+        $refusal = $this->project->runtime() instanceof PhpHosting ? RepositoryAddress::containerRefusal($repoUrl) : null;
+        if ($refusal !== null) {
+            throw new GitException($refusal, 422, RepositoryAddress::PRIVATE_REMOTE);
         }
     }
 

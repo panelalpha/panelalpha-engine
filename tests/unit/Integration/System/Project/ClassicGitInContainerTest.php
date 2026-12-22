@@ -2,14 +2,17 @@
 
 namespace Tests\Integration\System\Project;
 
+use App\Lib\Http\OutboundUrl;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Privileged;
 use App\System\Privileged\RootAccountContainer;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Git as ProjectGit;
+use App\System\Project\Git\Exception as GitException;
 use App\System\Project\PhpHosting;
 use Tests\Support\LocalRoot;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -27,6 +30,13 @@ class ClassicGitInContainerTest extends TestCase
         parent::setUp();
         config(['app.key' => 'base64:' . base64_encode(str_repeat('k', 32))]);
         $this->app->forgetInstance('encrypter');
+    }
+
+    protected function tearDown(): void
+    {
+        OutboundUrl::setResolverForTests(null);
+        OutboundUrl::setPolicyForTests(null, null);
+        parent::tearDown();
     }
 
     public function test_a_classic_projects_git_runs_in_its_container_as_the_accounts_uid_and_gid(): void
@@ -75,12 +85,62 @@ class ClassicGitInContainerTest extends TestCase
         $this->assertSame([1234], $system->gitTimeouts());
     }
 
-    private function git(GitInContainerSystem $system): ProjectGit
+    /** The operator's setting lets core fetch from the host; git runs where that network is out of reach. */
+    public function test_a_remote_on_a_private_address_is_refused_before_git_runs(): void
+    {
+        $this->allowPrivateHosts();
+        $repo = 'https://git.internal/acme/site.git';
+        $stored = ['site_git' => ['public_html' => ['repo_url' => $repo, 'branch' => 'main']]];
+
+        foreach ([
+            'connect' => [[], static fn (ProjectGit $git): array => $git->connect($repo, 'main', null)],
+            'pull' => [$stored, static fn (ProjectGit $git): array => $git->pull()],
+            'push' => [$stored, static fn (ProjectGit $git): array => $git->push()],
+            'pull pre-flight' => [$stored, static fn (ProjectGit $git) => $git->assertPullable()],
+        ] as $what => [$details, $call]) {
+            $system = new GitInContainerSystem();
+            try {
+                $call($this->git($system, $details));
+                $this->fail("{$what} was not refused");
+            } catch (GitException $e) {
+                $this->assertSame([422, 'git_remote_private'], [$e->httpStatus, $e->problemCode], $what.': '.$e->getMessage());
+            }
+            $commands = implode("\n", array_map(static fn (array $argv): string => implode(' ', $argv), $system->seen));
+            $this->assertDoesNotMatchRegularExpression('/ls-remote|fetch|remote add|set-url/', $commands, $what);
+        }
+    }
+
+    public function test_a_checkout_on_a_private_remote_moves_to_a_public_one(): void
+    {
+        $this->allowPrivateHosts();
+        $system = new GitInContainerSystem();
+        $git = $this->git($system, ['site_git' => ['public_html' => ['repo_url' => 'https://git.internal/acme/site.git', 'branch' => 'main']]]);
+
+        try {
+            $git->connect('https://git.example/acme/site.git', 'main', null);
+        } catch (\Throwable $e) {
+            $this->assertNotSame('git_remote_private', $e instanceof GitException ? $e->problemCode : null, $e->getMessage());
+        }
+
+        $this->assertStringContainsString('ls-remote', implode(' ', array_merge(...$system->seen)));
+        $this->assertStringContainsString('fetch', implode(' ', array_merge(...$system->seen)));
+    }
+
+    private function allowPrivateHosts(): void
+    {
+        OutboundUrl::setPolicyForTests(true, ['git.internal']);
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [
+            $host === 'git.internal' ? TestNetwork::private(5) : TestNetwork::routable(4),
+        ]);
+    }
+
+    /** @param array<string, mixed> $details */
+    private function git(GitInContainerSystem $system, array $details = []): ProjectGit
     {
         $model = new ModelsUser();
         $model->username = 'alice';
         $model->domain = 'alice.example.test';
-        $model->setDetails(['template' => 'wordpress', 'UID' => self::UID, 'GID' => self::GID]);
+        $model->setDetails(['template' => 'wordpress', 'UID' => self::UID, 'GID' => self::GID] + $details);
         $project = new ProjectAggregate($system, $model);
         $this->assertInstanceOf(PhpHosting::class, $project->runtime());
 

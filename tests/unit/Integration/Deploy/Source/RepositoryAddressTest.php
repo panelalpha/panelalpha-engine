@@ -188,4 +188,32 @@ class RepositoryAddressTest extends TestCase
         $this->assertTrue(RepositoryAddress::refused('git@[::1]:x/y.git'));
         $this->assertTrue(RepositoryAddress::refused('git@[fd00::1]:x/y.git'));
     }
+
+    /** What the operator lets core fetch from opens nothing to a project's own container. */
+    public function test_a_host_with_private_addresses_only_is_out_of_a_containers_reach_whatever_core_may_fetch(): void
+    {
+        OutboundUrl::setPolicyForTests(true, ['git.internal']);
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [TestNetwork::private(5), 'fd00::1']);
+
+        foreach (['https://git.internal/o/r.git', 'git@git.internal:o/r.git', 'https://'.TestNetwork::private(5).'/o/r.git'] as $repo) {
+            $this->assertStringContainsString('private network', (string) RepositoryAddress::containerRefusal($repo), $repo);
+        }
+    }
+
+    public function test_a_host_a_container_may_reach_is_not_refused(): void
+    {
+        $own = TestNetwork::private(9);
+        Setting::setRuntimeSettings(['default_ipv4' => $own, 'default_ipv6' => '']);
+        OutboundUrl::setResolverForTests(static fn (string $host): array => match ($host) {
+            'public.example' => [TestNetwork::routable(4)],
+            'split.example' => [TestNetwork::private(5), TestNetwork::routable(4)],
+            'self.example' => [$own],
+            default => [],
+        });
+
+        foreach (['public.example', 'split.example', 'self.example', 'unresolved.example'] as $host) {
+            $this->assertNull(RepositoryAddress::containerRefusal("https://{$host}/o/r.git"), $host);
+        }
+        $this->assertNull(RepositoryAddress::containerRefusal('/srv/git/repo.git'));
+    }
 }
