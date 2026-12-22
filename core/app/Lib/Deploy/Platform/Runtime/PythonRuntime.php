@@ -578,13 +578,18 @@ final class PythonRuntime implements Runtime
             ?? self::chainlitCommand($projectDir, $manifests)
             ?? ($server === null ? self::flaskCommand($projectDir, $manifests) : null)
             ?? self::rootScriptCommand($projectDir);
-        if ($script !== null || $server === null) {
-            return $script;
-        }
 
-        $nested = self::nestedServableModule($projectDir);
+        return $script ?? self::nestedModuleCommand($projectDir, $server);
+    }
 
-        return $nested === null ? null : self::serverCommand($server, $nested[0], $nested[1], $nested[2]);
+    /** The declared server over a nested Django project's module. */
+    private static function nestedModuleCommand(string $projectDir, ?string $server): ?string
+    {
+        $nested = $server === null ? null : self::nestedServableModule($projectDir);
+
+        return $server === null || $nested === null
+            ? null
+            : self::serverCommand($server, $nested[0], $nested[1], $nested[2]);
     }
 
     /**
@@ -640,7 +645,8 @@ final class PythonRuntime implements Runtime
 
     /**
      * A declared Chainlit app under its own server, on the published port and address, headless so it does not try to open a
-     * browser. `python app.py` serves on 127.0.0.1 only, or imports the handlers and exits.
+     * browser. `python app.py` serves on 127.0.0.1 only, or imports the handlers and exits. Not when the project already starts
+     * a web application, from a root script ({@see ChainlitScript}) or from below the root.
      *
      * @param  list<string>  $manifests
      */
@@ -649,10 +655,26 @@ final class PythonRuntime implements Runtime
         if (! self::declares($manifests, 'chainlit')) {
             return null;
         }
-        $script = ChainlitScript::find($projectDir);
+        $entryPoint = self::rootScript($projectDir);
+        $script = ChainlitScript::find($projectDir, $entryPoint);
+        if ($script === null || ($entryPoint === null && self::servesFromBelowTheRoot($projectDir, $manifests))) {
+            return null;
+        }
 
-        return $script === null ? null : self::VENV.'/bin/chainlit run '.self::shellPath(self::notAnOption($script))
+        return self::VENV.'/bin/chainlit run '.self::shellPath(self::notAnOption($script))
             .' --host 0.0.0.0 --port '.self::PORT.' --headless';
+    }
+
+    /**
+     * Whether a project with no root entry point starts a declared server over a nested application.
+     *
+     * @param  list<string>  $manifests
+     */
+    private static function servesFromBelowTheRoot(string $projectDir, array $manifests): bool
+    {
+        return self::nestedModuleCommand($projectDir, self::declaredServer($manifests)) !== null
+            || (self::declaredScriptCommand($projectDir) === null
+                && self::applicationObjectCommand($projectDir, $manifests) !== null);
     }
 
     /**

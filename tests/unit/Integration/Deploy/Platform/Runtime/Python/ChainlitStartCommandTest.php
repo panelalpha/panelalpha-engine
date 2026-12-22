@@ -27,8 +27,8 @@ class ChainlitStartCommandTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (glob($this->dir.'/*') ?: [] as $file) {
-            unlink($file);
+        foreach ([...glob($this->dir.'/*/*') ?: [], ...glob($this->dir.'/*') ?: []] as $path) {
+            is_dir($path) ? rmdir($path) : unlink($path);
         }
         rmdir($this->dir);
         parent::tearDown();
@@ -145,11 +145,63 @@ class ChainlitStartCommandTest extends TestCase
         $this->assertSame($this->chainlit('app.py'), $this->start("chainlit\n"));
     }
 
-    public function test_chainlit_wins_over_a_flask_application_beside_it(): void
+    /** @return array<string, array{string}> */
+    public static function webEntryPoints(): array
+    {
+        return [
+            'FastAPI with uvicorn' => ["import uvicorn\nfrom fastapi import FastAPI\n\napi = FastAPI()\n\n"
+                ."if __name__ == '__main__':\n    uvicorn.run(api, host='".TestNetwork::ANY."', port=8000)\n"],
+            'uvicorn over a nested application that may mount Chainlit' => ["from uvicorn import Config, Server\n\n"
+                ."Server(Config('backend.web:app')).run()\n"],
+            'an imported FastAPI application' => ["from fastapi.testclient import TestClient\nfrom backend.web import app\n"],
+            'Flask on every address' => ["from flask import Flask\n\napp = Flask(__name__)\n"
+                ."app.run(host='".TestNetwork::ANY."')\n"],
+            'a plain HTTP server' => ["from http.server import ThreadingHTTPServer\n\n"
+                ."ThreadingHTTPServer(('', 8000), None).serve_forever()\n"],
+        ];
+    }
+
+    #[DataProvider('webEntryPoints')]
+    public function test_a_web_application_beside_a_chainlit_script_keeps_its_own_start(string $main): void
+    {
+        $this->write('main.py', $main);
+        $this->write('chat.py', "import chainlit as cl\n");
+
+        $this->assertSame('.venv/bin/python main.py', $this->start("fastapi\nflask\nchainlit\n"));
+    }
+
+    public function test_a_flask_application_on_loopback_beside_a_chainlit_script_is_served_by_flask(): void
     {
         $this->write('app.py', "from flask import Flask\napp = Flask(__name__)\n\nif __name__ == '__main__':\n    app.run()\n");
         $this->write('chat.py', "import chainlit as cl\n");
 
-        $this->assertSame($this->chainlit('chat.py'), $this->start("flask\nchainlit\n"));
+        $this->assertStringStartsWith('env FLASK_APP=app:app ', $this->start("flask\nchainlit\n"));
+    }
+
+    public function test_any_root_script_naming_the_mount_keeps_the_start(): void
+    {
+        $this->write('main.py', "import web\n\nweb.start()\n");
+        $this->write('web.py', "from ui import mount_chainlit\n");
+        $this->write('chat.py', "import chainlit as cl\n");
+
+        $this->assertSame('.venv/bin/python main.py', $this->start("chainlit\n"));
+    }
+
+    public function test_an_application_below_the_root_under_a_declared_server_keeps_its_start(): void
+    {
+        mkdir($this->dir.'/backend');
+        $this->write('backend/main.py', "from fastapi import FastAPI\nfrom chainlit.utils import mount_chainlit\n\n"
+            ."app = FastAPI()\nmount_chainlit(app=app, target='chat.py', path='/chat')\n");
+        $this->write('chat.py', "import chainlit as cl\n");
+
+        $this->assertStringStartsWith('.venv/bin/uvicorn ', $this->start("fastapi\nuvicorn\nchainlit\n"));
+    }
+
+    public function test_an_entry_point_that_serves_nothing_leaves_the_chainlit_script_to_chainlit(): void
+    {
+        $this->write('main.py', "import asyncio\n\nif __name__ == '__main__':\n    asyncio.run(None)\n");
+        $this->write('chat.py', "import chainlit as cl\n");
+
+        $this->assertSame($this->chainlit('chat.py'), $this->start("chainlit\n"));
     }
 }

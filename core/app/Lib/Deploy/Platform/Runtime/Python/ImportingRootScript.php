@@ -26,14 +26,24 @@ final class ImportingRootScript
     private static function importing(string $projectDir, string $module): array
     {
         $import = '/^[ \t]*(?:import[ \t]+'.preg_quote($module, '/').'\b|from[ \t]+'.preg_quote($module, '/').'\b)/m';
+
+        return array_keys(array_filter(
+            self::contents($projectDir),
+            static fn (string $contents): bool => preg_match($import, $contents) === 1
+        ));
+    }
+
+    /** @return array<string, string> the readable root scripts by file name, tooling and tests left out */
+    public static function contents(string $projectDir): array
+    {
         $scripts = [];
         foreach (ProjectContext::entries($projectDir) as $entry) {
             if (! str_ends_with($entry, '.py') || ! is_file($projectDir.'/'.$entry) || self::isTooling($entry)) {
                 continue;
             }
             $contents = AccountHomeRead::contents($projectDir.'/'.$entry);
-            if (is_string($contents) && preg_match($import, $contents) === 1) {
-                $scripts[] = $entry;
+            if (is_string($contents)) {
+                $scripts[$entry] = $contents;
             }
         }
 
