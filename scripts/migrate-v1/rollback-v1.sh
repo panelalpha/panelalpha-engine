@@ -98,7 +98,7 @@ fi
 say "Starting Engine 1.0"
 (cd "$ENGINE" && docker compose up -d)
 for u in $ACCOUNTS; do
-    docker compose -f "$ENGINE/users/$u/docker-compose.yml" up -d >/dev/null
+    docker compose -f "$ENGINE/users/$u/docker-compose.yml" up -d >/dev/null || say "WARNING: could not start $u"
 done
 timeout 30 docker run --rm alpine nslookup github.com >/dev/null 2>&1 ||
     say "WARNING: containers cannot resolve names; check 'iptables -t nat -S | grep MASQUERADE'"

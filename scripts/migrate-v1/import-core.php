@@ -5,8 +5,10 @@
  * Run inside the core container: php import-core.php <dir of <table>.json files>
  *
  * Rows keep their ids, so domains, databases and tokens still point at their account. A column 2.x
- * does not have is reported and dropped; a column 2.x added keeps its default. Refuses a core that
- * already holds projects.
+ * does not have is reported and dropped; a column 2.x added keeps its default. A row of an account that
+ * is gone is reported and left out: Engine 1.0 kept some of them when it deleted an account, 2.x refuses
+ * its SFTP logins, and a new account given the old id would inherit the rest. Refuses a core that already
+ * holds projects.
  */
 
 use App\Models\Admin;
@@ -14,8 +16,9 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-require '/var/www/html/vendor/autoload.php';
-$app = require '/var/www/html/bootstrap/app.php';
+$core = getenv('CORE_DIR') ?: '/var/www/html';
+require $core.'/vendor/autoload.php';
+$app = require $core.'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
 $dir = rtrim($argv[1] ?? '', '/');
@@ -32,6 +35,12 @@ $tables = [
 // The v1 install's own identity (license, package source) and runtime bookkeeping do not carry over.
 $settingsKept = ['modsec', 'exim'];
 $tokensSkipped = ['migration-inventory'];
+// They change rows, not the schema, and ran at install, before there were any.
+$dataMigrations = [
+    '2025_12_09_160305_update_old_home_dirs',
+    '2026_04_16_000000_lowercase_existing_domain_names',
+    '2026_12_12_000000_store_no_disk_or_inode_limit_as_unlimited',
+];
 
 if (DB::table('users')->exists()) {
     fwrite(STDERR, "This core already has projects; import only into a fresh install.\n");
@@ -43,8 +52,22 @@ $rootAdmin = Admin::rootAccount()->id;
 // Encoded as Laravel encodes a JSON column, so the stored text matches what Engine 1.0 wrote.
 $encode = fn ($value) => is_array($value) || is_object($value) ? json_encode($value) : $value;
 
+/** Why this row stays behind, or null when it moves. */
+$refusal = function (string $table, array $row): ?string {
+    foreach (['user_id' => 'users', 'ip_subnet_id' => 'ip_subnets'] as $column => $parent) {
+        if (isset($row[$column]) && DB::table($parent)->where('id', $row[$column])->doesntExist()) {
+            return "its {$column} {$row[$column]} is not in {$parent}";
+        }
+    }
+    if ($table === 'sftp_accounts' && DB::table($table)->where('username', $row['username'])->exists()) {
+        return 'an earlier row has the same login';
+    }
+
+    return null;
+};
+
 try {
-    DB::transaction(function () use ($dir, $tables, $settingsKept, $tokensSkipped, $rootAdmin, $encode): void {
+    DB::transaction(function () use ($dir, $tables, $settingsKept, $tokensSkipped, $dataMigrations, $rootAdmin, $encode, $refusal): void {
         foreach ($tables as $table) {
             $file = "{$dir}/{$table}.json";
             if (! is_file($file)) {
@@ -59,6 +82,7 @@ try {
             }
             $columns = array_flip(Schema::getColumnListing($table));
             $dropped = [];
+            $leftOut = [];
             $count = 0;
             foreach ($rows as $row) {
                 if ($table === 'personal_access_tokens') {
@@ -91,11 +115,23 @@ try {
                     }
                     $insert[$column] = $encode($value);
                 }
+                $reason = $refusal($table, $insert);
+                if ($reason !== null) {
+                    $leftOut[] = sprintf('%s (id %s): %s', $row['username'] ?? $row['domain'] ?? $row['database'] ?? $row['user'] ?? $row['ip_address'] ?? $table, $row['id'] ?? '?', $reason);
+
+                    continue;
+                }
                 DB::table($table)->insert($insert);
                 $count++;
             }
             printf("  %-24s %d of %d rows%s\n", $table, $count, count($rows),
                 $dropped === [] ? '' : '  (dropped v1 columns: '.implode(', ', array_keys($dropped)).')');
+            foreach ($leftOut as $line) {
+                printf("    left out %s\n", $line);
+            }
+        }
+        foreach ($dataMigrations as $migration) {
+            (require database_path("migrations/{$migration}.php"))->up();
         }
     });
 } catch (Throwable $e) {

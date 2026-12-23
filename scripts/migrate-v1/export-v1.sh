@@ -69,11 +69,23 @@ docker exec -e MYSQL_PWD="$CORE_PASS" "$CORE_DB" mariadb-dump -ucore --single-tr
 
 say "Exporting tenant databases"
 DBS=$(sites_sql -e "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ('mysql','sys','performance_schema','information_schema') ORDER BY 1")
-echo "$DBS" >"$OUT/sites-databases.txt"
+printf '%s' "${DBS:+$DBS$'\n'}" >"$OUT/sites-databases.txt"
 table_checksums "$OUT/sites-databases.txt" >"$OUT/sites-checksums.tsv"
-# shellcheck disable=SC2086 # one argument per database
-docker exec -e MYSQL_PWD="$SITES_PASS" "$SITES_DB" mariadb-dump -uroot --single-transaction --routines --triggers --events \
-    --add-drop-database --databases $DBS | gzip >"$OUT/sites-databases.sql.gz"
+# A view over a table that is gone answers nothing and stops mariadb-dump: left out, its definition kept in the export.
+rm -f "$OUT/broken-views.sql"
+skip_views=()
+while IFS=$'\t' read -r db view; do
+    [ -n "$view" ] || continue
+    sites_sql -e "SHOW FIELDS FROM $(quoted_name "$db").$(quoted_name "$view")" </dev/null >/dev/null 2>&1 && continue
+    say "    left out the view $db.$view: it does not work on Engine 1.0 either (definition in $OUT/broken-views.sql)"
+    sites_sql -e "SHOW CREATE VIEW $(quoted_name "$db").$(quoted_name "$view")" </dev/null 2>/dev/null | cut -f2 >>"$OUT/broken-views.sql" || true
+    skip_views+=("--ignore-table=$db.$view")
+done < <(sites_sql -e "SELECT table_schema, table_name FROM information_schema.views WHERE table_schema NOT IN ('mysql','sys','performance_schema','information_schema')")
+if [ -n "$DBS" ]; then
+    # shellcheck disable=SC2086 # one argument per database
+    docker exec -e MYSQL_PWD="$SITES_PASS" "$SITES_DB" mariadb-dump -uroot --single-transaction --routines --triggers --events \
+        "${skip_views[@]}" --add-drop-database --databases $DBS
+fi | gzip >"$OUT/sites-databases.sql.gz"
 say "Exporting tenant database users and grants (passwords as hashes)"
 sites_sql -e "SELECT CONCAT(QUOTE(user), '@', QUOTE(host)) FROM mysql.user WHERE user NOT IN ($SYSTEM_USERS) ORDER BY user, host" |
     while read -r account; do
@@ -82,7 +94,7 @@ sites_sql -e "SELECT CONCAT(QUOTE(user), '@', QUOTE(host)) FROM mysql.user WHERE
     done >"$OUT/sites-users.sql"
 echo "FLUSH PRIVILEGES;" >>"$OUT/sites-users.sql"
 chmod 600 "$OUT/sites-users.sql"
-printf '    %s databases, %s database users\n' "$(echo "$DBS" | wc -l)" "$(grep -c '^CREATE USER' "$OUT/sites-users.sql")"
+printf '    %s databases, %s database users\n' "$(wc -l <"$OUT/sites-databases.txt")" "$(grep -c '^CREATE USER' "$OUT/sites-users.sql" || true)"
 
 say "Saving account configuration (certificates, crontabs, PHP settings), FTP/SFTP logins and host configuration"
 (cd "$ENGINE" && tar czpf "$OUT/account-config.tgz" --numeric-owner \

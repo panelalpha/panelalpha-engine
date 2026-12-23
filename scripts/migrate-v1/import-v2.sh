@@ -34,7 +34,7 @@ ACCOUNTS=$(cat "$IN/accounts.txt")
 say "Engine $version; importing accounts: $(echo $ACCOUNTS)"
 
 say "Tenant databases"
-existing=$(sites_sql -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name IN ($(sed "s/.*/'&'/" "$IN/sites-databases.txt" | paste -sd,))")
+existing=$(sites_sql -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name IN (''$(sed "s/.*/,'&'/" "$IN/sites-databases.txt" | tr -d '\n'))")
 total=$(wc -l <"$IN/sites-databases.txt")
 if [ "$existing" = "$total" ] && [ "${REUSE_IMPORTED_DATABASES:-0}" = 1 ]; then
     say "    all $total databases are already here (REUSE_IMPORTED_DATABASES=1): not imported again"
@@ -49,7 +49,7 @@ if ! cmp -s "$IN/sites-checksums.tsv" "$IN/sites-checksums.imported.tsv"; then
     die "the imported tenant databases differ from Engine 1.0's (above); no site was started"
 fi
 say "    every table matches Engine 1.0's row count and checksum ($(wc -l <"$IN/sites-checksums.tsv") tables)"
-printf '    %s databases, %s users\n' "$(wc -l <"$IN/sites-databases.txt")" "$(grep -c '^CREATE USER' "$IN/sites-users.sql")"
+printf '    %s databases, %s users\n' "$(wc -l <"$IN/sites-databases.txt")" "$(grep -c '^CREATE USER' "$IN/sites-users.sql" || true)"
 
 say "Core records"
 docker exec "$CORE" rm -rf /tmp/v1core
@@ -60,8 +60,13 @@ docker exec "$CORE" rm -rf /tmp/v1core /tmp/import-core.php
 artisan domains:list | tail -n 2 | sed 's/^/    /'
 
 say "Account certificates, crontabs and PHP settings; custom ModSecurity rules"
-tar xzpf "$IN/account-config.tgz" -C "$ENGINE" --numeric-owner --wildcards \
-    'users/*/ssl-certs' 'users/*/crontabs/www-data' 'users/*/php/*/custom.ini'
+gzip -t "$IN/account-config.tgz"
+for kept in 'users/*/ssl-certs' 'users/*/crontabs/www-data' 'users/*/php/*/custom.ini'; do
+    # tar fails on a pattern nothing matches, such as the crontabs of a host without a cron job.
+    if tar tzf "$IN/account-config.tgz" --wildcards "$kept" >/dev/null 2>&1; then
+        tar xzpf "$IN/account-config.tgz" -C "$ENGINE" --numeric-owner --wildcards "$kept"
+    fi
+done
 tar xzpf "$IN/account-config.tgz" -C "$ENGINE" --numeric-owner \
     config/modsecurity/rulesets/custom/rules/custom.conf 2>/dev/null || true
 
@@ -71,6 +76,7 @@ say "Rebuilding every account on 2.x (account stacks, vhosts, containers)"
 for u in $ACCOUNTS; do
     f="$ENGINE/users/$u/docker-compose.yml"
     [ -e "$f" ] && continue
+    mkdir -p "$ENGINE/users/$u"
     printf 'services: {}\n' >"$f"
     chown www-data:www-data "$f"
 done
@@ -108,6 +114,8 @@ done
 if [ -f "$IN/logins.tgz" ]; then
     say "FTP and SFTP logins, and the SFTP host keys"
     tar xzpf "$IN/logins.tgz" -C "$ENGINE" --numeric-owner
+    # 1.0's file can still name the logins of an account it deleted; written again from the imported rows.
+    artisan system:sftp:rebuild || say "    could not rebuild the SFTP logins: run 'pae system:sftp:rebuild'"
     for svc in ftp sftp; do
         c=$(docker ps -a --format '{{.Names}}' | grep -xE "shared-hosting-($svc|pure-$svc)-1" | head -n1)
         if [ -n "$c" ]; then
@@ -121,8 +129,10 @@ artisan projects:install-once --all || true
 artisan project:network:move --all || true
 artisan projects:php-config:refresh --all || true
 artisan project:cpu-limit:apply --all || true
-artisan projects:domain-config:refresh --all
-artisan projects:wp-config:restrict --all
+artisan projects:domain-config:refresh --all ||
+    say "    could not rewrite every domain's configuration: 'pae projects:domain-config:refresh --all' retries"
+artisan projects:wp-config:restrict --all ||
+    say "    could not restrict every wp-config.php: 'pae projects:wp-config:restrict --all' retries"
 artisan projects:config-mounts:restrict --all || true
 artisan project:quota:rebuild --all || true
 artisan system:modsec:rebuild || true

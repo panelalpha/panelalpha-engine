@@ -5,8 +5,9 @@ update command refuses it. One command moves it to the current release instead, 
 every account, domain, database, certificate and cron job carried over. Engine 1.0 is
 kept on the VPS, so you can go back to it.
 
-**Your websites are down during the move**, usually 5 to 10 minutes, and longer when the
-VPS has to download the new release's images first. Pick a quiet time.
+**Your websites are down during the move**: 5 to 10 minutes with a few accounts, and up to
+several hours with a hundred. It also takes longer when the VPS has to download the new
+release's images first. Pick a quiet time.
 
 ## Before you start
 
