@@ -40,6 +40,7 @@ cat >"$W/bin/docker" <<EOF
 case "\$*" in
     *' ps '*) cat "$W/running" ;;
     'network inspect '*) cat "$W/subnets" ;;
+    *' exec -T sites-db cat /proc/1/comm') cat "$W/pid1" ;;
     *' exec -T sites-db '*)
         printf '%s\n' "\$*" >>"$W/argv"
         input=\$(cat)
@@ -74,6 +75,13 @@ run() { # <hosts, one per line> [subnets; an empty one is a network without any]
 statements() { tr '\n' ' ' <"$W/statements" | sed 's/ $//'; }
 
 echo sites-db >"$W/running"
+
+echo docker-entrypoi >"$W/pid1"
+SITES_DB_WAIT=0 run $'localhost\n%'
+check "while the image's first start still runs its temporary server, nothing is sent" "" "$(statements)"
+check "  and the run fails" 1 "$(cat "$W/status")"
+check "  saying why" yes "$(grep -q 'did not let root in' "$W/err" && echo yes || echo no)"
+echo mariadbd >"$W/pid1"
 
 run $'localhost\n%'
 check "a host from before this: root@% becomes root on core's network, password and grants as they are" \

@@ -48,6 +48,11 @@ if ! docker compose -f "$COMPOSE_FILE" ps --status running --services 2>/dev/nul
     exit 0
 fi
 
+if ! bash "$(dirname "${BASH_SOURCE[0]}")/sites-db-ready.sh" "$COMPOSE_FILE" "${SITES_DB_WAIT:-120}"; then
+    log "root may still sign in to the sites database from anywhere"
+    exit 1
+fi
+
 want=""
 for subnet in $(docker network inspect "$NETWORK" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null); do
     want=$(mariadb_host "$subnet") && break

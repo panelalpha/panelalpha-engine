@@ -34,6 +34,7 @@ ACCOUNTS=$(cat "$IN/accounts.txt")
 say "Engine $version; importing accounts: $(echo $ACCOUNTS)"
 
 say "Tenant databases"
+bash "$ENGINE/scripts/sites-db-ready.sh" "$ENGINE/docker-compose.yml" 600 || die "the sites database is not ready (above)"
 existing=$(sites_sql -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name IN (''$(sed "s/.*/,'&'/" "$IN/sites-databases.txt" | tr -d '\n'))")
 total=$(wc -l <"$IN/sites-databases.txt")
 if [ "$existing" = "$total" ] && [ "${REUSE_IMPORTED_DATABASES:-0}" = 1 ]; then
