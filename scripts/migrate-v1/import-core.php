@@ -9,9 +9,13 @@
  * is gone is reported and left out: Engine 1.0 kept some of them when it deleted an account, 2.x refuses
  * its SFTP logins, and a new account given the old id would inherit the rest. Refuses a core that already
  * holds projects.
+ *
+ * Engine 1.0 let a site send mail from any address, 2.x only from its own domains and never from the server's
+ * sending domain: every moved account keeps `mail.any_sender` on, and that domain is left out.
  */
 
 use App\Models\Admin;
+use App\System\Project\Settings;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -52,6 +56,17 @@ $rootAdmin = Admin::rootAccount()->id;
 // Encoded as Laravel encodes a JSON column, so the stored text matches what Engine 1.0 wrote.
 $encode = fn ($value) => is_array($value) || is_object($value) ? json_encode($value) : $value;
 
+/** The mail settings as they move. */
+$withoutSendingDomain = function (?string $exim): ?string {
+    $config = json_decode((string) $exim, true);
+    if (! is_array($config) || empty($config['sender_domain'])) {
+        return $exim;
+    }
+    printf("  left out the mail settings' sending domain %s: 2.x refuses it from every site\n", $config['sender_domain']);
+
+    return json_encode(['sender_domain' => ''] + $config);
+};
+
 /** Why this row stays behind, or null when it moves. */
 $refusal = function (string $table, array $row): ?string {
     foreach (['user_id' => 'users', 'ip_subnet_id' => 'ip_subnets'] as $column => $parent) {
@@ -67,7 +82,7 @@ $refusal = function (string $table, array $row): ?string {
 };
 
 try {
-    DB::transaction(function () use ($dir, $tables, $settingsKept, $tokensSkipped, $dataMigrations, $rootAdmin, $encode, $refusal): void {
+    DB::transaction(function () use ($dir, $tables, $settingsKept, $tokensSkipped, $dataMigrations, $rootAdmin, $encode, $refusal, $withoutSendingDomain): void {
         foreach ($tables as $table) {
             $file = "{$dir}/{$table}.json";
             if (! is_file($file)) {
@@ -93,9 +108,15 @@ try {
                     // token yet here; the installer makes its own after the import.
                     $row['tokenable_id'] = $rootAdmin;
                 }
+                if ($table === 'users') {
+                    $row['details'] = [Settings::DETAIL_MAIL_ANY_SENDER => true] + (array) ($row['details'] ?? []);
+                }
                 if ($table === 'settings') {
                     if (! in_array($row['name'], $settingsKept, true)) {
                         continue;
+                    }
+                    if ($row['name'] === 'exim') {
+                        $row['value'] = $withoutSendingDomain($row['value']);
                     }
                     DB::table('settings')->updateOrInsert(['name' => $row['name']], [
                         'value' => $encode($row['value']),

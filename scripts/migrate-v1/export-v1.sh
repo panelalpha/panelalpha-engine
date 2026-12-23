@@ -35,6 +35,8 @@ core_sql() { docker exec -e MYSQL_PWD="$CORE_PASS" "$CORE_DB" mariadb -ucore cor
 sites_sql() { docker exec -e MYSQL_PWD="$SITES_PASS" "$SITES_DB" mariadb -uroot -N -B -r "$@"; }
 # shellcheck source=table-checksums.sh
 . "$HERE/table-checksums.sh"
+# shellcheck source=exim-bridge.sh
+. "$HERE/exim-bridge.sh"
 
 core_sql -e 'SELECT 1' >/dev/null || die "cannot reach the core database"
 sites_sql -e 'SELECT 1' >/dev/null || die "cannot reach the tenant database server"
@@ -117,6 +119,7 @@ for u in $ACCOUNTS; do
     docker compose -f "$ENGINE/users/$u/docker-compose.yml" down >/dev/null 2>&1 || docker rm -f "$u" >/dev/null 2>&1 || true
 done
 (cd "$ENGINE" && docker compose down --remove-orphans)
+remove_exim_redirect
 
 say "Copying its volumes to v1backup_* and removing the originals"
 # Every entry's type, size and content: block counts differ between a volume and its copy.

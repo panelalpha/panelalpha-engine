@@ -12,11 +12,14 @@ set -euo pipefail
 
 IN=${1:-/opt/panelalpha/migration/v1}
 ENGINE=/opt/panelalpha/shared-hosting
+HERE=$(cd "$(dirname "$0")" && pwd)
 ASIDE=/opt/panelalpha/shared-hosting-v1
 VOLUMES="core-storage database-core-data database-users-data"
 
 say() { printf '>>> %s\n' "$*"; }
 die() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
+# shellcheck source=exim-bridge.sh
+. "$HERE/exim-bridge.sh"
 
 engine_version() { # <engine dir>
     sed -nE "s/.*'version'[[:space:]]*=>[[:space:]]*'([^']+)'.*/\1/p" "$1/core/config/system.php" 2>/dev/null | head -n1
@@ -95,6 +98,8 @@ if [ "$MOVED" = 1 ]; then
     systemctl restart docker
 fi
 
+remove_exim_redirect
+point_exim_at_bridge "$ENGINE"
 say "Starting Engine 1.0"
 (cd "$ENGINE" && docker compose up -d)
 for u in $ACCOUNTS; do
@@ -102,6 +107,8 @@ for u in $ACCOUNTS; do
 done
 timeout 30 docker run --rm alpine nslookup github.com >/dev/null 2>&1 ||
     say "WARNING: containers cannot resolve names; check 'iptables -t nat -S | grep MASQUERADE'"
+exim_answers ||
+    say "WARNING: Exim does not answer on Docker's bridge, so sites cannot send mail; see 'docker exec shared-hosting-exim-1 tail /var/log/exim4/mainlog'"
 for _ in $(seq 1 30); do
     docker exec shared-hosting-core-1 php artisan system:version >/dev/null 2>&1 && break
     sleep 2

@@ -75,6 +75,10 @@ says why it failed.
   nginx-proxy runs behind it, on `127.0.0.1:8099`, for projects deployed from git and for
   the panel, so you can deploy those on this VPS too. An engine update keeps it this way.
   `bash /opt/panelalpha/shared-hosting/scripts/webserver.sh` shows the request flow.
+- **Mail.** Your SMTP relay is carried over, and your websites may still send from any
+  address, as on Engine 1.0. The server-wide sending domain is not: Engine 1.0 rewrote every
+  sender to it, while on Engine 2 each website's mail keeps its own sender. If your relay
+  accepts verified senders only, verify the domains your websites send from.
 - **Server metrics history** starts again from the move.
 
 ## Going back to Engine 1.0

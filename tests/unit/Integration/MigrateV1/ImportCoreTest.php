@@ -114,6 +114,44 @@ class ImportCoreTest extends TestCase
         $this->assertSame(['www.example.test'], json_decode($domain->details, true)['aliases']);
     }
 
+    /** Engine 1.0 let a site send from any address, the server's sending domain included. */
+    public function test_a_moved_site_may_send_the_mail_it_could_send_on_1_0(): void
+    {
+        $this->export('users', [$this->user(1, 'alice', ['UID' => 1001])]);
+        $this->export('settings', [$this->setting('exim', [
+            'smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.test', 'sender_domain' => 'shop.example.test',
+        ])]);
+
+        $output = $this->import();
+
+        $details = json_decode(DB::table('users')->value('details'), true);
+        $this->assertSame([true, 1001], [$details['mail_any_sender'], $details['UID']]);
+        $exim = json_decode(DB::table('settings')->where('name', 'exim')->value('value'), true);
+        $this->assertSame(['', 'relay.example.test'], [$exim['sender_domain'], $exim['smtp_host']]);
+        $this->assertStringContainsString('left out the mail settings\' sending domain shop.example.test', $output);
+    }
+
+    public function test_mail_settings_without_a_sending_domain_move_as_they_are(): void
+    {
+        $exim = ['smarthost_provider' => 'sendgrid', 'sender_domain' => ''];
+        $this->export('users', [$this->user(1, 'alice')]);
+        $this->export('settings', [$this->setting('exim', $exim)]);
+
+        $output = $this->import();
+
+        $this->assertSame(json_encode($exim), DB::table('settings')->where('name', 'exim')->value('value'));
+        $this->assertStringNotContainsString('sending domain', $output);
+    }
+
+    /**
+     * @param  array<string, string>  $value
+     * @return array<string, mixed>
+     */
+    private function setting(string $name, array $value): array
+    {
+        return ['id' => 1, 'name' => $name, 'value' => json_encode($value), 'created_at' => self::TIME, 'updated_at' => self::TIME];
+    }
+
     /** @param list<array<string, mixed>> $rows */
     private function export(string $table, array $rows): void
     {

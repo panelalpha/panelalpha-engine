@@ -139,7 +139,8 @@ artisan projects:wp-config:restrict --all ||
 artisan projects:config-mounts:restrict --all || true
 artisan project:quota:rebuild --all || true
 artisan system:modsec:rebuild || true
-artisan system:exim:rebuild --networks || true
+# In full: the SMTP relay 1.0 sent through is among the settings just imported.
+artisan system:exim:rebuild || say "    could not write the mail configuration: 'pae system:exim:rebuild' retries"
 
 say "Account containers"
 for u in $ACCOUNTS; do
