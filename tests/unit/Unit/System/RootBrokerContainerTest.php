@@ -55,13 +55,14 @@ class RootBrokerContainerTest extends TestCase
         $this->assertContains('root-broker', $this->services['core']['depends_on']);
     }
 
-    public function test_the_broker_has_its_own_image_tagged_as_core_s_and_built_where_none_is_published(): void
+    /** A hotfix's fourth version number is on core's image alone. */
+    public function test_the_broker_has_its_own_image_tagged_with_core_s_release_and_built_where_none_is_published(): void
     {
         $broker = $this->services['root-broker'];
         $core = Yaml::parseFile(self::repo('docker-compose.yml-core-image'))['services']['core'];
-        $tag = explode(':', $core['image'], 2)[1];
+        $release = implode('.', array_slice(explode('.', explode(':', $core['image'], 2)[1]), 0, 3));
 
-        $this->assertSame('ghcr.io/panelalpha/engine-root-broker:'.$tag, $broker['image']);
+        $this->assertSame('ghcr.io/panelalpha/engine-root-broker:'.$release, $broker['image']);
         $this->assertSame(['context' => './dockerfiles', 'dockerfile' => 'Dockerfile-root-broker'], $broker['build']);
         $this->assertSame('missing', $broker['pull_policy']);
     }
