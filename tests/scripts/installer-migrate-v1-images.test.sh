@@ -37,13 +37,13 @@ docker() {
 PANELALPHA_DIR="$WORK_DIR/pa"
 MIGRATION_DIR="$WORK_DIR/migration"
 INSTALL_DIR="$WORK_DIR/install"
-mkdir -p "$PANELALPHA_DIR/shared-hosting" "$MIGRATION_DIR" "$INSTALL_DIR/src/templates/user-config"
+mkdir -p "$PANELALPHA_DIR/shared-hosting" "$MIGRATION_DIR" "$INSTALL_DIR/src/templates/user/default/project"
 for ws in apache nginx litespeed openlitespeed nginx-proxy; do
     printf 'services:\n  sites-http:\n    labels:\n      - com.panelalpha.webserver=%s\n' "$ws" >"$INSTALL_DIR/src/docker-compose.yml-$ws"
     printf 'services: {}\n' >"$PANELALPHA_DIR/shared-hosting/docker-compose.yml-$ws"
 done
 for stack in fpm fpm-apache ls; do
-    printf 'services:\n  php:\n    image: ghcr.io/panelalpha/engine-user-%s:test\n' "$stack" >"$INSTALL_DIR/src/templates/user-config/docker-compose.yml-$stack.blade.php"
+    printf 'services:\n  php:\n    image: ghcr.io/panelalpha/engine-user-%s:test\n' "$stack" >"$INSTALL_DIR/src/templates/user/default/project/docker-compose.yml-$stack.blade.php"
 done
 
 run_for() { # <1.0 webserver>
@@ -67,6 +67,12 @@ run_for nginx-proxy
 expect_in 'nginx-proxy: the default flow' 'webserver= internal=' "$LOG"
 expect_in 'nginx-proxy: apache account image' 'docker:pull ghcr.io/panelalpha/engine-user-fpm-apache:test' "$LOG"
 expect_not_in 'nginx-proxy: no edge' 'proxy-internal-nginx-proxy' "$LOG"
+
+# The image pulled ahead is the one the rebuild uses: the real templates, not the stubs above.
+rm -rf "$INSTALL_DIR/src/templates"
+ln -s "$SCRIPT_DIR/../templates" "$INSTALL_DIR/src/templates"
+run_for openlitespeed
+expect_in 'the image the accounts are rebuilt on' "docker:pull $(sed -n 's/^ *image: *//p' "$SCRIPT_DIR/../templates/user/default/project/docker-compose.yml-ls.blade.php")" "$LOG"
 
 echo
 if [ "$failures" -gt 0 ]; then

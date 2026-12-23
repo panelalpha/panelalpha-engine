@@ -189,8 +189,14 @@ core_artisan() {
 #
 # What it wrote is kept as it runs through, both streams as they are, because the panel reads only the last lines of
 # each and the project that failed has to be named in the last one: REBUILD_FAILED_PROJECT is that suffix.
+#
+# WEBSERVER_SWITCH_ALLOW_FAILURES=1: a few projects that fail do not undo the switch (scripts/migrate-v1/import-v2.sh).
 rebuild_vhosts() {
-    switch_rebuild --wipe-vhosts-dir --webserver-switch -v
+    if [ "${WEBSERVER_SWITCH_ALLOW_FAILURES:-0}" = 1 ]; then
+        switch_rebuild --wipe-vhosts-dir --webserver-switch --allow-failures -v
+    else
+        switch_rebuild --wipe-vhosts-dir --webserver-switch -v
+    fi
 }
 
 # Only the wait the rebuild starts with, for the PHP hosting projects that are deploying (up to
@@ -647,7 +653,7 @@ pull_account_image() { # <PHP webserver>
     litespeed | openlitespeed) stack=ls ;;
     *) stack=fpm ;;
     esac
-    image=$(sed -n 's/^ *image: *\([^ ]*\).*/\1/p' "$ENGINE_DIR/templates/user-config/docker-compose.yml-$stack.blade.php" 2>/dev/null | head -n1)
+    image=$(sed -n 's/^ *image: *\([^ ]*\).*/\1/p' "$ENGINE_DIR/templates/user/default/project/docker-compose.yml-$stack.blade.php" 2>/dev/null | head -n1)
     [ -n "$image" ] || return 0
     docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>&1 || true
 }

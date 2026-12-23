@@ -85,19 +85,22 @@ done
 # (edge mode, webserver.sh --proxy-server). The switch rebuilds every account itself, onto that
 # webserver's PHP stack; nginx-proxy is 2.x's own, so only a rebuild is needed there.
 WEBSERVER=$(cat "$IN/webserver" 2>/dev/null || echo nginx-proxy)
+# One account that cannot be rebuilt does not undo the move: it is named here and at the end.
 if [ "$WEBSERVER" = nginx-proxy ]; then
-    artisan project:rebuild --all -v
+    artisan project:rebuild --all --allow-failures -v | tee "$IN/rebuild.log"
 else
     say "Engine 1.0 served the sites with $WEBSERVER: it stays at the edge, nginx-proxy behind it for Docker projects"
     serial=()
     [ -f "$IN/litespeed-serial.no" ] && serial=("--serial-no=$(cat "$IN/litespeed-serial.no")")
-    bash "$ENGINE/scripts/webserver.sh" --proxy-server "$WEBSERVER" "${serial[@]}"
+    WEBSERVER_SWITCH_ALLOW_FAILURES=1 bash "$ENGINE/scripts/webserver.sh" --proxy-server "$WEBSERVER" "${serial[@]}" |
+        tee "$IN/rebuild.log"
     edge=$(sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$ENGINE/docker-compose.yml-webserver" | head -n1)
     internal=$(readlink "$ENGINE/docker-compose.yml-proxy-internal" 2>/dev/null || true)
     if [ "$edge" != "$WEBSERVER" ] || [[ "$internal" != *-proxy-internal-nginx-proxy ]]; then
         die "the switch to $WEBSERVER at the edge did not finish (edge: ${edge:-none}, internal proxy: ${internal:-none})"
     fi
 fi
+sed -n 's/.*Not rebuilt: \([A-Za-z0-9_. -]*\).*/\1/p' "$IN/rebuild.log" | tail -n1 | tr ' ' '\n' | sed '/^$/d' >"$IN/not-rebuilt.txt"
 # The rebuild above writes each account's php/<version>/ from 2.x's templates, an empty custom.ini included: 1.0's
 # settings go back over it, and an account that has any restarts so its PHP handler reads them.
 say "PHP custom.ini settings back over the rebuilt accounts"
@@ -142,4 +145,7 @@ say "Account containers"
 for u in $ACCOUNTS; do
     printf '    %-20s %s\n' "$u" "$(docker inspect "$u" --format '{{.Config.Image}} {{.State.Status}}' 2>&1)"
 done
+while IFS= read -r u; do
+    say "WARNING: $u could not be rebuilt and its sites may be down: 'pae project:rebuild --project=$u' retries (why: $IN/rebuild.log)"
+done <"$IN/not-rebuilt.txt"
 say "Done. Compare with: bash inventory.sh <dir> --columns-from <before dir>, then compare.sh <before> <after>"

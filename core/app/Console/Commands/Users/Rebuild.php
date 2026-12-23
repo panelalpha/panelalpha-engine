@@ -26,7 +26,8 @@ class Rebuild extends ProjectFleetCommand
         .' {--webserver-switch : For webserver.sh: PHP hosting projects first, several at a time, and a container project left running as it is}'
         .' {--concurrency= : With --webserver-switch, how many PHP hosting projects are rebuilt at a time (default: deploy.webserver_switch_concurrency)}'
         .' {--switch-member : Internal: one project of a --webserver-switch run, which does the host-wide steps itself}'
-        .' {--wait-for-deploys : For webserver.sh: only the wait a --webserver-switch run starts with, for the PHP hosting projects that are deploying; nothing is rebuilt}';
+        .' {--wait-for-deploys : For webserver.sh: only the wait a --webserver-switch run starts with, for the PHP hosting projects that are deploying; nothing is rebuilt}'
+        .' {--allow-failures : Rebuild a project that failed once more, then name it and succeed, unless more projects failed than were rebuilt}';
 
     /** Held while a project of a webserver switch writes or reloads the webservers' shared configuration. */
     public const WEBSERVER_CONFIG_LOCK = 'project-rebuild:webserver-config';
@@ -36,6 +37,9 @@ class Rebuild extends ProjectFleetCommand
      * is deploying: its rebuild would fail on the lock and the switch would roll back for every project.
      */
     public const DEPLOY_WAIT_SECONDS_ENV = 'WEBSERVER_SWITCH_DEPLOY_WAIT_SECONDS';
+
+    /** scripts/migrate-v1/import-v2.sh reads the names after it. */
+    public const NOT_REBUILT = 'Not rebuilt: ';
 
     private const DEPLOY_WAIT_SECONDS_DEFAULT = 120;
 
@@ -64,9 +68,6 @@ class Rebuild extends ProjectFleetCommand
         if ($this->option('wait-for-deploys')) {
             return $this->selectedProjects() === null ? 1 : 0;
         }
-        if (! $this->option('webserver-switch') || $this->option('switch-member') || $this->concurrency() <= 1) {
-            return parent::handle();
-        }
         $projects = $this->selectedProjects();
         if ($projects === null) {
             return 1;
@@ -74,6 +75,45 @@ class Rebuild extends ProjectFleetCommand
 
         $this->beforeAll();
 
+        $sideBySide = $this->option('webserver-switch') && ! $this->option('switch-member') && $this->concurrency() > 1;
+        $failed = $sideBySide ? $this->rebuildSideBySide($projects) : $this->rebuildInTurn($projects);
+        $ok = $failed === [] || ($this->option('allow-failures') && $this->mostAreRebuilt($projects, $failed));
+
+        $this->afterAll();
+
+        return (int) ! $ok;
+    }
+
+    /**
+     * One broken account must not undo a run over all of them; when most fail, the cause is the host's.
+     *
+     * @param  iterable<User>  $projects
+     * @param  list<User>  $failed
+     */
+    private function mostAreRebuilt(iterable $projects, array $failed): bool
+    {
+        $rebuilt = 0;
+        foreach ($projects as $user) {
+            $rebuilt += $this->keepsItsContainer($user) ? 0 : 1;
+        }
+        if (count($failed) * 2 > $rebuilt) {
+            return false;
+        }
+        $this->line('Rebuilding once more: '.implode(', ', array_column($failed, 'username')));
+        $failed = $this->rebuildInTurn($failed);
+        if ($failed !== []) {
+            $this->warn(self::NOT_REBUILT.implode(' ', array_column($failed, 'username')));
+        }
+
+        return true;
+    }
+
+    /**
+     * @param  iterable<User>  $projects
+     * @return list<User> the projects that failed
+     */
+    private function rebuildSideBySide(iterable $projects): array
+    {
         $php = [];
         $containers = [];
         foreach ($projects as $user) {
@@ -83,23 +123,25 @@ class Rebuild extends ProjectFleetCommand
                 $containers[] = $user;
             }
         }
-        $ok = count($php) > 1 ? $this->rebuildTogether($php) : $this->rebuildInTurn($php);
-        $ok = $this->rebuildInTurn($containers) && $ok;
+        $failed = count($php) > 1 ? $this->rebuildTogether($php) : $this->rebuildInTurn($php);
 
-        $this->afterAll();
-
-        return (int) ! $ok;
+        return [...$failed, ...$this->rebuildInTurn($containers)];
     }
 
-    /** @param  list<User>  $users */
-    private function rebuildInTurn(array $users): bool
+    /**
+     * @param  iterable<User>  $users
+     * @return list<User> the projects that failed
+     */
+    private function rebuildInTurn(iterable $users): array
     {
-        $ok = true;
+        $failed = [];
         foreach ($users as $user) {
-            $ok = $this->runFor($user) && $ok;
+            if (! $this->runFor($user)) {
+                $failed[] = $user;
+            }
         }
 
-        return $ok;
+        return $failed;
     }
 
     /**
@@ -107,8 +149,9 @@ class Rebuild extends ProjectFleetCommand
      * rebuilt one at a time prints, once it is done.
      *
      * @param  list<User>  $users
+     * @return list<User> the projects that failed
      */
-    private function rebuildTogether(array $users): bool
+    private function rebuildTogether(array $users): array
     {
         $concurrency = min($this->concurrency(), count($users));
         $this->line(sprintf('Rebuilding %d PHP hosting projects, %d at a time...', count($users), $concurrency));
@@ -117,8 +160,8 @@ class Rebuild extends ProjectFleetCommand
             $commands[$user->username] = $this->memberCommand($user->username);
         }
 
-        $ok = true;
-        $this->pool()->run($commands, $concurrency, function (string $username, int $code, string $output, float $seconds) use (&$ok): void {
+        $failed = [];
+        $this->pool()->run($commands, $concurrency, function (string $username, int $code, string $output, float $seconds) use (&$failed): void {
             $this->output->write(rtrim($output, "\n")."\n");
             // A project deleted after the switch read the list failed its process on "Invalid username", and that
             // failed the whole switch, which rolled every project back to the old webserver. It is
@@ -129,7 +172,7 @@ class Rebuild extends ProjectFleetCommand
                 return;
             }
             if ($code !== 0) {
-                $ok = false;
+                $failed[] = $username;
                 $reason = $this->memberReason($username, $output);
                 $this->error($reason === null
                     ? sprintf("  Rebuilding project '%s' failed (exit %d).", $username, $code)
@@ -137,7 +180,7 @@ class Rebuild extends ProjectFleetCommand
             }
         });
 
-        return $ok;
+        return array_values(array_filter($users, static fn (User $user): bool => in_array($user->username, $failed, true)));
     }
 
     /**
@@ -340,7 +383,7 @@ class Rebuild extends ProjectFleetCommand
     }
 
     /** A project that failed because it is deploying says so: that is the reason the switch could not rebuild it. */
-    protected function failed(User $user, \Exception $e): string
+    protected function failed(User $user, \Throwable $e): string
     {
         if ($e instanceof DeployAlreadyRunningException) {
             return sprintf("Project '%s' is deploying (%s).", $user->username, rtrim($e->getMessage(), '.'));

@@ -665,6 +665,38 @@ class RebuildCommandTest extends TestCase
         $this->assertStringContainsString('alice rebuild failed', $this->printed);
     }
 
+    public function test_allowed_failures_are_tried_again_and_named_without_failing_the_run(): void
+    {
+        $this->makeUser('carol');
+        $this->failing = ['alice rebuild'];
+
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--allow-failures' => true]));
+
+        $this->assertSame(['alice rebuild', 'bob rebuild', 'carol rebuild', 'alice rebuild', 'host vhosts'], $this->calls);
+        $this->assertStringContainsString("Not rebuilt: alice\n", $this->printed);
+    }
+
+    public function test_allowed_failures_of_a_switch_run_side_by_side_do_not_fail_it_either(): void
+    {
+        $this->makeUser('carol');
+        $this->memberFails = ['bob'];
+
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true, '--allow-failures' => true]));
+
+        $this->assertContains('bob rebuild', $this->calls, 'tried again once the others are done');
+        $this->assertStringNotContainsString('Not rebuilt', $this->printed);
+    }
+
+    public function test_the_run_still_fails_when_most_projects_fail(): void
+    {
+        $this->makeUser('carol');
+        $this->failing = ['alice rebuild', 'bob rebuild'];
+
+        $this->assertSame(1, $this->rebuild(['--all' => true, '--allow-failures' => true]));
+
+        $this->assertSame(['alice rebuild', 'bob rebuild', 'carol rebuild', 'host vhosts'], $this->calls);
+    }
+
     /** @param  string|array<int, string>  $call */
     private static function commandLine(string|array $call): string
     {

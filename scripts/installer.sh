@@ -1870,7 +1870,7 @@ migrate_v1_prepare_images() {
     litespeed | openlitespeed) stack=ls ;;
     *) stack=fpm ;;
     esac
-    image=$(sed -n 's/^ *image: *\([^ ]*\).*/\1/p' "$INSTALL_DIR/src/templates/user-config/docker-compose.yml-$stack.blade.php" 2>/dev/null | head -n1)
+    image=$(sed -n 's/^ *image: *\([^ ]*\).*/\1/p' "$INSTALL_DIR/src/templates/user/default/project/docker-compose.yml-$stack.blade.php" 2>/dev/null | head -n1)
     if [ -n "$image" ] && ! docker image inspect "$image" >/dev/null 2>&1; then
         docker pull -q "$image" >/dev/null 2>&1 || echo_warning "Could not pull ${image} ahead; the move pulls it later"
     fi
@@ -1888,6 +1888,10 @@ migrate_v1_import() {
         echo_info "Compared with Engine 1.0: $(grep -c ' SAME' "$MIGRATION_DIR/compare.txt") areas the same, $(grep -c ' DIFFERENT' "$MIGRATION_DIR/compare.txt") different ($MIGRATION_DIR/compare.txt; scripts/migrate-v1/README.md lists the expected differences)"
     else
         echo_warning "Could not compare with Engine 1.0's state; the move itself finished"
+    fi
+    if [ -s "$MIGRATION_DIR/v1/not-rebuilt.txt" ]; then
+        echo_warning "These accounts could not be rebuilt and their sites may be down: $(paste -sd' ' "$MIGRATION_DIR/v1/not-rebuilt.txt")"
+        echo_warning "'pae project:rebuild --project=<name>' retries one; $MIGRATION_DIR/v1/rebuild.log says why it failed"
     fi
     echo_info "Engine 1.0 is kept in ${PANELALPHA_DIR}/shared-hosting-v1 and the volumes v1backup_*"
     echo_info "To go back to it: bash $MIGRATION_DIR/bin/rollback-v1.sh"

@@ -201,9 +201,9 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     for v in account apache nginx litespeed openlitespeed; do
         printf 'services:\n  sites-backend:\n    labels:\n      - com.panelalpha.php-server=%s\n' "$v" >"$ENGINE_DIR/docker-compose.yml-php-server-$v"
     done
-    mkdir -p "$ENGINE_DIR/templates/user-config"
+    mkdir -p "$ENGINE_DIR/templates/user/default/project"
     for stack in fpm fpm-apache ls; do
-        printf 'services:\n  php:\n    image: user-%s:1\n    pull_policy: missing\n' "$stack" >"$ENGINE_DIR/templates/user-config/docker-compose.yml-$stack.blade.php"
+        printf 'services:\n  php:\n    image: user-%s:1\n    pull_policy: missing\n' "$stack" >"$ENGINE_DIR/templates/user/default/project/docker-compose.yml-$stack.blade.php"
     done
     cp "$ENGINE_DIR/docker-compose.yml-$1" "$ENGINE_DIR/docker-compose.yml-webserver"
     ln -s "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"

@@ -36,7 +36,7 @@ abstract class ProjectFleetCommand extends Command
      * The line that reports a failed turn. It names the project, so a failure is findable in a run over every project,
      * and carries the reason: the panel and webserver.sh read only the last lines of a run.
      */
-    protected function failed(User $user, \Exception $e): string
+    protected function failed(User $user, \Throwable $e): string
     {
         return sprintf("Project '%s' failed: %s", $user->username, $e->getMessage());
     }
@@ -71,7 +71,7 @@ abstract class ProjectFleetCommand extends Command
             $this->output->write($this->progress($user)."\n");
             $this->applyTo($user);
             $this->info($this->finished($user));
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->error($this->failed($user, $e));
 
             return false;

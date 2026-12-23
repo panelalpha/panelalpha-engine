@@ -61,6 +61,11 @@ a browser to see them working.
 **If something goes wrong during the move**, the installer puts Engine 1.0 back on its own
 and says so. Your sites come back as they were when the move began.
 
+**If only a few accounts cannot be rebuilt**, the move carries on for the others and the
+installer names those accounts at the end. Their websites may be down until you retry each
+one with `pae project:rebuild --project=<name>`; `/opt/panelalpha/migration/v1/rebuild.log`
+says why it failed.
+
 ## What changes
 
 - **Firewall.** Engine 2 uses ufw and fail2ban instead of CSF. Rules from CSF's allow and
