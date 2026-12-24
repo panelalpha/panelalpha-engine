@@ -115,12 +115,15 @@ DEPLOY_EDITION=multi-server-business PANEL_URL=https://panel.example.test
 report='Server #1 "Engine A" added as a new Engine (https://a.example.test:2011/api); check its connection in Servers
 Server #2 "Engine, B" added as a new Engine (https://b.example.test:2011/api); check its connection in Servers
 Server #3 "Old cPanel" (cpanel): this panel manages only PanelAlpha Engines; its accounts, projects and services are not imported
+Automatic backups of project #1 (0 3 * * *): its server refused the schedule: Engine #2 is not configured
+Automatic backups of project #2 (0 3 * * *): its server refused the schedule: Engine #3 is not configured
 Imported 5 rows into 90 tables; 1 items not carried over.'
 notes=$(import_1x_notes "$report")
 check "the servers that were not moved, and the way back" "1" \
     "$(grep -c '^Servers that were not moved, .*: "Old cPanel" (cpanel)\. .*restore-panel-1x.sh' <<<"$notes")"
 check "the Engines that have to be on 2.x" "1" "$(grep -c '^Engine servers now managed by this panel: "Engine A", "Engine, B"\. .*--migrate-v1$' <<<"$notes")"
-check "nothing else" "2" "$(wc -l <<<"$notes")"
+check "the projects left without automatic backups" "1" "$(grep -c '^Automatic backups are OFF for 2 projects: ' <<<"$notes")"
+check "nothing else" "3" "$(wc -l <<<"$notes")"
 PANEL_URL="https://${TN_DOCUMENTATION_2}"
 check "a panel left on the address: how to give it its domain" \
     "The panel 1.x's settings name no domain, so the panel answers on ${TN_DOCUMENTATION_2} only. If you open it at a domain, run: curl --proto '=https' -fsSL https://get.panelalpha.com/multi-server-business | sh -s -- --panel-url https://<domain>" \

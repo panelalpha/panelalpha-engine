@@ -11,7 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in panel_has_env panel_admin_url url_host panel_licence_note report_deployed_project; do
+for fn in panel_has_env panel_admin_url url_host panel_1x_had_licence panel_licence_note report_deployed_project; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -66,6 +66,15 @@ check "  not when --key gave one" "" "$(panel_licence_note)"
 setup
 DEPLOY_ENV_VARS=(PANELALPHA_LICENSE_KEY=ABCD-EFGH-IJKL-MNOP)
 check "  not when the caller's own env gave one" "" "$(panel_licence_note)"
+
+setup
+IMPORT_1X_RESULT='Imported 5 rows'
+MIGRATION_DIR="$TMP/migration"
+mkdir -p "$MIGRATION_DIR/panel-1x/tables"
+echo '{"id": 1, "name": "licensekey", "value": ""}' >"$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+check "a panel 1.x that had no licence: the same note" "$NOTE" "$(panel_licence_note)"
+echo '{"id": 1, "name": "licensekey", "value": "TESTKEY1"}' >"$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+check "a panel 1.x that had one: it moves on its own" "The panel 1.x's licence moves to this panel at its next licence check, within the hour; until then it runs as Community and reaches no other server. If it does not, see the Admin Area (https://panel.example.test:8443/, Licence)." "$(panel_licence_note)"
 
 setup
 DEPLOY_IMAGE=ghcr.io/panelalpha/single-server-community

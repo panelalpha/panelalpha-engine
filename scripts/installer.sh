@@ -2002,11 +2002,13 @@ import_1x_run() {
 
 # What the operator has to know after the import, one per line.
 import_1x_notes() { # <the import's output>
-    local servers
+    local servers backups
     servers=$(printf '%s\n' "$1" | sed -nE 's/.*Server #[0-9]+ (".*" \([^)]*\)): this panel manages only.*/\1/p' | sed ':a;N;$!ba;s/\n/, /g')
     [ -z "$servers" ] || echo "Servers that were not moved, with their accounts and sites, as this panel manages only PanelAlpha Engines: ${servers}. They keep running. To go back to the panel 1.x: bash $MIGRATION_DIR/bin/restore-panel-1x.sh $MIGRATION_DIR/panel-1x"
     servers=$(printf '%s\n' "$1" | sed -nE 's/.*Server #[0-9]+ (".*") added as a new Engine.*/\1/p' | sed ':a;N;$!ba;s/\n/, /g')
     [ -z "$servers" ] || echo "Engine servers now managed by this panel: ${servers}. It needs Engine 2 on each; on one that still runs 1.0: curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1"
+    backups=$(printf '%s\n' "$1" | grep -c 'Automatic backups of project #.*its server refused the schedule') || true
+    [ "$backups" = 0 ] || echo "Automatic backups are OFF for ${backups} projects: their schedules could not be set during the move. Once the licence is active and their servers run Engine 2, set them again in each project's Backups; the old schedules are in $MIGRATION_DIR/panel-1x/tables/automatic_backups.jsonl"
     if [ "$IMPORT_1X" = local ] && is_ip_address "$(url_host "$PANEL_URL")"; then
         echo "The panel 1.x's settings name no domain, so the panel answers on $(url_host "$PANEL_URL") only. If you open it at a domain, run: $(panel_move_command 'https://<domain>')"
     fi
@@ -5914,6 +5916,11 @@ forget_secrets_of_earlier_runs() {
     return 0
 }
 
+panel_1x_had_licence() {
+    [ -n "${IMPORT_1X_RESULT:-}" ] &&
+        grep -qE '"name": *"licensekey", *"value": *"[^"]' "$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl" 2>/dev/null
+}
+
 # The licence line for a paid edition installed with no --key: such a panel runs
 # as Community, its Admin Area closed, until it has a licence, and nothing else
 # in the install says so. An update says nothing: the panel may have been given
@@ -5922,6 +5929,10 @@ panel_licence_note() {
     [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ] || return 0
     [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ] || return 0
     [ -z "${PANEL_LICENSE_KEY:-}" ] && ! panel_has_env PANELALPHA_LICENSE_KEY || return 0
+    if panel_1x_had_licence; then
+        printf "The panel 1.x's licence moves to this panel at its next licence check, within the hour; until then it runs as Community and reaches no other server. If it does not, see the Admin Area (%s, Licence)." "$(panel_admin_url)"
+        return 0
+    fi
     if [ "${PANEL_NO_ADMIN:-0}" != 1 ]; then
         printf 'This edition needs a licence: until it has one it runs as Community. Enter the licence key in the Admin Area (%s, Licence), or install with --key KEY.' "$(panel_admin_url)"
     else
