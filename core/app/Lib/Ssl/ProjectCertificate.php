@@ -3,6 +3,8 @@
 namespace App\Lib\Ssl;
 
 use App\Exceptions\ProblemException;
+use App\Exceptions\WebserverConfigRejectedException;
+use App\Lib\Project\ProjectCreator;
 use App\Models\Domain;
 use App\Models\User;
 use App\System;
@@ -81,6 +83,50 @@ final class ProjectCertificate
         if ($runtime instanceof Dind) {
             $runtime->appCertificate()->remember();
         }
+    }
+
+    /**
+     * Put a certificate somebody brought on a domain: `ssl:project-cert:install` and `PUT …/install-ssl-cert`.
+     * The caller has checked the certificate.
+     *
+     * @return bool false when the domain was deleted while the install waited for the vhost lock
+     *
+     * @throws ProblemException ssl_disabled, or 409 webserver_switching while the webserver is being changed
+     * @throws WebserverConfigRejectedException when the webserver refused it; the domain keeps the certificate it had
+     */
+    public static function install(Domain $domain, string $cert, string $key, string $ca = ''): bool
+    {
+        $sslOff = self::sslOffReason($domain);
+        if ($sslOff !== null) {
+            throw ProblemException::one('domain', 'ssl_disabled', $sslOff);
+        }
+        // A switch rebuilds every vhost from the files on disk, so an install during it would fail to reload and yet
+        // be served once the switch ends.
+        ProjectCreator::refuseWhileWebserverSwitches();
+
+        // A domain still being added or removed holds the vhost lock and writes its own certificate files: the
+        // install waits for it, so it neither has its files replaced nor writes them under a name that is gone.
+        return VhostLock::run(static function () use ($domain, $cert, $key, $ca): bool {
+            if (! VhostLock::stillStored($domain)) {
+                return false;
+            }
+            $hosted = $domain->projectDomain();
+            $previous = $hosted->certificateSnapshot();
+            $hosted->installCertificate($cert, $key, $ca);
+
+            try {
+                $domain->getUser()->project()->reloadWebserver();
+                app(System::class)->webserver()->reload();
+            } catch (WebserverConfigRejectedException $e) {
+                // The 409 says the sites keep what they had; with the refused files left in place the next change of
+                // any site on the host would be refused too.
+                $hosted->restoreCertificateSnapshot($previous);
+
+                throw $e;
+            }
+
+            return true;
+        });
     }
 
     /**

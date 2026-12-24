@@ -36,10 +36,9 @@ check() {
 echo_info() { printf 'info %s\n' "$*"; }
 echo_warning() { printf 'warning %s\n' "$*"; }
 getent() { echo "$TN_DOCUMENTATION_3 STREAM $2"; }
-core_artisan() { echo "$*" >>"$W/artisan"; [ "$1" != api:token:create ] || echo '7|secret'; }
-curl() { printf '%s\n' "$@" | tail -n 1 >"$W/url"; cat >"$W/body"; return "$API_ANSWER"; }
+core_artisan() { echo "$*" >"$W/artisan"; cat >"$W/body"; return "$ANSWER"; }
 
-IMPORT_1X=local MIGRATION_DIR="$W/migration" PANEL_PROJECT=panel API_ANSWER=0
+IMPORT_1X=local MIGRATION_DIR="$W/migration" ANSWER=0
 OLD="$W/app"
 mkdir -p "$MIGRATION_DIR/panel-1x/tables" "$OLD-1x/crt"
 echo "$OLD" >"$MIGRATION_DIR/panel-1x/app-dir"
@@ -52,7 +51,7 @@ certificate() {
         -extfile <(printf 'subjectAltName=%s' "$(printf 'DNS:%s\n' "${@:3}" | paste -sd, -)") -out "$1" 2>/dev/null
 }
 old_env() { printf 'SSL_CERT_FULLCHAIN=%s\r\nSSL_CERT_PRIVKEY=%s\n' "$1" "$2" >"$OLD-1x/.env"; }
-kept() { rm -f "$W/artisan" "$W/url" "$W/body"; keep_panel_1x_certificate; }
+kept() { rm -f "$W/artisan" "$W/body"; keep_panel_1x_certificate; }
 
 echo "the certificate"
 PANEL_DOMAIN=panel.example.test
@@ -60,25 +59,23 @@ certificate "$OLD-1x/crt/mine.pem" 20 panel.example.test
 cp "$W/leaf.key" "$OLD-1x/crt/mine.key"
 old_env ./crt/mine.pem ./crt/mine.key
 out=$(kept)
-check "the old panel's certificate is installed for its domain" "https://${TN_LOOPBACK}:2011/api/projects/panel/domains/panel.example.test/install-ssl-cert" "$(cat "$W/url")"
-check "  with its key" "$(cat "$W/leaf.key")" "$(jq -r .key "$W/body")"
+check "the old panel's certificate is installed for its domain" "ssl:project-cert:install panel.example.test" "$(cat "$W/artisan")"
+check "  with its key, both on standard input" "$(cat "$OLD-1x/crt/mine.pem"; echo; cat "$W/leaf.key")" "$(cat "$W/body")"
 check "  and until when it is valid" "1" "$(grep -c "^info Panel hostname panel.example.test keeps the panel 1.x's certificate, valid until .*GMT" <<<"$out")"
-check "  over a token that is deleted again" "api:token:delete 7" "$(tail -n 1 "$W/artisan")"
 
 old_env "$OLD/crt/mine.pem" "$OLD/crt/mine.key"
 kept >/dev/null
-check "a path into the directory set aside is followed" "1" "$(wc -l <"$W/url")"
+check "a path into the directory set aside is followed" "1" "$(wc -l <"$W/artisan")"
 cp "$OLD-1x/crt/mine.pem" "$W/le.pem"
 old_env "$W/le.pem" "$W/leaf.key"
 kept >/dev/null
-check "a path elsewhere on the server (Let's Encrypt) is read there" "1" "$(wc -l <"$W/url")"
+check "a path elsewhere on the server (Let's Encrypt) is read there" "1" "$(wc -l <"$W/artisan")"
 
-API_ANSWER=22
-out=$(kept)
-check "a refusal is said, and the token still goes" "warning Could not install api:token:delete 7" "$(cut -c1-25 <<<"$out") $(tail -n 1 "$W/artisan")"
-API_ANSWER=0
+ANSWER=1
+check "a refusal is said, with the command to run" "1" "$(kept | grep -c "^warning Could not install .*: cat $W/le.pem $W/leaf.key | pae ssl:project-cert:install panel.example.test$")"
+ANSWER=0
 
-not_kept() { out=$(kept); check "$1" "none " "$([ -f "$W/url" ] && echo installed || echo none) $out"; }
+not_kept() { out=$(kept); check "$1" "none " "$([ -f "$W/artisan" ] && echo installed || echo none) $out"; }
 certificate "$W/other.pem" 20 other.example.test
 old_env "$W/other.pem" "$W/leaf.key"
 not_kept "a certificate for another name is left"
@@ -108,7 +105,7 @@ certificate "$W/le.pem" 20 '*.example.test'
 check "nor does a wildcard alone" "" "$(panel_1x_domain)"
 PANEL_DOMAIN=panel.example.test
 kept >/dev/null
-check "  but it is installed when the settings give the domain" "1" "$(wc -l <"$W/url")"
+check "  but it is installed when the settings give the domain" "1" "$(wc -l <"$W/artisan")"
 
 echo "what the operator is told"
 DEPLOY_EDITION=multi-server-business PANEL_URL=https://panel.example.test

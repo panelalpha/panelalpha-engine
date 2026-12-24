@@ -682,35 +682,9 @@ class DomainController extends Controller
          */
         $params = $request->validated();
 
-        $sslOff = ProjectCertificate::sslOffReason($domain);
-        if ($sslOff !== null) {
-            throw ProblemException::one('domain', 'ssl_disabled', $sslOff);
+        if (! ProjectCertificate::install($domain, $params['cert'], $params['key'], $params['ca'] ?? '')) {
+            abort(new JsonResponse(['message' => 'Domain not found'], 404));
         }
-        // A switch rebuilds every vhost from the files on disk, so an install during it would fail to reload and yet
-        // be served once the switch ends.
-        ProjectCreator::refuseWhileWebserverSwitches();
-
-        // A domain still being added or removed holds the vhost lock and writes its own certificate files: the
-        // install waits for it, so it neither has its files replaced nor writes them under a name that is gone.
-        VhostLock::run(function () use ($domain, $user, $params): void {
-            if (! VhostLock::stillStored($domain)) {
-                abort(new JsonResponse(['message' => 'Domain not found'], 404));
-            }
-            $hosted = $domain->projectDomain();
-            $previous = $hosted->certificateSnapshot();
-            $hosted->installCertificate($params['cert'], $params['key'], $params['ca'] ?? '');
-
-            try {
-                $user->project()->reloadWebserver();
-                app(System::class)->webserver()->reload();
-            } catch (WebserverConfigRejectedException $e) {
-                // The 409 says the sites keep what they had; with the refused files left in place the next change of
-                // any site on the host would be refused too.
-                $hosted->restoreCertificateSnapshot($previous);
-
-                throw $e;
-            }
-        });
 
         return new DomainResource($domain);
     }

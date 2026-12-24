@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Http;
 
+use App\Console\Commands\Ssl\ProjectCertInstall;
 use App\Exceptions\WebserverConfigRejectedException;
 use App\Http\Middleware\Authenticate;
 use App\Lib\Ssl\CertificateStatus;
@@ -18,6 +19,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\InMemoryDatabase;
@@ -102,6 +104,27 @@ class DomainSslResetTest extends TestCase
             'the engine signed a certificate of its own'
         );
         $this->assertSame('self_signed', $user->fresh()?->getDetails()['ssl']['status'] ?? null, 'details.ssl follows');
+    }
+
+    /** The API hides the panel's own project, so its certificate can come from the console only. */
+    public function test_the_console_installs_a_certificate_read_from_standard_input(): void
+    {
+        $this->project();
+        $intermediate = TestCertificates::intermediate(TestCertificates::authority());
+        $leaf = TestCertificates::signedPairBy([self::DOMAIN], $intermediate);
+        $this->expectHostReload();
+        $command = new ProjectCertInstall;
+        $command->setLaravel($this->app);
+        $console = new CommandTester($command);
+        $console->setInputs([$leaf['cert'].$intermediate['cert'].$leaf['key']]);
+
+        $this->assertSame(0, $console->execute(['domain' => 'Shop.example.test']), $console->getDisplay());
+        $this->assertSame('installed '.self::DOMAIN, trim($console->getDisplay()));
+        $this->assertSame(trim($leaf['key']), trim((string) file_get_contents($this->certFile('key'))));
+        $served = (string) file_get_contents($this->certFile('crt'));
+        $this->assertStringStartsWith(trim($leaf['cert']), $served);
+        $this->assertStringContainsString(trim($intermediate['cert']), $served);
+        $this->assertContains('project-reload', $this->calls->getArrayCopy());
     }
 
     /**

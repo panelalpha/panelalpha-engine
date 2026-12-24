@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Http;
 
+use App\Console\Commands\Ssl\ProjectCertInstall;
 use App\Http\Middleware\Authenticate;
 use App\Http\Middleware\LimitConcurrentRequests;
 use App\Lib\Ssl\SslCheck;
@@ -11,6 +12,7 @@ use App\Models\User;
 use App\System\Services\Webserver;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Symfony\Component\Console\Tester\CommandTester;
 use Tests\Integration\Ssl\TestCertificates;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\ScriptedBroker;
@@ -34,7 +36,7 @@ class DomainSslInstallAndCheckHttpTest extends TestCase
         $this->bootInMemoryDatabase();
         config(['app.key' => 'base64:'.base64_encode(str_repeat('k', 32))]);
         $this->withoutMiddleware(Authenticate::class);
-        $this->broker = new ScriptedBroker();
+        $this->broker = new ScriptedBroker;
         (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, null);
         $this->broker->answer('compose.serviceContainers', json_encode(['Labels' => 'com.panelalpha.webserver=nginx-proxy']));
         $this->alice = $this->makeUser('alice', ['template' => 'dind', 'UID' => 1001, 'GID' => 1001], 'shop.test');
@@ -79,6 +81,29 @@ class DomainSslInstallAndCheckHttpTest extends TestCase
             ->assertOk();
     }
 
+    public function test_the_console_refuses_what_the_api_refuses(): void
+    {
+        $leaf = TestCertificates::signedPairBy(['shop.test'], TestCertificates::authority());
+        $other = TestCertificates::signedPairBy(['other.test'], TestCertificates::authority());
+
+        $this->assertSame([1, 'No project domain called gone.test on this engine.'], $this->installFromConsole('gone.test', $leaf['cert'].$leaf['key']));
+        $this->assertSame([1, 'The certificate is for other.test, which does not cover shop.test'], $this->installFromConsole('shop.test', $other['cert'].$other['key']));
+        $this->assertSame([1, 'Invalid certificate/key'], $this->installFromConsole('shop.test', $leaf['cert'].$other['key']));
+        $this->assertSame([1, 'The key field is required.'], $this->installFromConsole('shop.test', $leaf['cert']));
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+    }
+
+    /** @return array{int, string} the exit code and what it printed */
+    private function installFromConsole(string $domain, string $pem): array
+    {
+        $command = new ProjectCertInstall;
+        $command->setLaravel($this->app);
+        $tester = new CommandTester($command);
+        $tester->setInputs([$pem]);
+
+        return [$tester->execute(['domain' => $domain]), trim($tester->getDisplay())];
+    }
+
     /** Pasted out of a document, every line indented: refused as "Invalid certificate/key" while the key matched. */
     public function test_an_indented_certificate_and_key_are_installed(): void
     {
@@ -121,7 +146,8 @@ class DomainSslInstallAndCheckHttpTest extends TestCase
     public function test_an_ssl_check_of_a_domain_without_ssl_says_so_and_shakes_no_hands(): void
     {
         $domain = $this->domain('plain.test', ['ssl_disabled' => true]);
-        $handshake = new class () extends TlsHandshake {
+        $handshake = new class extends TlsHandshake
+        {
             public int $calls = 0;
 
             public function presented(string $address, string $serverName, int $port = 443): array

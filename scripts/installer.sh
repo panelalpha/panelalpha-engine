@@ -4888,23 +4888,18 @@ panel_1x_certificate_name() {
 # still reaches the panel. Not one it signed itself, nor one that is for another name or about to expire.
 keep_panel_1x_certificate() {
     [ "$IMPORT_1X" = local ] && [ -n "$PANEL_DOMAIN" ] || return 0
-    local cert key token
+    local cert key
     cert=$(panel_1x_certificate_file SSL_CERT_FULLCHAIN)
     key=$(panel_1x_certificate_file SSL_CERT_PRIVKEY)
     [ -n "$cert" ] && [ -n "$key" ] || return 0
     [ "$(openssl x509 -in "$cert" -noout -subject_hash 2>/dev/null)" != "$(openssl x509 -in "$cert" -noout -issuer_hash 2>/dev/null)" ] || return 0
     openssl x509 -in "$cert" -noout -checkhost "$PANEL_DOMAIN" 2>/dev/null | grep -q 'does match' || return 0
     openssl x509 -in "$cert" -noout -checkend 86400 >/dev/null 2>&1 || return 0
-    token=$(core_artisan api:token:create import-1x-certificate --short --expires=1h 2>/dev/null | tr -d '\r' | tail -n 1) || true
-    if jq -n --rawfile cert "$cert" --rawfile key "$key" '{cert: $cert, key: $key}' |
-        curl -skf -o /dev/null --max-time 120 -X PUT -K <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
-            -H 'Content-Type: application/json' -H 'Accept: application/json' -d @- \
-            "https://127.0.0.1:2011/api/projects/${PANEL_PROJECT}/domains/${PANEL_DOMAIN}/install-ssl-cert"; then
+    if cat "$cert" <(echo) "$key" | core_artisan ssl:project-cert:install "$PANEL_DOMAIN" >/dev/null 2>&1; then
         echo_info "Panel hostname ${PANEL_DOMAIN} keeps the panel 1.x's certificate, valid until $(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2). The engine does not renew it."
     else
-        echo_warning "Could not install the panel 1.x's certificate (${cert}) for ${PANEL_DOMAIN}; install it in the panel, or a proxy that checks certificates cannot reach it"
+        echo_warning "Could not install the panel 1.x's certificate for ${PANEL_DOMAIN}. Until the domain has a trusted one, a proxy that checks certificates cannot reach it: cat ${cert} ${key} | pae ssl:project-cert:install ${PANEL_DOMAIN}"
     fi
-    core_artisan api:token:delete "${token%%|*}" >/dev/null 2>&1 || true
 }
 
 # PANEL_URL when no --panel-url names one. A redeploy keeps the running panel's

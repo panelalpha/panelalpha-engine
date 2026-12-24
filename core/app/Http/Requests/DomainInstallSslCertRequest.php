@@ -6,6 +6,7 @@ use App\Http\Requests\Concerns\ResolvesVaultFields;
 use App\Lib\Ssl\CertificateFacts;
 use App\Lib\Ssl\CertificateStatus;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Validator as ValidatorFactory;
 use Illuminate\Validation\Validator;
 
 class DomainInstallSslCertRequest extends FormRequest
@@ -75,6 +76,26 @@ class DomainInstallSslCertRequest extends FormRequest
         ];
     }
 
+    /** The domain a console install is for; a request has it in its route. */
+    private ?string $servedName = null;
+
+    /**
+     * What is wrong with a certificate for this domain, by the same checks a request gets.
+     *
+     * @return list<string>
+     */
+    public static function problems(string $domain, string $cert, string $key): array
+    {
+        $request = self::create('/', 'PUT', ['cert' => $cert, 'key' => $key]);
+        $request->servedName = $domain;
+        $validator = ValidatorFactory::make($request->all(), $request->rules());
+        foreach ($request->after() as $check) {
+            $validator->after($check);
+        }
+
+        return array_values($validator->errors()->all());
+    }
+
     /** A certificate the served name would fail verification on is refused before it replaces a working one. */
     public function after(): array
     {
@@ -113,7 +134,7 @@ class DomainInstallSslCertRequest extends FormRequest
             $validator->errors()->add('cert', $outOfDate);
         }
 
-        $domain = (string) $this->route('domain');
+        $domain = $this->servedName ?? (string) $this->route('domain');
         if (! self::hasSubjectAltNames($cert)) {
             $validator->errors()->add('cert', self::withoutSubjectAltNames((string) ($facts['common_name'] ?? ''), $domain));
 
