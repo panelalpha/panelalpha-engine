@@ -63,6 +63,13 @@ check "the old panel's certificate is installed for its domain" "ssl:project-cer
 check "  with its key, both on standard input" "$(cat "$OLD-1x/crt/mine.pem"; echo; cat "$W/leaf.key")" "$(cat "$W/body")"
 check "  and until when it is valid" "1" "$(grep -c "^info Panel hostname panel.example.test keeps the panel 1.x's certificate, valid until .*GMT" <<<"$out")"
 
+DEPLOY_WARNING='https://panel.example.test is served a certificate browsers will refuse (self_signed, issued by PanelAlpha).'
+kept_warning() { kept >/dev/null; echo "$DEPLOY_WARNING"; }
+check "the deploy's warning about the certificate it replaces goes" "" "$(kept_warning)"
+DEPLOY_WARNING='another warning'
+check "  any other stays" "another warning" "$(kept_warning)"
+DEPLOY_WARNING=''
+
 old_env "$OLD/crt/mine.pem" "$OLD/crt/mine.key"
 kept >/dev/null
 check "a path into the directory set aside is followed" "1" "$(wc -l <"$W/artisan")"

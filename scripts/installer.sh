@@ -4897,6 +4897,7 @@ keep_panel_1x_certificate() {
     openssl x509 -in "$cert" -noout -checkend 86400 >/dev/null 2>&1 || return 0
     if cat "$cert" <(echo) "$key" | core_artisan ssl:project-cert:install "$PANEL_DOMAIN" >/dev/null 2>&1; then
         echo_info "Panel hostname ${PANEL_DOMAIN} keeps the panel 1.x's certificate, valid until $(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2). The engine does not renew it."
+        case "${DEPLOY_WARNING:-}" in "https://${PANEL_DOMAIN} is served a certificate browsers will refuse"*) DEPLOY_WARNING='' ;; esac
     else
         echo_warning "Could not install the panel 1.x's certificate for ${PANEL_DOMAIN}. Until the domain has a trusted one, a proxy that checks certificates cannot reach it: cat ${cert} ${key} | pae ssl:project-cert:install ${PANEL_DOMAIN}"
     fi
