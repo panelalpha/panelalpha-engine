@@ -588,7 +588,7 @@ record_host_addresses() {
         IP_WAS_SET=1
     fi
     if ! core_artisan settings:exists default_ipv6 >/dev/null 2>&1; then
-        IPV6=$(ip route get to 2001:db8:: 2>/dev/null | grep -m 1 -o 'src [0-9a-f:]*' | cut -d ' ' -f 2 || true)
+        IPV6=$(bash scripts/public-address.sh --ipv6 || true)
         core_artisan settings:set default_ipv6 "${IPV6:-}" || true
     fi
 }

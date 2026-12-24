@@ -69,6 +69,15 @@ class ProjectIpAddressesTest extends TestCase
         $this->assertSame(['ipv4' => [TestNetwork::public(7), TestNetwork::public(8)], 'ipv6' => [self::DEFAULT_IPV6]], $ips);
     }
 
+    public function test_a_link_local_default_ipv6_is_never_listened_on(): void
+    {
+        foreach (['fe80::5054:ff:fe12:3456', 'FEBF::1'] as $address) {
+            Setting::setRuntimeSettings(['default_ipv4' => TestNetwork::public(1), 'default_ipv6' => $address, 'disable-user-ip-assign' => '']);
+
+            $this->assertSame(['ipv4' => [TestNetwork::public(1)], 'ipv6' => []], ProjectIpAddresses::defaultBindIpAddresses(), $address);
+        }
+    }
+
     public function test_an_engine_that_assigns_no_addresses_declares_none_by_default(): void
     {
         Setting::setRuntimeSettings(['disable-user-ip-assign' => '1', 'default_ipv4' => TestNetwork::public(1)]);

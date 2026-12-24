@@ -90,8 +90,9 @@ route_ipv4() {
     ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}'
 }
 
+# Never a link-local one: no webserver can listen on it.
 route_ipv6() {
-    ip route get to 2001:db8:: 2>/dev/null | grep -m 1 -o 'src [0-9a-f:]*' | cut -d ' ' -f 2
+    ip route get to 2001:db8:: 2>/dev/null | sed -nE 's/.* src ([0-9a-f:]+).*/\1/p' | sed -E '1!d; /^fe[89ab]/d'
 }
 
 seen_from_outside_ipv4() {

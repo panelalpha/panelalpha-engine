@@ -371,6 +371,13 @@ class SystemSettingsHttpTest extends TestCase
         $this->assertSame('', Setting::get('default_ipv6'));
     }
 
+    public function test_network_config_refuses_a_link_local_default_ipv6(): void
+    {
+        $this->putJson('/api/system/network-config', ['default_ipv6' => 'fe80::5054:ff:fe12:3456'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('default_ipv6');
+    }
+
     public function test_a_nat_map_is_stored_listed_and_deleted(): void
     {
         $local = TestNetwork::private(5);

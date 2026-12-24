@@ -1207,7 +1207,7 @@ class SystemController extends Controller
          */
         $params = $request->validate([
             'default_ipv4' => 'nullable|ip|ipv4',
-            'default_ipv6' => 'nullable|ip|ipv6',
+            'default_ipv6' => ['nullable', 'ip', 'ipv6', 'not_regex:/^fe[89ab]/i'],
         ]);
 
         $system = new System;

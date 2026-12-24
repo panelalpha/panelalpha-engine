@@ -152,11 +152,17 @@ final class ProjectIpAddresses
         }
 
         $defaultIpv6 = Setting::get('default_ipv6');
-        if (! empty($defaultIpv6)) {
+        if (! empty($defaultIpv6) && ! self::isLinkLocal($defaultIpv6)) {
             $ips['ipv6'][] = $defaultIpv6;
         }
 
         return $ips;
+    }
+
+    /** fe80::/10: no webserver can listen on such an address, and nginx refuses its whole configuration over one. */
+    private static function isLinkLocal(string $ipv6): bool
+    {
+        return preg_match('/^fe[89ab]/i', $ipv6) === 1;
     }
 
     /**

@@ -117,6 +117,11 @@ check "on a cloud: the metadata address" "$CLOUD_IP" "$(main --cloud)"
 echo "IPv6"
 ROUTE6_SRC='2001:db8::10'
 check "the default route's source" "2001:db8::10" "$(main --ipv6)"
+for ROUTE6_SRC in fe80::5054:ff:fe12:3456 febf::1; do
+    check "never the link-local ${ROUTE6_SRC}" "" "$(main --ipv6)"
+done
+ROUTE6_SRC='fd00::10'
+check "a unique local one is taken" "fd00::10" "$(main --ipv6)"
 ROUTE6_SRC=''
 main --ipv6 >/dev/null
 check "none: exit 1" "1" "$?"

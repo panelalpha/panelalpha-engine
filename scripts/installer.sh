@@ -904,9 +904,9 @@ cloud_public_ipv4() {
     bash "$script" --cloud 2>/dev/null
 }
 
-# The source address of the default IPv6 route.
+# The source address of the default IPv6 route. Never a link-local one: no webserver can listen on it.
 route_source_ipv6() {
-    ip route get to 2001:db8:: 2>/dev/null | grep -m 1 -o 'src [0-9a-f:]*' | cut -d ' ' -f 2
+    ip route get to 2001:db8:: 2>/dev/null | sed -nE 's/.* src ([0-9a-f:]+).*/\1/p' | sed -E '1!d; /^fe[89ab]/d'
 }
 
 # The source address of the default route.
@@ -2897,6 +2897,23 @@ wait_for_database() {
     done
 }
 
+# Releases up to 2.5.5.2 recorded a link-local address on a host with no other IPv6.
+default_ipv6_is_link_local() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:get default_ipv6 2>/dev/null |
+        tr -d '\r' | tail -n 1 | grep -qiE '^fe[89ab]'
+}
+
+# nginx does not start on a configuration an earlier run rendered with that address, and the render that drops it
+# comes after the start. Written in place: a container has the file mounted by its inode.
+drop_link_local_listeners() { # <webserver-config dir>
+    local file kept
+    while IFS= read -r file; do
+        kept=$(sed -E '/^[[:space:]]*listen[[:space:]]+\[[Ff][Ee][89AaBb][^]]*\]/d' "$file") || continue
+        printf '%s\n' "$kept" >"$file"
+        echo_info "Removed the link-local IPv6 listeners from ${file##*/webserver-config/}"
+    done < <(grep -rlEi '^[[:space:]]*listen[[:space:]]+\[fe[89ab]' "$1/nginx" "$1/nginx-proxy" 2>/dev/null)
+}
+
 set_default_ip() {
     wait_for_database
     if docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:exists default_ipv4; then
@@ -2907,7 +2924,8 @@ set_default_ip() {
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:set default_ipv4 "${IPV4}"
     fi
 
-    if docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:exists default_ipv6; then
+    if docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:exists default_ipv6 &&
+        ! default_ipv6_is_link_local; then
         echo "Default IPv6 already set"
     else
         IPV6=$(route_source_ipv6)
@@ -4101,6 +4119,7 @@ EOF
     remove_unstarted_containers
     bash /opt/panelalpha/shared-hosting/scripts/keep-mail-queue.sh /opt/panelalpha/shared-hosting ||
         echo_warning "Mail that was waiting for delivery could not be kept"
+    drop_link_local_listeners "${PANELALPHA_DIR:-/opt/panelalpha}/shared-hosting/webserver-config"
     echo_info "Starting the engine's services"
     start_engine_stack
     check_engine_stack sites-backend
