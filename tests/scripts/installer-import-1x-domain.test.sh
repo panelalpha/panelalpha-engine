@@ -60,7 +60,7 @@ certificate "$OLD-1x/crt/mine.pem" 20 panel.example.test
 cp "$W/leaf.key" "$OLD-1x/crt/mine.key"
 old_env ./crt/mine.pem ./crt/mine.key
 out=$(kept)
-check "the old panel's certificate is installed for its domain" "https://127.0.0.1:2011/api/projects/panel/domains/panel.example.test/install-ssl-cert" "$(cat "$W/url")"
+check "the old panel's certificate is installed for its domain" "https://${TN_LOOPBACK}:2011/api/projects/panel/domains/panel.example.test/install-ssl-cert" "$(cat "$W/url")"
 check "  with its key" "$(cat "$W/leaf.key")" "$(jq -r .key "$W/body")"
 check "  and until when it is valid" "1" "$(grep -c "^info Panel hostname panel.example.test keeps the panel 1.x's certificate, valid until .*GMT" <<<"$out")"
 check "  over a token that is deleted again" "api:token:delete 7" "$(tail -n 1 "$W/artisan")"

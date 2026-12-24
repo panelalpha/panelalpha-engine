@@ -9,11 +9,14 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 LOG="$WORK_DIR/calls.log"
 mkdir -p "$WORK_DIR/bin"
 
-GATEWAY=172.20.0.1 NAT='' LISTENING=''
+. "$(dirname "${BASH_SOURCE[0]}")/test-network.sh"
+LOOPBACK=$TN_LOOPBACK OLD_BRIDGE=$TN_DOCKER_BRIDGE_GATEWAY NEW_BRIDGE=$TN_ENGINE_BRIDGE_GATEWAY OTHER_BRIDGE=$(tn_host CONTAINER_2 1)
+OPERATOR_ADDRESS="${OLD_BRIDGE}0" OLD_CONTAINER="${OLD_BRIDGE%.*}.5"
+GATEWAY=$NEW_BRIDGE NAT='' LISTENING=''
 export LOG
 docker() { [ -n "$GATEWAY" ] && echo "$GATEWAY"; }
 ip() { echo "ip $*" >>"$LOG"; }
-ss() { printf 'LISTEN 0 20 %s 0.0.0.0:*\n' $LISTENING; }
+ss() { printf "LISTEN 0 20 %s $TN_ANY:*\n" $LISTENING; }
 sleep() { :; }
 # A command, not a function: the rules reach it through xargs.
 cat >"$WORK_DIR/bin/iptables" <<'STUB'
@@ -43,56 +46,56 @@ config() { # <listen addresses>
     local f
     for f in $FILES; do
         mkdir -p "$ENGINE/$(dirname "$f")"
-        printf "dc_smarthost=''\ndc_local_interfaces='%s'\ndc_relay_nets='127.0.0.0/8 ; 172.16.0.0/12'" "$1" >"$ENGINE/$f"
+        printf "dc_smarthost=''\ndc_local_interfaces='%s'\ndc_relay_nets='$TN_LOOPBACK_CIDR ; $TN_PRIVATE_172_CIDR'" "$1" >"$ENGINE/$f"
     done
 }
 listens() { for f in $FILES; do sed -n "s/^dc_local_interfaces='\(.*\)'/\1/p" "$ENGINE/$f"; done | sort -u; }
 
-config '127.0.0.1 ; 172.17.0.1'
+config "${LOOPBACK} ; ${OLD_BRIDGE}"
 point_exim_at_bridge "$ENGINE"
-expect "Exim follows the bridge, in its config and both templates" '127.0.0.1 ; 172.20.0.1' "$(listens)"
-expect "the other lines stay" "dc_smarthost='' dc_relay_nets='127.0.0.0/8 ; 172.16.0.0/12'" \
+expect "Exim follows the bridge, in its config and both templates" "${LOOPBACK} ; ${NEW_BRIDGE}" "$(listens)"
+expect "the other lines stay" "dc_smarthost='' dc_relay_nets='$TN_LOOPBACK_CIDR ; $TN_PRIVATE_172_CIDR'" \
     "$(grep -v ^dc_local "$ENGINE/config/exim/update-exim4.conf.conf" | paste -sd' ')"
 point_exim_at_bridge "$ENGINE"
-expect "a second rollback changes nothing" '127.0.0.1 ; 172.20.0.1' "$(listens)"
-GATEWAY=172.17.0.1
+expect "a second rollback changes nothing" "${LOOPBACK} ; ${NEW_BRIDGE}" "$(listens)"
+GATEWAY=${OLD_BRIDGE}
 point_exim_at_bridge "$ENGINE"
-expect "back on Docker's own address, Exim follows it back" '127.0.0.1 ; 172.17.0.1' "$(listens)"
-GATEWAY=10.200.0.1
-config '127.0.0.1 ; 172.17.0.1 ; 172.20.0.1 ; 172.17.0.10'
+expect "back on Docker's own address, Exim follows it back" "${LOOPBACK} ; ${OLD_BRIDGE}" "$(listens)"
+GATEWAY=${OTHER_BRIDGE}
+config "${LOOPBACK} ; ${OLD_BRIDGE} ; ${NEW_BRIDGE} ; ${OPERATOR_ADDRESS}"
 point_exim_at_bridge "$ENGINE"
-expect "both old addresses go, an address of the operator's stays" '127.0.0.1 ; 172.17.0.10 ; 10.200.0.1' "$(listens)"
+expect "both old addresses go, an address of the operator's stays" "${LOOPBACK} ; ${OPERATOR_ADDRESS} ; ${OTHER_BRIDGE}" "$(listens)"
 config ''
 point_exim_at_bridge "$ENGINE"
 expect "an Exim that listens everywhere is left alone" '' "$(listens)"
 GATEWAY=''
-config '127.0.0.1 ; 172.17.0.1'
+config "${LOOPBACK} ; ${OLD_BRIDGE}"
 point_exim_at_bridge "$ENGINE"
-expect "an unknown bridge changes nothing" '127.0.0.1 ; 172.17.0.1' "$(listens)"
+expect "an unknown bridge changes nothing" "${LOOPBACK} ; ${OLD_BRIDGE}" "$(listens)"
 
-export NAT='-P PREROUTING ACCEPT
--A PREROUTING -d 172.20.0.1/32 -p tcp -m tcp --dport 25 -m comment --comment "mail fix" -j DNAT --to-destination 172.17.0.1:25
--A PREROUTING -d 172.20.0.1/32 -p tcp -m tcp --dport 2525 -j DNAT --to-destination 172.17.0.1:25
--A DOCKER ! -i docker0 -p tcp -m tcp --dport 25 -j DNAT --to-destination 172.17.0.5:25'
-GATEWAY=172.20.0.1
+export NAT="-P PREROUTING ACCEPT
+-A PREROUTING -d ${NEW_BRIDGE}/32 -p tcp -m tcp --dport 25 -m comment --comment \"mail fix\" -j DNAT --to-destination ${OLD_BRIDGE}:25
+-A PREROUTING -d ${NEW_BRIDGE}/32 -p tcp -m tcp --dport 2525 -j DNAT --to-destination ${OLD_BRIDGE}:25
+-A DOCKER ! -i docker0 -p tcp -m tcp --dport 25 -j DNAT --to-destination ${OLD_CONTAINER}:25"
+GATEWAY=${NEW_BRIDGE}
 : >"$LOG"
 remove_exim_redirect
 expect "only the redirect of port 25 to the old address goes, a quoted comment whole" \
-    '[-D] [PREROUTING] [-d] [172.20.0.1/32] [-p] [tcp] [-m] [tcp] [--dport] [25] [-m] [comment] [--comment] [mail fix] [-j] [DNAT] [--to-destination] [172.17.0.1:25]' \
+    "[-D] [PREROUTING] [-d] [${NEW_BRIDGE}/32] [-p] [tcp] [-m] [tcp] [--dport] [25] [-m] [comment] [--comment] [mail fix] [-j] [DNAT] [--to-destination] [${OLD_BRIDGE}:25]" \
     "$(grep -o '\[-D\].*' "$LOG")"
-expect "and the old address leaves docker0" 'ip addr del 172.17.0.1/32 dev docker0' "$(grep '^ip ' "$LOG")"
+expect "and the old address leaves docker0" "ip addr del ${OLD_BRIDGE}/32 dev docker0" "$(grep '^ip ' "$LOG")"
 : >"$LOG"
-GATEWAY=172.17.0.1
+GATEWAY=${OLD_BRIDGE}
 remove_exim_redirect
 expect "a bridge on Docker's own address is left alone" '' "$(cat "$LOG")"
-GATEWAY=172.20.0.1 NAT=fails
+GATEWAY=${NEW_BRIDGE} NAT=fails
 remove_exim_redirect
 expect "a host whose rules cannot be read goes on" 0 $?
 
-LISTENING='127.0.0.1:25 172.20.0.1:25'
+LISTENING="${LOOPBACK}:25 ${NEW_BRIDGE}:25"
 exim_answers && r=0 || r=$?
 expect "Exim on the bridge answers" 0 "$r"
-LISTENING='127.0.0.1:25 172.20.0.1:2525'
+LISTENING="${LOOPBACK}:25 ${NEW_BRIDGE}:2525"
 exim_answers && r=0 || r=$?
 expect "Exim on loopback alone does not" 1 "$r"
 
