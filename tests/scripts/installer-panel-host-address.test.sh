@@ -15,11 +15,13 @@ W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
 for fn in panel_host_address route_source_ipv4 public_ipv4 address_leads_here tls_fingerprint \
-    panel_move_command panel_address_note panel_default_url; do
+    panel_move_command panel_address_note panel_default_url panel_1x_domain panel_adopt_domain url_host is_ip_address; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
 source "$W/funcs.sh"
+IMPORT_1X=''
+MIGRATION_DIR="$W/migration"
 
 PASS=0
 FAIL=0
@@ -167,6 +169,54 @@ check "  with the note on which address and why" "1" "$(grep -c "The panel answe
 
 check "the deploy asks panel_default_url only when no --panel-url was given" "1" \
     "$(grep -c '^    \[ -n "\$PANEL_URL" \] || panel_default_url$' "$SCRIPT_DIR/installer.sh")"
+
+echo "panel_1x_domain"
+# The names that resolve here: the old panel's, to a proxy in front of the server.
+getent() { case "$2" in panel.example.test | app.example.test) echo "$TN_DOCUMENTATION_3 STREAM $2" ;; *) return 2 ;; esac; }
+mkdir -p "$MIGRATION_DIR/panel-1x/tables"
+# The setting as the panel 1.x's export writes it, between two others.
+old_url() {
+    printf '%s\n' '{"id": 1, "name": "userapp.name", "value": "https://name.example.test"}' \
+        "{\"id\": 2, \"name\": \"userapp.url\", \"value\": \"$1\", \"created_at\": null, \"updated_at\": null}" \
+        '{"id": 3, "name": "adminapp.url", "value": "https://app.example.test:8443"}' \
+        >"$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+}
+moved_to() { # <running url>
+    RUNNING_URL="$1" PANEL_URL='' PANEL_DOMAIN='' PANEL_HOST=''
+    panel_default_url >"$W/out"
+}
+own="https://${TN_PRIVATE_10}"
+
+IMPORT_1X=local
+old_url 'https://panel.example.test'
+moved_to ''
+check "a panel 1.x moved on this host keeps its domain" "https://panel.example.test panel.example.test" "$PANEL_URL $PANEL_DOMAIN"
+check "  and says so" "1" "$(grep -c "^The panel keeps the panel 1.x's domain panel.example.test. To move it, run: " "$W/out")"
+moved_to "https://${TN_DOCUMENTATION_3}"
+check "  also when an earlier try left a panel on the address" "https://panel.example.test" "$PANEL_URL"
+moved_to 'https://named.example.test'
+check "  but not over a name the running panel has" "https://named.example.test" "$PANEL_URL"
+
+old_url 'https:\/\/Panel.Example.test:8444\/login'
+moved_to ''
+check "escaped slashes, capitals, a port and a path are taken off" "https://panel.example.test" "$PANEL_URL"
+
+for url in 'https://gone.example.test' "https://${TN_DOCUMENTATION_2}" 'https://[::1]' 'http://localhost' 'https://a;b.example.test' ''; do
+    old_url "$url"
+    moved_to ''
+    check "old address '${url}': this host's own address" "$own" "$PANEL_URL"
+done
+rm "$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+moved_to ''
+check "an export without settings: this host's own address" "$own" "$PANEL_URL"
+
+old_url 'https://panel.example.test'
+IMPORT_1X=''
+moved_to ''
+check "an export left by an earlier move is not read without --import-1x" "$own" "$PANEL_URL"
+IMPORT_1X=old.example.test
+moved_to ''
+check "a panel 1.x on another host keeps its domain there" "$own" "$PANEL_URL"
 
 echo
 echo "$PASS passed, $FAIL failed"

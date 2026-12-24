@@ -404,6 +404,7 @@ Usage: bash installer.sh [options]
                            the container. Falls back to --domain / --hostname.
                            Optional: with none the panel answers on this host's
                            own address, https://<public IP>, as in 1.X.
+                           With --import-1x local it keeps the old panel's domain.
       --key KEY            licence key for a paid edition (from PanelAlpha); the
                            panel uses that licence from its first start
       --admin-port PORT    port the Admin Area answers on at the panel host
@@ -4819,13 +4820,35 @@ panel_address_note() { # <address chosen>
     echo_info "To move it to a name or address others reach, run: $(panel_move_command 'https://<name or address>')"
 }
 
+# The domain the panel 1.x of `--import-1x local` was opened at, its `userapp.url`. Empty when that is an
+# address, or a name that does not resolve: no one could open the panel there.
+panel_1x_domain() {
+    [ "$IMPORT_1X" = local ] || return 0
+    local host settings="$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+    [ -f "$settings" ] || return 0
+    host=$(sed -n '/"name": *"userapp\.url"/s/.*"value": *"\([^"]*\)".*/\1/p' "$settings" | head -n 1 | tr -d '\\' | tr '[:upper:]' '[:lower:]')
+    host=$(url_host "$host")
+    [[ "$host" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || return 0
+    ! is_ip_address "$host" || return 0
+    getent ahosts "$host" >/dev/null 2>&1 || return 0
+    printf '%s' "$host"
+}
+
 # PANEL_URL when no --panel-url names one. A redeploy keeps the running panel's
 # APP_URL, since working the address out again can give a different answer
-# behind NAT; otherwise this host's own address. Sets PANEL_URL, so not to be
-# called inside $().
+# behind NAT; a panel 1.x moved on this host keeps its domain; otherwise this
+# host's own address. Sets PANEL_URL, so not to be called inside $().
 panel_default_url() {
-    local kept host_address
+    local kept host_address old_domain
     kept=$(panel_running_url)
+    if [ -z "$kept" ] || is_ip_address "$(url_host "$kept")"; then
+        old_domain=$(panel_1x_domain)
+        if [ -n "$old_domain" ]; then
+            panel_adopt_domain "$old_domain"
+            echo_info "The panel keeps the panel 1.x's domain ${old_domain}. To move it, run: $(panel_move_command 'https://<name or address>')"
+            return 0
+        fi
+    fi
     if [ -n "$kept" ]; then
         PANEL_URL=$kept
         echo_info "The panel keeps its address ${kept}. To move it, run: $(panel_move_command 'https://<name or address>')"
