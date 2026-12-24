@@ -9,6 +9,8 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 sed -n '/^import_1x_prepare() {/,/^rollback_import_1x() {/p' "${SCRIPT_DIR}/installer.sh" >"${WORK_DIR}/funcs.sh"
 sed -n '/^rollback_import_1x() {/,/^}$/p' "${SCRIPT_DIR}/installer.sh" | tail -n +2 >>"${WORK_DIR}/funcs.sh"
+sed -n '/^url_host() {/,/^}$/p; /^is_ip_address() {/,/^}$/p' "${SCRIPT_DIR}/installer.sh" >>"${WORK_DIR}/funcs.sh"
+PANEL_URL=https://panel.example.test
 # shellcheck source=/dev/null
 source "${WORK_DIR}/funcs.sh"
 

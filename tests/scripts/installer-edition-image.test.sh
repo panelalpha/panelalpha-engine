@@ -271,6 +271,7 @@ fresh() {
         ensure_panel_url_domain() { :; }
         ensure_panel_admin_domain() { :; }
         ensure_panel_host_routing() { :; }
+        keep_panel_1x_certificate() { :; }
         ensure_panel_url_certificate() { :; }
         tee() { cat >/dev/null; }
         rm() { :; }

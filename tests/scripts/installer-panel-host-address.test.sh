@@ -15,7 +15,8 @@ W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
 for fn in panel_host_address route_source_ipv4 public_ipv4 address_leads_here tls_fingerprint \
-    panel_move_command panel_address_note panel_default_url panel_1x_domain panel_adopt_domain url_host is_ip_address; do
+    panel_move_command panel_address_note panel_default_url panel_1x_domain panel_1x_setting \
+    panel_1x_certificate_file panel_1x_certificate_name panel_adopt_domain url_host is_ip_address; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -201,8 +202,15 @@ old_url 'https:\/\/Panel.Example.test:8444\/login'
 moved_to ''
 check "escaped slashes, capitals, a port and a path are taken off" "https://panel.example.test" "$PANEL_URL"
 
+old_url "https://${TN_DOCUMENTATION_2}"
+sed -i 's/app.example.test:8443/APP.example.test:8443/' "$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+moved_to ''
+check "the Client Area on the address 1.x was installed with: the Admin Area's domain" "https://app.example.test" "$PANEL_URL"
+drop_admin_url() { sed -i '/adminapp.url/d' "$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"; }
+
 for url in 'https://gone.example.test' "https://${TN_DOCUMENTATION_2}" 'https://[::1]' 'http://localhost' 'https://a;b.example.test' ''; do
     old_url "$url"
+    drop_admin_url
     moved_to ''
     check "old address '${url}': this host's own address" "$own" "$PANEL_URL"
 done

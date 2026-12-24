@@ -75,8 +75,9 @@ ensure_panel_url_certificate >/dev/null
 check "no panel name, nothing to ask" "" "$(cat "$W/artisan")"
 
 echo "deploy_panel_image"
-check "asks for the certificate once the panel answers on its name" "ensure_panel_url_certificate" \
-    "$(sed -n '/^deploy_panel_image() {/,/^}$/p' "$SCRIPT_DIR/installer.sh" | grep -A1 '^    ensure_panel_host_routing$' | tail -n 1 | tr -d ' ')"
+check "asks for the certificate once the panel answers on its name, unless the panel 1.x's goes on" \
+    "keep_panel_1x_certificate ensure_panel_url_certificate" \
+    "$(sed -n '/^deploy_panel_image() {/,/^}$/p' "$SCRIPT_DIR/installer.sh" | grep -A2 '^    ensure_panel_host_routing$' | tail -n 2 | xargs)"
 
 echo
 echo "$PASS passed, $FAIL failed"

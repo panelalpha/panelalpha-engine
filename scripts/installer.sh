@@ -244,6 +244,7 @@ IMPORT_1X="${PANELALPHA_IMPORT_1X:-}"
 IMPORT_1X_ARMED=0
 # The import's own summary, or why it did not happen, for the closing lines.
 IMPORT_1X_RESULT=''
+IMPORT_1X_NOTES=''
 ENGINE_ROLLBACK_RESULT=''
 # Set when an update stays on the running version but moves to another commit of it, for the run's record.
 UPDATE_NOTE=''
@@ -1996,6 +1997,19 @@ import_1x_run() {
     IMPORT_1X_RESULT=$(printf '%s\n' "$output" | grep -oE 'Imported [0-9]+ rows.*' | tail -n1)
     : "${IMPORT_1X_RESULT:=imported}"
     echo_info "The panel 1.x: ${IMPORT_1X_RESULT}"
+    IMPORT_1X_NOTES=$(import_1x_notes "$output")
+}
+
+# What the operator has to know after the import, one per line.
+import_1x_notes() { # <the import's output>
+    local servers
+    servers=$(printf '%s\n' "$1" | sed -nE 's/.*Server #[0-9]+ (".*" \([^)]*\)): this panel manages only.*/\1/p' | sed ':a;N;$!ba;s/\n/, /g')
+    [ -z "$servers" ] || echo "Servers that were not moved, with their accounts and sites, as this panel manages only PanelAlpha Engines: ${servers}. They keep running. To go back to the panel 1.x: bash $MIGRATION_DIR/bin/restore-panel-1x.sh $MIGRATION_DIR/panel-1x"
+    servers=$(printf '%s\n' "$1" | sed -nE 's/.*Server #[0-9]+ (".*") added as a new Engine.*/\1/p' | sed ':a;N;$!ba;s/\n/, /g')
+    [ -z "$servers" ] || echo "Engine servers now managed by this panel: ${servers}. It needs Engine 2 on each; on one that still runs 1.0: curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1"
+    if [ "$IMPORT_1X" = local ] && is_ip_address "$(url_host "$PANEL_URL")"; then
+        echo "The panel 1.x's settings name no domain, so the panel answers on $(url_host "$PANEL_URL") only. If you open it at a domain, run: $(panel_move_command 'https://<domain>')"
+    fi
 }
 
 # The panel's container inside its project: the one holding the panel's backend.
@@ -4820,18 +4834,75 @@ panel_address_note() { # <address chosen>
     echo_info "To move it to a name or address others reach, run: $(panel_move_command 'https://<name or address>')"
 }
 
-# The domain the panel 1.x of `--import-1x local` was opened at, its `userapp.url`. Empty when that is an
-# address, or a name that does not resolve: no one could open the panel there.
+# The domain the panel 1.x of `--import-1x local` was opened at: its Client Area's or Admin Area's URL, else the
+# one name its certificate is for. 1.x answered on any name and set those URLs to its address on install. Empty when
+# none is a name that resolves: no one could open the panel there.
 panel_1x_domain() {
     [ "$IMPORT_1X" = local ] || return 0
-    local host settings="$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+    local host
+    for host in "$(panel_1x_setting userapp.url)" "$(panel_1x_setting adminapp.url)" "$(panel_1x_certificate_name)"; do
+        host=$(url_host "$host" | tr '[:upper:]' '[:lower:]')
+        [[ "$host" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || continue
+        ! is_ip_address "$host" || continue
+        getent ahosts "$host" >/dev/null 2>&1 || continue
+        printf '%s' "$host"
+        return 0
+    done
+}
+
+panel_1x_setting() { # <name>
+    local settings="$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
     [ -f "$settings" ] || return 0
-    host=$(sed -n '/"name": *"userapp\.url"/s/.*"value": *"\([^"]*\)".*/\1/p' "$settings" | head -n 1 | tr -d '\\' | tr '[:upper:]' '[:lower:]')
-    host=$(url_host "$host")
-    [[ "$host" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || return 0
-    ! is_ip_address "$host" || return 0
-    getent ahosts "$host" >/dev/null 2>&1 || return 0
-    printf '%s' "$host"
+    sed -n "/\"name\": *\"${1//./\\.}\"/s/.*\"value\": *\"\\([^\"]*\\)\".*/\\1/p" "$settings" | head -n 1 | tr -d '\\'
+}
+
+# The file a certificate setting of the panel 1.x's .env names; relative ones are in its directory, now set aside.
+panel_1x_certificate_file() { # <SSL_CERT_FULLCHAIN | SSL_CERT_PRIVKEY>
+    local was file
+    was=$(cat "$MIGRATION_DIR/panel-1x/app-dir" 2>/dev/null) || return 0
+    [ -f "${was}-1x/.env" ] || return 0
+    file=$(sed -nE "s/^$1=\"?([^\"]*)\"?\$/\\1/p" "${was}-1x/.env" | tail -n 1 | tr -d '\r')
+    case "$file" in
+    '') return 0 ;;
+    "$was"/*) file="${was}-1x/${file#"$was"/}" ;;
+    /*) : ;;
+    *) file="${was}-1x/${file#./}" ;;
+    esac
+    [ ! -f "$file" ] || printf '%s' "$file"
+}
+
+# The name the panel 1.x's certificate is for. Empty for one with several names or a wildcard: which of them the
+# panel had is not known.
+panel_1x_certificate_name() {
+    local cert names
+    cert=$(panel_1x_certificate_file SSL_CERT_FULLCHAIN)
+    [ -n "$cert" ] || return 0
+    names=$(openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -nE 's/^[[:space:]]*DNS:([^[:space:]]+).*/\1/p') || return 0
+    [ "$(printf '%s\n' "$names" | wc -l)" = 1 ] || return 0
+    printf '%s' "$names"
+}
+
+# The panel 1.x's own certificate goes on with its domain, so a proxy that checks it (Cloudflare's Full (strict))
+# still reaches the panel. Not one it signed itself, nor one that is for another name or about to expire.
+keep_panel_1x_certificate() {
+    [ "$IMPORT_1X" = local ] && [ -n "$PANEL_DOMAIN" ] || return 0
+    local cert key token
+    cert=$(panel_1x_certificate_file SSL_CERT_FULLCHAIN)
+    key=$(panel_1x_certificate_file SSL_CERT_PRIVKEY)
+    [ -n "$cert" ] && [ -n "$key" ] || return 0
+    [ "$(openssl x509 -in "$cert" -noout -subject_hash 2>/dev/null)" != "$(openssl x509 -in "$cert" -noout -issuer_hash 2>/dev/null)" ] || return 0
+    openssl x509 -in "$cert" -noout -checkhost "$PANEL_DOMAIN" 2>/dev/null | grep -q 'does match' || return 0
+    openssl x509 -in "$cert" -noout -checkend 86400 >/dev/null 2>&1 || return 0
+    token=$(core_artisan api:token:create import-1x-certificate --short --expires=1h 2>/dev/null | tr -d '\r' | tail -n 1) || true
+    if jq -n --rawfile cert "$cert" --rawfile key "$key" '{cert: $cert, key: $key}' |
+        curl -skf -o /dev/null --max-time 120 -X PUT -K <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
+            -H 'Content-Type: application/json' -H 'Accept: application/json' -d @- \
+            "https://127.0.0.1:2011/api/projects/${PANEL_PROJECT}/domains/${PANEL_DOMAIN}/install-ssl-cert"; then
+        echo_info "Panel hostname ${PANEL_DOMAIN} keeps the panel 1.x's certificate, valid until $(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2). The engine does not renew it."
+    else
+        echo_warning "Could not install the panel 1.x's certificate (${cert}) for ${PANEL_DOMAIN}; install it in the panel, or a proxy that checks certificates cannot reach it"
+    fi
+    core_artisan api:token:delete "${token%%|*}" >/dev/null 2>&1 || true
 }
 
 # PANEL_URL when no --panel-url names one. A redeploy keeps the running panel's
@@ -5561,6 +5632,7 @@ deploy_panel_image() {
     ensure_panel_url_domain
     ensure_panel_admin_domain
     ensure_panel_host_routing
+    keep_panel_1x_certificate
     ensure_panel_url_certificate
 }
 
@@ -5918,6 +5990,9 @@ report_deployed_project() {
     fi
     if [ -n "${IMPORT_1X_RESULT:-}" ]; then
         echo_info "The panel 1.x: ${IMPORT_1X_RESULT}"
+        while IFS= read -r note; do
+            [ -z "$note" ] || echo_warning "$note"
+        done <<<"${IMPORT_1X_NOTES:-}"
     fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         echo_info "The panel connects to PanelAlpha Hub on its first start; watch the Hub page you copied the command from."
@@ -5948,6 +6023,9 @@ report_deployed_project() {
     fi
     if [ -n "${IMPORT_1X_RESULT:-}" ]; then
         outro_say 247 "The panel 1.x: ${IMPORT_1X_RESULT}"
+        while IFS= read -r note; do
+            [ -z "$note" ] || outro_say 221 "$note"
+        done <<<"${IMPORT_1X_NOTES:-}"
     fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         outro_c 247 'Connects to PanelAlpha Hub on its first start; watch the Hub page.'

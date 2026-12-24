@@ -33,7 +33,8 @@ echo_warning() { echo "warn:$1"; }
 # The panel's address, archive, env and routing are other tests' business.
 for fn in check_panel_url_host panel_default_url panel_resolve_existing_url build_panel_compose_archive \
     wake_panel_project refresh_panel_image panel_adopt_domain build_panel_env_args prune_replaced_panel_image \
-    ensure_panel_url_domain ensure_panel_admin_domain ensure_panel_host_routing ensure_panel_url_certificate; do
+    ensure_panel_url_domain ensure_panel_admin_domain ensure_panel_host_routing \
+    keep_panel_1x_certificate ensure_panel_url_certificate; do
     eval "${fn}() { :; }"
 done
 mkdir() { :; }
