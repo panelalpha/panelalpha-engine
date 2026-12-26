@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+#
+# Writes Cloudflare's published address ranges where nginx and Apache read them, so a site behind Cloudflare sees its
+# visitor's address. The installer runs it on every install and update. A list that did not arrive whole changes nothing.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -10,50 +13,36 @@ OUT_NGINX="../webserver-config/nginx/cloudflare-realip.conf"
 OUT_NGINX_PROXY="../webserver-config/nginx-proxy/cloudflare-realip.conf"
 OUT_APACHE="../webserver-config/apache/cloudflare-realip.conf"
 
-TMP_IPS="$(mktemp)"
 TMP_OUT="$(mktemp)"
+trap 'rm -f "$TMP_OUT"' EXIT
 
-cleanup() {
-    rm -f "$TMP_IPS" "$TMP_OUT"
-}
-trap cleanup EXIT
+IPV4="$(curl --proto '=https' -fsSL https://www.cloudflare.com/ips-v4)"
+IPV6="$(curl --proto '=https' -fsSL https://www.cloudflare.com/ips-v6)"
+# Cloudflare ends its lists without a line break, and `read` alone would skip the last range; <<< adds the break.
+RANGES="$IPV4"$'\n'"$IPV6"
 
-{
-    curl --proto '=https' -fsSL https://www.cloudflare.com/ips-v4
-    echo
-    curl --proto '=https' -fsSL https://www.cloudflare.com/ips-v6
-} > "$TMP_IPS"
-
-{
-    echo "# Cloudflare IP ranges - auto-generated"
-    echo
-
-    while read -r ip; do
-        echo "set_real_ip_from $ip;"
-    done < "$TMP_IPS"
-
-    echo
-    echo "real_ip_header CF-Connecting-IP;"
-} > "$TMP_OUT"
-
-for target in "$OUT_NGINX" "$OUT_NGINX_PROXY"; do
-    if ! cmp -s "$TMP_OUT" "$target"; then
-        cp -f "$TMP_OUT" "$target"
+while read -r range; do
+    if [[ ! "$range" =~ ^[0-9a-fA-F.:]+/[0-9]{1,3}$ ]]; then
+        echo "Cloudflare's address list holds something other than address ranges; keeping the ranges there are" >&2
+        exit 1
     fi
-done
+done <<<"$RANGES"
 
-{
-    echo "# Cloudflare IP ranges - auto-generated"
-    echo
+# One line per range: <before the range> <after it> <the header line> <target>...
+write_ranges() {
+    local before="$1" after="$2" header="$3" target
+    shift 3
+    {
+        printf '# Cloudflare IP ranges - auto-generated\n\n'
+        while read -r range; do
+            printf '%s%s%s\n' "$before" "$range" "$after"
+        done <<<"$RANGES"
+        printf '\n%s\n' "$header"
+    } >"$TMP_OUT"
+    for target in "$@"; do
+        cmp -s "$TMP_OUT" "$target" || cp -f "$TMP_OUT" "$target"
+    done
+}
 
-    while read -r ip; do
-        echo "RemoteIPTrustedProxy $ip"
-    done < "$TMP_IPS"
-
-    echo
-    echo "RemoteIPHeader CF-Connecting-IP"
-} > "$TMP_OUT"
-
-if ! cmp -s "$TMP_OUT" "$OUT_APACHE"; then
-    cp -f "$TMP_OUT" "$OUT_APACHE"
-fi
+write_ranges 'set_real_ip_from ' ';' 'real_ip_header CF-Connecting-IP;' "$OUT_NGINX" "$OUT_NGINX_PROXY"
+write_ranges 'RemoteIPTrustedProxy ' '' 'RemoteIPHeader CF-Connecting-IP' "$OUT_APACHE"
