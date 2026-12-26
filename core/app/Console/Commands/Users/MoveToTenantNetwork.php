@@ -29,6 +29,11 @@ class MoveToTenantNetwork extends ProjectFleetCommand
         return "Moving '{$user->username}' to ".TenantNetwork::NAME.'...';
     }
 
+    protected function excludesDeploys(): bool
+    {
+        return true;
+    }
+
     protected function applyTo(User $user): void
     {
         $runtime = $user->project()->runtime();

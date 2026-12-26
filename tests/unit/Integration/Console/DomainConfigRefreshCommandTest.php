@@ -63,6 +63,30 @@ class DomainConfigRefreshCommandTest extends TestCase
         $this->assertStringNotContainsString('VirtualHost *:443', $plain);
     }
 
+    public function test_a_domain_changed_or_deleted_since_the_run_read_the_project_is_written_as_it_is_now(): void
+    {
+        $this->app->instance(System::class, $this->fakeSystem('nginx-proxy'));
+        $alice = $this->makeUser('alice', ['template' => 'default', 'UID' => 1001, 'GID' => 1001], 'alice.test');
+        $this->domain($alice->id, 'alice.test', ['php_version' => '8.3']);
+        $this->domain($alice->id, 'shop.alice.test', ['php_version' => '8.3', 'ssl_disabled' => true]);
+        $this->domain($alice->id, 'gone.alice.test', ['php_version' => '8.3']);
+        $this->vhost('alice', 'alice.test', self::STALE_VHOST);
+        $changed = false;
+        Domain::retrieved(static function (Domain $read) use (&$changed): void {
+            if (! $changed && $read->domain === 'gone.alice.test') {
+                $changed = true;
+                Domain::query()->where('domain', 'shop.alice.test')->update(['details' => json_encode(['php_version' => '8.4', 'ssl_disabled' => true])]);
+                Domain::query()->where('domain', 'gone.alice.test')->toBase()->delete();
+            }
+        });
+
+        $this->assertSame(0, Artisan::call('projects:domain-config:refresh', ['--project' => 'alice']), Artisan::output());
+
+        $this->assertTrue($changed);
+        $this->assertStringContainsString('php8.4-fpm', $this->vhost('alice', 'shop.alice.test'));
+        $this->assertFileDoesNotExist($this->root.'/engine/users/alice/apache-sites/gone.alice.test.conf');
+    }
+
     public function test_only_apache_is_asked_for_its_state_and_reloaded(): void
     {
         $this->app->instance(System::class, $this->fakeSystem('nginx-proxy'));

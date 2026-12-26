@@ -27,6 +27,12 @@ final class DeployLock
     /** What a database export writes: it reads a database a rename or a push would move. */
     public const HOLDER_DB_EXPORT = 'database export';
 
+    /** What an update writes while it brings a project up to date. A turn is short, so whoever comes meanwhile waits. */
+    public const HOLDER_ENGINE_UPDATE = 'engine update';
+
+    /** Longer than such a turn, which can recreate the application. */
+    private const ENGINE_UPDATE_WAIT_SECONDS = 60;
+
     /** @var resource|null */
     private $handle = null;
 
@@ -67,7 +73,7 @@ final class DeployLock
         if ($handle === false) {
             throw new RuntimeException('Could not open deploy lock file.');
         }
-        if (! flock($handle, LOCK_EX | LOCK_NB)) {
+        if (! flock($handle, LOCK_EX | LOCK_NB) && ! $this->takenAfterEngineUpdate($handle)) {
             fclose($handle);
             throw new DeployAlreadyRunningException(self::busyMessage($this->paths->username));
         }
@@ -75,6 +81,22 @@ final class DeployLock
         self::writeHolder($handle, $holder);
         $this->handle = $handle;
         self::$heldByThisProcess[$this->paths->username] = true;
+    }
+
+    /**
+     * The lock once an update's turn at the project is over; false when anything else holds it, or the turn goes on.
+     *
+     * @param  resource  $handle
+     */
+    private function takenAfterEngineUpdate($handle): bool
+    {
+        $username = $this->paths->username;
+        $wait = (int) config('projects.engine_update_wait_seconds', self::ENGINE_UPDATE_WAIT_SECONDS);
+        for ($step = $wait * 5; $step > 0 && ! self::heldByThisProcess($username) && self::heldBy($username) === self::HOLDER_ENGINE_UPDATE; $step--) {
+            usleep(200_000);
+        }
+
+        return flock($handle, LOCK_EX | LOCK_NB);
     }
 
     /**
@@ -107,6 +129,7 @@ final class DeployLock
             self::HOLDER_RESTORE => 'A restore is already running for this user.',
             self::HOLDER_ENV_VARS => 'The environment variables of this user are being applied.',
             self::HOLDER_DB_EXPORT => 'A database export is already running for this user.',
+            self::HOLDER_ENGINE_UPDATE => 'An engine update is bringing the project of this user up to date.',
             default => 'A deployment is already running for this user.',
         };
     }

@@ -168,7 +168,7 @@ expect 'restore-panel-1x.sh leaves the marker the installer reads' 0 "$?"
 expect '  only where it stops the engine' 'Stopping the Engine' \
     "$(grep -B4 '>/opt/panelalpha/engine-stopped-for-panel-1x$' "${SCRIPT_DIR}/migrate-v1/restore-panel-1x.sh" | grep -o 'Stopping the Engine')"
 # Right after maintenance ends, which itself follows the install at once (installer-engine-maintenance.test.sh).
-grep -A2 '^install_panelalpha_engine$' "${SCRIPT_DIR}/installer.sh" | tail -n1 | grep -qxF 'rm -f "$(engine_stopped_for_panel_1x)"'
+grep -A1 '^install_panelalpha_engine$' "${SCRIPT_DIR}/installer.sh" | tail -n1 | grep -qxF 'rm -f "$(engine_stopped_for_panel_1x)"'
 expect 'the installer removes the marker once the engine is installed again' 0 "$?"
 
 echo

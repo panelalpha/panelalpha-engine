@@ -3,8 +3,9 @@
 # installer.sh's update puts core's API in maintenance while it replaces the
 # code: the flag core/public/engine-updating.php answers 503 for is written in
 # core before the copy and removed once the new release has started and
-# migrated, and by the exit trap of a run that failed. A request served from
-# half of each release died with a PHP fatal, answered 500.
+# migrated, before every project gets its turn, and by the exit trap of a run
+# that failed. A request served from half of each release died with a PHP fatal,
+# answered 500, so putting the previous release back writes it again.
 #
 #   bash tests/scripts/installer-engine-maintenance.test.sh
 
@@ -44,6 +45,11 @@ main_flow_line() {
     awk -v fn="$1" 'started && $0 ~ "^[[:space:]]*" fn "$" { print NR; exit } /^update_progress 15 / { started = 1 }' "$INSTALLER"
 }
 
+# The calls of a function of the installer that match <pattern>, in their order.
+calls_in() { # <function> <pattern>
+    sed -n "/^$1() {/,/^}\$/p" "$INSTALLER" | grep -v '^ *#' | grep -oE "$2" | paste -sd' '
+}
+
 echo "the flag is written in core and removed once"
 : >"$W/docker"
 enter_engine_maintenance
@@ -64,10 +70,14 @@ check "nothing to remove" "0" "$(grep -c 'rm -f' "$W/docker")"
 echo "the update's order"
 enter=$(main_flow_line enter_engine_maintenance)
 unzip=$(main_flow_line unzip_panelalpha_engine)
-install=$(main_flow_line install_panelalpha_engine)
-leave=$(main_flow_line leave_engine_maintenance)
 check "maintenance starts before the code is replaced" "yes" "$([ -n "$enter" ] && [ -n "$unzip" ] && [ "$enter" -lt "$unzip" ] && echo yes || echo no)"
-check "and ends right after the new release started and migrated" "yes" "$([ -n "$install" ] && [ -n "$leave" ] && [ "$leave" -eq $((install + 1)) ] && echo yes || echo no)"
+check "it ends once the new release has migrated and stays, before the steps over every project" \
+    "migrate --force resume_core_background discard_engine_snapshot leave_engine_maintenance keep_installs_from_repeating move_projects_off_core_network refresh_project_configuration" \
+    "$(calls_in install_panelalpha_engine 'migrate --force|resume_core_background|discard_engine_snapshot|leave_engine_maintenance|keep_installs_from_repeating|move_projects_off_core_network|refresh_project_configuration')"
+check "putting the previous release back starts it again, before a file changes" "enter_engine_maintenance restore_engine_tree" \
+    "$(calls_in restore_previous_release 'enter_engine_maintenance|restore_engine_tree')"
+check "and it ends after a release an earlier update left half replaced is back" "restore_previous_release leave_engine_maintenance" \
+    "$(calls_in restore_interrupted_update 'restore_previous_release|leave_engine_maintenance')"
 check "the exit trap ends it too" "1" "$(sed -n '/^die() {/,/^}$/p' "$INSTALLER" | grep -c 'leave_engine_maintenance')"
 
 echo

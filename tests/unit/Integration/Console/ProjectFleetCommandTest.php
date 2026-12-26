@@ -4,6 +4,9 @@ namespace Tests\Integration\Console;
 
 use App\Console\Commands\Concerns\ProjectOptions;
 use App\Console\Commands\ProjectFleetCommand;
+use App\Console\Commands\Projects\InstallOnceCommand;
+use App\Console\Commands\Users\MoveToTenantNetwork;
+use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
 use Symfony\Component\Console\Exception\InvalidOptionException;
@@ -27,6 +30,8 @@ class ProjectFleetCommandTest extends TestCase
         SpyFleetCommand::$beforeAllSawTouched = null;
         SpyFleetCommand::$deletes = [];
         SpyFleetCommand::$recreateDeleted = false;
+        SpyFleetCommand::$excludesDeploys = false;
+        SpyFleetCommand::$heldLock = [];
 
         $this->app[\Illuminate\Contracts\Console\Kernel::class]
             ->registerCommand(new SpyFleetCommand());
@@ -232,6 +237,31 @@ class ProjectFleetCommandTest extends TestCase
         $this->assertStringContainsString("Skipping 'bob'", Artisan::output());
     }
 
+    public function test_a_command_that_excludes_deploys_holds_the_projects_deploy_lock_for_its_turn(): void
+    {
+        $this->makeUser('alice');
+        $this->makeUser('bob');
+        SpyFleetCommand::$excludesDeploys = true;
+        $deploy = DeployLock::acquireFor('bob', DeployLock::HOLDER_BACKUP);
+
+        try {
+            $this->assertSame(1, Artisan::call('spy:fleet', ['--all' => true]));
+        } finally {
+            $deploy->release();
+        }
+
+        $this->assertSame(['alice' => true], SpyFleetCommand::$heldLock);
+        $this->assertFalse(DeployLock::heldByThisProcess('alice'));
+        $this->assertStringContainsString("Project 'bob' failed: A backup is already running for this user.", Artisan::output());
+    }
+
+    public function test_only_the_commands_that_restart_or_rewrite_a_deployed_app_exclude_deploys(): void
+    {
+        foreach ([[new InstallOnceCommand, true], [new MoveToTenantNetwork, true], [new SpyFleetCommand, false]] as [$command, $excludes]) {
+            $this->assertSame($excludes, (new \ReflectionMethod($command, 'excludesDeploys'))->invoke($command));
+        }
+    }
+
     public function test_no_projects_at_all_is_a_clean_run(): void
     {
         $this->assertSame(0, Artisan::call('spy:fleet', ['--all' => true]));
@@ -258,6 +288,11 @@ class SpyFleetCommand extends ProjectFleetCommand
 
     public static bool $recreateDeleted = false;
 
+    public static bool $excludesDeploys = false;
+
+    /** @var array<string, bool> whether each touched project's deploy lock was held */
+    public static array $heldLock = [];
+
     /** @var ?list<string> what had been touched when beforeAll() ran */
     public static ?array $beforeAllSawTouched = null;
 
@@ -270,8 +305,14 @@ class SpyFleetCommand extends ProjectFleetCommand
         return "Touching '{$user->username}'...";
     }
 
+    protected function excludesDeploys(): bool
+    {
+        return self::$excludesDeploys;
+    }
+
     protected function applyTo(User $user): void
     {
+        self::$heldLock[$user->username] = DeployLock::heldByThisProcess($user->username);
         if (in_array($user->username, self::$failOn, true)) {
             throw new \RuntimeException("{$user->username} exploded");
         }

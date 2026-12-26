@@ -8,7 +8,7 @@ Use the same command as [Install](install.md). If Engine is already on this VPS,
 
 Update when PanelAlpha releases a fix. If a deploy failed for a reason PanelAlpha has since fixed, updating is how that fix reaches your VPS.
 
-The update restarts the engine, so a connected assistant disconnects for about a minute and then reconnects. While the code is being replaced, the API answers `503` with `code: engine_updating` and a `Retry-After` header; hosted sites keep running.
+The update restarts the engine, so a connected assistant disconnects for about a minute and then reconnects. While the code is being replaced, the API answers `503` with `code: engine_updating` and a `Retry-After` header; hosted sites keep running. Once the new version runs, the API is back, and the update goes on to bring the settings of every project up to date, one after another. You can work meanwhile. A deploy or backup of the very project it is at waits a moment for it. If one is refused with `409`, try it again.
 
 An update installs only a newer release than the one running. This holds for an update started from the engine (the API, your assistant or `pae system:update`) and for the updater on the server.
 

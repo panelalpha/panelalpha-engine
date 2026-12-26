@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\SelectsProjects;
+use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Models\User;
 use Illuminate\Console\Command;
 
@@ -24,6 +25,15 @@ abstract class ProjectFleetCommand extends Command
     protected function finished(User $user): string
     {
         return '  Finished.';
+    }
+
+    /**
+     * Whether the command changes what a deploy writes or starts. It then holds the project's deploy lock, and a
+     * project being deployed, backed up or restored fails instead.
+     */
+    protected function excludesDeploys(): bool
+    {
+        return false;
     }
 
     /** Run once before the loop, after the projects are known; a throw here ends the command. */
@@ -69,7 +79,7 @@ abstract class ProjectFleetCommand extends Command
         }
         try {
             $this->output->write($this->progress($user)."\n");
-            $this->applyTo($user);
+            $this->takeTurn($user);
             $this->info($this->finished($user));
         } catch (\Throwable $e) {
             $this->error($this->failed($user, $e));
@@ -78,6 +88,16 @@ abstract class ProjectFleetCommand extends Command
         }
 
         return true;
+    }
+
+    private function takeTurn(User $user): void
+    {
+        $lock = $this->excludesDeploys() ? DeployLock::acquireFor((string) $user->username, DeployLock::HOLDER_ENGINE_UPDATE) : null;
+        try {
+            $this->applyTo($user);
+        } finally {
+            $lock?->release();
+        }
     }
 
     /**

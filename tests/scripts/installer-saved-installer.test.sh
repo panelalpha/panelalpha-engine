@@ -85,9 +85,9 @@ check "  and keeps the saved installer" "install-time installer" "$(cat "$D/engi
 check "  removing its copy" "" "$(ls "$D" | grep pa-new || true)"
 
 # The main flow refreshes it once the new release runs, not before: a failed update keeps the installer it ran.
-main_order=$(grep -n '^install_panelalpha_engine$\|^discard_engine_snapshot$\|^refresh_saved_installer$' "$SCRIPT_DIR/installer.sh" | cut -d: -f2 | tr '\n' ' ')
+main_order=$(grep -n '^install_panelalpha_engine$\|^refresh_saved_installer$' "$SCRIPT_DIR/installer.sh" | cut -d: -f2 | tr '\n' ' ')
 check "the main flow refreshes it after the release is in place" \
-    "install_panelalpha_engine discard_engine_snapshot refresh_saved_installer " "$main_order"
+    "install_panelalpha_engine refresh_saved_installer " "$main_order"
 
 echo ""
 echo "${PASS} passed, ${FAIL} failed"

@@ -98,6 +98,61 @@ class DeployLockTest extends TestCase
         }
     }
 
+    public function test_an_engine_update_s_turn_at_the_project_is_waited_out(): void
+    {
+        $update = $this->anotherProcessHolding(DeployLock::HOLDER_ENGINE_UPDATE, 1);
+
+        try {
+            $deploy = new DeployLock($this->paths);
+            $deploy->acquire();
+            $this->assertTrue($deploy->isHeld());
+            $deploy->release();
+        } finally {
+            proc_close($update);
+        }
+    }
+
+    public function test_an_engine_update_that_stays_at_the_project_is_named(): void
+    {
+        config(['projects.engine_update_wait_seconds' => 1]);
+        $update = $this->anotherProcessHolding(DeployLock::HOLDER_ENGINE_UPDATE, 30);
+
+        try {
+            $this->expectException(DeployAlreadyRunningException::class);
+            $this->expectExceptionMessage('An engine update is bringing the project of this user up to date.');
+            (new DeployLock($this->paths))->acquire();
+        } finally {
+            proc_terminate($update);
+            proc_close($update);
+        }
+    }
+
+    public function test_a_step_of_the_update_that_asks_for_the_lock_it_holds_does_not_wait_for_itself(): void
+    {
+        $turn = DeployLock::acquireFor($this->username, DeployLock::HOLDER_ENGINE_UPDATE);
+        $started = microtime(true);
+
+        try {
+            DeployLock::acquireFor($this->username);
+            $this->fail('The lock was given twice.');
+        } catch (DeployAlreadyRunningException) {
+            $this->assertLessThan(5, microtime(true) - $started);
+        } finally {
+            $turn->release();
+        }
+    }
+
+    /** @return resource a process that has the lock by now and keeps it for $seconds */
+    private function anotherProcessHolding(string $holder, int $seconds)
+    {
+        $code = '$lock = fopen($argv[1], "c"); flock($lock, LOCK_EX); fwrite($lock, $argv[2]); fflush($lock); echo "held\n"; sleep((int) $argv[3]);';
+        $process = proc_open([PHP_BINARY, '-r', $code, '--', $this->paths->lock(), $holder, (string) $seconds], [1 => ['pipe', 'w']], $pipes);
+        $this->assertIsResource($process);
+        $this->assertSame("held\n", fgets($pipes[1]));
+
+        return $process;
+    }
+
     public function test_is_held_reports_a_lock_another_handle_holds_without_taking_it(): void
     {
         $observer = new DeployLock($this->paths);

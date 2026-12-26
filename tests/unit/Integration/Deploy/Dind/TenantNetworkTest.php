@@ -192,7 +192,7 @@ class TenantNetworkTest extends TestCase
     {
         $installer = $this->repo('scripts/installer.sh');
 
-        $this->assertStringContainsString('php artisan project:network:move --all || true', $installer);
+        $this->assertStringContainsString("php artisan project:network:move --all ||\n        echo_warning", $installer);
         $this->assertLessThan(
             strrpos($installer, 'move_projects_off_core_network'),
             strpos($installer, 'php artisan migrate --force')

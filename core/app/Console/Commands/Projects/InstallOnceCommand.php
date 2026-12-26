@@ -26,6 +26,11 @@ class InstallOnceCommand extends ProjectFleetCommand
         return "Checking the install commands of '{$user->username}'...";
     }
 
+    protected function excludesDeploys(): bool
+    {
+        return true;
+    }
+
     protected function applyTo(User $user): void
     {
         $runtime = $user->project(app(System::class))->runtime();

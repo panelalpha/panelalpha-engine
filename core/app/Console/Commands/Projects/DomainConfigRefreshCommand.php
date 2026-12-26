@@ -4,9 +4,11 @@ namespace App\Console\Commands\Projects;
 
 use App\Console\Commands\Concerns\ProjectOptions;
 use App\Console\Commands\ProjectFleetCommand;
+use App\Models\Domain;
 use App\Models\User;
 use App\System;
 use App\System\Project\PhpHosting;
+use App\System\Services\Webserver\VhostLock;
 
 /**
  * Rewrites each PHP hosting domain's Apache vhost file, otherwise written only on domain create or rebuild, and
@@ -39,11 +41,20 @@ class DomainConfigRefreshCommand extends ProjectFleetCommand
             return;
         }
 
-        foreach ($user->getDomains() as $domain) {
-            $runtime->createDomainConfig($domain);
+        foreach ($user->getDomains() as $listed) {
+            VhostLock::run(static fn () => self::writeAsStoredNow($runtime, $listed));
         }
         $runtime->reloadWebserver();
         $this->outcome = '  '.count($user->getDomains()).' domain config(s) written.';
+    }
+
+    /** A domain deleted or changed since the run read it is not written back as it was. */
+    private static function writeAsStoredNow(PhpHosting $runtime, Domain $listed): void
+    {
+        $domain = $listed->fresh();
+        if ($domain !== null) {
+            $runtime->createDomainConfig($domain);
+        }
     }
 
     protected function finished(User $user): string

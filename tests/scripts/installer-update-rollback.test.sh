@@ -46,6 +46,8 @@ yesno() { "$@" && echo yes || echo no; }
 red_color='' default_color=''
 echo_info() { echo "info:$1"; }
 echo_warning() { echo "warn:$1"; }
+enter_engine_maintenance() { :; }
+leave_engine_maintenance() { :; }
 echo_error() {
     INSTALLER_ERROR="$1"
     echo "error:$1"

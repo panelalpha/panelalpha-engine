@@ -2814,6 +2814,7 @@ mark_engine_stack_touched() {
 # Puts the release a snapshot holds back in place, and its stack once the new release's had started.
 restore_previous_release() {
     local touched=0 path
+    enter_engine_maintenance
     [ ! -f "$ENGINE_SNAPSHOT_DIR/stack-touched" ] || touched=1
     restore_moved_front "$PANELALPHA_DIR/shared-hosting" "$ENGINE_SNAPSHOT_DIR"
     restore_engine_tree "$PANELALPHA_DIR/shared-hosting" "$ENGINE_SNAPSHOT_DIR" || return 1
@@ -2847,6 +2848,7 @@ restore_interrupted_update() {
     echo_warning "An earlier update stopped after replacing the engine's files; putting its previous release back first"
     restore_previous_release ||
         echo_error "Could not put back the release an earlier update replaced; its files are in ${ENGINE_SNAPSHOT_DIR}"
+    leave_engine_maintenance
 }
 
 # The new release runs and has migrated: a later failure leaves it in place rather than roll the code back under it.
@@ -3222,13 +3224,14 @@ resume_core_background() {
 
 # While an update replaces the code, core's API and MCP answer 503 engine_updating (core/public/engine-updating.php): a
 # request served from half of each release died with a PHP fatal, answered 500. The flag is in core's storage volume,
-# which the copy leaves alone; it is removed once the new release has started and migrated, or by the exit trap.
+# which the copy leaves alone; it is removed once the new release has started and migrated, before the projects get
+# their turn, or by the exit trap. A run that puts the previous release back writes it again.
 ENGINE_UPDATING_FLAG=storage/framework/engine-updating
 ENGINE_MAINTENANCE=0
 enter_engine_maintenance() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
         sh -c "mkdir -p storage/framework && touch ${ENGINE_UPDATING_FLAG}" >/dev/null 2>&1 &&
-        ENGINE_MAINTENANCE=1 && echo_info "The engine's API answers 503 until the new release runs"
+        ENGINE_MAINTENANCE=1 && echo_info "The engine's API answers 503 while its code is replaced"
     return 0
 }
 
@@ -3947,7 +3950,8 @@ keep_installs_from_repeating() {
 # Accounts from before it leave core's network for pash-tenants, live. Already-moved and stopped ones are left alone,
 # and one that cannot move keeps working where it is, so it never fails the update. A fresh install has no project.
 move_projects_off_core_network() {
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:network:move --all || true
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan project:network:move --all ||
+        echo_warning "Some projects may still be on the engine's own network; 'pae project:network:move --all' retries"
 }
 
 # What an update rewrites on every existing project; a fresh install has none, and each command costs a PHP boot.
@@ -4154,6 +4158,9 @@ EOF
         render_webserver_config
     fi
     resume_core_background
+    # What is left takes seconds per project, and the new release already serves them.
+    discard_engine_snapshot
+    leave_engine_maintenance
     ensure_default_backup_store
     update_recipes
     if [ "$ENGINE_OP" = update ]; then
@@ -7038,9 +7045,7 @@ else
     echo_info "Installing PanelAlpha engine"
 fi
 install_panelalpha_engine
-leave_engine_maintenance
 rm -f "$(engine_stopped_for_panel_1x)"
-discard_engine_snapshot
 refresh_saved_installer
 
 update_progress 85 "Cleaning installation files"
