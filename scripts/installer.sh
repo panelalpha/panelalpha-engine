@@ -4859,8 +4859,9 @@ panel_1x_domain() {
     done
 }
 
+# The panel 1.x keeps its URLs in the table `settings`; `system_settings` holds the licence and the revision.
 panel_1x_setting() { # <name>
-    local settings="$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+    local settings="$MIGRATION_DIR/panel-1x/tables/settings.jsonl"
     [ -f "$settings" ] || return 0
     sed -n "/\"name\": *\"${1//./\\.}\"/s/.*\"value\": *\"\\([^\"]*\\)\".*/\\1/p" "$settings" | head -n 1 | tr -d '\\'
 }

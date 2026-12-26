@@ -104,7 +104,7 @@ IMPORT_1X=local
 
 echo "the domain the certificate is for"
 printf '%s\n' "{\"id\": 1, \"name\": \"userapp.url\", \"value\": \"https://${TN_DOCUMENTATION_2}\"}" \
-    "{\"id\": 2, \"name\": \"adminapp.url\", \"value\": \"https://${TN_DOCUMENTATION_2}:8443\"}" >"$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+    "{\"id\": 2, \"name\": \"adminapp.url\", \"value\": \"https://${TN_DOCUMENTATION_2}:8443\"}" >"$MIGRATION_DIR/panel-1x/tables/settings.jsonl"
 check "settings on the address: the certificate's one name" "panel.example.test" "$(panel_1x_domain)"
 certificate "$W/le.pem" 20 '*.example.test' example.test
 check "a wildcard with its bare domain names no panel" "" "$(panel_1x_domain)"

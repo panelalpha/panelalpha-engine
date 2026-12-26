@@ -180,7 +180,7 @@ old_url() {
     printf '%s\n' '{"id": 1, "name": "userapp.name", "value": "https://name.example.test"}' \
         "{\"id\": 2, \"name\": \"userapp.url\", \"value\": \"$1\", \"created_at\": null, \"updated_at\": null}" \
         '{"id": 3, "name": "adminapp.url", "value": "https://app.example.test:8443"}' \
-        >"$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+        >"$MIGRATION_DIR/panel-1x/tables/settings.jsonl"
 }
 moved_to() { # <running url>
     RUNNING_URL="$1" PANEL_URL='' PANEL_DOMAIN='' PANEL_HOST=''
@@ -203,10 +203,10 @@ moved_to ''
 check "escaped slashes, capitals, a port and a path are taken off" "https://panel.example.test" "$PANEL_URL"
 
 old_url "https://${TN_DOCUMENTATION_2}"
-sed -i 's/app.example.test:8443/APP.example.test:8443/' "$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+sed -i 's/app.example.test:8443/APP.example.test:8443/' "$MIGRATION_DIR/panel-1x/tables/settings.jsonl"
 moved_to ''
 check "the Client Area on the address 1.x was installed with: the Admin Area's domain" "https://app.example.test" "$PANEL_URL"
-drop_admin_url() { sed -i '/adminapp.url/d' "$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"; }
+drop_admin_url() { sed -i '/adminapp.url/d' "$MIGRATION_DIR/panel-1x/tables/settings.jsonl"; }
 
 for url in 'https://gone.example.test' "https://${TN_DOCUMENTATION_2}" 'https://[::1]' 'http://localhost' 'https://a;b.example.test' ''; do
     old_url "$url"
@@ -214,7 +214,7 @@ for url in 'https://gone.example.test' "https://${TN_DOCUMENTATION_2}" 'https://
     moved_to ''
     check "old address '${url}': this host's own address" "$own" "$PANEL_URL"
 done
-rm "$MIGRATION_DIR/panel-1x/tables/system_settings.jsonl"
+rm "$MIGRATION_DIR/panel-1x/tables/settings.jsonl"
 moved_to ''
 check "an export without settings: this host's own address" "$own" "$PANEL_URL"
 
