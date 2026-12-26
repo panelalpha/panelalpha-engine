@@ -9,4 +9,4 @@ services:
       target: php_nginx_prod
       additional_contexts:
         core: ./core
-    image: ghcr.io/panelalpha/engine-core:v2.5.5.4
+    image: ghcr.io/panelalpha/engine-core:v2.5.5.5
